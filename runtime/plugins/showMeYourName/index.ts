@@ -37,18 +37,21 @@ const settings = definePluginSettings({
     },
 });
 
-function renderName(d: any): string | undefined {
+// `shown` is the name Phoenix resolved for the header (server nick, display name or username): messages
+// loaded from history carry no member object, so it is the reliable source of the nick.
+function renderName(d: any, shown?: string): string | undefined {
     const author = d?.author;
     if (!author?.username || author.bot || d.webhook_id) return;
     const { mode, friendNicknames, displayNames } = settings.store;
     let username = author.username;
     if (displayNames) username = author.global_name || username;
 
-    let nick = d.member?.nick || author.global_name || author.username;
+    const serverNick = d.member?.nick || (shown && shown !== author.global_name && shown !== author.username ? shown : undefined);
+    let nick = serverNick || author.global_name || author.username;
     const friendNickname = RelationshipStore.getNickname(author.id);
     if (friendNickname) {
         const isPrivate = !d.guild_id || ChannelStore.getChannel(d.channel_id)?.isPrivate?.();
-        if (friendNicknames === "always" || (friendNicknames === "dms" && isPrivate) || (friendNicknames === "fallback" && !d.member?.nick))
+        if (friendNicknames === "always" || (friendNicknames === "dms" && isPrivate) || (friendNicknames === "fallback" && !serverNick))
             nick = friendNickname;
     }
 
@@ -65,7 +68,7 @@ export default definePlugin({
     authors: [Devs.Rini, Devs.TheKodeToad, Devs.rae],
     settings,
 
-    messageAuthorName(message: any) {
-        return renderName(message);
+    messageAuthorName(message: any, name: string) {
+        return renderName(message, name);
     },
 });
