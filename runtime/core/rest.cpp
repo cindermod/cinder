@@ -13,6 +13,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -160,6 +161,36 @@ bool safe_enter(void* guard) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Err payload of an API error (variant 1, seen for 404s): i64 Discord error code at +0x10, message
+// String {cap, ptr, len} at +0x18, HTTP status u16 at +0x78. Other variants (network, rate limit)
+// are reported as status 0. The payload is not freed (no drop fn located yet): a small leak.
+struct ApiErr { int status; int64_t code; char msg[256]; };
+bool read_api_err(const int64_t* out, ApiErr* e) {
+    __try {
+        if (out[1] != 1) return false;
+        int status = *(const uint16_t*)((const uint8_t*)out + 0x78);
+        size_t len = (size_t)out[5];
+        if (status < 400 || status > 599 || len > 4096) return false;
+        e->status = status;
+        e->code = out[2];
+        size_t n = len < sizeof e->msg - 1 ? len : sizeof e->msg - 1;
+        memcpy(e->msg, (const void*)out[4], n);
+        e->msg[n] = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+std::string json_str(const char* s) {
+    std::string o = "\"";
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+        else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += (char)c;
+    }
+    return o + "\"";
+}
+
 bool take_body(int64_t* out, std::string* body) {
     __try {
         uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
@@ -211,7 +242,14 @@ void run(Job& j) {
     } else if (out[0] == -2) {
         error = "timed out";
     } else if (out[0] == -1) {
-        error = "request failed";   // non-2xx or network error; details not read yet
+        ApiErr e{};
+        if (read_api_err(out, &e)) {
+            status = e.status;
+            body = "{\"code\":" + std::to_string(e.code) + ",\"message\":" + json_str(e.msg) + "}";
+            error = "HTTP " + std::to_string(status);
+        } else {
+            error = "request failed";   // network error, rate limit, ...: not decoded
+        }
     } else {
         status = *(uint16_t*)((uint8_t*)out + 0x60);
         if (!take_body(out, &body)) error = "unreadable response";
@@ -291,8 +329,21 @@ void rest_install() {
     g_ready = true;
 }
 
+// The path is appended to Phoenix's API base and the request carries the account's token, so only
+// plain API paths are allowed: one leading '/', not "//" (a scheme-relative URL if the base were
+// joined rather than appended), no "..", no backslash, whitespace or control characters, and
+// only URL path/query characters.
+bool path_ok(const std::string& p) {
+    if (p.size() < 2 || p.size() > 2048 || p[0] != '/' || p[1] == '/') return false;
+    if (p.find("..") != std::string::npos) return false;
+    static const char* extra = "-._~/@%?=&+,:;!*'()[]";
+    for (unsigned char c : p)
+        if (!isalnum(c) && !strchr(extra, c)) return false;
+    return true;
+}
+
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done) {
-    if (!g_ready || path.empty() || path[0] != '/') {
+    if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
         return;
     }
