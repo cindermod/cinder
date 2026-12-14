@@ -69,6 +69,8 @@ function getSortedRolesForMember(guildId: string, member: any) {
         .filter((role: any) => role.id === guildId || member.roles?.includes(role.id));
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function sortUserRoles(roles: any[]) {
     switch (settings.store.permissionsSortOrder) {
         case PermissionsSortOrder.HighestRole:
@@ -125,7 +127,7 @@ async function viewUserPermissions(guildId: string, userId: string) {
         "",
         `Permissions (sorting by ${sortName}):`,
         ...userPermissions.map(p => `- ${p.permission} (${p.roleName})`),
-    ], `${userRoles.length} roles, ${userPermissions.length} permissions`);
+    ], `${plural(userRoles.length, "role")}, ${plural(userPermissions.length, "permission")}`);
 }
 
 function viewChannelPermissions(guildId: string, channelId: string) {
@@ -147,7 +149,7 @@ function viewChannelPermissions(guildId: string, channelId: string) {
             `  Denied: ${denied.join(", ") || "-"}`,
         ];
     });
-    report(`#${channel.name}`, lines.length ? lines : ["No permission overwrites (synced with the server roles)"], `${overwrites.length} permission overwrites`);
+    report(`#${channel.name}`, lines.length ? lines : ["No permission overwrites (synced with the server roles)"], plural(overwrites.length, "permission overwrite"));
 }
 
 function viewGuildPermissions(guildId: string) {
@@ -155,7 +157,7 @@ function viewGuildPermissions(guildId: string) {
     if (!guild) return;
     const roles = GuildRoleStore.getSortedRoles(guildId);
     const lines = roles.flatMap((r: any) => [r.name, `  ${namesOf(big(r.permissions)).join(", ") || "-"}`]);
-    report(guild.name, lines, `${roles.length} roles`);
+    report(guild.name, lines, plural(roles.length, "role"));
 }
 
 export default definePlugin({
