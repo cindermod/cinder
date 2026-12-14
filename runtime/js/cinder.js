@@ -439,6 +439,20 @@
             return typeof body === "string" && !json ? body : JSON.stringify(body);
         },
 
+        // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
+        // instead, false to not open it, or nothing to leave it. Returns "", "CANCEL" or a URL.
+        openLink(url) {
+            let cur = url;
+            for (const p of plugins) {
+                if (!p.started || typeof p.onOpenLink !== "function") continue;
+                let r;
+                try { r = p.onOpenLink(cur); } catch (e) { report(`${p.name} onOpenLink`, e); continue; }
+                if (r === false) return "CANCEL";
+                if (typeof r === "string" && r) cur = r;
+            }
+            return cur === url ? "" : cur;
+        },
+
         messageMenu, menuAction,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
 

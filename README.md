@@ -7,7 +7,7 @@ Private, work in progress.
 ## Layout
 - `launcher/` – `cinder.py` day-to-day launcher: picks the current Phoenix install, rebuilds the patched copy when it is missing, failed or stale, starts it. `Cinder.cmd` runs it without a console.
 - `patcher/` – anchor-based patcher. `update.py` finds the newest installed Phoenix build, copies it to `build/<version>/`, applies patches located by string anchors (not fixed offsets, so they survive updates), adds the runtime loader and writes `vp-symbols.json`. The official install is never modified.
-- `runtime/` – `vpcore.dll` (C++/MSVC + MinHook). Loaded at startup, reads the symbol map, verifies function bytes against the build and installs hooks. Build with `runtime\build.cmd`. Ctrl+Shift+F10 in Phoenix opens the Cinder Settings window (saved to `%LOCALAPPDATA%\Cinder\settings.json`).
+- `runtime/` – `vpcore.dll` (C++/MSVC + MinHook). Loaded at startup, reads the symbol map, verifies function bytes against the build and installs hooks. Build with `runtime\build.cmd`. The "Cinder" row in Phoenix's User Settings (or Ctrl+Shift+F10) opens the Cinder Settings window (saved to `%LOCALAPPDATA%\Cinder\settings.json`).
   - `core/` – loader and hook setup (`vpcore.cpp`), settings, plugin registry (`plugins.cpp`), probes
   - `ui/` – the Cinder Settings window
   - `plugins/<name>/` – one folder per plugin, like Vencord's `src/plugins/<name>/`: `index.cpp` holds the definition (name, description, options), the rest is the plugin's code and its `test/`. New folders are picked up by `build.cmd`; add the plugin to the list in `core/plugins.cpp`.

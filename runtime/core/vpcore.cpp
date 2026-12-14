@@ -374,6 +374,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     context_menu_install();
     gateway_out_install();
     http_install();
+    { extern void links_install(); links_install(); }
+    { extern void settings_entry_install(); settings_entry_install(); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_js_start();

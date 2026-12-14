@@ -108,6 +108,12 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fe
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
+- `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
+  instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
+  `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
+  paths, `file:`, other protocol handlers) is refused and the original link opens.
+  `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
+  was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.

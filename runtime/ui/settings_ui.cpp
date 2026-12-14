@@ -323,7 +323,7 @@ void draw(HDC dc, int W, int H) {
     text(dc, S.title, kHeader, L"Plugins", {x0, y, x1, y + px(40)}, DT_SINGLELINE);
     y += text_h(dc, S.title, L"Plugins", x1 - x0) + px(4);
     std::wstring sub = S.write_failed ? L"Could not write settings.json - the change applies until Phoenix restarts."
-                                      : L"Changes are saved to settings.json right away. Ctrl+Shift+F10 opens this window.";
+                                      : L"Changes are saved to settings.json right away. Open this window from Cinder in User Settings, or Ctrl+Shift+F10.";
     text(dc, S.caption, S.write_failed ? kError : kMuted, sub, {x0, y, x1, y + px(200)});
     y += text_h(dc, S.caption, sub, x1 - x0) + px(20);
 

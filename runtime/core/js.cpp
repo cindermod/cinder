@@ -251,8 +251,15 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
     if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return JS_FALSE;   // links only
-    ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    cinder_open_url_direct(widen(url));
     return JS_TRUE;
+}
+
+// __native.keyPressedWithin(vk, ms): held now, or pressed in Phoenix within the last ms.
+JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t vk = 0, ms = 0;
+    if (argc < 2 || JS_ToInt32(ctx, &vk, argv[0]) || JS_ToInt32(ctx, &ms, argv[1])) return JS_FALSE;
+    return JS_NewBool(ctx, cinder_key_pressed_within(vk, (unsigned)ms));
 }
 
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
@@ -265,7 +272,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"runJobs", n_run_jobs, 0},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -554,6 +561,13 @@ bool cinder_js_wants(const std::string& key) {
     std::lock_guard<std::mutex> lk(g_flux_mu);
     for (const std::string& f : g_icpt_names) if (f == key) return true;
     return false;
+}
+
+// A link Phoenix is about to open: plugins' onOpenLink. "CANCEL", a replacement URL, or "" (unchanged).
+std::string cinder_js_open_link(const std::string& url) {
+    if (!g_ctx) return {};
+    JsScope js(200);
+    return call_cinder("openLink", {url});
 }
 
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'

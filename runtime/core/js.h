@@ -12,6 +12,12 @@ void cinder_js_start();
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len);
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).
 bool cinder_js_wants(const std::string& key);
+// Opens a link with no plugins in between (core/links.cpp).
+void cinder_open_url_direct(const std::wstring& url);
+// True if the key is held, or was pressed in Phoenix's window within the last `ms` (core/links.cpp).
+bool cinder_key_pressed_within(int vk, unsigned ms);
+// A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.
+std::string cinder_js_open_link(const std::string& url);
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body);
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
