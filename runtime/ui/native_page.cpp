@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cctype>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -27,7 +28,9 @@ namespace {
 
 enum Fn {
     F_DIV, F_FLEX, F_FLEX_COL, F_GAP, F_SPACING, F_CHILD_DIV, F_CHILD_STR, F_DIV_INTO_ANY,
-    F_SW_NEW, F_SW_LABEL, F_SW_DESC, F_SW_ROW, F_ALLOC, F_WNDPROC, F_COUNT
+    F_SW_NEW, F_SW_LABEL, F_SW_DESC, F_SW_ROW, F_ALLOC, F_WNDPROC,
+    F_ITEMS_CENTER, F_CHILD_ANY, F_BTN_NEW, F_CHILD_BTN,
+    F_SEL_NEW, F_SEL_LABEL, F_SEL_OPT_NEW, F_SEL_OPTIONS, F_SEL_VALUE, F_SEL_INTO_ANY, F_COUNT
 };
 
 struct FnSpec { const char* name; uint32_t rva; uint8_t head[16]; };
@@ -48,6 +51,16 @@ const FnSpec kFns[F_COUNT] = {
     {"switch_row", 0x227776, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0x18,0x03,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}},
     {"alloc_or_oom", 0x14f126, {0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0x48,0x85,0xd2,0x74,0x25,0x48,0x89}},
     {"gpui_wndproc", 0xd4361f0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x18,0x6b,0x00}},
+    {"items_center", 0x9a68ea0, {0x55,0x56,0x48,0x83,0xec,0x38,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45,0x00,0xfe}},
+    {"child_any", 0x9a432b0, {0x55,0x56,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45,0x00,0xfe}},
+    {"button_new", 0x84898bf, {0x48,0x89,0xc8,0x49,0x8b,0x49,0x10,0x48,0x89,0x88,0xe0,0x01,0x00,0x00,0x41,0x0f}},
+    {"child_button", 0x8702b00, {0x55,0x56,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45,0x00,0xfe}},
+    {"select_new", 0xd173465, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0x28,0x04,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}},
+    {"select_label", 0xd173c4b, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8d,0x6c,0x24,0x40,0x48,0xc7,0x45}},
+    {"select_option_new", 0x78a57d7, {0x55,0x56,0x48,0x83,0xec,0x48,0x48,0x8d,0x6c,0x24,0x40,0x48,0xc7,0x45,0x00,0xfe}},
+    {"select_options", 0xd1740a3, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45}},
+    {"select_value", 0xd173e4d, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45}},
+    {"select_into_any", 0x937be50, {0x56,0x48,0x81,0xec,0xf0,0x07,0x00,0x00,0x48,0x89,0xce,0x48,0x8d,0x4c,0x24,0x30}},
 };
 
 void* g_fn[F_COUNT] = {};
@@ -55,11 +68,13 @@ bool g_ready = false;
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
 
 // Sizes (bytes) of the values the builders move; buffers get slack on top.
-constexpr size_t kDiv = 0x88, kSwitch = 0x258, kAny = 0x20;
+constexpr size_t kDiv = 0x88, kSwitch = 0x258, kAny = 0x20, kButton = 0x330, kSelect = 0x470, kSelOpt = 0x138;
 
 struct alignas(16) DivBuf { uint8_t b[0x100]; };
 struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
+struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
+struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
@@ -81,6 +96,13 @@ using SwNew = void* (*)(void* out, const char* id, size_t id_len, uint8_t checke
 using SwStr = void* (*)(void* out, void* self, SStr* s);
 using SwRow = void* (*)(void* out, void* sw);
 using Alloc = void* (*)(size_t align, size_t size);
+using BtnNew = void* (*)(void* out, const char* id, size_t id_len, SStr* label);
+using SelNew = void* (*)(void* out, const char* id, size_t id_len);
+using SelStr = void* (*)(void* out, void* self, SStr* s);
+using SelOptNew = void* (*)(void* out, const char* value, size_t value_len, SStr* label);
+struct RVec { size_t cap; void* ptr; size_t len; };
+using SelOptions = void* (*)(void* out, void* self, RVec* v);
+using IntoAnyLoc = void* (*)(void* out, void* self, const Location*);
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
 
@@ -96,36 +118,95 @@ const std::string& intern(const std::string& s) {
 
 // ------------------------------------------------------------------ callbacks
 
-// Rc<dyn Fn(&bool, &mut Window, &mut App)>: RcBox {strong, weak, capture}. Phoenix frees the box
-// with its own allocator once the Switch is dropped, so it comes from alloc_or_oom.
+// Rc<dyn Fn(...)>: RcBox {strong, weak, capture}. Phoenix frees the box with its own allocator
+// once the widget is dropped, so it comes from alloc_or_oom.
+//
+// The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
+// stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-constexpr uint64_t kActionTest = 0, kActionPlugin = 1ull << 32;   // kActionPlugin | index
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT };
+uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
+Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
+size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
+size_t opt_of(uint64_t a) { return (size_t)(a & 0xffff); }
 
 void __fastcall on_switch(Capture* self, uint8_t checked, void* window, void* app);
-const void* const kSwitchVtable[6] = {nullptr, (void*)sizeof(Capture), (void*)8,
-                                      (void*)&on_switch, (void*)&on_switch, (void*)&on_switch};
+void __fastcall on_click(Capture* self, void* event, void* window, void* app);
+void __fastcall on_select(Capture* self, SStr* value, void* window, void* app);
+#define VTABLE(f) {nullptr, (void*)sizeof(Capture), (void*)8, (void*)&f, (void*)&f, (void*)&f}
+const void* const kSwitchVtable[6] = VTABLE(on_switch);
+const void* const kClickVtable[6] = VTABLE(on_click);
+const void* const kSelectVtable[6] = VTABLE(on_select);
 bool g_test_flag = false;
+std::mutex g_expand_mu;
+std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
-void set_on_change(uint8_t* sw, uint64_t action) {
+void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint64_t action) {
     uint64_t* rc = (uint64_t*)fn<Alloc>(F_ALLOC)(8, 0x10 + sizeof(Capture));
     rc[0] = 1; rc[1] = 1; rc[2] = action;
-    *(void**)(sw + 0x240) = rc;
-    *(const void**)(sw + 0x248) = kSwitchVtable;
+    *(void**)(widget + slot) = rc;
+    *(const void* const**)(widget + slot + 8) = vtable;
+}
+
+const PluginDef* plugin_at(size_t i) {
+    const auto& ps = cinder_plugins();
+    return i < ps.size() ? &ps[i] : nullptr;
+}
+const PluginOption* option_at(const PluginDef* p, size_t i) {
+    return p && i < p->options.size() ? &p->options[i] : nullptr;
+}
+
+nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
+    nlohmann::json v = cinder_setting(p.name, o.key);
+    return v.is_null() ? o.def : v;
 }
 
 void __fastcall on_switch(Capture* self, uint8_t checked, void*, void*) {
     uint64_t a = self->action;
-    if (a == kActionTest) {
+    const PluginDef* p = plugin_at(plugin_of(a));
+    if (kind_of(a) == K_TEST) {
         g_test_flag = checked != 0;
         vp_log("native page: test switch -> %d", (int)checked);
-    } else if ((a & ~0xffffffffull) == kActionPlugin) {
-        const auto& ps = cinder_plugins();
-        size_t i = (size_t)(a & 0xffffffff);
-        if (i < ps.size()) {
-            bool ok = cinder_setting_set_bool(ps[i].name, "enabled", checked != 0);
-            vp_log("native page: %s enabled -> %d%s", ps[i].name, (int)checked, ok ? "" : " (not saved)");
+    } else if (kind_of(a) == K_ENABLE && p) {
+        bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
+        vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
+    } else if (kind_of(a) == K_BOOL && p) {
+        if (const PluginOption* o = option_at(p, opt_of(a))) cinder_setting_set_bool(p->name, o->key, checked != 0);
+    }
+    native_page_request_redraw();
+}
+
+void __fastcall on_click(Capture* self, void*, void*, void*) {
+    uint64_t a = self->action;
+    size_t pi = plugin_of(a);
+    const PluginDef* p = plugin_at(pi);
+    if (kind_of(a) == K_EXPAND) {
+        std::lock_guard<std::mutex> lk(g_expand_mu);
+        if (!g_expanded.erase(pi)) g_expanded.insert(pi);
+    } else if ((kind_of(a) == K_DEC || kind_of(a) == K_INC) && p) {
+        if (const PluginOption* o = option_at(p, opt_of(a))) {
+            nlohmann::json v = option_value(*p, *o);
+            double d = v.is_number() ? v.get<double>() : 0;
+            cinder_setting_set_number(p->name, o->key, d + (kind_of(a) == K_INC ? 1 : -1));
         }
     }
+    native_page_request_redraw();
+}
+
+// value: the picked option's value, which we set to its index ("0", "1", ...). Ours are static
+// strings (tag 0x18); the callee owns the value, and a heap one (tag 0x19) is left to leak.
+void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
+    uint64_t a = self->action;
+    const PluginDef* p = plugin_at(plugin_of(a));
+    const PluginOption* o = option_at(p, opt_of(a));
+    if (!o || !value) return;
+    std::string v;
+    if (value->tag < 0x18) v.assign((const char*)value + 1, value->tag);
+    else if (value->tag == 0x18) v.assign(value->ptr, value->len);
+    size_t i = (size_t)atoi(v.c_str());
+    if (v.empty() || i >= o->choices.size()) return;
+    cinder_setting_set(p->name, o->key, o->choices[i].value);
+    vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
     native_page_request_redraw();
 }
 
@@ -168,16 +249,125 @@ void add_switch(DivBuf& parent, const char* id, bool checked, const char* label,
         fn<SwStr>(F_SW_DESC)(a.b, b.b, &d);
         memcpy(b.b, a.b, kSwitch);
     }
-    set_on_change(b.b, action);
+    set_callback(b.b, 0x240, kSwitchVtable, action);
     DivBuf row;
     fn<SwRow>(F_SW_ROW)(row.b, b.b);
     add_div(parent, row);
 }
 
+void div_map(DivBuf& d, Fn f) {
+    DivBuf t;
+    fn<DivMap>(f)(t.b, d.b);
+    memcpy(d.b, t.b, kDiv);
+}
+
+// div() + flex: a horizontal row, items centred.
+void row(DivBuf& out) {
+    fn<DivNew>(F_DIV)(out.b, &kLoc);
+    div_map(out, F_FLEX);
+    div_map(out, F_ITEMS_CENTER);
+    DivBuf t;
+    fn<DivGap>(F_GAP)(t.b, out.b, fn<Spacing>(F_SPACING)(4));
+    memcpy(out.b, t.b, kDiv);
+}
+
+void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action) {
+    ButtonBuf btn;
+    SStr l = sstr(label);
+    fn<BtnNew>(F_BTN_NEW)(btn.b, id, strlen(id), &l);
+    set_callback(btn.b, 0x2c0, kClickVtable, action);
+    DivBuf t;
+    fn<DivChild>(F_CHILD_BTN)(t.b, parent.b, btn.b);
+    memcpy(parent.b, t.b, kDiv);
+}
+
+// "showTimestamps" -> "Show Timestamps" (Vencord's wordsToTitle).
+std::string title_of(const char* key) {
+    std::string r;
+    for (const char* c = key; *c; c++) {
+        if (c == key) r += (char)toupper((unsigned char)*c);
+        else if (isupper((unsigned char)*c) && !isupper((unsigned char)c[-1])) { r += ' '; r += *c; }
+        else r += *c;
+    }
+    return r;
+}
+
+std::string json_text(const nlohmann::json& v) {
+    if (v.is_string()) return v.get<std::string>();
+    if (v.is_null()) return "";
+    return v.dump();
+}
+
+const char* pooled(const std::string& s) { return intern(s).c_str(); }
+
+void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+    std::string base = std::string("cinder-op-") + p.name + "-" + o.key;
+    SelectBuf a, b;
+    fn<SelNew>(F_SEL_NEW)(a.b, pooled(base), base.size());
+    std::string title = title_of(o.key);
+    if (o.description && *o.description) title += ": " + std::string(o.description);
+    SStr l = sstr(pooled(title));
+    fn<SelStr>(F_SEL_LABEL)(b.b, a.b, &l);
+    size_t n = o.choices.size();
+    uint8_t* buf = (uint8_t*)fn<Alloc>(F_ALLOC)(8, n * kSelOpt);
+    nlohmann::json cur = option_value(p, o);
+    int picked = -1;
+    for (size_t i = 0; i < n; i++) {
+        const char* val = pooled(std::to_string(i));
+        SStr cl = sstr(o.choices[i].label ? o.choices[i].label : "?");
+        fn<SelOptNew>(F_SEL_OPT_NEW)(buf + i * kSelOpt, val, strlen(val), &cl);
+        if (picked < 0 && o.choices[i].value == cur) picked = (int)i;
+    }
+    RVec v{n, buf, n};
+    fn<SelOptions>(F_SEL_OPTIONS)(a.b, b.b, &v);
+    SStr pv{};
+    if (picked >= 0) pv = sstr(pooled(std::to_string(picked)));
+    else pv.tag = 0xff;   // None
+    fn<SelStr>(F_SEL_VALUE)(b.b, a.b, &pv);
+    set_callback(b.b, 0x398, kSelectVtable, action(K_SELECT, pi, oi));
+    AnyBuf any;
+    fn<IntoAnyLoc>(F_SEL_INTO_ANY)(any.b, b.b, &kLoc);
+    DivBuf t;
+    fn<DivChild>(F_CHILD_ANY)(t.b, parent.b, any.b);
+    memcpy(parent.b, t.b, kDiv);
+}
+
+void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+    std::string title = title_of(o.key);
+    switch (o.type) {
+        case OptionType::Boolean: {
+            nlohmann::json v = option_value(p, o);
+            std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
+            add_switch(root, pooled(id), v.is_boolean() && v.get<bool>(), pooled(title), o.description, action(K_BOOL, pi, oi));
+            break;
+        }
+        case OptionType::Number: {
+            DivBuf r;
+            row(r);
+            std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
+            add_button(r, pooled(id + "-dec"), "-", action(K_DEC, pi, oi));
+            add_button(r, pooled(id + "-inc"), "+", action(K_INC, pi, oi));
+            add_text(r, pooled(title + ": " + json_text(option_value(p, o))));
+            add_div(root, r);
+            if (o.description && *o.description) add_text(root, o.description);
+            break;
+        }
+        case OptionType::Select:
+            if (!o.choices.empty()) { add_select(root, p, pi, o, oi); break; }
+            [[fallthrough]];
+        default: {
+            std::string v = json_text(option_value(p, o));
+            add_text(root, pooled(title + ": " + (v.empty() ? "(empty)" : v)));
+            if (o.description && *o.description) add_text(root, o.description);
+            break;
+        }
+    }
+}
+
 void build_cinder(DivBuf& root) {
     add_text(root, "Cinder: plugins for Discord's new desktop app.");
     add_text(root, "Plugins and themes are in the pages below. Changes save at once.");
-    add_switch(root, "cinder-native-test", g_test_flag, "Test switch", "Proves Cinder's native settings work.", kActionTest);
+    add_switch(root, "cinder-native-test", g_test_flag, "Test switch", "Proves Cinder's native settings work.", action(K_TEST));
 }
 
 void build_plugins(DivBuf& root) {
@@ -189,7 +379,19 @@ void build_plugins(DivBuf& root) {
         const PluginDef& p = ps[i];
         const std::string& id = intern(std::string("cinder-pl-") + p.name);
         bool on = cinder_plugin_enabled(p.name, p.enabledByDefault);
-        add_switch(root, id.c_str(), on, p.name, p.description, kActionPlugin | i);
+        add_switch(root, id.c_str(), on, p.name, p.description, action(K_ENABLE, i));
+        if (p.options.empty()) continue;
+        bool open;
+        { std::lock_guard<std::mutex> lk(g_expand_mu); open = g_expanded.count(i) != 0; }
+        DivBuf r;
+        row(r);
+        add_button(r, pooled(std::string("cinder-ex-") + p.name), open ? "Hide settings" : "Settings", action(K_EXPAND, i));
+        add_div(root, r);
+        if (!open) continue;
+        DivBuf box;
+        column(box, 4);
+        for (size_t k = 0; k < p.options.size(); k++) add_option(box, p, i, p.options[k], k);
+        add_div(root, box);
     }
 }
 
