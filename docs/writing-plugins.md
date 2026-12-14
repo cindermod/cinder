@@ -144,8 +144,8 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   header ("2:41 PM  ·  your text"), in the time's style. Several plugins' texts are joined with
   `·`. It is asked while Phoenix draws, so keep it fast; answers are cached for 3 seconds per
   message. Messages that join the group above show no header, so no decoration (as in Vencord).
-  Known gap: rows Phoenix draws from its own cache before Cinder has seen the message (no gateway
-  event or history request since start) get no decoration yet.
+  Rows Phoenix draws from its own cache before Cinder has seen the message get their decoration
+  once Cinder has loaded the open channel's history around them (one request, then a redraw).
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
@@ -153,6 +153,9 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   without a cache would) and from the message history Phoenix loads over REST.
   Messages keep their `reactions` current from the reaction events; `ReadStateStore.hasUnread`
   and `lastMessageId` also use each channel's `last_message_id` from READY.
+- `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
+  sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
+  logged-in clients.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally).
 

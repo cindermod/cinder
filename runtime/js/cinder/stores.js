@@ -544,6 +544,7 @@ C.findMessage = id => {
 // Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
 // would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
 import { addGatewaySendInterceptor } from "@api/Gateway";
+import { RestAPI } from "cinder/rest";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;
     if (!cs || typeof cs !== "object") return;
@@ -556,3 +557,39 @@ import { addHttpInterceptor } from "@api/Http";
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
+
+// The channel open in Phoenix. Phoenix does not tell Cinder, so it is taken from what Phoenix itself
+// sends: guild subscriptions (op 14 / op 37, sent when a guild channel is viewed) and, for any
+// channel, loading its history, acking it or typing in it.
+function selectFromSubscriptions(d) {
+    const subs = d?.subscriptions ?? (d?.guild_id ? { [d.guild_id]: d } : null);
+    if (!subs || typeof subs !== "object") return;
+    for (const [guildId, sub] of Object.entries(subs)) {
+        const ids = Object.keys(sub?.channels ?? {});
+        if (ids.length) C.setSelected(ids[ids.length - 1], guildId);
+    }
+}
+addGatewaySendInterceptor(14, d => { selectFromSubscriptions(d); });
+addGatewaySendInterceptor(37, d => { selectFromSubscriptions(d); });
+const channelOf = path => /^\/channels\/(\d+)/.exec(path)?.[1];
+addHttpInterceptor("request", "GET /channels/:id/messages", (body, { path }) => { const c = channelOf(path); if (c) C.setSelected(c); });
+addHttpInterceptor("request", "POST /channels/:id/messages/:id/ack", (body, { path }) => { const c = channelOf(path); if (c) C.setSelected(c); });
+addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c = channelOf(path); if (c) C.setSelected(c); return false; });
+
+// Messages on screen that Cinder has not seen (Phoenix drew them from its own cache): load the
+// open channel's history around them once, through Phoenix's own client as opening a channel
+// does, then ask Phoenix to draw again. At most one request per channel every 30 seconds.
+const fetchedAt = new Map();   // channelId -> time of the last history request
+let wanted = null;
+C.wantMessage = id => {
+    const ch = selectedChannelId;
+    if (!ch || !/^\d+$/.test(String(id))) return;
+    if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
+    if (wanted) return;
+    wanted = setTimeout(() => {
+        wanted = null;
+        fetchedAt.set(ch, Date.now());
+        RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
+            .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
+    }, 300);
+};
