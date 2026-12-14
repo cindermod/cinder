@@ -1,0 +1,111 @@
+/*
+ * Cinder port of Vencord's NewGuildSettings (Devs.Glitch, Devs.Nuckyz, Devs.carince, Devs.Mopi,
+ * Devs.GabiRP).
+ *
+ * Applies the chosen notification settings when you join a server: after Phoenix's own invite
+ * accept (POST /invites/:code) or join (PUT /guilds/:id/members/@me) succeeds, or when a join
+ * request is approved. The settings are saved with Discord's API through Phoenix's client
+ * (PATCH /users/@me/guilds/:id/settings, what Discord's updateGuildNotificationSettings sends).
+ * The "Apply NewGuildSettings" server context-menu item and "Show all channels" are not
+ * available on Phoenix yet.
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
+import definePlugin, { OptionType } from "@utils/types";
+import { RestAPI, UserStore } from "@webpack/common";
+
+const logger = new Logger("NewGuildSettings");
+
+const settings = definePluginSettings({
+    guild: {
+        description: "Mute Guild automatically",
+        type: OptionType.BOOLEAN,
+        default: true
+    },
+    messages: {
+        description: "Server Notification Settings",
+        type: OptionType.SELECT,
+        options: [
+            { label: "All messages", value: 0 },
+            { label: "Only @mentions", value: 1 },
+            { label: "Nothing", value: 2 },
+            { label: "Server default", value: 3, default: true }
+        ],
+    },
+    everyone: {
+        description: "Suppress @everyone and @here",
+        type: OptionType.BOOLEAN,
+        default: true
+    },
+    role: {
+        description: "Suppress All Role @mentions",
+        type: OptionType.BOOLEAN,
+        default: true
+    },
+    highlights: {
+        description: "Suppress Highlights automatically",
+        type: OptionType.BOOLEAN,
+        default: true
+    },
+    events: {
+        description: "Mute New Events automatically",
+        type: OptionType.BOOLEAN,
+        default: true
+    },
+    showAllChannels: {
+        description: "Show all channels automatically (not available on Phoenix yet)",
+        type: OptionType.BOOLEAN,
+        default: true
+    }
+});
+
+function updateGuildNotificationSettings(guildId: string, body: Record<string, unknown>) {
+    return RestAPI.patch({ url: `/users/@me/guilds/${guildId}/settings`, body })
+        .catch(e => logger.error(`could not update settings of ${guildId}:`, e.message));
+}
+
+function applyDefaultSettings(guildId: string | null | undefined) {
+    if (guildId === "@me" || guildId === "null" || guildId == null) return;
+    updateGuildNotificationSettings(guildId, {
+        muted: settings.store.guild,
+        suppress_everyone: settings.store.everyone,
+        suppress_roles: settings.store.role,
+        mute_scheduled_events: settings.store.events,
+        notify_highlights: settings.store.highlights ? 1 : 0
+    });
+    if (settings.store.messages !== 3) {
+        updateGuildNotificationSettings(guildId, {
+            message_notifications: settings.store.messages,
+        });
+    }
+}
+
+export default definePlugin({
+    name: "NewGuildSettings",
+    description: "Automatically mute new servers and change various other settings upon joining",
+    tags: ["Servers", "Customisation"],
+    searchTerms: ["MuteNewGuild", "mute", "server"],
+    authors: [Devs.Glitch, Devs.Nuckyz, Devs.carince, Devs.Mopi, Devs.GabiRP],
+    settings,
+    applyDefaultSettings,
+
+    httpResponse: {
+        // Accepting an invite: the response is the invite, with the guild it belongs to.
+        "POST /invites/:code"(body, { status }) {
+            if (status >= 200 && status < 300 && body?.guild?.id) applyDefaultSettings(body.guild.id);
+        },
+        // Joining from server discovery (not lurking).
+        "PUT /guilds/:id/members/@me"(_body, { status, path }) {
+            if (status >= 200 && status < 300 && !/lurker=true/.test(path)) applyDefaultSettings(path.split("/")[2]);
+        },
+    },
+
+    flux: {
+        GUILD_JOIN_REQUEST_UPDATE({ guildId, guild_id, request, status }) {
+            if (status === "APPROVED" && request?.user_id === UserStore.getCurrentUser()?.id)
+                applyDefaultSettings(guildId ?? guild_id);
+        }
+    }
+});

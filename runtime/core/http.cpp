@@ -6,7 +6,8 @@
 //   - first poll of a future: read method and path from it (still in place before the first poll),
 //   - encode_body (same thread, inside the poll): the request body, replaceable,
 //   - poll returns Ready(Ok): the complete response body, before Phoenix parses it, replaceable.
-// Routes are matched as "METHOD /path" with every all-digit segment written as ":id".
+// Routes are matched as "METHOD /path" with every all-digit segment written as ":id" (and an
+// invite code, the segment after /invites/, as ":code").
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -47,7 +48,8 @@ std::string route_of(const std::string& path) {
         std::string seg = path.substr(i, j - i);   // "/123"
         bool digits = seg.size() > 1;
         for (size_t k = 1; k < seg.size() && digits; k++) digits = seg[k] >= '0' && seg[k] <= '9';
-        out += digits ? "/:id" : seg;
+        bool code = out.size() >= 8 && out.compare(out.size() - 8, 8, "/invites") == 0 && seg.size() > 1;
+        out += digits ? "/:id" : code ? "/:code" : seg;
         i = j;
     }
     size_t q = out.find('?');

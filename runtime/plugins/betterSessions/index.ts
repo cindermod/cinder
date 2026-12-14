@@ -4,8 +4,8 @@
  * The new-session notifications work from the session list Phoenix loads itself (Settings >
  * Devices): every session Cinder has not seen before raises a notification, and the list is kept
  * in the same DataStore key as Vencord's. Renaming sessions and the exact timestamps are drawn in
- * Discord's Devices page, which Cinder cannot draw into yet; the background check needs Discord's
- * API from Cinder, which is not available yet (both options are kept for when it is).
+ * Discord's Devices page, which Cinder cannot draw into yet. The background check asks Discord for
+ * the session list (GET /auth/sessions) through Phoenix's client, as Vencord does.
  */
 
 import * as DataStore from "@api/DataStore";
@@ -13,12 +13,12 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { UserStore } from "@webpack/common";
+import { RestAPI, UserStore } from "@webpack/common";
 
 const settings = definePluginSettings({
     backgroundCheck: {
         type: OptionType.BOOLEAN,
-        description: "Check for new sessions in the background, and display notifications when they are detected (not available on Phoenix yet: sessions are checked when Phoenix loads its Devices page)",
+        description: "Check for new sessions in the background, and display notifications when they are detected",
         default: false,
         restartNeeded: true
     },
@@ -68,6 +68,20 @@ export default definePlugin({
     authors: [Devs.amia],
     tags: ["Notifications", "Customisation", "Utility"],
     settings,
+
+    start() {
+        if (!settings.store.backgroundCheck) return;
+        const check = () => RestAPI.get({ url: "/auth/sessions" })
+            .then(r => Array.isArray(r.body?.user_sessions) && checkSessions(r.body.user_sessions))
+            .catch(() => { });
+        this.timeout = setTimeout(check, 30_000);   // after Phoenix's own startup requests
+        this.interval = setInterval(check, Math.max(1, settings.store.checkInterval) * 60_000);
+    },
+
+    stop() {
+        clearTimeout(this.timeout);
+        clearInterval(this.interval);
+    },
 
     httpResponse: {
         "GET /auth/sessions"(body, { status }) {
