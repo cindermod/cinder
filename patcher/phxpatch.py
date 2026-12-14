@@ -894,6 +894,192 @@ OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icon
                     "tokio_try_current", "tokio_enter", "rust_dealloc"}
 
 
+def find_pattern(img, pattern, limit=None, leaf=False):
+    """RVAs of function starts (.pdata) whose bytes match `pattern` ("55 48 ?? ..", ?? = any byte).
+    leaf: any position in .text (leaf functions have no .pdata entry)."""
+    pat = [None if t == "??" else int(t, 16) for t in pattern.split()]
+    best, run, start = (0, 0), 0, 0   # longest run of fixed bytes: (length, offset)
+    for i, b in enumerate(pat + [None]):
+        if b is None:
+            if run > best[0]:
+                best = (run, start)
+            run = 0
+        else:
+            if run == 0:
+                start = i
+            run += 1
+    if best[0] < 4:
+        raise PatchError("pattern has no fixed run of 4 bytes")
+    if getattr(img, "_text_bytes", None) is None:
+        img._text_bytes = img.text.tobytes()
+    if img._funcs is None:
+        img._build_funcs()
+    starts = img._funcs[0]
+    text, anchor = img._text_bytes, bytes(pat[best[1]:best[1] + best[0]])
+    out, i = [], -1
+    while (i := text.find(anchor, i + 1)) >= 0:
+        s0 = i - best[1]
+        if s0 < 0 or s0 + len(pat) > len(text):
+            continue
+        if any(b is not None and text[s0 + k] != b for k, b in enumerate(pat)):
+            continue
+        rva = s0 + img.text_rva
+        j = int(np.searchsorted(starts, rva))
+        if leaf or (j < len(starts) and starts[j] == rva):
+            out.append(rva)
+            if limit and len(out) >= limit:
+                break
+    return out
+
+
+def _norm_code(img, rva):
+    """A function's instructions with position-dependent parts made comparable: rel32 targets
+    inside the function become offsets, RIP-relative data becomes its content (past a leading
+    pointer), and other targets stay absolute (compared by _same_target)."""
+    cache = img.__dict__.setdefault("_norm_cache", {})
+    if rva in cache:
+        return cache[rva]
+    from capstone.x86 import X86_OP_MEM, X86_REG_RIP
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    try:
+        b, e = img.func_of(rva)
+    except PatchError:   # leaf function (no .pdata): its body runs to the first ret
+        b = rva
+        o = img.rva_to_off(rva)
+        e = next((i.address + i.size for i in cs.disasm(bytes(img.data[o:o + 256]), rva) if i.mnemonic == "ret"), None)
+        if e is None:
+            raise
+    off = img.rva_to_off(b)
+    out = []
+    for ins in cs.disasm(bytes(img.data[off:off + e - b]), b):
+        raw = bytearray(ins.bytes)
+        tgt = None
+        if ins.size >= 5 and raw[0] in (0xE8, 0xE9) or (raw[0] == 0x0F and 0x80 <= raw[1] <= 0x8F):
+            tgt = int.from_bytes(raw[-4:], "little", signed=True) + ins.address + ins.size
+            raw[-4:] = b"\0\0\0\0"
+        for op in ins.operands:
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP and ins.disp_size:
+                tgt = op.mem.disp + ins.address + ins.size
+                raw[ins.disp_offset:ins.disp_offset + ins.disp_size] = bytes(ins.disp_size)
+                # Copies of one generic function can each point at their own copy of the
+                # same constant (e.g. a track_caller Location): compare what is there.
+                try:
+                    o = img.rva_to_off(tgt)
+                    if o >= img.text_off + len(img.text) or o < img.text_off:
+                        tgt = ("data", bytes(img.data[o + 8:o + 24]))
+                except PatchError:
+                    pass
+        if isinstance(tgt, int) and b <= tgt < e:
+            tgt = ("local", tgt - b)   # a jump inside the function itself
+        out.append((bytes(raw), tgt))
+    cache[rva] = (e - b, out)
+    return cache[rva]
+
+
+def _same_pair(img, x, y, depth):
+    if x == y:
+        return True
+    try:
+        nx, ny = _norm_code(img, x), _norm_code(img, y)
+    except PatchError:
+        return False
+    if nx[0] != ny[0] or len(nx[1]) != len(ny[1]):
+        return False
+    for (rx, tx), (ry, ty) in zip(nx[1], ny[1]):
+        if rx != ry:
+            return False
+        if tx == ty:
+            continue
+        # Different absolute targets: equal if they are themselves the same code.
+        if depth > 0 and isinstance(tx, int) and isinstance(ty, int) and _same_pair(img, tx, ty, depth - 1):
+            continue
+        return False
+    return True
+
+
+def same_code(img, rvas, depth=3):
+    """True if the functions at rvas are the same code: the compiler emits identical copies of
+    some generic functions, which then differ only in where they sit and in which (identical)
+    copies of other functions and constants they refer to."""
+    return all(_same_pair(img, rvas[0], r, depth) for r in rvas[1:])
+
+
+def call_target(img, rva):
+    """Target of the rel32 call/jmp at rva, or None."""
+    off = img.rva_to_off(rva)
+    if img.data[off] not in (0xE8, 0xE9):
+        return None
+    return rva + 5 + int.from_bytes(bytes(img.data[off + 1:off + 5]), "little", signed=True)
+
+
+def rip_target_at(img, rva):
+    """Address a RIP-relative instruction at rva refers to, or None."""
+    from capstone.x86 import X86_OP_MEM, X86_REG_RIP
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    off = img.rva_to_off(rva)
+    for ins in cs.disasm(bytes(img.data[off:off + 16]), rva, 1):
+        for op in ins.operands:
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                return ins.address + ins.size + op.mem.disp
+    return None
+
+
+def rip_data(img, rva, n=16):
+    """n bytes at (RIP target of the instruction at rva) + 8, hex; None if not RIP-relative."""
+    t = rip_target_at(img, rva)
+    if t is None:
+        return None
+    try:
+        off = img.rva_to_off(t + 8)
+    except PatchError:
+        return None
+    return bytes(img.data[off:off + n]).hex()
+
+
+def _native_symbols():
+    """Phoenix functions used by the native settings pages, found by pattern (native_patterns.py).
+    An entry is a pattern, or {"pattern": ..., "calls": {offset: other symbol}, "data": {offset:
+    hex}} when the pattern alone also fits other functions: the call at that offset must land on
+    the other symbol, and the RIP-relative operand of the instruction at that offset must point at
+    data holding those bytes (from +8, past a relocated pointer: e.g. a Location's len/line/col).
+    "near": {"symbol", "delta"} pins it at that distance from another symbol (sibling methods
+    whose copies cannot be told apart otherwise); the pattern must still match there."""
+    try:
+        from native_patterns import PATTERNS
+    except ImportError:
+        return []
+    def copies(img, name):
+        """Every address the symbol resolves to (identical copies count as one function)."""
+        cache = img.__dict__.setdefault("_native_cache", {})
+        if name in cache:
+            return cache[name]
+        spec = PATTERNS[name]
+        if isinstance(spec, str):
+            spec = {"pattern": spec}
+        hits = find_pattern(img, spec["pattern"], limit=4096, leaf=spec.get("leaf", False))
+        for off, other in spec.get("calls", {}).items():
+            want = set(copies(img, other))
+            hits = [h for h in hits if call_target(img, h + int(off)) in want]
+        for off, data in spec.get("data", {}).items():
+            hits = [h for h in hits if rip_data(img, h + int(off)) == data]
+        if "near" in spec:
+            anchors = set(copies(img, spec["near"]["symbol"]))
+            hits = [h for h in hits if h - spec["near"]["delta"] in anchors]
+        if not hits or (len(hits) > 1 and (spec.get("leaf") or not same_code(img, hits))):
+            raise PatchError(f"pattern matched {len(hits)} functions")
+        cache[name] = hits
+        return hits
+    def locate(name):
+        return lambda img: copies(img, name)[0]
+    return [(name, locate(name), "discord.exe") for name in PATTERNS]
+
+
+SYMBOLS += _native_symbols()
+OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
+
+
 def symbols(img):
     import os
     here = os.path.basename(img.path).lower()
