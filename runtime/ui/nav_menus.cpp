@@ -1,6 +1,6 @@
 // Plugin items in Phoenix's user, channel, group DM and server context menus and in the emoji
 // picker's menu (Vencord navIds "user-context", "channel-context", "gdm-context", "guild-context",
-// "expression-picker"). See
+// "expression-picker") and the role menu ("dev-context", for roles). See
 // docs/context-menus-research.md; checked live on 2.0.101321.
 //
 // Unlike the message menu, these menus have no list of item kinds to walk: a builder pushes ready
@@ -49,7 +49,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
-          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, kFns };
+          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, kFns };
 struct Def { const char* name; uintptr_t rva; const char* head; };   // 32-byte head
 const Def kDef[kFns] = {
     {"menu_user_build", 0x152e280, "554157415641554154565753b868160000e8ca92950f4829c4488dac24800000"},
@@ -70,6 +70,8 @@ const Def kDef[kFns] = {
     {"menu_chain_set_click", 0x33df0ee, "55564883ec58488d6c245048c74500feffffff4889ce4c8945d04c894dd8803a"},
     {"menu_chain_push", 0x83e6031, "55415741565657534881ec18010000488dac248000000048c78590000000feff"},
     {"rc_alloc", 0x64345c, "56574883ec284889ce4885d2741d4889d74889f1e82bbff3ff4885c075104889"},
+    {"menu_role_item", 0x13d0c9a, "5556574881ec80000000488dac248000000048c745f8feffffff4889ce488d7d"},
+    {"menu_role_open", 0x10c058c, "5541565657534881ecb0000000488dac24800000000f297d200f29751048c745"},
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -408,6 +410,30 @@ u64 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
+// ---- the role menu (right-click on a role in a profile; Vencord's "dev-context" with props { id })
+// Its only item, "Copy Role ID", is made by `role_item(out, role id)`; the caller then puts it in a
+// one-item Vec of 0x210-byte items and opens the menu with `role_open(cx, view, x, y, &vec, ...)`,
+// whose third and fourth arguments are floats (xmm2, xmm3): the hook keeps them as floats.
+thread_local u64 t_role = 0;
+
+u64 __fastcall role_item_hook(ARGS20) {
+    t_role = a2;
+    return g_orig[ROLE_ITEM](PASS20);
+}
+
+using role_open_t = u64(__fastcall*)(u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64,
+                                     u64, u64, u64, u64, u64);
+role_open_t g_role_open_orig;
+
+u64 __fastcall role_open_hook(u64 a1, u64 a2, float x, float y, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10,
+                              u64 a11, u64 a12, u64 a13, u64 a14, u64 a15, u64 a16, u64 a17, u64 a18, u64 a19,
+                              u64 a20) {
+    u64 role = t_role;
+    t_role = 0;
+    if (role && a5 && !g_failed_a) append_a((void*)a5, Ctx{"dev-context", role, 0});
+    return g_role_open_orig(a1, a2, x, y, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20);
+}
+
 // ---- install
 uint8_t* resolve(Fn f, uint8_t* exe) {
     if (uint8_t* p = cinder_symbol_opt(kDef[f].name)) return p;
@@ -465,6 +491,12 @@ bool nav_menus_install() {
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
         menus++;
-    vp_log("menus: %d of 5 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
+    if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
+        MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
+        if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
+        if (st == MH_OK) menus++;
+        else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
+    }
+    vp_log("menus: %d of 6 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }

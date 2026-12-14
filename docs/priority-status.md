@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 47, partial 9, n/a 12, stock 4, todo 22, unknown 3
+Counts: core 8, done 47, partial 10, n/a 12, stock 4, todo 21, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -14,7 +14,7 @@ Counts: core 8, done 47, partial 9, n/a 12, stock 4, todo 22, unknown 3
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | todo D | needs - |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
-| BetterRoleContext | todo C | role menus (Copy Role ID at 0x13d0c9a, 0x27404dc, 0x27f56ca, 0x6535a2d, 0x73e8aa0) are not among the 4 menus Cinder can extend yet |
+| BetterRoleContext | partial | "Copy Role Color" and "View Role Icon" in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`), checked live. Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
 | BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterUploadButton | todo D | needs UI_INJECT |

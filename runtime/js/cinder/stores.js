@@ -778,6 +778,8 @@ C.navMenuProps = (navId, a, b) => {
         }
         case "guild-context":
             return { guild: guilds.get(a) ?? { id: a } };
+        case "dev-context":   // Phoenix's role menu (a role in a profile): Vencord passes the id alone
+            return { id: a };
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated
             const id = a && a !== "0" ? String(a) : "";
             const e = id ? C.emojiById(id) : undefined;

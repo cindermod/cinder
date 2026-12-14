@@ -285,3 +285,14 @@ closure of our own.
 - **Cinder's items**: after the builder returns, `Item::new` + `.icon` + an RcBox of our own
   (`{1, 1, {magic, index, 0}}` from `0x64345c`) with our vtable (`drop` no-op, size 0x18, align 8,
   all three call slots dispatch by index) + `menu.item`. Phoenix frees the RcBox as its own.
+
+## 9. The role menu (implemented, checked live)
+
+Right-clicking a role in a profile runs `0x115bf40`: it allocates one 0x210-byte item, fills it with
+`role_item(out, role id)` `0x13d0c9a` ("Copy Role ID": label `0x95b21b0`, closure `0x1595ba5` capturing
+the id, item `0x13d0bd3`), wraps it in a one-item `Vec {1, ptr, 1}` and opens the menu with
+`role_open(cx, view, float x, float y, &vec, ...)` `0x10c058c` (its only caller). Cinder records the
+role id in `role_item` and pushes its items (the same converted 0x210 items as the user menu) onto
+that Vec in `role_open`; the hook declares arguments 3 and 4 as floats so xmm2/xmm3 pass through.
+Other "Copy Role ID" sites (`0x27404dc`, `0x27f56ca`, `0x6535a2d`, `0x73e8aa0`) did not run for this
+menu; they are probably the server settings role list and mention menus.
