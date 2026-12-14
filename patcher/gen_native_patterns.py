@@ -30,7 +30,10 @@ FUNCS = {
     "ui_select_label": 0xd173c4b, "ui_select_option_new": 0x78a57d7, "ui_select_options": 0xd1740a3,
     "ui_select_value": 0xd173e4d, "ui_select_into_any": 0x937be50, "ui_field_state_new": 0x5c2b8bc,
     "ui_text_input_new": 0x8f83040, "ui_text_input_placeholder": 0x6679e5b, "ui_child_text_input": 0xd1bb565,
-    "ui_style_mut": 0x9e02830, "ui_entity_map_get": 0x9b5a4a0, "ui_field_state_text": 0x952f3f0,
+    "ui_style_mut": 0x9e02830,
+    # themes (runtime/ui/themes.cpp)
+    "theme_current": 0x9570d30, "theme_resolve": 0x9570220, "theme_rebuild_derived": 0x95b9940,
+    "app_refresh_windows": 0x9b8b9f0, "theme_builtin": 0xc0555f3, "ui_entity_map_get": 0x9b5a4a0, "ui_field_state_text": 0x952f3f0,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

@@ -1077,6 +1077,24 @@ def _native_symbols():
 
 
 SYMBOLS += _native_symbols()
+
+
+def _theme_tokens_json(img):
+    """Phoenix's built-in theme file (Mana JSON, embedded in .rdata): the "colors" keys of its
+    themes, sorted, are the colour token names, and a token's index in the live colour table is
+    its position in that order. The runtime reads the names from here on each build."""
+    hits = img.strings('"generated": "mana-gpui/tools/gen_tokens.py')
+    if len(hits) != 1:
+        raise PatchError(f"theme file marker found {len(hits)} times")
+    off = img.rva_to_off(hits[0])
+    start = bytes(img.data[off - 256:off]).rfind(b"{")
+    if start < 0:
+        raise PatchError("theme file start not found")
+    return hits[0] - 256 + start
+
+
+SYMBOLS.append(("theme_tokens_json", _theme_tokens_json, "discord.exe"))
+OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
 OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
 
 

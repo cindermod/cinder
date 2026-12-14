@@ -1,0 +1,611 @@
+// Themes for Phoenix: see themes.h and docs/themes-research.md.
+#include <windows.h>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "MinHook.h"
+#include "core/settings.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+#include "ui/themes.h"
+extern void vp_log(const char* fmt, ...);
+extern std::wstring native_page_cinder_dir();
+
+namespace {
+
+// ------------------------------------------------------------------ Phoenix functions
+
+struct Fn { const char* name; uint32_t rva; uint8_t head[16]; };
+enum { T_CURRENT, T_RESOLVE, T_REBUILD, T_REFRESH, T_BUILTIN, T_TOKENS, T_COUNT };
+// Discord Phoenix 2.0.101321; used when the symbol map (patcher) has no entry.
+const Fn kFns[T_COUNT] = {
+    {"theme_current", 0x9570d30, {0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x89,0xce,0xe8,0x0e,0x52}},
+    {"theme_resolve", 0x9570220, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x48}},
+    {"theme_rebuild_derived", 0x95b9940, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x78}},
+    {"app_refresh_windows", 0x9b8b9f0, {0x55,0x56,0x48,0x83,0xec,0x68,0x48,0x8d,0x6c,0x24,0x60,0x48,0xc7,0x45,0x00,0xfe}},
+    {"theme_builtin", 0xc0555f3, {0x53,0x48,0x83,0xec,0x20,0x89,0xcb,0x8b,0x05,0xf8,0x38,0x6d,0x10,0x85,0xc0,0x75}},
+    {"theme_tokens_json", 0x15cb6fd0, {'{','\n',' ',' ','"','n','a','m','e','"',':',' ','"','M','a','n'}},
+};
+uint8_t* g_fn[T_COUNT];
+
+using Current = uint8_t* (*)(void* app);                    // cx.theme() -> &ManaTheme
+using Resolve = uint64_t* (*)(uint64_t* out, uint8_t* theme);  // -> live table handle (out[0..5])
+using AppFn = void (*)(void* app);
+using Builtin = uint8_t* (*)(uint32_t id);                  // -> &ThemeDef (lazy static)
+Resolve g_resolve_orig = nullptr;
+
+constexpr int kBases = 4;              // dark, light, midnight, darker (ThemeDef+0xc24)
+constexpr size_t kTableOff = 0x60;     // ThemeDef: colour table
+constexpr size_t kIdOff = 0xc24;       // ThemeDef: built-in id
+const char* const kBaseNames[kBases] = {"dark", "light", "midnight", "darker"};
+
+bool g_ready = false;
+std::mutex g_mu;
+std::vector<std::string> g_tokens;                 // index -> name
+std::unordered_map<std::string, int> g_token_idx;  // name -> index
+std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA)
+std::vector<ThemeInfo> g_themes;
+
+// Every colour table we have written: its base and the values it had before.
+struct Patched { int base; std::vector<std::pair<int, uint32_t>> old; };
+std::map<uint32_t*, Patched> g_tables;
+
+// ------------------------------------------------------------------ token names
+
+// Keys of the first "colors" object in Phoenix's built-in theme file: all tokens, sorted, which
+// is their order in a colour table.
+bool read_tokens(const char* blob) {
+    {
+        const char* p = strstr(blob, "\"colors\"");
+        if (!p || p - blob > 4096) return false;
+        p = strchr(p, '{');
+        if (!p) return false;
+        p++;
+        std::vector<std::string> names;
+        for (int guard = 0; guard < 4096; guard++) {
+            while (*p && *p != '"' && *p != '}') p++;
+            if (*p != '"') break;
+            const char* k = ++p;
+            while (*p && *p != '"') p++;
+            names.emplace_back(k, p - k);
+            p++;
+            while (*p && *p != ',' && *p != '}') p++;   // skip the value
+            if (*p == '}') break;
+            p++;
+        }
+        if (names.size() < 100 || !std::is_sorted(names.begin(), names.end())) return false;
+        g_tokens = std::move(names);
+    }
+    for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
+    return true;
+}
+
+// ------------------------------------------------------------------ colours
+
+bool hexval(char c, int& v) {
+    if (c >= '0' && c <= '9') { v = c - '0'; return true; }
+    c = (char)tolower((unsigned char)c);
+    if (c >= 'a' && c <= 'f') { v = c - 'a' + 10; return true; }
+    return false;
+}
+
+std::string count(int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
+
+std::string trim(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+
+uint32_t pack(double r, double g, double b, double a) {
+    auto c = [](double v) { return (uint32_t)std::lround(std::clamp(v, 0.0, 255.0)); };
+    return c(r) << 24 | c(g) << 16 | c(b) << 8 | c(a * 255.0);
+}
+
+// Numbers inside rgb()/hsl(): commas, spaces and "/" all separate.
+std::vector<std::string> args_of(const std::string& s) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : s) {
+        if (c == ',' || c == ' ' || c == '/' || c == '\t') { if (!cur.empty()) out.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+double num(const std::string& s, double scale_pct) {   // "50%" -> 0.5 * scale_pct
+    double v = atof(s.c_str());
+    return !s.empty() && s.back() == '%' ? v / 100.0 * scale_pct : v;
+}
+
+double hue2rgb(double p, double q, double t) {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1.0 / 6) return p + (q - p) * 6 * t;
+    if (t < 0.5) return q;
+    if (t < 2.0 / 3) return p + (q - p) * (2.0 / 3 - t) * 6;
+    return p;
+}
+
+// #rgb, #rgba, #rrggbb, #rrggbbaa, rgb()/rgba(), hsl()/hsla(), transparent/white/black.
+bool parse_colour(std::string s, uint32_t& out) {
+    s = lower(trim(s));
+    if (s.size() > 10 && s.substr(s.size() - 10) == "!important") s = trim(s.substr(0, s.size() - 10));
+    if (s == "transparent") { out = 0; return true; }
+    if (s == "white") { out = 0xffffffff; return true; }
+    if (s == "black") { out = 0x000000ff; return true; }
+    if (!s.empty() && s[0] == '#') {
+        std::string h = s.substr(1);
+        int v[8];
+        for (size_t i = 0; i < h.size() && i < 8; i++) if (!hexval(h[i], v[i])) return false;
+        if (h.size() == 3 || h.size() == 4) {
+            uint32_t r = v[0] * 17, g = v[1] * 17, b = v[2] * 17, a = h.size() == 4 ? v[3] * 17 : 255;
+            out = r << 24 | g << 16 | b << 8 | a;
+            return true;
+        }
+        if (h.size() == 6 || h.size() == 8) {
+            uint32_t x = 0;
+            for (size_t i = 0; i < h.size(); i++) x = x << 4 | v[i];
+            out = h.size() == 6 ? x << 8 | 0xff : x;
+            return true;
+        }
+        return false;
+    }
+    size_t lp = s.find('('), rp = s.rfind(')');
+    if (lp == std::string::npos || rp == std::string::npos || rp < lp) return false;
+    std::string fn = trim(s.substr(0, lp));
+    std::vector<std::string> a = args_of(s.substr(lp + 1, rp - lp - 1));
+    if (a.size() < 3) return false;
+    double alpha = a.size() >= 4 ? num(a[3], 1.0) : 1.0;
+    if (fn == "rgb" || fn == "rgba") {
+        out = pack(num(a[0], 255), num(a[1], 255), num(a[2], 255), alpha);
+        return true;
+    }
+    if (fn == "hsl" || fn == "hsla") {
+        double h = fmod(atof(a[0].c_str()), 360.0) / 360.0;
+        if (h < 0) h += 1;
+        double sat = num(a[1], 1.0), l = num(a[2], 1.0);
+        if (a[1].back() != '%') sat /= 100.0;
+        if (a[2].back() != '%') l /= 100.0;
+        double r, g, b;
+        if (sat == 0) {
+            r = g = b = l;
+        } else {
+            double q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, p = 2 * l - q;
+            r = hue2rgb(p, q, h + 1.0 / 3); g = hue2rgb(p, q, h); b = hue2rgb(p, q, h - 1.0 / 3);
+        }
+        out = pack(r * 255, g * 255, b * 255, alpha);
+        return true;
+    }
+    return false;
+}
+
+// Older Discord/Vencord CSS variable names -> Phoenix tokens (unverified mapping, see the docs).
+const std::unordered_map<std::string, std::vector<const char*>>& aliases() {
+    static const std::unordered_map<std::string, std::vector<const char*>> m = {
+        {"background-primary", {"chat-background", "background-base-lower", "chat-background-default"}},
+        {"background-secondary", {"background-base-lowest", "channel-background-default"}},
+        {"background-secondary-alt", {"background-secondary-alt", "background-base-low"}},
+        {"background-tertiary", {"app-frame-background", "background-base-lowest"}},
+        {"background-floating", {"background-surface-higher", "modal-background"}},
+        {"background-modifier-hover", {"interactive-background-hover", "background-mod-subtle"}},
+        {"background-modifier-selected", {"interactive-background-selected", "background-mod-normal"}},
+        {"background-modifier-active", {"interactive-background-active", "background-mod-normal"}},
+        {"text-normal", {"text-default"}},
+        {"header-primary", {"text-strong"}},
+        {"header-secondary", {"text-subtle"}},
+        {"interactive-normal", {"interactive-text-default", "interactive-icon-default"}},
+        {"interactive-hover", {"interactive-text-hover", "interactive-icon-hover"}},
+        {"interactive-active", {"interactive-text-active", "interactive-icon-active"}},
+        {"brand-experiment", {"background-brand", "text-brand", "icon-brand", "control-brand-foreground"}},
+        {"brand-500", {"background-brand", "text-brand", "icon-brand", "control-brand-foreground"}},
+        {"input-background", {"input-background-default"}},
+        {"text-positive", {"text-feedback-positive"}},
+        {"text-danger", {"text-feedback-critical"}},
+        {"text-warning", {"text-feedback-warning"}},
+    };
+    return m;
+}
+
+// Token indexes a variable/key name stands for (empty if unknown).
+std::vector<int> targets(const std::string& name) {
+    std::vector<int> out;
+    auto it = g_token_idx.find(name);
+    if (it != g_token_idx.end()) { out.push_back(it->second); return out; }
+    auto a = aliases().find(name);
+    if (a != aliases().end())
+        for (const char* t : a->second) {
+            auto j = g_token_idx.find(t);
+            if (j != g_token_idx.end()) out.push_back(j->second);
+        }
+    return out;
+}
+
+// ------------------------------------------------------------------ theme files
+
+struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+
+std::string utf8(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+int base_id(const std::string& name) {
+    for (int i = 0; i < kBases; i++) if (lower(name) == kBaseNames[i]) return i;
+    return -1;
+}
+
+void add(Compiled& c, const std::vector<int>& bases, int idx, uint32_t rgba) {
+    for (int b : bases) c.over[b].emplace_back(idx, rgba);
+}
+
+// Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
+// or a single theme object with "colors". A theme without a base applies to all dark bases.
+void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
+    nlohmann::json j = nlohmann::json::parse(text, nullptr, false, true);
+    if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
+    if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
+    if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
+    if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
+    std::vector<nlohmann::json> entries;
+    if (j.contains("themes") && j["themes"].is_array()) for (auto& t : j["themes"]) entries.push_back(t);
+    else entries.push_back(j);
+    int unknown = 0, bad = 0;
+    for (auto& t : entries) {
+        if (!t.is_object() || !t.contains("colors") || !t["colors"].is_object()) continue;
+        std::vector<int> bases;
+        std::string b = t.value("base", t.value("id", std::string()));
+        int id = base_id(b);
+        if (id == 1) bases = {1};
+        else if (id >= 0) bases = {id};
+        else bases = {0, 2, 3};
+        if (id == 0) bases = {0, 2, 3};   // "dark" also covers midnight and darker
+        for (auto& [k, v] : t["colors"].items()) {
+            uint32_t rgba;
+            if (!v.is_string() || !parse_colour(v.get<std::string>(), rgba)) { bad++; continue; }
+            std::vector<int> idx = targets(k);
+            if (idx.empty()) { unknown++; continue; }
+            for (int i : idx) add(c, bases, i, rgba);
+            info.colours++;
+        }
+    }
+    if (unknown) info.notes.push_back(count(unknown, "unknown colour name", "unknown colour names"));
+    if (bad) info.notes.push_back(count(bad, "colour that could not be read", "colours that could not be read"));
+}
+
+std::string strip_comments(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '/' && i + 1 < s.size() && s[i + 1] == '*') {
+            size_t e = s.find("*/", i + 2);
+            if (e == std::string::npos) break;
+            i = e + 1;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+// Vencord/BetterDiscord-style CSS: only custom-property declarations are used (`--name: colour;`).
+// :root, html, body, .visual-refresh apply to every base; .theme-light / .theme-dark / ... to theirs.
+// The header comment's @name/@author/@description are read like Vencord does.
+void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
+    auto meta = [&](const char* tag) {
+        size_t p = raw.find(tag);
+        if (p == std::string::npos) return std::string();
+        p += strlen(tag);
+        size_t e = raw.find('\n', p);
+        return trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p));
+    };
+    if (!meta("@name").empty()) info.name = meta("@name");
+    info.author = meta("@author");
+    info.description = meta("@description");
+    std::string s = strip_comments(raw);
+    // Pass 1: declarations per block, with the bases the block's selector covers.
+    struct Decl { std::vector<int> bases; std::string name, value; };
+    std::vector<Decl> decls;
+    std::unordered_map<std::string, std::string> vars;   // for var(): the last declaration wins
+    int ignored_rules = 0, imports = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t open = s.find('{', i);
+        if (open == std::string::npos) break;
+        std::string sel = lower(trim(s.substr(i, open - i)));
+        size_t semi = sel.rfind(';');
+        if (semi != std::string::npos) sel = trim(sel.substr(semi + 1));
+        if (sel.rfind("@", 0) == 0) {          // @media / @supports: look inside
+            i = open + 1;
+            continue;
+        }
+        size_t close = s.find('}', open);
+        if (close == std::string::npos) break;
+        std::string body = s.substr(open + 1, close - open - 1);
+        std::vector<int> bases;
+        if (sel.find(".theme-light") != std::string::npos) bases.push_back(1);
+        if (sel.find(".theme-darker") != std::string::npos) bases.push_back(3);
+        if (sel.find(".theme-midnight") != std::string::npos) bases.push_back(2);
+        if (sel.find(".theme-dark") != std::string::npos && sel.find(".theme-darker") == std::string::npos) bases.insert(bases.end(), {0, 2, 3});
+        if (bases.empty() && (sel.find(":root") != std::string::npos || sel == "html" || sel == "body" ||
+                              sel.find(".visual-refresh") != std::string::npos))
+            bases = {0, 1, 2, 3};
+        bool any = false, other = false;
+        std::stringstream ds(body);
+        std::string d;
+        while (std::getline(ds, d, ';')) {
+            d = trim(d);
+            if (d.empty()) continue;
+            size_t colon = d.find(':');
+            if (d.rfind("--", 0) != 0 || colon == std::string::npos) { other = true; continue; }
+            std::string name = trim(d.substr(2, colon - 2)), value = trim(d.substr(colon + 1));
+            vars[name] = value;
+            if (!bases.empty()) { decls.push_back({bases, name, value}); any = true; }
+        }
+        if (other || (!any && !bases.empty()) || bases.empty()) ignored_rules++;
+        i = close + 1;
+    }
+    for (size_t p = 0; (p = s.find("@import", p)) != std::string::npos; p += 7) imports++;
+    // Pass 2: resolve var() and apply.
+    auto resolve = [&](std::string v) {
+        for (int depth = 0; depth < 8; depth++) {
+            size_t p = v.find("var(");
+            if (p == std::string::npos) break;
+            size_t e = v.find(')', p);
+            if (e == std::string::npos) break;
+            std::string inner = v.substr(p + 4, e - p - 4), fallback;
+            size_t comma = inner.find(',');
+            if (comma != std::string::npos) { fallback = trim(inner.substr(comma + 1)); inner = inner.substr(0, comma); }
+            inner = trim(inner);
+            if (inner.rfind("--", 0) == 0) inner = inner.substr(2);
+            auto it = vars.find(inner);
+            v = v.substr(0, p) + (it != vars.end() ? it->second : fallback) + v.substr(e + 1);
+        }
+        return v;
+    };
+    int unknown = 0;
+    for (auto& d : decls) {
+        std::vector<int> idx = targets(d.name);
+        if (idx.empty()) { unknown++; continue; }
+        uint32_t rgba;
+        if (!parse_colour(resolve(d.value), rgba)) continue;   // not a colour (sizes, fonts, ...)
+        for (int t : idx) add(c, d.bases, t, rgba);
+        info.colours++;
+    }
+    if (unknown) info.notes.push_back(count(unknown, "variable Phoenix has no colour for", "variables Phoenix has no colour for"));
+    if (ignored_rules) info.notes.push_back(count(ignored_rules, "CSS rule not supported on Phoenix", "CSS rules not supported on Phoenix"));
+    if (imports) info.notes.push_back("@import is not supported");
+}
+
+std::vector<std::string> enabled_list() {
+    std::vector<std::string> out;
+    nlohmann::json v = cinder_setting("Cinder", "enabledThemes");
+    if (v.is_array()) for (auto& e : v) if (e.is_string()) out.push_back(e);
+    return out;
+}
+
+void load_all() {
+    std::vector<ThemeInfo> themes;
+    std::vector<Compiled> compiled;
+    std::wstring dir = themes_dir();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring w = fd.cFileName;
+            std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
+            if (ext != "json" && ext != "css") continue;
+            std::ifstream f(dir + L"\\" + w, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
+            ThemeInfo info;
+            info.file = file;
+            info.name = file.substr(0, file.find_last_of('.'));
+            Compiled c;
+            if (ext == "json") load_json(text, info, c); else load_css(text, info, c);
+            themes.push_back(std::move(info));
+            compiled.push_back(std::move(c));
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    // Enabled themes in the order they were turned on; later ones win.
+    std::vector<std::string> on = enabled_list();
+    std::vector<std::pair<int, uint32_t>> over[kBases];
+    for (const std::string& f : on)
+        for (size_t i = 0; i < themes.size(); i++)
+            if (themes[i].file == f) {
+                themes[i].enabled = true;
+                for (int b = 0; b < kBases; b++) over[b].insert(over[b].end(), compiled[i].over[b].begin(), compiled[i].over[b].end());
+            }
+    std::sort(themes.begin(), themes.end(), [](const ThemeInfo& a, const ThemeInfo& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_themes = std::move(themes);
+    for (int b = 0; b < kBases; b++) g_over[b] = std::move(over[b]);
+}
+
+// ------------------------------------------------------------------ writing tables
+
+bool writable(void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
+    DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    return (mi.Protect & w) && (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
+}
+
+// Live colour table behind a handle {tag, ptr}: 0 = the table, 1 = Arc<ThemeDef>, 2 = Arc<Tokens>.
+uint32_t* table_of(uint64_t tag, uint8_t* p, bool pin) {
+    if (!p) return nullptr;
+    if (tag == 0) return (uint32_t*)p;
+    if (tag != 1 && tag != 2) return nullptr;
+    if (pin) InterlockedIncrement64((volatile LONG64*)p);   // keep it alive: we may write to it later
+    return (uint32_t*)(p + (tag == 1 ? 0x10 + kTableOff : 0x10));
+}
+
+// Restores what we changed in a table, then writes the base's current overrides (g_mu held).
+void patch_table(uint32_t* t, int base) {
+    if (!t || base < 0 || base >= kBases || g_tokens.empty()) return;
+    size_t n = g_tokens.size();
+    if (!writable(t, n * 4)) return;   // checked memory: plain writes from here on
+    {
+        auto it = g_tables.find(t);
+        if (it != g_tables.end()) {
+            for (auto r = it->second.old.rbegin(); r != it->second.old.rend(); ++r) t[r->first] = r->second;
+            it->second.old.clear();
+        } else {
+            it = g_tables.emplace(t, Patched{base, {}}).first;
+        }
+        it->second.base = base;
+        for (auto& [idx, rgba] : g_over[base]) {
+            if ((size_t)idx >= n) continue;
+            it->second.old.emplace_back(idx, t[idx]);
+            t[idx] = rgba;
+        }
+    }
+}
+
+int base_of_theme(uint8_t* theme) {
+    __try {
+        uint64_t tag = *(uint64_t*)theme;
+        uint8_t* p = *(uint8_t**)(theme + 8);
+        uint8_t* def = tag == 0 ? p : tag == 1 ? p + 0x10 : nullptr;
+        if (!def) return 0;
+        uint8_t id = def[kIdOff];
+        return id < kBases ? id : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+void patch_builtins() {
+    for (int b = 0; b < kBases; b++) {
+        uint8_t* def = nullptr;
+        __try { def = ((Builtin)g_fn[T_BUILTIN])(b); } __except (EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
+        if (def) patch_table((uint32_t*)(def + kTableOff), b);
+    }
+}
+
+// Phoenix resolves a theme into its live table on every theme change (base, gradient, contrast,
+// per-window). Our overrides go into the result. Only tables are written here: Phoenix is in the
+// middle of setting the theme, so nothing of Phoenix's is called.
+bool g_builtins_done = false;
+uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
+    uint64_t* r = g_resolve_orig(out, theme);
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_builtins_done) { g_builtins_done = true; patch_builtins(); }
+    if (!r) return r;
+    int base = base_of_theme(theme);
+    uint64_t tag = r[0];
+    uint8_t* p = (uint8_t*)r[1];
+    uint32_t* t = table_of(tag, p, false);
+    if (t && !g_tables.count(t) && tag != 0) table_of(tag, p, true);   // pin once
+    patch_table(t, base);
+    return r;
+}
+
+// cx.theme() and its live table handle (+0x10 tag, +0x18 ptr); null on a fault.
+uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
+    __try {
+        uint8_t* theme = ((Current)g_fn[T_CURRENT])(app);
+        tag = *(uint64_t*)(theme + 0x10);
+        p = *(uint8_t**)(theme + 0x18);
+        return theme;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+bool repaint(void* app) {
+    __try {
+        ((AppFn)g_fn[T_REBUILD])(app);    // fonts, shadows and the colours cached outside the table
+        ((AppFn)g_fn[T_REFRESH])(app);    // re-render every window
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uint8_t* resolve_fn(int i, uint8_t* exe) {
+    uint8_t* p = cinder_symbol_opt(kFns[i].name);
+    if (!p && memcmp(exe + kFns[i].rva, kFns[i].head, 16) == 0) p = exe + kFns[i].rva;
+    return p;
+}
+
+}  // namespace
+
+std::wstring themes_dir() { return native_page_cinder_dir() + L"\\themes"; }
+
+bool themes_init(uint8_t* exe) {
+    for (int i = 0; i < T_COUNT; i++) {
+        g_fn[i] = resolve_fn(i, exe);
+        if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i].name); return false; }
+    }
+    if (!read_tokens((const char*)g_fn[T_TOKENS])) { vp_log("themes: token names not readable, themes off"); return false; }
+    load_all();
+    MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
+    if (st == MH_OK) st = MH_EnableHook(g_fn[T_RESOLVE]);
+    if (st != MH_OK) { vp_log("themes: resolver hook failed (%s), themes off", MH_StatusToString(st)); return false; }
+    size_t n = 0;
+    for (auto& t : g_themes) n += t.enabled;
+    vp_log("themes: ready, %zu tokens, %zu theme files, %zu enabled", g_tokens.size(), g_themes.size(), n);
+    g_ready = true;
+    return true;
+}
+
+bool themes_ready() { return g_ready; }
+
+void themes_reload() {
+    if (g_ready) load_all();
+}
+
+void themes_apply(void* app) {
+    if (!g_ready || !app) return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_builtins_done = true;
+        patch_builtins();
+        for (auto& [t, p] : g_tables) patch_table(t, p.base);
+        uint64_t tag = 0;
+        uint8_t* p = nullptr;
+        uint8_t* theme = current_handle(app, tag, p);
+        if (theme) {
+            uint32_t* t = table_of(tag, p, false);
+            if (t && !g_tables.count(t) && tag != 0) table_of(tag, p, true);
+            patch_table(t, base_of_theme(theme));
+        } else {
+            vp_log("themes: reading the current theme faulted");
+        }
+    }
+    if (!repaint(app)) vp_log("themes: repaint faulted");
+    native_page_request_redraw();
+    size_t n = 0;
+    for (int b = 0; b < kBases; b++) n += g_over[b].size();
+    vp_log("themes: applied (%zu overrides, %zu tables)", n, g_tables.size());
+}
+
+std::vector<ThemeInfo> themes_list() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_themes;
+}
+
+void themes_set_enabled(const std::string& file, bool on) {
+    std::vector<std::string> list = enabled_list();
+    list.erase(std::remove(list.begin(), list.end(), file), list.end());
+    if (on) list.push_back(file);
+    nlohmann::json arr = nlohmann::json::array();
+    for (auto& f : list) arr.push_back(f);
+    cinder_setting_set("Cinder", "enabledThemes", arr);
+    load_all();
+}

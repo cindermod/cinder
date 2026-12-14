@@ -22,6 +22,7 @@
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "core/symbols.h"
+#include "ui/themes.h"
 extern void vp_log(const char* fmt, ...);
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 
@@ -142,7 +143,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -181,8 +182,19 @@ nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
     return v.is_null() ? o.def : v;
 }
 
-void __fastcall on_switch(Capture* self, uint8_t checked, void*, void*) {
+void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     uint64_t a = self->action;
+    if (kind_of(a) == K_THEME) {   // plugin field: index into themes_list()
+        std::vector<ThemeInfo> list = themes_list();
+        size_t i = plugin_of(a);
+        if (i < list.size()) {
+            themes_set_enabled(list[i].file, checked != 0);
+            vp_log("native page: theme %s -> %d", list[i].file.c_str(), (int)checked);
+            themes_apply(app);
+        }
+        native_page_request_redraw();
+        return;
+    }
     const PluginDef* p = plugin_at(plugin_of(a));
     if (kind_of(a) == K_TEST) {
         g_test_flag = checked != 0;
@@ -196,13 +208,20 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void*) {
     native_page_request_redraw();
 }
 
-void __fastcall on_click(Capture* self, void*, void*, void*) {
+void __fastcall on_click(Capture* self, void*, void*, void* app) {
     uint64_t a = self->action;
+    if (kind_of(a) == K_THEME_RELOAD) {
+        themes_reload();
+        themes_apply(app);
+        native_page_request_redraw();
+        return;
+    }
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder
         std::wstring dir = native_page_cinder_dir();
         if (opt_of(a) == 1) dir += L"\\userplugins";
+        if (opt_of(a) == 2) dir = themes_dir();
         CreateDirectoryW(dir.c_str(), nullptr);
         // Off the UI thread: Explorer can take a moment to answer.
         wchar_t* copy = _wcsdup(dir.c_str());
@@ -535,8 +554,31 @@ void build_plugins(DivBuf& root) {
 }
 
 void build_themes(DivBuf& root) {
-    add_text(root, "Themes are not supported yet.");
-    add_text(root, "Cinder will load themes from the themes folder once Phoenix's styling can be changed safely.");
+    if (!themes_ready()) {
+        add_text(root, "Themes are not available on this Discord build.");
+        return;
+    }
+    add_text(root, "Themes recolour Discord. Put Phoenix theme files (.json) or Vencord-style themes (.css) in the themes folder.");
+    add_text(root, "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing.");
+    DivBuf r;
+    row(r);
+    add_button(r, "cinder-open-themes", "Open themes folder", action(K_OPEN, 0, 2));
+    add_button(r, "cinder-reload-themes", "Reload themes", action(K_THEME_RELOAD));
+    add_div(root, r);
+    std::vector<ThemeInfo> list = themes_list();
+    if (list.empty()) {
+        add_text(root, "No themes yet.");
+        return;
+    }
+    for (size_t i = 0; i < list.size(); i++) {
+        const ThemeInfo& t = list[i];
+        std::string desc = t.description;
+        std::string by = t.author.empty() ? "" : "by " + t.author + " - ";
+        std::string info = by + std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+        for (const std::string& n : t.notes) info += ", " + n;
+        desc = desc.empty() ? info : desc + "\n" + info;
+        add_switch(root, pooled("cinder-theme-" + t.file), t.enabled, pooled(t.name), pooled(desc), action(K_THEME, i));
+    }
 }
 
 bool build(int page, void* out) {
