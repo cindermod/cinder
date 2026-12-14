@@ -289,9 +289,10 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   `"Voice Channels (category)"`, `"gg sans"`, `"cat-add-glyph-<id>"`.
 - The channel id is not near `self` (a 3-level scan only found global/selected-channel state).
   Learning (guild, name) -> id from `"channel-actions-<id>"` works.
-- **Swapping the `"general"` SmolStr through the SmolStr::new filter does not change the drawn name**
-  (checked: the swap ran on a redraw, the row still showed "general"). That SmolStr is used for
-  something else; the drawn text is probably the channel's own shared string, cloned, not made here.
+- **Swapping the `"general"` SmolStr through the SmolStr::new filter: one inconclusive run.** The swap
+  ran once (on the redraw after joining voice) and the row still showed "general", but the screenshot
+  may have been taken before the next frame. Retry with a redraw requested after the first learn and
+  a screenshot a few seconds after a swap before dropping this path.
   Next try: the text element that `0x95d06c0` measures (SharedString at `struct+0x28`), at its
   constructor, keyed by this learnt id.
 

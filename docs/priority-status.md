@@ -92,7 +92,7 @@ Counts: core 8, done 46, partial 9, n/a 12, stock 4, todo 23, unknown 3
 | SilentMessageToggle | done | `runtime/plugins/silentMessageToggle` |
 | SilentTyping | done | `runtime/plugins/silentTyping` |
 | SpotifyControls | todo D | needs UI_INJECT |
-| SpotifyCrack | todo B | needs HTTP_OUT, HTTP_IN, SETTINGS |
+| SpotifyCrack | todo B | untestable here (Develini has no Spotify connected). Spotify calls don't go through Discord's REST client (Cinder's HTTP hooks): `/me/player/pause` is used by the pause future poll `0xf8c0c20` (logs "spotify: auto pause" on failure) and by `0xf8c64d3` (callers `0xf8b1ac2`, `0xf8b1f2c`); the auto-pause trigger is upstream of those |
 | SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
 | Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
