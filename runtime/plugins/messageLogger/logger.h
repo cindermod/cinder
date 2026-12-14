@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct MsgLogStats {
     size_t cached = 0, in_cache = 0, deletes_logged = 0, deletes_uncached = 0, edits_logged = 0, parse_errors = 0,
@@ -34,3 +35,6 @@ std::string msglog_toggle_highlight(const std::string& id);
 // Forgets the logged history: a deleted message really goes away (MESSAGE_DELETE), an edited one
 // shows only its current text (MESSAGE_UPDATE). Returns the frame to inject ("" if none).
 std::string msglog_clear_history(const std::string& id);
+// Cached messages of a channel that are deleted or have edit history (Vencord: the channel menu's
+// "Clear Message Log" shows when there are any).
+std::vector<std::string> msglog_history_ids(const std::string& channel_id);
