@@ -26,6 +26,7 @@
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
+bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
 
 namespace {
 
@@ -109,7 +110,89 @@ u64 __fastcall time_hook(ARGS20) {
     return g_orig(PASS20);
 }
 
+// ---- author name -------------------------------------------------------------------------------
+// The header's name producer (0x6b620b8 on 2.0.101321, 8 arguments) gets the message id (a1) and
+// the author name as an Arc<str> moved in: a2 = the ArcInner {strong, weak, bytes}, a3 = length.
+// A plugin's name goes in as a new Arc<str> from Phoenix's allocator (the producer releases it like
+// its own); the caller's reference is released here instead, as the producer would have.
+#define ARGS8 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8
+#define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
+using name_t = u64(__fastcall*)(ARGS8);
+name_t g_name_orig = nullptr;
+std::atomic<bool> g_name_failed{false};
+std::unordered_map<std::string, Entry> g_names;   // "id:name" -> answer (under g_mu)
+
+std::string author_name_for(uint64_t id, const std::string& name) {
+    std::string key = std::to_string(id) + ":" + name;
+    ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_names.find(key);
+        if (it != g_names.end() && now - it->second.at < kTtlMs) return it->second.text;
+    }
+    std::string text;
+    bool asked = cinder_js_message_author_name(id, name, text);
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (text == "\x01") return std::string();
+    if (!asked) {
+        auto it = g_names.find(key);
+        return it != g_names.end() ? it->second.text : std::string();
+    }
+    if (g_names.size() >= kMaxCache) g_names.clear();
+    g_names[key] = {text, now};
+    return text;
+}
+
+bool read_arc_str(u64 arc, u64 len, std::string* out) {
+    __try {
+        if (len > 512) return false;
+        u64 strong = *(const u64*)arc;
+        if (strong == 0 || strong > (1ull << 40)) return false;
+        out->assign((const char*)(arc + 16), (size_t)len);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+u64 __fastcall name_hook(ARGS8) {
+    if (g_name_failed || !a1 || a2 < 0x10000 || !a3) return g_name_orig(PASS8);
+    std::string name;
+    if (!read_arc_str(a2, a3, &name)) {
+        g_name_failed = true;
+        vp_log("header: unexpected author name layout, plugin author names off");
+        return g_name_orig(PASS8);
+    }
+    std::string ours = author_name_for(a1, name);
+    if (ours.empty() || ours == name) return g_name_orig(PASS8);
+    size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
+    uint8_t* arc = (uint8_t*)native_alloc(8, size);
+    if (!arc) return g_name_orig(PASS8);
+    ((u64*)arc)[0] = 1;
+    ((u64*)arc)[1] = 1;
+    memcpy(arc + 16, ours.data(), ours.size());
+    // Release the caller's reference to Phoenix's name (what the producer would have done).
+    if (InterlockedDecrement64((volatile LONG64*)a2) == 0 && InterlockedDecrement64((volatile LONG64*)(a2 + 8)) == 0)
+        g_dealloc((void*)a2, (16 + a3 + 7) & ~7ull, 8);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("header: author name of %llu replaced (%zu bytes)", (unsigned long long)a1, ours.size());
+    return g_name_orig(a1, (u64)arc, ours.size(), a4, a5, a6, a7, a8);
+}
+
+constexpr uintptr_t kNameRva = 0x6b620b8;
+const uint8_t kNameHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xb8};
+
 }  // namespace
+
+bool message_author_name_install() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe || !g_dealloc) return false;
+    uint8_t* target = cinder_symbol_opt("header_author_name");
+    if (!target && memcmp(exe + kNameRva, kNameHead, 16) == 0) target = exe + kNameRva;
+    if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
+    MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
+    if (st == MH_OK) st = MH_EnableHook(target);
+    vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    return st == MH_OK;
+}
 
 bool message_header_install() {
     uint8_t* exe = cinder_exe_base();
@@ -122,5 +205,6 @@ bool message_header_install() {
     MH_STATUS st = MH_CreateHook(target, (void*)&time_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("header: time builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    message_author_name_install();
     return st == MH_OK;
 }

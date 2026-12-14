@@ -576,6 +576,24 @@
         decorationsFactories,
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
+        // The author name in a message header (ui/message_header.cpp): the first started plugin's
+        // messageAuthorName(message, name) answer. "" keeps Phoenix's name, "\x01" = not known yet.
+        messageAuthorName(messageJson, name) {
+            if (!plugins.some(p => p.started && typeof p.messageAuthorName === "function")) return "";
+            let raw = JSON.parse(messageJson);
+            if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
+            if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
+            raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
+            for (const p of plugins) {
+                if (!p.started || typeof p.messageAuthorName !== "function") continue;
+                try {
+                    const r = p.messageAuthorName(raw, name);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} messageAuthorName`, e); }
+            }
+            return "";
+        },
+
         messageDecoration(messageJson) {
             if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
             let raw = JSON.parse(messageJson);
