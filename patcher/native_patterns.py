@@ -83,5 +83,7 @@ PATTERNS = {
     'rust_dealloc': '56 48 83 ec 20 48 89 d6 48 89 ca 48 8d 0d ?? ?? ?? ?? 49 89 f1 e8 ?? ??',
 }
 
-# Symbols phxpatch also finds by scanning: their patterns only speed the lookup up.
+# Symbols phxpatch also finds by scanning: their patterns only speed the lookup up,
+# and only on the exe they were generated from (on other builds the scan decides).
 FAST = {'bytes_static_clone', 'gateway_decode', 'gateway_decode_text', 'gateway_on_message', 'gateway_parse_a', 'gateway_parse_b', 'gateway_peek', 'gateway_poll', 'gateway_ws_next', 'message_menu_item', 'message_menu_next', 'rest_encode_body', 'rest_future_drop', 'rest_future_poll', 'rest_request', 'rich_text_glyph_runs', 'rust_dealloc', 'settings_category_header', 'settings_page_changed', 'settings_page_dispatch', 'settings_page_title', 'settings_page_vec', 'settings_page_visible', 'settings_set_page', 'settings_sidebar', 'shaped_line_paint', 'shaped_line_paint_runs', 'text_paint', 'tokio_enter', 'tokio_try_current', 'wrapped_line_paint', 'ws_buffer_frame_a', 'ws_buffer_frame_b'}
+GENERATED_FOR = 'fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc'   # sha256 of Discord.exe

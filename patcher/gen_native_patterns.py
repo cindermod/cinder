@@ -250,8 +250,10 @@ def main():
             lines.append(f"    {name!r}: {v!r},")
     lines.append("}")
     fast = sorted(n for n in legacy if n in solver.done)
-    lines += ["", "# Symbols phxpatch also finds by scanning: their patterns only speed the lookup up.",
-              "FAST = {" + ", ".join(repr(n) for n in fast) + "}"]
+    lines += ["", "# Symbols phxpatch also finds by scanning: their patterns only speed the lookup up,",
+              "# and only on the exe they were generated from (on other builds the scan decides).",
+              "FAST = {" + ", ".join(repr(n) for n in fast) + "}",
+              f"GENERATED_FOR = {phxpatch.image_sha256(img)!r}   # sha256 of {os.path.basename(exe)}"]
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native_patterns.py")
     open(path, "w", newline="\n").write("\n".join(lines) + "\n")
     print("wrote", path)
