@@ -135,15 +135,16 @@ void before(int which, u64 props) {
     uint8_t* p = (uint8_t*)props;
     u64 guild = *(const u64*)(p + kGuild), user = *(const u64*)(p + kUser);
     if (!snowflake(guild) || !snowflake(user) || p[kIsOwner] > 1) return;
-    if (which != 1) {   // rows a and c: which views they serve is not known yet
+    if (which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
         static std::atomic<bool> seen[3];
         if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], guild, user);
+        return;
     }
     if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
         u64 owner = owner_of(guild);
         if (owner) p[kIsOwner] = owner == user;
     }
-    if (which == 1) decorate(p, guild, user);
+    decorate(p, guild, user);
 }
 
 u64 __fastcall h0(ARGS12) { before(0, a2); return g_o[0](PASS12); }
