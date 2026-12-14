@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
+    ap.add_argument("--app-access", action="store_true", help="TEMP: bypass the phoenix-app-access gate (test accounts)")
     a = ap.parse_args()
 
     vs = versions(a.source)
@@ -53,7 +54,7 @@ def main():
     images, all_edits, errors = {}, [], []
     for rel in targets:
         img = phxpatch.Image(os.path.join(src, rel))
-        edits, errs = phxpatch.plan(img)
+        edits, errs = phxpatch.plan(img, ("app-access",) if a.app_access else ())
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
         errors += [(f"{rel}:{n}", e) for n, e in errs]
@@ -65,6 +66,7 @@ def main():
     info = {
         "version": name,
         "runtime": not a.no_runtime,
+        "app_access": a.app_access,
         "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in syms.items()},
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "sources": {rel: hashlib.sha256(img.data).hexdigest() for rel, (img, _) in images.items()},

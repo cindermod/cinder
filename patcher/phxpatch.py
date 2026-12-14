@@ -318,18 +318,99 @@ def add_entry_loader(data, dll):
     return bytes(out)
 
 
+
+# Experiments gating who may use Phoenix at all ("No Access: This client is only
+# available for select users"). Same idea as Vendicated/DiscordPhoenixPatcher's
+# host patch: every function that reads one of these experiment definitions is
+# made to return Some(true). Only when asked for (update.py --app-access,
+# or launcher.json's app_access, which install.ps1 sets).
+APP_ACCESS_EXPERIMENTS = [
+    "2026-11-phoenix-app-access", "2026-12-phoenix-app-access", "2026-12-phoenix-app-access-desktop",
+    "2027-01-phoenix-app-access", "2027-01-phoenix-app-access-desktop",
+    "2027-02-phoenix-app-access", "2027-02-phoenix-app-access-desktop",
+    "2027-03-phoenix-app-access", "2027-03-phoenix-app-access-desktop",
+]
+
+
+def _qwords(img):
+    out = []
+    for sn in (".rdata", ".data"):
+        s = img.secs.get(sn)
+        if s is None:
+            continue
+        raw = bytes(img.data[s.PointerToRawData:s.PointerToRawData + (s.SizeOfRawData // 8) * 8])
+        out.append((s.VirtualAddress, np.frombuffer(raw, dtype=np.uint64)))
+    return out
+
+
+def _leaf_bounds(img, site):
+    """Function containing site; tiny leaf stubs have no .pdata, so bound them by int3 padding."""
+    try:
+        return img.func_of(site)
+    except PatchError:
+        off = img.rva_to_off(site)
+        b = off
+        while img.data[b - 1] != 0xCC and off - b < 64:
+            b -= 1
+        e = off
+        while img.data[e] != 0xCC and e - off < 64:
+            e += 1
+        if img.data[b - 1] != 0xCC or img.data[e] != 0xCC:
+            raise
+        return site - (off - b), site + (e - off)
+
+
+def patch_app_access(img):
+    qws = _qwords(img)
+    slots, present = set(), False
+    for name in APP_ACCESS_EXPERIMENTS:
+        strs = img.strings(name)
+        if not strs:
+            continue
+        present = True
+        for st in strs:
+            for va, a in qws:
+                for i in np.nonzero(a[:-1] == img.base + st)[0]:
+                    if int(a[i + 1]) == len(name):          # &'static str slice of exactly this name
+                        slots.add(va + int(i) * 8)
+    if not present:
+        raise PatchError("no phoenix-app-access experiment in this build (gate moved?)")
+    # one level of indirection (GOT-like pointer tables)
+    for va, a in qws:
+        for slot in list(slots):
+            for i in np.nonzero(a == img.base + slot)[0]:
+                slots.add(va + int(i) * 8)
+    funcs = set()
+    for slot in slots:
+        for site in img.refs(slot):
+            funcs.add(_leaf_bounds(img, site))
+    if not funcs:
+        raise PatchError("app-access experiment definitions found but nothing reads them")
+    edits = []
+    for beg, end in sorted(funcs):
+        if end - beg < 3:
+            raise PatchError(f"evaluator at {beg:#x} too small")
+        off = img.rva_to_off(beg)
+        edits.append((beg, bytes(img.data[off:off + 3]), b"\xB0\x01\xC3", f"evaluator {beg:#x} -> mov al,1; ret (Some(true))"))
+    return edits
+
 # (name, function, binaries it applies to)
 PATCHES = [
     ("crash-reports-off", patch_crash_reports_off, ("discord.exe", "discord_clips.exe")),
     ("krisp-host-check", patch_krisp_host_check, ("discord_media_core.dll",)),
 ]
 
+# Only applied when asked for (update.py --app-access, launcher.json's app_access).
+OPTIONAL_PATCHES = {
+    "app-access": ("app-access", patch_app_access, ("discord.exe",)),
+}
 
-def plan(img):
+
+def plan(img, optional=()):
     out, errors = [], []
     import os
     here = os.path.basename(img.path).lower()
-    for name, fn, files in PATCHES:
+    for name, fn, files in PATCHES + [OPTIONAL_PATCHES[o] for o in optional]:
         if here not in files:
             continue
         try:

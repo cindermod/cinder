@@ -1,0 +1,14 @@
+<Configuration>
+  <Networking>Default</Networking>
+  <vGPU>Enable</vGPU>
+  <MemoryInMB>4096</MemoryInMB>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <MappedFolders>
+    <MappedFolder><HostFolder>C:\cinder\build\phoenix-2.0.101321</HostFolder><SandboxFolder>C:\phx</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\cinder\sandbox</HostFolder><SandboxFolder>C:\script</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\cinder\sandbox-online</HostFolder><SandboxFolder>C:\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+  </MappedFolders>
+  <LogonCommand><Command>powershell.exe -ExecutionPolicy Bypass -File C:\script\online.ps1</Command></LogonCommand>
+</Configuration>
