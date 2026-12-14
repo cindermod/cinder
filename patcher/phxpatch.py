@@ -211,8 +211,40 @@ def sym_gateway_peek(img):
     return beg
 
 
+def _call_sites(img, target):
+    """RVAs of every `call rel32` (E8) in .text that lands on target."""
+    b = img.text
+    n = len(b) - 5
+    idx = np.nonzero(b[:n] == 0xE8)[0]
+    rel = (b[idx + 1].astype(np.int64) | (b[idx + 2].astype(np.int64) << 8) |
+           (b[idx + 3].astype(np.int64) << 16) | (b[idx + 4].astype(np.int64) << 24))
+    rel = np.where(rel >= 1 << 31, rel - (1 << 32), rel)
+    site = idx.astype(np.int64) + img.text_rva
+    return [int(x) for x in site[site + 5 + rel == target]]
+
+
+def _gateway_parsers(img):
+    """Functions fn(out, ptr, len) that deserialize one inbound gateway text frame.
+
+    They are the callers of gateway_peek: utf8-check the slice, peek it (fast path
+    for READY), else serde_json-parse it. Swapping ptr/len here replaces the frame
+    Phoenix sees. Sorted by address; expect two (one per transport path).
+    """
+    peek = sym_gateway_peek(img)
+    fns = sorted({img.func_of(c)[0] for c in _call_sites(img, peek)})
+    if len(fns) != 2:
+        raise PatchError(f"gateway_parse: expected 2 callers of gateway_peek, found {len(fns)}")
+    for f in fns:
+        head = img.disasm(f, f + 0x40)
+        if not any(x.mnemonic == "call" for x in head):
+            raise PatchError(f"gateway_parse: {f:#x} does not look like a parser")
+    return fns
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
+    ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
+    ("gateway_parse_b", lambda img: _gateway_parsers(img)[1], "discord.exe"),
 ]
 
 

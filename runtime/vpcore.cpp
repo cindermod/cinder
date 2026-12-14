@@ -10,7 +10,9 @@
 #include <mutex>
 #include <unordered_map>
 #include "MinHook.h"
+#include <deque>
 #include "msglog.h"
+#include "settings.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
@@ -52,11 +54,16 @@ static bool head_matches(const uint8_t* p, const std::string& hex) {
     return true;
 }
 
-// --- gateway_peek: fn(out, ptr, len) over the raw JSON of each inbound gateway message
-using gateway_peek_t = void(__fastcall*)(void* out, const uint8_t* ptr, size_t len);
-static gateway_peek_t g_gateway_peek_orig = nullptr;
+// --- gateway parsers: fn(out, ptr, len) that deserialize one inbound gateway text frame.
+// Hooking them lets a plugin hand Phoenix a different frame (e.g. MESSAGE_DELETE -> MESSAGE_UPDATE).
+// The parsed value can borrow from the input slice, so replacement buffers are kept alive in a ring.
+using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t len);
+static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
 static std::unordered_map<std::string, unsigned> g_event_counts;
 static std::mutex g_events_mu;
+static std::deque<std::string> g_kept;   // replacement frames, newest at the back
+static std::mutex g_kept_mu;
+constexpr size_t kKeptFrames = 4096;
 
 static std::string event_name(const uint8_t* p, size_t len) {
     static const char key[] = "\"t\":\"";
@@ -72,23 +79,34 @@ static std::string event_name(const uint8_t* p, size_t len) {
     return "(no t)";
 }
 
-static void on_gateway_message(const uint8_t* ptr, size_t len) {
+// Returns a replacement frame (stable pointer) or nullptr.
+static const std::string* on_gateway_message(const uint8_t* ptr, size_t len) {
     std::string name = event_name(ptr, len);
-    msglog_on_event(name, ptr, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
         vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
+    std::string repl = msglog_on_event(name, ptr, len);
+    if (repl.empty()) return nullptr;
+    vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
+    std::lock_guard<std::mutex> lk(g_kept_mu);
+    g_kept.push_back(std::move(repl));
+    if (g_kept.size() > kKeptFrames) g_kept.pop_front();   // deque keeps element addresses stable on push/pop at the ends
+    return &g_kept.back();
 }
 
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
-static void on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    __try { on_gateway_message(ptr, len); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
+    __try { return on_gateway_message(ptr, len); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
-static void __fastcall gateway_peek_hook(void* out, const uint8_t* ptr, size_t len) {
-    on_gateway_message_safe(ptr, len);
-    g_gateway_peek_orig(out, ptr, len);
+static void* __fastcall parse_a_hook(void* out, const uint8_t* ptr, size_t len) {
+    if (const std::string* r = on_gateway_message_safe(ptr, len)) return g_parse_a_orig(out, (const uint8_t*)r->data(), r->size());
+    return g_parse_a_orig(out, ptr, len);
+}
+static void* __fastcall parse_b_hook(void* out, const uint8_t* ptr, size_t len) {
+    if (const std::string* r = on_gateway_message_safe(ptr, len)) return g_parse_b_orig(out, (const uint8_t*)r->data(), r->size());
+    return g_parse_b_orig(out, ptr, len);
 }
 
 static bool install(const std::string& json, uint8_t* base, const char* name, void* detour, void** orig) {
@@ -109,6 +127,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
+        cinder_settings_init(dir + L"\\settings.json");
         msglog_open(dir + L"\\msglog.jsonl");
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
@@ -122,7 +141,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     fclose(f);
 
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
-    install(json, exe, "gateway_peek", (void*)&gateway_peek_hook, (void**)&g_gateway_peek_orig);
+    install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
+    install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
     return 0;
 }
 
