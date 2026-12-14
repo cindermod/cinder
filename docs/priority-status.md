@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
+Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -35,7 +35,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 | ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
 | FakeNitro | done | `runtime/plugins/fakeNitro` |
 | FavoriteEmojiFirst | todo D | needs UI_INJECT |
-| FixCodeblockGap | todo D | needs UI_INJECT |
+| FixCodeblockGap | stock | Phoenix leaves no gap between a code block and the text below it (checked live) |
 | FixDiscordCss | n/a | CSS only |
 | FixSpotifyEmbeds | n/a | Electron webview audio |
 | FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
@@ -109,7 +109,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 | ValidUser | done | `runtime/plugins/validUser` |
 | ViewRaw | done | `runtime/plugins/viewRaw` |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
-| VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording not yet |
+| VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording is stock on Phoenix ("Record Voice Message" in the + menu) |
 | VolumeBooster | todo C | needs AUDIO |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
