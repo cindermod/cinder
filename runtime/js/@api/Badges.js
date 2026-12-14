@@ -1,11 +1,14 @@
 // Vencord: src/api/Badges.ts. Phoenix draws the badges listed in a user's profile response
 // (GET /users/:id/profile, `badges: [{ id, description, icon, link }]`) and loads each icon from
 // https://cdn.discordapp.com/badge-icons/<icon>.png, so Cinder adds the plugins' badges to that
-// response. An icon can be a Discord badge icon hash or any image on Discord's CDN: Cinder writes
-// it as a relative path ("../emojis/<id>"), which the URL resolves to that image. Images on other
-// hosts cannot be shown (Phoenix only loads from the CDN), nor can `component` badges; `onClick`
-// is not called (Phoenix opens `link`). Badges show the next time Phoenix fetches the profile.
+// response. An icon can be a Discord badge icon hash or any image on cdn.discordapp.com: Cinder
+// writes it as a relative path ("../emojis/<id>"), which the URL resolves to that image. Images on
+// other hosts (media.discordapp.net included) cannot be shown, nor can `component` badges, and
+// `onClick` is not called. Clicking a badge on your own profile opens "Your badges", where Cinder
+// lists the badges too (see injectDirectory); on other profiles `link` is passed on, untested.
+// Badges show the next time Phoenix fetches the profile.
 import { addHttpInterceptor } from "@api/Http";
+import { SelectedGuildStore, UserStore } from "@webpack/common";
 
 export const BadgePosition = { START: 0, END: 1 };
 export const BadgeRarity = { COMMON: 1, RARE: 2, EPIC: 3, MYTHIC: 5 };
@@ -19,6 +22,7 @@ export function addProfileBadge(badge) {
     if (!installed) {
         installed = true;
         addHttpInterceptor("response", "GET /users/:id/profile", injectBadges);
+        addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory);
     }
 }
 
@@ -31,7 +35,10 @@ export function _getBadges(args) {
     for (const badge of Badges) {
         try {
             if (badge.shouldShow && !badge.shouldShow(args)) continue;
-            const b = badge.getBadges ? badge.getBadges(args).map(x => ({ ...args, ...x })) : [{ ...args, ...badge }];
+            // Children of getBadges go where their parent says (Vencord does the same).
+            const b = badge.getBadges
+                ? badge.getBadges(args).map(x => ({ ...args, ...x, position: badge.position }))
+                : [{ ...args, ...badge }];
             if (badge.position === BadgePosition.START) badges.unshift(...b);
             else badges.push(...b);
         } catch (e) {
@@ -45,7 +52,9 @@ export function _getBadges(args) {
 export function badgeIcon(src) {
     if (typeof src !== "string" || !src) return null;
     if (/^[0-9a-f]{32}$/.test(src)) return src;   // a Discord badge icon hash
-    const m = /^https?:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/([^?#]+)(\?[^#]*)?/.exec(src);
+    // Only cdn.discordapp.com: the relative icon resolves against it, and media.discordapp.net
+    // paths (external/, attachments proxied for resizing) do not all exist there.
+    const m = /^https?:\/\/cdn\.discordapp\.com\/([^?#]+)(\?[^#]*)?/.exec(src);
     if (!m) {
         if (!warned.has(src)) { warned.add(src); console.warn(`Badges: ${src} is not on Discord's CDN, Phoenix cannot show it`); }
         return null;
@@ -60,7 +69,8 @@ function injectBadges(body, info) {
     if (!body || typeof body !== "object" || !Badges.size) return;
     const userId = /\/users\/(\d+)\/profile/.exec(info.path)?.[1];
     if (!userId) return;
-    const guildId = /[?&]guild_id=(\d+)/.exec(info.path)?.[1] ?? "";
+    // Phoenix fetches profiles without guild_id, so the open server stands in for it.
+    const guildId = /[?&]guild_id=(\d+)/.exec(info.path)?.[1] ?? SelectedGuildStore.getGuildId() ?? "";
     const start = [], end = [];
     let n = 0;
     for (const b of _getBadges({ userId, guildId })) {
@@ -73,4 +83,39 @@ function injectBadges(body, info) {
     if (!start.length && !end.length) return;
     body.badges = [...start, ...(Array.isArray(body.badges) ? body.badges : []), ...end];
     return body;
+}
+
+// "Your badges" (clicking a badge on your own profile) lists GET /users/@me/badges:
+// { badges: [{ badge_id (a number), name, rarity, simple_icon_url, simple_icon_raster_url,
+// is_earnable, owned, hidden }] }. Vencord adds its badges there too (name, rarity, largeIconSrc).
+// Their ids are numbers far above Discord's own, stable per badge for the session.
+const directoryIds = new Map();
+function directoryId(key) {
+    if (!directoryIds.has(key)) directoryIds.set(key, 2_000_000_000 + directoryIds.size);
+    return directoryIds.get(key);
+}
+
+function injectDirectory(body) {
+    const userId = UserStore.getCurrentUser()?.id;
+    if (!userId || !Array.isArray(body?.badges) || !Badges.size) return;
+    const guildId = SelectedGuildStore.getGuildId() ?? "";
+    let added = 0;
+    for (const b of _getBadges({ userId, guildId })) {
+        let src = b.largeIconSrc ?? b.iconSrc ?? b.image;
+        if (typeof src === "string" && /^[0-9a-f]{32}$/.test(src)) src = `https://cdn.discordapp.com/badge-icons/${src}.png`;
+        if (!badgeIcon(src)) continue;
+        const name = b.name ?? b.description ?? "";
+        body.badges.push({
+            badge_id: directoryId(`${b.id ?? ""}|${name}|${src}`),
+            name,
+            rarity: b.rarity ?? BadgeRarity.COMMON,
+            simple_icon_url: src,
+            simple_icon_raster_url: src,
+            is_earnable: false,
+            owned: true,
+            hidden: false,
+        });
+        added++;
+    }
+    return added ? body : undefined;
 }
