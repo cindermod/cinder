@@ -520,6 +520,21 @@
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
         // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
+        // started plugin's userColor(kind, { guildId, userId }) answer, "#rrggbb" or a number.
+        // Returns the colour as a decimal 0xRRGGBB, or "" to keep Phoenix's.
+        userColor(kind, guildId, userId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.userColor !== "function") continue;
+                try {
+                    const c = p.userColor(kind, { guildId, userId });
+                    const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
+                    if (n > 0 && n <= 0xffffff) return String(n);
+                } catch (e) { report(`${p.name} userColor`, e); }
+            }
+            return "";
+        },
+
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
         // which replaces this when a plugin uses it).
         runCommand() { return false; },

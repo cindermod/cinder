@@ -70,8 +70,39 @@ function putMember(guildId, m) {
     mem.nick ??= null;
     mem.communicationDisabledUntil = mem.communication_disabled_until ?? null;
     mem.joinedAt = mem.joined_at;
+    if (!Object.hasOwn(mem, "colorString")) Object.defineProperties(mem, memberColorProps);
     members.get(guildId).set(uid, mem);
 }
+
+// Vencord's member colour fields: the highest coloured role decides (as Discord does).
+function colorRoleOf(mem) {
+    const roles = guilds.get(mem.guildId)?.roles;
+    if (!roles) return null;
+    let best = null;
+    for (const id of mem.roles ?? []) {
+        const r = roles[id];
+        if (r && (r.color ?? 0) !== 0 && (!best || (r.position ?? 0) > (best.position ?? 0))) best = r;
+    }
+    return best;
+}
+const hex = c => "#" + c.toString(16).padStart(6, "0");
+function withRoleColor(r) { r.colorString = r.color ? hex(r.color) : null; return r; }
+const memberColorProps = {
+    colorRoleId: { get() { return colorRoleOf(this)?.id ?? null; }, enumerable: false },
+    colorString: { get() { const r = colorRoleOf(this); return r ? hex(r.color) : null; }, enumerable: false },
+    colorStrings: {
+        get() {
+            const r = colorRoleOf(this), c = r?.colors;
+            if (!r) return null;
+            return {
+                primaryColor: hex(c?.primary_color ?? r.color),
+                secondaryColor: c?.secondary_color ? hex(c.secondary_color) : null,
+                tertiaryColor: c?.tertiary_color ? hex(c.tertiary_color) : null,
+            };
+        },
+        enumerable: false,
+    },
+};
 
 // Voice states (Vencord's VoiceStateStore): guildId ("@me" for calls) -> Map(userId -> state).
 function putVoiceState(v, guildId) {
@@ -96,7 +127,7 @@ function putGuild(g) {
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
-    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, r]));
+    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
@@ -237,6 +268,9 @@ const handlers = {
         if (g && typeof g.member_count === "number") g.member_count++;
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
+    GUILD_ROLE_UPDATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
+    GUILD_ROLE_DELETE(d) { delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
     GUILD_MEMBER_REMOVE(d) {
         members.get(d.guild_id)?.delete(d.user?.id);
         const g = guilds.get(d.guild_id);

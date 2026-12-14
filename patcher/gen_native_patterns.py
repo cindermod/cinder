@@ -44,6 +44,9 @@ FUNCS = {
     # message decorations (runtime/ui/message_header.cpp)
     "header_time_build": 0x6b6c75e,
     "submit_classify": 0xf1349a4,
+    # role colours (runtime/ui/role_colors.cpp)
+    "voice_user_row": 0x543b515,
+    "voice_name_leaf": 0x512b016,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
