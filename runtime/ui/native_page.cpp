@@ -9,6 +9,7 @@
 // Threading: everything here except native_page_request_redraw runs on Phoenix's UI thread, inside
 // a render (the element arena is live). Elements are built and handed over in the same call.
 #include <windows.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include "core/settings.h"
 #include "ui/native_page.h"
 extern void vp_log(const char* fmt, ...);
+extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\\Cinder (core/vpcore.cpp)
 
 namespace {
 
@@ -124,7 +126,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -138,6 +140,8 @@ const void* const kSwitchVtable[6] = VTABLE(on_switch);
 const void* const kClickVtable[6] = VTABLE(on_click);
 const void* const kSelectVtable[6] = VTABLE(on_select);
 bool g_test_flag = false;
+std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
+const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
@@ -180,6 +184,20 @@ void __fastcall on_click(Capture* self, void*, void*, void*) {
     uint64_t a = self->action;
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder
+        std::wstring dir = native_page_cinder_dir();
+        if (opt_of(a) == 1) dir += L"\\userplugins";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        // Off the UI thread: Explorer can take a moment to answer.
+        wchar_t* copy = _wcsdup(dir.c_str());
+        HANDLE t = CreateThread(nullptr, 0, [](LPVOID d) -> DWORD {
+            ShellExecuteW(nullptr, L"open", (wchar_t*)d, nullptr, nullptr, SW_SHOWNORMAL);
+            free(d);
+            return 0;
+        }, copy, 0, nullptr);
+        if (t) CloseHandle(t); else free(copy);
+        return;
+    }
     if (kind_of(a) == K_EXPAND) {
         std::lock_guard<std::mutex> lk(g_expand_mu);
         if (!g_expanded.erase(pi)) g_expanded.insert(pi);
@@ -197,13 +215,19 @@ void __fastcall on_click(Capture* self, void*, void*, void*) {
 // strings (tag 0x18); the callee owns the value, and a heap one (tag 0x19) is left to leak.
 void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
     uint64_t a = self->action;
-    const PluginDef* p = plugin_at(plugin_of(a));
-    const PluginOption* o = option_at(p, opt_of(a));
-    if (!o || !value) return;
+    if (!value) return;
     std::string v;
     if (value->tag < 0x18) v.assign((const char*)value + 1, value->tag);
     else if (value->tag == 0x18) v.assign(value->ptr, value->len);
     size_t i = (size_t)atoi(v.c_str());
+    if (kind_of(a) == K_FILTER) {
+        if (!v.empty() && i < 4) g_filter = (int)i;
+        native_page_request_redraw();
+        return;
+    }
+    const PluginDef* p = plugin_at(plugin_of(a));
+    const PluginOption* o = option_at(p, opt_of(a));
+    if (!o) return;
     if (v.empty() || i >= o->choices.size()) return;
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
@@ -300,36 +324,45 @@ std::string json_text(const nlohmann::json& v) {
 
 const char* pooled(const std::string& s) { return intern(s).c_str(); }
 
-void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
-    std::string base = std::string("cinder-op-") + p.name + "-" + o.key;
+// Discord's dropdown. Option values are their indexes ("0", "1", ...); picked < 0: none.
+void add_select(DivBuf& parent, const std::string& id, const std::string& label,
+                const std::vector<const char*>& labels, int picked, uint64_t act) {
     SelectBuf a, b;
-    fn<SelNew>(F_SEL_NEW)(a.b, pooled(base), base.size());
-    std::string title = title_of(o.key);
-    if (o.description && *o.description) title += ": " + std::string(o.description);
-    SStr l = sstr(pooled(title));
+    fn<SelNew>(F_SEL_NEW)(a.b, pooled(id), id.size());
+    SStr l = sstr(pooled(label));
     fn<SelStr>(F_SEL_LABEL)(b.b, a.b, &l);
-    size_t n = o.choices.size();
+    size_t n = labels.size();
     uint8_t* buf = (uint8_t*)fn<Alloc>(F_ALLOC)(8, n * kSelOpt);
-    nlohmann::json cur = option_value(p, o);
-    int picked = -1;
     for (size_t i = 0; i < n; i++) {
         const char* val = pooled(std::to_string(i));
-        SStr cl = sstr(o.choices[i].label ? o.choices[i].label : "?");
+        SStr cl = sstr(labels[i] ? labels[i] : "?");
         fn<SelOptNew>(F_SEL_OPT_NEW)(buf + i * kSelOpt, val, strlen(val), &cl);
-        if (picked < 0 && o.choices[i].value == cur) picked = (int)i;
     }
     RVec v{n, buf, n};
     fn<SelOptions>(F_SEL_OPTIONS)(a.b, b.b, &v);
     SStr pv{};
-    if (picked >= 0) pv = sstr(pooled(std::to_string(picked)));
+    if (picked >= 0 && (size_t)picked < n) pv = sstr(pooled(std::to_string(picked)));
     else pv.tag = 0xff;   // None
     fn<SelStr>(F_SEL_VALUE)(b.b, a.b, &pv);
-    set_callback(b.b, 0x398, kSelectVtable, action(K_SELECT, pi, oi));
+    set_callback(b.b, 0x398, kSelectVtable, act);
     AnyBuf any;
     fn<IntoAnyLoc>(F_SEL_INTO_ANY)(any.b, b.b, &kLoc);
     DivBuf t;
     fn<DivChild>(F_CHILD_ANY)(t.b, parent.b, any.b);
     memcpy(parent.b, t.b, kDiv);
+}
+
+void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+    std::string title = title_of(o.key);
+    if (o.description && *o.description) title += ": " + std::string(o.description);
+    std::vector<const char*> labels;
+    nlohmann::json cur = option_value(p, o);
+    int picked = -1;
+    for (size_t i = 0; i < o.choices.size(); i++) {
+        labels.push_back(o.choices[i].label);
+        if (picked < 0 && o.choices[i].value == cur) picked = (int)i;
+    }
+    add_select(parent, std::string("cinder-op-") + p.name + "-" + o.key, title, labels, picked, action(K_SELECT, pi, oi));
 }
 
 void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
@@ -367,6 +400,17 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
 void build_cinder(DivBuf& root) {
     add_text(root, "Cinder: plugins for Discord's new desktop app.");
     add_text(root, "Plugins and themes are in the pages below. Changes save at once.");
+    {
+        const auto& ps = cinder_plugins();
+        size_t on = 0;
+        for (const auto& p : ps) on += cinder_plugin_enabled(p.name, p.enabledByDefault);
+        add_text(root, pooled(std::to_string(ps.size()) + " plugins, " + std::to_string(on) + " enabled."));
+    }
+    DivBuf r;
+    row(r);
+    add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
+    add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
+    add_div(root, r);
     add_switch(root, "cinder-native-test", g_test_flag, "Test switch", "Proves Cinder's native settings work.", action(K_TEST));
 }
 
@@ -375,11 +419,14 @@ void build_plugins(DivBuf& root) {
     std::vector<size_t> order(ps.size());
     for (size_t i = 0; i < order.size(); i++) order[i] = i;
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return _stricmp(ps[a].name, ps[b].name) < 0; });
+    int filter = g_filter;
+    add_select(root, "cinder-pl-filter", "Show", {kFilters[0], kFilters[1], kFilters[2], kFilters[3]}, filter, action(K_FILTER));
     for (size_t i : order) {
         const PluginDef& p = ps[i];
+        bool enabled = cinder_plugin_enabled(p.name, p.enabledByDefault);
+        if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty())) continue;
         const std::string& id = intern(std::string("cinder-pl-") + p.name);
-        bool on = cinder_plugin_enabled(p.name, p.enabledByDefault);
-        add_switch(root, id.c_str(), on, p.name, p.description, action(K_ENABLE, i));
+        add_switch(root, id.c_str(), enabled, p.name, p.description, action(K_ENABLE, i));
         if (p.options.empty()) continue;
         bool open;
         { std::lock_guard<std::mutex> lk(g_expand_mu); open = g_expanded.count(i) != 0; }
@@ -396,7 +443,8 @@ void build_plugins(DivBuf& root) {
 }
 
 void build_themes(DivBuf& root) {
-    add_text(root, "Themes are coming soon.");
+    add_text(root, "Themes are not supported yet.");
+    add_text(root, "Cinder will load themes from the themes folder once Phoenix's styling can be changed safely.");
 }
 
 bool build(int page, void* out) {
