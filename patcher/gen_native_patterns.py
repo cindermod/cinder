@@ -57,6 +57,8 @@ FUNCS = {
     # the emoji picker's menu, a builder-chain menu (runtime/ui/nav_menus.cpp)
     "menu_emoji_build": 0x350bb0e, "menu_chain_item_new": 0x83e539d, "menu_chain_icon": 0x8875780,
     "menu_chain_set_click": 0x33df0ee, "menu_chain_push": 0x83e6031, "rc_alloc": 0x64345c,
+    # the role menu (runtime/ui/nav_menus.cpp)
+    "menu_role_item": 0x13d0c9a, "menu_role_open": 0x10c058c,
     # channel list names (runtime/ui/channel_list.cpp)
     "channel_list_label": 0x3fea2db,
     # CharacterCounter, ShowAllMessageButtons (runtime/plugins/*)
