@@ -61,6 +61,7 @@ FUNCS = {
     "hover_bar_render": 0xa11fd35, "relative_time_bucket": 0xc067227,
     "profile_roles_count": 0xcb11fce, "profile_roles_section": 0x12033fd,
     "rtc_panel_text": 0x82506fe, "rtc_status_label": 0xc1b1b80,
+    "emoji_query": 0xe4b590e,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

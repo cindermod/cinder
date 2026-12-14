@@ -620,6 +620,11 @@
             return "";
         },
 
+        // Favourite emoji for the native autocomplete sort (FavoriteEmojiFirst): ids / unicode, one per line.
+        favoriteEmojis() {
+            return (globalThis.__cinder.favoriteEmojiList?.() ?? []).join("\n");
+        },
+
         // channelListName(channel, name) answer for a server channel list row. "" keeps Phoenix's name.
         channelListName(channelId, name) {
             if (!plugins.some(p => p.started && typeof p.channelListName === "function")) return "";

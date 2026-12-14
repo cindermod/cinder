@@ -253,6 +253,22 @@ function expireTyping() {
     if (!typing.size) { clearInterval(typingTimer); typingTimer = null; }
     if (changed) typingChanged();
 }
+// Vencord's EmojiStore, the favourites part (FavoriteEmojiFirst and friends).
+const isFavorite = e => {
+    if (!e) return false;
+    const f = favorites();
+    return e.id ? f.includes(String(e.id)) : f.includes(e.name) || (!!e.surrogates && f.includes(e.surrogates));
+};
+export const EmojiStore = {
+    addChangeListener: fn => favoriteListeners.add(fn),
+    removeChangeListener: fn => favoriteListeners.delete(fn),
+    getDisambiguatedEmojiContext: () => ({
+        favoriteEmojisWithoutFetchingLatest: favorites(),
+        getFavoriteEmojis: () => favorites(),
+        isFavoriteEmojiWithoutFetchingLatest: isFavorite,
+    }),
+};
+
 export const TypingStore = {
     addChangeListener: fn => typingListeners.add(fn),
     removeChangeListener: fn => typingListeners.delete(fn),
@@ -281,8 +297,71 @@ export const UserGuildSettingsStore = {
     getName: () => "UserGuildSettingsStore",
 };
 
+// ---- favourite emoji: the frecency user settings proto (type 2), field 5 favorite_emojis ---------
+// Read through Phoenix's own REST client the first time someone asks, and again when the gateway
+// says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
+let favoriteEmojis = null;   // string[] once loaded
+let favoritesLoading = false;
+const favoriteListeners = new Set();
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function fromBase64(str) {
+    const clean = String(str).replace(/[^A-Za-z0-9+/]/g, "");
+    const out = new Uint8Array(Math.floor(clean.length * 3 / 4));
+    let bits = 0, acc = 0, n = 0;
+    for (const ch of clean) {
+        acc = (acc << 6) | B64.indexOf(ch); bits += 6;
+        if (bits >= 8) { bits -= 8; out[n++] = (acc >> bits) & 0xff; }
+    }
+    return out.subarray(0, n);
+}
+// Length-delimited fields of one protobuf message: [{ field, start, end }]. Other wire types are skipped.
+function protoFields(b, start = 0, end = b.length) {
+    const out = [];
+    let i = start;
+    const varint = () => { let v = 0, m = 1, x; do { x = b[i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80 && i < end); return v; };
+    while (i < end) {
+        const key = varint(), field = Math.floor(key / 8), wt = key & 7;
+        if (wt === 0) varint();
+        else if (wt === 1) i += 8;
+        else if (wt === 5) i += 4;
+        else if (wt === 2) { const len = varint(); out.push({ field, start: i, end: i + len }); i += len; }
+        else break;
+    }
+    return out;
+}
+function favoritesFromProto(base64) {
+    const b = fromBase64(base64);
+    const fav = protoFields(b).find(f => f.field === 5);
+    if (!fav) return null;
+    const dec = new TextDecoder();
+    return protoFields(b, fav.start, fav.end).filter(f => f.field === 1).map(f => dec.decode(b.subarray(f.start, f.end)));
+}
+function setFavorites(list) {
+    favoriteEmojis = list;
+    for (const fn of favoriteListeners) try { fn(); } catch (e) { C.report("EmojiStore listener", e); }
+}
+function loadFavorites() {
+    if (favoritesLoading) return;
+    favoritesLoading = true;
+    RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
+        favoritesLoading = false;
+        setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
+    }, () => { favoritesLoading = false; favoriteEmojis ??= []; });
+}
+function favorites() {
+    // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
+    if (favoriteEmojis === null && !favoritesLoading) setTimeout(loadFavorites, 0);
+    return favoriteEmojis ?? [];
+}
+
 const handlers = {
     USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); },
+    USER_SETTINGS_PROTO_UPDATE(d) {
+        if (d?.settings?.type !== 2) return;
+        const list = d.settings.proto ? favoritesFromProto(d.settings.proto) : null;
+        if (list) setFavorites(list);
+        else if (!d.partial) loadFavorites();
+    },
     TYPING_START(d) {
         if (!d?.channel_id || !d.user_id) return;
         if (d.member?.user) putUser(d.member.user);
@@ -406,6 +485,7 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // The channel being viewed, from Phoenix's own message fetches (see http hooks) when known.
 C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
+C.favoriteEmojiList = favorites;
 
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
 const listeners = () => {

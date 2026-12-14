@@ -788,6 +788,16 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
     return true;
 }
 
+// Favourite emoji (custom ids / unicode, one per line) for FavoriteEmojiFirst. Phoenix's UI thread:
+// false when the JS thread is busy (the caller keeps its last answer).
+bool cinder_js_favorite_emojis(std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    out = call_cinder("favoriteEmojis", {});
+    return true;
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

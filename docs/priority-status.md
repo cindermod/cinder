@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 43, partial 8, n/a 12, stock 4, todo 27, unknown 3
+Counts: core 8, done 44, partial 8, n/a 12, stock 4, todo 26, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -34,7 +34,7 @@ Counts: core 8, done 43, partial 8, n/a 12, stock 4, todo 27, unknown 3
 | Experiments | done | staff bit on your own user flags (READY/USER_UPDATE) unlocks Phoenix's DevTools sidebar (Experiments, Stores, Triggers, Playgrounds); Ctrl+Shift+I |
 | ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
 | FakeNitro | done | `runtime/plugins/fakeNitro` |
-| FavoriteEmojiFirst | todo D | needs UI_INJECT |
+| FavoriteEmojiFirst | done | native: favourites first in the `:` autocomplete, kept in sync with the account's favourites (frecency settings via Phoenix's REST client and gateway updates). Vencord's maxCount lift is not ported (Phoenix's list looks capped at 50, not Discord's 10) |
 | FixCodeblockGap | stock | Phoenix leaves no gap between a code block and the text below it (checked live) |
 | FixDiscordCss | n/a | CSS only |
 | FixSpotifyEmbeds | n/a | Electron webview audio |

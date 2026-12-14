@@ -13,6 +13,7 @@ const PluginDef& plugin_showAllMessageButtons();
 const PluginDef& plugin_dontRoundMyTimestamps();
 const PluginDef& plugin_alwaysExpandRoles();
 const PluginDef& plugin_callTimer();
+const PluginDef& plugin_favoriteEmojiFirst();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
@@ -22,6 +23,7 @@ static std::vector<PluginDef>& registry() {
         plugin_dontRoundMyTimestamps(),
         plugin_alwaysExpandRoles(),
         plugin_callTimer(),
+        plugin_favoriteEmojiFirst(),
     };
     return plugins;
 }
