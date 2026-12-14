@@ -20,6 +20,7 @@ const lastMessageIds = new Map(); // channelId -> newest message id seen
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 let me = undefined;
+let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
@@ -135,6 +136,42 @@ function putMessage(m) {
     return msg;
 }
 
+// Reactions, kept current from the reaction events as Discord's MessageStore does, on the message
+// record and on its raw copy (so a MESSAGE_UPDATE dispatched from getRawMessage keeps them).
+// Shape as Discord sends it: { emoji, count, count_details: { burst, normal }, me, me_burst, burst_count }.
+const sameEmoji = (a, b) => !!a && !!b && (a.id ? a.id === b.id : !b.id && a.name === b.name);
+function copyReaction(r) {
+    const burst = r.count_details?.burst ?? r.burst_count ?? 0;
+    return { ...r, count_details: { burst, normal: r.count_details?.normal ?? Math.max(0, (r.count ?? 0) - burst) } };
+}
+function editReactions(d, edit) {
+    const msg = messages.get(d.channel_id)?.get(d.message_id);
+    if (!msg) return;
+    for (const target of [msg, raw.get(msg)]) {
+        if (!target) continue;
+        const list = edit((Array.isArray(target.reactions) ? target.reactions : []).map(copyReaction));
+        if (list.length) target.reactions = list;
+        else delete target.reactions;
+    }
+}
+function changeReaction(d, emoji, userId, burst, delta) {
+    if (!emoji) return;
+    editReactions(d, list => {
+        let r = list.find(x => sameEmoji(x.emoji, emoji));
+        if (!r) {
+            if (delta < 0) return list;
+            r = { emoji: { id: emoji.id ?? null, name: emoji.name ?? null, ...(emoji.animated ? { animated: true } : {}) }, count: 0, count_details: { burst: 0, normal: 0 }, burst_colors: [], me: false, me_burst: false, burst_count: 0 };
+            list.push(r);
+        }
+        const kind = burst ? "burst" : "normal";
+        r.count_details[kind] = Math.max(0, r.count_details[kind] + delta);
+        r.count = r.count_details.burst + r.count_details.normal;
+        r.burst_count = r.count_details.burst;
+        if (userId && userId === me?.id) r[burst ? "me_burst" : "me"] = delta > 0;
+        return list.filter(x => x.count > 0);
+    });
+}
+
 function setRelationship(d) {
     const id = d.id ?? d.user?.id;
     if (d.type !== undefined) relationships.set(id, d.type);
@@ -157,8 +194,10 @@ const handlers = {
             if (r.user_ignored) ignored.add(r.user_id ?? r.id ?? r.user?.id);
             if (r.nickname) nicknames.set(r.user_id ?? r.id ?? r.user?.id, r.nickname);
         }
+        // Channel read states only (other types, e.g. guild events, are keyed by guild id).
+        readStatesPartial = !!d.read_state?.partial;
         for (const e of d.read_state?.entries ?? d.read_state ?? [])
-            if (e?.id && e.last_message_id) readStates.set(e.id, String(e.last_message_id));
+            if (e?.id && e.last_message_id && !e.read_state_type) readStates.set(e.id, String(e.last_message_id));
         for (const list of d.merged_members ?? []) for (const m of list ?? []) {
             const g = d.guilds?.[d.merged_members.indexOf(list)];
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
@@ -219,12 +258,23 @@ const handlers = {
         if (d?.channel_id && d.id) {
             const prev = lastMessageIds.get(d.channel_id);
             if (!prev || BigInt(d.id) > BigInt(prev)) lastMessageIds.set(d.channel_id, d.id);
+            const ch = channels.get(d.channel_id);
+            if (ch && newer(d.id, ch.last_message_id)) ch.last_message_id = d.id;
             if (d.author?.id && d.author.id === me?.id) readStates.set(d.channel_id, d.id);   // sending marks the channel read
         }
     },
     MESSAGE_ACK(d) { if (d?.channel_id && d.message_id) readStates.set(d.channel_id, d.message_id); },
     MESSAGE_UPDATE(d) { if (messages.get(d.channel_id)?.has(d.id)) putMessage(d); },
     MESSAGE_DELETE(d) { const m = messages.get(d.channel_id)?.get(d.id); if (m) m.deleted = true; },
+    MESSAGE_REACTION_ADD(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, 1); },
+    MESSAGE_REACTION_REMOVE(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, -1); },
+    // Batched adds (large servers); assumed shape { reactions: [{ emoji, users: [userId], burst }] }.
+    MESSAGE_REACTION_ADD_MANY(d) {
+        for (const r of Array.isArray(d?.reactions) ? d.reactions : [])
+            for (const u of Array.isArray(r?.users) ? r.users : []) changeReaction(d, r.emoji, typeof u === "string" ? u : u?.id, !!r.burst, 1);
+    },
+    MESSAGE_REACTION_REMOVE_ALL(d) { editReactions(d, () => []); },
+    MESSAGE_REACTION_REMOVE_EMOJI(d) { editReactions(d, list => list.filter(r => !sameEmoji(r.emoji, d.emoji))); },
 };
 
 // Raw gateway payloads, before Flux shaping (called by __cinder.flux).
@@ -422,12 +472,31 @@ export const MessageStore = {
     },
 };
 
-const newer = (a, b) => a && (!b || BigInt(a) > BigInt(b));
+const newer = (a, b) => !!a && (!b || BigInt(a) > BigInt(b));
+// Newest message: seen since startup, else the channel's last_message_id (READY, CHANNEL_UPDATE).
+function lastMessageId(cid) {
+    const seen = lastMessageIds.get(cid), last = channels.get(cid)?.last_message_id;
+    return last && newer(String(last), seen) ? String(last) : seen;
+}
+const snowflakeTime = id => Number((BigInt(id) >> 22n) + 1420070400000n);
 export const ReadStateStore = {
     ...listeners(),
-    lastMessageId: cid => lastMessageIds.get(cid),
+    lastMessageId,
     ackMessageId: cid => readStates.get(cid),
-    hasUnread: cid => newer(lastMessageIds.get(cid), readStates.get(cid)),
+    // Server channels: newest message (seen, or from READY) past the read state; without a read
+    // state, messages since you joined the server count (as in Discord's client), but only when
+    // READY's read states were complete. Private channels: messages seen since startup past the
+    // read state, as before.
+    hasUnread: cid => {
+        const guild = guilds.get(channels.get(cid)?.guild_id);
+        const ack = readStates.get(cid);
+        if (!guild) return newer(lastMessageIds.get(cid), ack);
+        const last = lastMessageId(cid);
+        if (!last) return false;
+        if (ack) return newer(last, ack);
+        const joined = Date.parse(guild.joined_at ?? "");
+        return !readStatesPartial && !Number.isNaN(joined) && snowflakeTime(last) > joined;
+    },
     // The oldest unread message Cinder has seen (only messages that arrived since startup).
     getOldestUnreadMessageId: cid => {
         const ack = readStates.get(cid);
@@ -446,14 +515,15 @@ C.findMessage = id => {
 };
 
 // Phoenix identifies with the versions of what it has cached, so Discord sends a partial READY
-// (guilds without channels or roles, no private channels). Plugins expect full stores like on
-// web Discord: ask for everything, as a client without a cache would.
+// (guilds without channels or roles, no private channels, only the read states that changed).
+// Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
+// would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
 import { addGatewaySendInterceptor } from "@api/Gateway";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;
     if (!cs || typeof cs !== "object") return;
-    const { guild_versions, private_channels_version, ...rest } = cs;
-    return { ...d, client_state: { ...rest, guild_versions: {} } };
+    const { guild_versions, private_channels_version, read_state_version, highest_last_message_id, ...rest } = cs;
+    return { ...d, client_state: { ...rest, guild_versions: {}, read_state_version: 0, highest_last_message_id: "0" } };
 });
 
 // Message history Phoenix loads over REST (Vencord's MessageStore has these too).
