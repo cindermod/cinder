@@ -372,6 +372,9 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch) {
     std::lock_guard<std::mutex> lk(g_patches_mu);
+    // A plugin registers from start(), which runs again each time it is re-enabled: keep one.
+    for (auto& e : g_patches)
+        if (e.plugin == plugin) { e.fn = std::move(patch); return; }
     g_patches.push_back({plugin, std::move(patch)});
 }
 
