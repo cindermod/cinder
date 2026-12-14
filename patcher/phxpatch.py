@@ -1038,42 +1038,79 @@ def rip_data(img, rva, n=16):
     return bytes(img.data[off:off + n]).hex()
 
 
-def _native_symbols():
-    """Phoenix functions used by the native settings pages, found by pattern (native_patterns.py).
-    An entry is a pattern, or {"pattern": ..., "calls": {offset: other symbol}, "data": {offset:
-    hex}} when the pattern alone also fits other functions: the call at that offset must land on
-    the other symbol, and the RIP-relative operand of the instruction at that offset must point at
-    data holding those bytes (from +8, past a relocated pointer: e.g. a Location's len/line/col).
-    "near": {"symbol", "delta"} pins it at that distance from another symbol (sibling methods
-    whose copies cannot be told apart otherwise); the pattern must still match there."""
+def _load_patterns():
     try:
         from native_patterns import PATTERNS
     except ImportError:
-        return []
-    def copies(img, name):
-        """Every address the symbol resolves to (identical copies count as one function)."""
-        cache = img.__dict__.setdefault("_native_cache", {})
-        if name in cache:
-            return cache[name]
+        return {}, set()
+    try:
+        from native_patterns import FAST
+    except ImportError:
+        FAST = set()
+    return PATTERNS, set(FAST)
+
+
+PATTERNS, FAST_PATTERNS = _load_patterns()
+
+
+def pattern_copies(img, name):
+    """Every address the pattern of `name` (native_patterns.py) resolves to; identical copies
+    count as one function. An entry is a pattern, or {"pattern": ..., "calls": {offset: other
+    symbol}, "data": {offset: hex}} when the pattern alone also fits other functions: the call at
+    that offset must land on the other symbol, and the RIP-relative operand of the instruction at
+    that offset must point at data holding those bytes (from +8, past a relocated pointer: e.g. a
+    Location's len/line/col). "near": {"symbol", "delta"} pins it at that distance from another
+    symbol (sibling methods whose copies cannot be told apart otherwise); the pattern must still
+    match there."""
+    cache = img.__dict__.setdefault("_native_cache", {})
+    if name in cache:
+        if isinstance(cache[name], PatchError):
+            raise cache[name]
+        return cache[name]
+    try:
         spec = PATTERNS[name]
         if isinstance(spec, str):
             spec = {"pattern": spec}
         hits = find_pattern(img, spec["pattern"], limit=4096, leaf=spec.get("leaf", False))
         for off, other in spec.get("calls", {}).items():
-            want = set(copies(img, other))
+            want = set(pattern_copies(img, other))
             hits = [h for h in hits if call_target(img, h + int(off)) in want]
         for off, data in spec.get("data", {}).items():
             hits = [h for h in hits if rip_data(img, h + int(off)) == data]
         if "near" in spec:
-            anchors = set(copies(img, spec["near"]["symbol"]))
+            anchors = set(pattern_copies(img, spec["near"]["symbol"]))
             hits = [h for h in hits if h - spec["near"]["delta"] in anchors]
         if not hits or (len(hits) > 1 and (spec.get("leaf") or not same_code(img, hits))):
             raise PatchError(f"pattern matched {len(hits)} functions")
-        cache[name] = hits
-        return hits
+    except PatchError as e:
+        cache[name] = e
+        raise
+    cache[name] = hits
+    return hits
+
+
+def _native_symbols():
+    """Phoenix functions used by the native settings pages and themes, found by pattern only."""
     def locate(name):
-        return lambda img: copies(img, name)[0]
-    return [(name, locate(name), "discord.exe") for name in PATTERNS]
+        return lambda img: pattern_copies(img, name)[0]
+    return [(name, locate(name), "discord.exe") for name in PATTERNS if name not in FAST_PATTERNS]
+
+
+def _fast(name, slow):
+    """A symbol with its own finder (a code scan, slow on a 300 MB exe) that also has a pattern:
+    the pattern is tried first and the scan runs only when it finds nothing, e.g. after an update
+    compiled the function differently."""
+    def find(img):
+        if name in FAST_PATTERNS:
+            try:
+                return pattern_copies(img, name)[0]
+            except PatchError:
+                pass
+        return slow(img)
+    return find
+
+
+SYMBOLS = [(name, _fast(name, fn), file) for name, fn, file in SYMBOLS]
 
 
 SYMBOLS += _native_symbols()
@@ -1098,13 +1135,15 @@ OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
 OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
 
 
-def symbols(img):
+def symbols(img, progress=None):
+    """progress(done, total, name), if given, is called before each symbol is looked up."""
     import os
     here = os.path.basename(img.path).lower()
     out, errors = {}, []
-    for name, fn, file in SYMBOLS:
-        if here != file:
-            continue
+    todo = [s for s in SYMBOLS if s[2] == here]
+    for i, (name, fn, file) in enumerate(todo):
+        if progress:
+            progress(i, len(todo), name)
         try:
             rva = fn(img)
             off = img.rva_to_off(rva)

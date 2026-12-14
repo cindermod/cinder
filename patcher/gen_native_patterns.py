@@ -7,8 +7,9 @@ function start only. phxpatch.py looks the patterns up on each new Discord build
 pages keep working as long as those functions are compiled the same way; when one is not found,
 the runtime falls back to its fixed table and then to the empty page.
 
-Run against the build the fixed RVAs were read from:
-    python patcher/gen_native_patterns.py sandbox-phx/Discord.exe
+Run against the build the fixed RVAs were read from (the symbol map next to it gives the
+addresses of the symbols phxpatch scans for; they get patterns too, as a fast path):
+    python patcher/gen_native_patterns.py sandbox-phx/Discord.exe [sandbox-phx/vp-symbols.json]
 """
 import os
 import sys
@@ -17,6 +18,8 @@ from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86 import X86_OP_MEM, X86_REG_RIP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import json  # noqa: E402
+import phxpatch  # noqa: E402
 from phxpatch import Image, call_target, find_pattern, rip_data, same_code  # noqa: E402
 
 # name in vp-symbols.json -> RVA on 2.0.101321 (same list as kFns in native_page.cpp)
@@ -195,19 +198,44 @@ def near_pin(img, solver, name):
     return {"pattern": pat, "near": {"symbol": best[0], "delta": best[1]}}
 
 
+def legacy_symbols(map_path):
+    """Symbols phxpatch finds with its own code scans, at their addresses in a symbol map those
+    scans produced (vp-symbols.json of the same build). Their patterns only make the lookup fast:
+    phxpatch still runs the scan when a pattern finds nothing."""
+    syms = json.load(open(map_path))["symbols"]
+    own = {n for n, _, _ in phxpatch.SYMBOLS if n not in phxpatch.PATTERNS or n in phxpatch.FAST_PATTERNS}
+    own -= set(FUNCS) | {"theme_tokens_json"}
+    return {n: (v["rva"] if isinstance(v["rva"], int) else int(v["rva"], 16)) for n, v in syms.items() if n in own}
+
+
 def main():
-    img = Image(sys.argv[1] if len(sys.argv) > 1 else "sandbox-phx/Discord.exe")
+    exe = sys.argv[1] if len(sys.argv) > 1 else "sandbox-phx/Discord.exe"
+    img = Image(exe)
+    legacy = legacy_symbols(sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(exe), "vp-symbols.json"))
+    FUNCS.update(legacy)
     solver = Solver(img)
     missing = []
     for name in FUNCS:
-        spec = solver.solve(name)
+        try:
+            spec = solver.solve(name)
+        except (StopIteration, phxpatch.PatchError) as e:
+            if name not in legacy:
+                raise
+            spec = None   # not a function start (data, or code without .pdata): scan only
+            solver.failed.add(name)
+            solver.busy.discard(name)
         if spec is None:
-            spec = near_pin(img, solver, name)
+            try:
+                spec = near_pin(img, solver, name)
+            except (StopIteration, phxpatch.PatchError):
+                if name not in legacy:
+                    raise
+                spec = None
             if spec:
                 solver.done[name] = spec
         if spec is None:
             missing.append(name)
-            print(f"{name}: NO PATTERN (the runtime uses its fixed table for it)")
+            print(f"{name}: NO PATTERN" + (" (phxpatch scans for it)" if name in legacy else " (the runtime uses its fixed table for it)"))
             continue
         pat = spec["pattern"] if isinstance(spec, dict) else spec
         print(f"{name}: {len(pat.split())} bytes" + (" (pinned)" if isinstance(spec, dict) and ("calls" in spec or "data" in spec) else ""))
@@ -221,6 +249,9 @@ def main():
         if name in used:
             lines.append(f"    {name!r}: {v!r},")
     lines.append("}")
+    fast = sorted(n for n in legacy if n in solver.done)
+    lines += ["", "# Symbols phxpatch also finds by scanning: their patterns only speed the lookup up.",
+              "FAST = {" + ", ".join(repr(n) for n in fast) + "}"]
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native_patterns.py")
     open(path, "w", newline="\n").write("\n".join(lines) + "\n")
     print("wrote", path)

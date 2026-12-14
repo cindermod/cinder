@@ -27,6 +27,19 @@ LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
 CINDER_HOME = os.path.join(LOCAL, "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
+# What a running build is doing, for the installer to show: "<percent>\t<text>" (UTF-8).
+PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")
+
+
+def report_progress(pct, text):
+    """Best effort: a missed update only means the installer shows the previous step a bit longer."""
+    try:
+        tmp = PROGRESS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(f"{int(pct)}\t{text}")
+        os.replace(tmp, PROGRESS_PATH)
+    except OSError:
+        pass
 KEEP = 2
 LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+)")  # update.py temp folders
 
@@ -177,12 +190,13 @@ def run_patcher(source, out, name, runtime, app_access):
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
+            report_progress(1, "Loading the patcher")
             try:
                 import update
             except ImportError as e:
                 return False, f"patcher dependencies missing ({e}); run: pip install numpy pefile capstone"
             rc = update.build(source=source, out=out, version=name, force=True,
-                              app_access=app_access, runtime=runtime)
+                              app_access=app_access, runtime=runtime, progress=report_progress)
     except Exception as e:
         log.error("patcher crashed:\n%s", traceback.format_exc())
         return False, f"{type(e).__name__}: {e}"
@@ -216,14 +230,21 @@ def with_progress(title, text, fn):
     root.attributes("-topmost", True)
     root.protocol("WM_DELETE_WINDOW", lambda: None)
     tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
-    bar = ttk.Progressbar(root, mode="indeterminate", length=320)
-    bar.pack(padx=16, pady=(0, 16))
-    bar.start(12)
+    bar = ttk.Progressbar(root, mode="determinate", maximum=100, length=360)
+    bar.pack(padx=16)
+    step = tk.Label(root, text="Starting...", justify="left", anchor="w", width=52, padx=16, pady=8)
+    step.pack(pady=(0, 8))
+    with contextlib.suppress(OSError):
+        os.remove(PROGRESS_PATH)
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
     root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
 
     def poll():
+        with contextlib.suppress(OSError, ValueError):
+            pct, msg = open(PROGRESS_PATH, encoding="utf-8").read().split("\t", 1)
+            bar["value"] = int(pct)
+            step["text"] = msg
         if t.is_alive():
             root.after(200, poll)
         else:

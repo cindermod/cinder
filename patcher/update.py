@@ -26,8 +26,12 @@ def versions(source):
 
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
-          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME):
-    """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure."""
+          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None):
+    """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
+
+    progress(percent, text), if given, is told what the build is doing (for the installer and
+    the launcher's window); it is called often, so it must be cheap."""
+    step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
         if not os.path.isfile(os.path.join(source, name, "Discord.exe")):
@@ -50,13 +54,37 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     for root, _, files in os.walk(os.path.join(src, "modules")):
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
     images, all_edits, errors = {}, [], []
-    for rel in targets:
+    for i, rel in enumerate(targets):
+        step(2 + 8 * i // len(targets), f"Reading {os.path.basename(rel)}")
         img = phxpatch.Image(os.path.join(src, rel))
         edits, errs = phxpatch.plan(img, ("app-access",) if app_access else ())
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
         errors += [(f"{rel}:{n}", e) for n, e in errs]
-    syms, sym_errors = phxpatch.symbols(images["Discord.exe"][0])
+    # Symbols depend only on Discord.exe and the patcher: a repair, a reinstall or a runtime-only
+    # change reuses them instead of scanning the exe again.
+    exe_sha = hashlib.sha256(images["Discord.exe"][0].data).hexdigest()
+    cache_path = os.path.join(out, "symbols-cache.json")
+    try:
+        cache = json.load(open(cache_path))
+    except (OSError, ValueError):
+        cache = {}
+    hit = cache.get(exe_sha)
+    if hit and hit.get("patcher") == buildinfo.patcher_hash():
+        step(80, "Found Discord's functions (saved from an earlier build)")
+        syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
+    else:
+        syms, sym_errors = phxpatch.symbols(
+            images["Discord.exe"][0],
+            lambda i, n, sym: step(10 + 70 * i // max(n, 1), f"Finding Discord's functions: {i + 1} of {n} ({sym})"))
+        cache = {k: v for k, v in cache.items() if k != exe_sha}
+        cache = dict(list(cache.items())[-2:])   # this build and the two before it
+        cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
+        try:
+            os.makedirs(out, exist_ok=True)
+            json.dump(cache, open(cache_path, "w"))
+        except OSError as e:
+            print(f"symbol cache not saved: {e}")
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
     for n, e in warnings:
@@ -86,8 +114,18 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         return 1
 
     tmp = dst + ".partial"
+    step(80, "Removing an unfinished earlier build")
     shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(src, tmp)
+    total = sum(len(f) for _, _, f in os.walk(src)) or 1
+    copied = [0]
+
+    def copy(s, d):
+        copied[0] += 1
+        if copied[0] % 20 == 0 or copied[0] == total:
+            step(80 + 15 * copied[0] // total, f"Copying Discord's files: {copied[0]} of {total}")
+        return shutil.copy2(s, d)
+    shutil.copytree(src, tmp, copy_function=copy)
+    step(95, "Writing the patched Discord.exe")
     for rel, (img, edits) in images.items():
         for _, rva, old, new, _ in edits:
             img.write(rva, new)
@@ -99,6 +137,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
         json.dump({"version": name, "symbols": syms}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
+    step(98, "Switching to the new build")
     # Swap in the new build. Move the old one aside first: if it is running
     # (files locked) the move fails and the old build stays intact.
     old = None
@@ -116,6 +155,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e['rva']}: {e['why']}")
     print(f"built {dst}")
+    step(100, "Done")
     return 0
 
 

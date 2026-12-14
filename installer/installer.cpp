@@ -28,6 +28,7 @@
 #include <dwmapi.h>
 #include <gdiplus.h>
 #include <compressapi.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -54,6 +55,7 @@ constexpr COLORREF kBg = RGB(0x31, 0x33, 0x38), kCard = RGB(0x2b, 0x2d, 0x31), k
 
 constexpr UINT kMsgDone = WM_APP + 1;     // worker finished; lParam: heap std::wstring* result text
 constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::wstring*
+constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or -1 for "unknown"
 
 enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kBtnCount };
 
@@ -67,6 +69,7 @@ struct State {
     std::wstring status, phoenix, installed, version;
     bool status_error = false, status_ok = false;
     int tick = 0;   // progress animation frame while busy
+    int pct = -1;   // known progress (0..100) while busy, -1: animated bar
 } S;
 constexpr UINT_PTR kAnimTimer = 1;
 
@@ -304,6 +307,28 @@ bool close_cinder_discord() {
 
 // ---- work (runs on a worker thread) ---------------------------------------------------------
 void post_status(const std::wstring& s) { PostMessageW(S.wnd, kMsgStatus, 0, (LPARAM) new std::wstring(s)); }
+void post_percent(int pct) { PostMessageW(S.wnd, kMsgPercent, (WPARAM)pct, 0); }
+
+// The launcher writes "<percent>\t<step>" (UTF-8) to progress.txt while it patches.
+bool read_progress(int& pct, std::wstring& text) {
+    HANDLE f = CreateFileW((cinder_home() + L"\\progress.txt").c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    char buf[512];
+    DWORD n = 0;
+    BOOL ok = ReadFile(f, buf, sizeof buf - 1, &n, nullptr);
+    CloseHandle(f);
+    if (!ok || n == 0) return false;
+    std::string s(buf, n);
+    size_t tab = s.find('\t');
+    if (tab == std::string::npos) return false;
+    pct = std::clamp(atoi(s.substr(0, tab).c_str()), 0, 100);
+    std::string t = s.substr(tab + 1);
+    int w = MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), nullptr, 0);
+    text.assign(w, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), text.data(), w);
+    return true;
+}
 
 // Result text: prefix "!" marks an error, "+" a success.
 std::wstring do_install(bool desktop) {
@@ -342,13 +367,28 @@ std::wstring do_install(bool desktop) {
     CoUninitialize();
     register_uninstall(app + L"\\CinderInstaller.exe", version);
 
-    post_status(L"Patching Discord (first start)...");
+    post_status(L"Patching Discord (first start): starting...");
+    DeleteFileW((cinder_home() + L"\\progress.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
         return L"+Cinder is installed. Start it from the Start Menu (it patches Discord on its first start).";
-    WaitForSingleObject(pi.hProcess, 15 * 60 * 1000);
+    // Show each step of the patch as the launcher reports it, so the window never looks stuck.
+    int last_pct = -2;
+    std::wstring last_text;
+    for (ULONGLONG start = GetTickCount64(); GetTickCount64() - start < 15 * 60 * 1000;) {
+        if (WaitForSingleObject(pi.hProcess, 300) == WAIT_OBJECT_0) break;
+        int pct;
+        std::wstring t;
+        if (read_progress(pct, t) && (pct != last_pct || t != last_text)) {
+            last_pct = pct;
+            last_text = t;
+            post_percent(pct);
+            post_status(L"Patching Discord (first start): " + t + L" (" + std::to_wstring(pct) + L"%)");
+        }
+    }
+    post_percent(-1);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
@@ -428,6 +468,7 @@ void start(bool install) {
         return;
     if (!close_cinder_discord()) return;
     S.busy = true;
+    S.pct = -1;
     S.status_error = S.status_ok = false;
     SetTimer(S.wnd, kAnimTimer, 30, nullptr);
     HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge}, 0, nullptr);
@@ -568,7 +609,14 @@ void paint(HWND w) {
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
                                   : L"Cinder installs for your Windows user only. The official Discord files are never changed.";
-        if (S.busy) {   // indeterminate bar: an ember segment sliding along a dark track
+        if (S.busy && S.pct >= 0) {   // known progress: the track fills up
+            RECT track{m, y, rc.right - m, y + px(6)};
+            round_rect(g, kBox, track, px(3));
+            int tw = track.right - track.left;
+            RECT bar{track.left, track.top, track.left + std::max(px(6), tw * S.pct / 100), track.bottom};
+            round_rect(g, kAccent, bar, px(3));
+            y += px(18);
+        } else if (S.busy) {   // indeterminate bar: an ember segment sliding along a dark track
             RECT track{m, y, rc.right - m, y + px(6)};
             round_rect(g, kBox, track, px(3));
             int tw = track.right - track.left, seg = tw / 4;
@@ -639,6 +687,10 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
+    case kMsgPercent:
+        S.pct = (int)(INT_PTR)wp;
+        InvalidateRect(w, nullptr, FALSE);
+        return 0;
     case kMsgDone: {
         std::wstring* s = (std::wstring*)lp;
         S.status_error = !s->empty() && (*s)[0] == L'!';
