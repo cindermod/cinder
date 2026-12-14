@@ -5,44 +5,42 @@ to <out>\\phoenix-<ver>, patches the copy's Discord.exe with phxpatch, and
 writes build.json with what was applied. If any patch fails to locate its
 target, the build is marked failed and the copy is not left half-patched.
 
+build.json records sha256 of the source binaries, of vpcore.dll and of the
+patcher itself, so the launcher can tell when a build is stale.
+
 Usage:
-  python update.py [--out DIR] [--source DIR] [--force]
+  python update.py [--out DIR] [--source DIR] [--version VER] [--runtime DLL] [--force]
 """
-import argparse, json, os, re, shutil, sys, time, hashlib
+import argparse, json, os, shutil, sys, time, hashlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phxpatch
+import buildinfo
+from buildinfo import DEFAULT_SOURCE, DEFAULT_RUNTIME
 
-DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
-DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build")
+DEFAULT_OUT = os.path.join(buildinfo.REPO, "build")
 
 
 def versions(source):
-    out = []
-    for name in os.listdir(source):
-        m = re.fullmatch(r"phoenix-(\d+)\.(\d+)\.(\d+)", name)
-        if m and os.path.isfile(os.path.join(source, name, "Discord.exe")):
-            out.append((tuple(map(int, m.groups())), name))
-    return sorted(out)
+    return buildinfo.installed_versions(source)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--source", default=DEFAULT_SOURCE)
-    ap.add_argument("--out", default=DEFAULT_OUT)
-    ap.add_argument("--force", action="store_true")
-    ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
-    ap.add_argument("--app-access", action="store_true", help="TEMP: bypass the phoenix-app-access gate (test accounts)")
-    a = ap.parse_args()
-
-    vs = versions(a.source)
-    if not vs:
-        print(f"no phoenix-* install under {a.source}")
-        return 1
-    _, name = vs[-1]
-    src, dst = os.path.join(a.source, name), os.path.join(a.out, name)
+def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
+          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME):
+    """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure."""
+    if version:
+        name = buildinfo.folder_name(version)
+        if not os.path.isfile(os.path.join(source, name, "Discord.exe")):
+            print(f"no {name} install under {source}")
+            return 1
+    else:
+        name = buildinfo.pick_version(source)
+        if not name:
+            print(f"no phoenix-* install under {source}")
+            return 1
+    src, dst = os.path.join(source, name), os.path.join(out, name)
     manifest = os.path.join(dst, "build.json")
-    if os.path.exists(manifest) and not a.force:
+    if os.path.exists(manifest) and not force:
         info = json.load(open(manifest))
         print(f"{name} already built ({info['status']})")
         return 0 if info["status"] == "ok" else 1
@@ -54,22 +52,24 @@ def main():
     images, all_edits, errors = {}, [], []
     for rel in targets:
         img = phxpatch.Image(os.path.join(src, rel))
-        edits, errs = phxpatch.plan(img, ("app-access",) if a.app_access else ())
+        edits, errs = phxpatch.plan(img, ("app-access",) if app_access else ())
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
         errors += [(f"{rel}:{n}", e) for n, e in errs]
     syms, sym_errors = phxpatch.symbols(images["Discord.exe"][0])
     errors += [(f"symbol:{n}", e) for n, e in sym_errors]
-    runtime = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "out", "vpcore.dll")
-    if not a.no_runtime and not os.path.isfile(runtime):
+    if not no_runtime and not os.path.isfile(runtime):
         errors.append(("runtime", f"missing {runtime} (run runtime/build.cmd)"))
     info = {
         "version": name,
-        "runtime": not a.no_runtime,
-        "app_access": a.app_access,
+        "runtime": not no_runtime,
+        "app_access": app_access,
         "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in syms.items()},
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "source_dir": src,
         "sources": {rel: hashlib.sha256(img.data).hexdigest() for rel, (img, _) in images.items()},
+        "runtime_sha256": None if no_runtime or not os.path.isfile(runtime) else buildinfo.sha256_file(runtime),
+        "patcher_sha256": buildinfo.patcher_hash(),
         "edits": all_edits,
         "errors": [{"patch": n, "error": e} for n, e in errors],
         "status": "failed" if errors else "ok",
@@ -88,19 +88,45 @@ def main():
         for _, rva, old, new, _ in edits:
             img.write(rva, new)
         data = img.data
-        if rel == "Discord.exe" and not a.no_runtime:
+        if rel == "Discord.exe" and not no_runtime:
             data = phxpatch.add_entry_loader(data, "vpcore.dll")
         open(os.path.join(tmp, rel), "wb").write(data)
-    if not a.no_runtime:
+    if not no_runtime:
         shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
         json.dump({"version": name, "symbols": syms}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
-    shutil.rmtree(dst, ignore_errors=True)
+    # Swap in the new build. Move the old one aside first: if it is running
+    # (files locked) the move fails and the old build stays intact.
+    old = None
+    if os.path.exists(dst):
+        old = f"{dst}.old-{int(time.time())}"
+        try:
+            os.replace(dst, old)
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
+            return 1
     os.replace(tmp, dst)
+    if old:
+        shutil.rmtree(old, ignore_errors=True)
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e['rva']}: {e['why']}")
     print(f"built {dst}")
     return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default=DEFAULT_SOURCE, help="official Discord folder (read only)")
+    ap.add_argument("--out", default=DEFAULT_OUT, help="where builds go (default: repo build/)")
+    ap.add_argument("--version", help="phoenix version to build (default: current install)")
+    ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="vpcore.dll to bundle")
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
+    ap.add_argument("--app-access", action="store_true", help="TEMP: bypass the phoenix-app-access gate (test accounts)")
+    a = ap.parse_args()
+    return build(source=a.source, out=a.out, version=a.version, force=a.force,
+                 no_runtime=a.no_runtime, app_access=a.app_access, runtime=a.runtime)
 
 
 if __name__ == "__main__":
