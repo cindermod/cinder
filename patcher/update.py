@@ -57,7 +57,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
         errors += [(f"{rel}:{n}", e) for n, e in errs]
     syms, sym_errors = phxpatch.symbols(images["Discord.exe"][0])
-    errors += [(f"symbol:{n}", e) for n, e in sym_errors]
+    errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
+    warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
+    for n, e in warnings:
+        print(f"[{n}] not found, feature off: {e}")
     if not no_runtime and not os.path.isfile(runtime):
         errors.append(("runtime", f"missing {runtime} (run runtime/build.cmd)"))
     info = {
@@ -72,6 +75,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         "patcher_sha256": buildinfo.patcher_hash(),
         "edits": all_edits,
         "errors": [{"patch": n, "error": e} for n, e in errors],
+        "warnings": [{"patch": n, "error": e} for n, e in warnings],
         "status": "failed" if errors else "ok",
     }
     if errors:

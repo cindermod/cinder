@@ -62,6 +62,10 @@ std::string ask(LPCWSTR file) {
         vp_log("links: refused a plugin's replacement link (scheme \"%s\" not allowed)", r.substr(0, end == std::string::npos ? 16 : end).c_str());
         return {};
     }
+    if (!r.empty() && r != "CANCEL") {
+        size_t end = r.find(':');
+        vp_log("links: a plugin replaced it (%s:)", r.substr(0, end).c_str());
+    }
     return r;
 }
 
