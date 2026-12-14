@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 39, partial 4, n/a 12, stock 3, todo 36, unknown 3
+Counts: core 8, done 39, partial 5, n/a 12, stock 3, todo 35, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -71,7 +71,7 @@ Counts: core 8, done 39, partial 4, n/a 12, stock 3, todo 36, unknown 3
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | todo C | needs LOGIC_HOOK, MENU, STORE |
 | PlatformIndicators | partial | "Inside messages" as text after the header time; member list and profile badges not on Phoenix yet |
-| PreviewMessage | todo C | needs COMPOSER, FLUX_IN |
+| PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
