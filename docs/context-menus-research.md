@@ -254,3 +254,13 @@ Donor approach per menu:
 - **Rebuilds:** the menus are rebuilt a few times while open; answers are cached for 500 ms per target.
 - **Add-only:** hiding stock items would need their drop glue, so `children` starts empty for these navIds.
 - **Not yet seen live:** the group DM menu (no group DM on the test account).
+
+## 7. Builder-chain menus (not supported yet)
+
+Some menus are built with a fluent API instead of a `Vec` of 0x210 items: `Item::new(out, id ptr, id len,
+&label)` `0x83e539d`, `.icon(out, item, {5, icon})` `0x8875780`, a per-menu `.on_click` that captures the
+target (for the emoji menu `0x33e31af`/`0x33e3515`/`0x33e33f3`), and `menu.item(out, menu, item)` `0x83e6031`
+(menu value 0xb0 bytes, returned by the builder in `rcx`). 22 functions use it: the emoji picker menu
+(`0x350bb0e`: Favorite Emoji, Copy Emoji ID, Copy Emoji Image Link; arg r8 is captured by the clicks), GIF
+picker, game library, clips settings, backups, slash-command menus. Extending them needs the item layout and a
+closure of our own.

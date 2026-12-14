@@ -14,7 +14,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 | AlwaysExpandRoles | todo D | needs UI_INJECT |
 | BadgeAPI | todo D | needs - |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
-| BetterRoleContext | todo C | needs MENU_EXT, NATIVE |
+| BetterRoleContext | todo C | role menus (Copy Role ID at 0x13d0c9a, 0x27404dc, 0x27f56ca, 0x6535a2d, 0x73e8aa0) are not among the 4 menus Cinder can extend yet |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
 | BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterUploadButton | todo D | needs UI_INJECT |
@@ -26,7 +26,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 | CommandsAPI | core | text triggers via `onBeforeMessageSend` (no slash-command UI) |
 | ConcatenatedComponentExtractor | n/a | webpack internals |
 | ContextMenuAPI | core | `contextMenus` + `@api/ContextMenu` |
-| CopyEmojiMarkdown | todo C | needs MENU_EXT, NATIVE |
+| CopyEmojiMarkdown | todo C | Phoenix's emoji picker menu (Favorite / Copy Emoji ID / Copy Emoji Image Link) is a builder-chain menu (0x350bb0e: Item::new 0x83e539d, menu.item 0x83e6031) that Cinder cannot extend yet |
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
 | CrashHandler | n/a | React crash recovery |
 | DontRoundMyTimestamps | todo D | needs UI_INJECT |
@@ -69,7 +69,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
-| PinDMs | todo C | needs LOGIC_HOOK, MENU, STORE |
+| PinDMs | todo C | the Pin DM item is now possible (user-context / gdm-context); reordering the DM list needs a hook on its sort |
 | PlatformIndicators | partial | "Inside messages" as text after the header time; member list and profile badges not on Phoenix yet |
 | PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
