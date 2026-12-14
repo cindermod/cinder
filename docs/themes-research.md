@@ -74,7 +74,7 @@ monomorphs) share the same head. Locating is done by the anchors in section 5.4.
 | Key | Value | Evidence |
 |---|---|---|
 | `desktop.appearance.theme` | `dark`, `light`, `midnight` or `darker` (built-in id 0..3). Anything else maps to 0xff and is ignored. | `0xd907ce4` compares against the name table at 0x16372038, used by `0x801b4da`. [H] Raw string vs JSON-quoted: [M] raw. |
-| `desktop.appearance.gradient_preset` | Decimal `u8` preset id (table below). | `0xab719e` is `u8::from_str`. `0xd9080fd(id)` looks the id up in the preset table (base 0x16337f70, 24 entries of 0x68 bytes, id at +0x20). [H] |
+| `desktop.appearance.gradient_preset` | Decimal `u8` preset id (table below). | `0xab719e` is `u8::from_str`. `0xd9080fd(id)` looks the id up in the preset table (lea to 0x16337f08, loop starts at +0x68, so entries at 0x16337f70: 0x9c0 / 0x68 = 24 entries, id at +0x20, ids 0..23 in non-sorted order). [H] |
 | `desktop.appearance.custom_theme` | JSON `CustomTheme` (format below). | serde names "CustomTheme" "colors" "gradient_angle" "base_mix" at 0x14bc9ee8; visitor `0x7cb4154`. [H] |
 | `desktop.appearance.saved_custom_theme` | Saved copy of a custom theme. | `0x8147b20` (saved_themes.rs:29). [M] |
 | `desktop.appearance.mode_themes` | JSON `ModeThemes {light, dark, light_pick, dark_pick}`. | `0x7cb411c`. Field types not pinned. [M] |
@@ -109,7 +109,7 @@ mint_apple = `#56b69f` 6.15%, `#63bc61` 48.7%, `#9eca67` 93.07%. [H]
 | 4 | sunrise | 12 | midnight_blurple | 20 | strawberry_lemonade |
 | 5 | cotton_candy | 13 | mars | 21 | aurora |
 | 6 | lofi_vibes | 14 | dusk | 22 | blurple_twilight |
-| 7 | desert_khaki | 15 | under_the_sea | | |
+| 7 | desert_khaki | 15 | under_the_sea | 23 | hexagon |
 
 ### 1.3 Is there a built-in custom path that takes arbitrary colours?
 
@@ -219,6 +219,9 @@ The lookup order matters, because "edit the global" alone misses the first two:
   - **Reader:** `0xd907623(out *Hsla, u32)` (u32 -> Hsla, 2621 callers).
 - **Index = position of the token name in alphabetical order.** That is the same order as the
   JSON `colors` keys, which are already sorted.
+  - The writer decode covers 443 match arms (index range up to 443). The upper half is confirmed
+    from the reader side: code loads `dword [tokens+0xab4]` (685, text-default) and
+    `[tokens+0x620]` (392, icon-status-online) where those colours are expected.
   - Name tables: two arrays of 752 `&str` at **0x11cffeb0** and **0x14e117b8**, in index order
     (first `activity-timebar-progress-background`, last `white`).
   - The names also appear concatenated at 0x1636ce58, which is used by the parser.
@@ -451,19 +454,21 @@ separate from overrides.
 
 ### 5.4 What the patcher must locate
 
-Each anchor below was confirmed unique with `phxpatch.Image` on `sandbox-phx/Discord.exe`:
-`strings()` plus `refs()`, `_location_funcs` and `find_pattern`.
+Each anchor below was run with `phxpatch.Image` on `sandbox-phx/Discord.exe` (`strings()` plus
+`refs()`, `_location_funcs`, `find_pattern`, and caller/callee filters) and gave exactly one
+result. Every head in this document (appendix included) was compared on both
+`_ref/phoenix-2.0.101321/Discord.exe` and `sandbox-phx/Discord.exe`: all 38 match.
 
 | Symbol | 2.0.101321 | Head (16 bytes) | Anchor (Image-friendly) | Conf. |
 |---|---|---|---|---|
 | `theme_current` | 0x9570d30 | `56 57 53 48 81 ec 80 00 00 00 48 89 ce e8 0e 52` | `_location_funcs(theme.rs, 372)`, unique | [H] |
 | `theme_global` (`global::<ManaTheme>`) | 0x968e800 | `41 57 41 56 41 55 41 54 56 57 53 48 81 ec 80 00` | only function with a `lea` to "mana_gpui::theme::ManaTheme" | [H] |
 | theme setters (8) | 0x9405ee0 .. 0x940b5a0 | see appendix | `_location_funcs(theme.rs, 133)`: exactly 8 | [H] |
-| `theme_resolve` | 0x9570220 | `55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 48` | the callee common to all 8 setters that itself calls a palette.rs:292 function (`0x941a080`) | [H] |
-| `theme_set_global` | 0x9681d50 | `55 56 57 48 81 ec a0 00 00 00 48 8d ac 24 80 00` | common setter callee whose `mov r8d/ecx, 0xc0` + alloc; or the only callee of `theme_global`'s neighbours that calls `0x9b45690` | [M] |
+| `theme_resolve` | 0x9570220 | `55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 48` | of the 13 callees common to all 8 setters, the only one that calls a palette.rs:292 function (`0x941a080`) | [H] |
+| `theme_set_global` | 0x9681d50 | `55 56 57 48 81 ec a0 00 00 00 48 8d ac 24 80 00` | of the 13 common setter callees, the only one with a `mov ..., 0xc0` that also calls the globals insert `0x9b45690` | [H] |
 | `theme_rebuild_derived` | 0x95b9940 | `55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 78` | only function with a `lea` to "shadow-lowshadow-low-hover" (also a common setter callee) | [H] |
 | `theme_app_redraw` | 0xd4b1a80 | `56 57 53 48 81 ec 80 00 00 00 4c 89 c7 48 89 d6` | `lea` to "mana-gpui: app-wide redraw", unique | [H] |
-| `app_refresh_windows` | 0x9b8b9f0 | `55 56 48 83 ec 68 48 8d 6c 24 60 48 c7 45 00 fe` | the only `call` in `theme_app_redraw` to a 1-caller function | [M] |
+| `app_refresh_windows` | 0x9b8b9f0 | `55 56 48 83 ec 68 48 8d 6c 24 60 48 c7 45 00 fe` | the only callee of `theme_app_redraw` with exactly 1 caller (others have 3 to 12138) | [M] (identity), [H] (anchor) |
 | `theme_window_sync` | 0x95ae9d0 | `55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 48` | `_location_funcs(window_theme.rs, 350)`, unique | [H] |
 | `builtin_theme` | 0xc0555f3 | `53 48 83 ec 20 89 cb 8b 05 f8 38 6d 10 85 c0 75` | pattern `53 48 83 ec 20 89 cb 8b 05 ?? ?? ?? ?? 85 c0 75 ?? 0f b6 c3 48 69 c8 28 0c 00 00 48 8d 05`, unique; also the `call` in `0x9570d10` | [H] |
 | `theme_set_builtin` | 0x9570d10 | `56 48 83 ec 20 48 89 d6 e8 d6 48 ae 02 48 89 f1` | leaf pattern `56 48 83 ec 20 48 89 d6 e8 ?? ?? ?? ?? 48 89 f1 31 d2 49 89 c0 48 83 c4 20 5e e9`, unique | [H] |
@@ -497,6 +502,11 @@ build.
 - **Writable memory.** Assume tag-0 tables are in `.data`, but verify with `VirtualQuery` and SEH.
 - **Gradient and mix interplay.** The overrides win over the Nitro gradient tint for overridden
   tokens. Tokens a theme does not set are still tinted. That is intended.
+- **Revert with derived palettes.** Once BUILTIN is patched, palettes in the palette cache
+  (gradient, saturation, contrast) are computed from the patched base. The "old" values Cinder
+  saves for those tables are then not Discord's originals, and the cache cannot be flushed from
+  outside. So turning a theme off or editing it while such a setting is active may leave stale
+  colours until restart. [L]
 - **Detection.** None new. All of this runs inside vpcore.dll and touches no network path.
 
 ### 5.6 Runtime checks for the first live session
@@ -510,6 +520,8 @@ build.
 4. Enable a gradient preset (Nitro account, or by writing `desktop.appearance.gradient_preset`
    while closed). Confirm the tag becomes 1/2 and the overrides still apply.
 5. Open a user profile with a profile theme. See whether `Scopes` tables bypass the hook.
+6. With a gradient active, turn a theme off. Check whether derived-palette colours revert or stay
+   stale until restart (5.5).
 
 ---
 
@@ -565,4 +577,4 @@ build.
 | 0x15cb6fd0 | built-in Mana theme JSON (0x3693e bytes) |
 | 0x11cffeb0, 0x14e117b8 | 752 `&str` token names in index order |
 | 0x16372038 | built-in id -> name table (dark, light, midnight, darker) |
-| 0x16337f70 | gradient presets, 24 x 0x68 (id at +0x20) |
+| 0x16337f70 | gradient presets, 24 x 0x68 (name &str at +0, id u32 at +0x20) |
