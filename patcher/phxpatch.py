@@ -715,6 +715,75 @@ def sym_settings_page_changed(img):
     return _one([c for c in calls if c in keyed], "settings on_page_changed")
 
 
+def _small_callees(img, func, limit):
+    out = []
+    for x in img.disasm(*img.func_of(func)):
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            t = int(x.op_str, 16)
+            try:
+                b, e = img.func_of(t)
+            except PatchError:
+                continue
+            if b == t and e - b < limit and t not in out:
+                out.append(t)
+    return out
+
+
+def sym_settings_page_visible(img):
+    """page_visible(page: u8, gates: u64) -> bool: the sidebar's visibility filter (a leaf with no
+    unwind info). Compares the page with 0x19 (Phoenix Dev) and reads a gate byte with
+    `shr rdx, 0x30`, all within its first 0x90 bytes."""
+    hits = set()
+    for x in img.disasm(*img.func_of(_settings(img)["sidebar"])):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        t = int(x.op_str, 16)
+        try:
+            ops = [(y.mnemonic, y.op_str) for y in img.disasm(t, t + 0x90)]
+        except Exception:
+            continue
+        if ("cmp", "ecx, 0x19") in ops and ("shr", "rdx, 0x30") in ops and ops[0][0] == "movabs":
+            hits.add(t)
+    return _one(hits, "settings page_visible")
+
+
+def sym_settings_category_header(img):
+    """header(out, &Category) -> out: the sidebar's category title. Tests the entry's flag
+    (`cmp dword ptr [rdx], 1`), calls one intl wrapper on both paths and stores tag 3 or 2."""
+    hits = []
+    for t in _small_callees(img, _settings(img)["sidebar"], 0x80):
+        ins = img.disasm(*img.func_of(t))
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        calls = {x.op_str for x in ins if x.mnemonic == "call"}
+        if ("cmp", "dword ptr [rdx], 1") in ops and ("mov", "eax, 3") in ops and ("mov", "eax, 2") in ops \
+                and len(calls) == 1:
+            hits.append(t)
+    return _one(hits, "settings category header")
+
+
+def sym_settings_page_dispatch(img):
+    """The settings body dispatcher (host/section.rs): `movzx eax, byte ptr [r + PAGE_OFF]` into a
+    31-case jump table. The runtime redirects borrowed pages to the Empty case (page 1)."""
+    off = _section_page_offset(img)
+    hits = set()
+    for srva in img.strings(SETTINGS_SECTION_RS):
+        want = np.uint64(img.base + srva)
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q == want)[0]:
+                if i + 1 < len(q) and int(q[i + 1]) == len(SETTINGS_SECTION_RS):
+                    for site in img.refs(sec_rva + int(i) * 8):
+                        try:
+                            b, e = img.func_of(site)
+                        except PatchError:
+                            continue
+                        ins = img.disasm(b, e)
+                        for k, x in enumerate(ins[:-2]):
+                            if x.mnemonic == "movzx" and x.op_str.endswith(f"+ {off:#x}]") \
+                                    and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd":
+                                hits.add(b)
+    return _one(hits, "settings body dispatcher")
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -745,13 +814,17 @@ SYMBOLS = [
     ("settings_page_title", sym_settings_page_title, "discord.exe"),
     ("settings_set_page", sym_settings_set_page, "discord.exe"),
     ("settings_page_changed", sym_settings_page_changed, "discord.exe"),
+    ("settings_page_visible", sym_settings_page_visible, "discord.exe"),
+    ("settings_category_header", sym_settings_category_header, "discord.exe"),
+    ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
 ]
 
 
 # Symbols for cosmetic features: if one cannot be located, the build still succeeds (with a
 # warning) and the runtime leaves that feature off.
 OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icons", "settings_page_title",
-                    "settings_set_page", "settings_page_changed"}
+                    "settings_set_page", "settings_page_changed", "settings_page_visible",
+                    "settings_category_header", "settings_page_dispatch"}
 
 
 def symbols(img):

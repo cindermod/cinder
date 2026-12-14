@@ -1,67 +1,123 @@
-// A "Cinder" row in Phoenix's User Settings sidebar (Vencord adds its own sections to Discord's
-// settings). Phoenix has a fixed set of 31 settings pages, so Cinder borrows the Developer Options
-// page (24), which only staff see: the row is added to the "Other" group with Cinder's name and a
-// puzzle-piece icon, and selecting it opens Cinder Settings instead of the page.
-// See docs/settings-injection-research.md. Staff accounts keep the real page (the row stays away).
+// A "Cinder Settings" category in Phoenix's User Settings sidebar, with Cinder, Plugins and Themes
+// rows (Vencord adds its own section to Discord's settings the same way).
+//
+// Phoenix has a fixed set of 31 settings pages, so Cinder borrows the Staff Only category and its
+// pages (Experiments, Build Overrides, Developer Options), which only staff accounts see:
+//   - page_visible: the borrowed pages are visible,
+//   - category header and page titles: Cinder's names; icon table: Cinder's icons,
+//   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
+//     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself.
+// Staff accounts (the real pages are visible to them) are left alone. Everything stays off unless
+// every piece is found. See docs/settings-injection-research.md.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include "core/context_menu.h"
-#include "ui/settings_ui.h"
+#include "core/settings_entry.h"
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_symbol(const char* name);
 extern bool cinder_hook(const char* name, void* detour, void** orig);
 
 namespace {
-constexpr uint8_t kPage = 24;       // Developer Options (the patcher checks this id)
-constexpr uint8_t kDeveloper = 17;  // a page everyone sees in the "Other" group
+constexpr int kMaxPages = 3;
+const char* const kNames[kMaxPages] = {"Cinder", "Plugins", "Themes"};
+const char* const kIcons[kMaxPages] = {"Fire", "PuzzlePiece", "PaintbrushThin"};
+const char kHeader[] = "Cinder Settings";
+constexpr uint8_t kDevOptions = 24;   // a page of the borrowed category (the patcher checks this id)
 
-struct VecU8 { size_t cap; uint8_t* ptr; size_t len; };
-struct PageIter { const uint8_t* cur; const uint8_t* end; void* env; };
-
-using PageVec = VecU8* (*)(VecU8* out, PageIter* it);
+using Visible = bool (*)(uint8_t page, uint64_t gates);
 using Title = void* (*)(uint8_t* out, uint8_t page);
+using Header = uint8_t* (*)(uint8_t* out, const uint8_t* category);
 using PageChanged = void (*)(uint8_t* state, void* cx);
-PageVec g_vec = nullptr;
+Visible g_visible = nullptr;
 Title g_title = nullptr;
+Header g_header = nullptr;
 PageChanged g_changed = nullptr;
 
-const uint8_t* g_other_end = nullptr;   // end of the "Other" group's page list
-const uint8_t* g_staff_end = nullptr;   // end of the group that holds page 24 (Staff Only)
-std::atomic<bool> g_staff{false};       // this account sees the real page 24: stay out
-std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
+const uint8_t* g_category = nullptr;    // the borrowed category's table entry
+uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
+int g_npages = 0;
 uint32_t g_page_off = 0, g_prev_off = 0;
+int32_t* g_jump = nullptr;              // body dispatcher's jump table (rel32 entries)
+int32_t g_jump_old[kMaxPages] = {};
+int32_t g_jump_empty = 0;
 
-bool contains(const VecU8* v, uint8_t page) {
-    for (size_t i = 0; i < v->len; i++) if (v->ptr[i] == page) return true;
-    return false;
+std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
+std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages, 2 = staff (stay out)
+std::atomic<int> g_shown{-1};           // Cinder page index on screen, -1 = none
+
+int index_of(uint8_t page) {
+    for (int i = 0; i < g_npages; i++) if (g_pages[i] == page) return i;
+    return -1;
 }
 
-VecU8* hook_vec(VecU8* out, PageIter* it) {
-    const uint8_t* end = it ? it->end : nullptr;
-    VecU8* r = g_vec(out, it);
-    if (!r || !end || !g_active) return r;
-    if (end == g_staff_end && contains(r, kPage) && !g_staff.exchange(true))
-        vp_log("settings entry: this account sees Developer Options, no Cinder row");
-    // Only while the stock list still shows Developer (a search that hides it hides Cinder too).
-    if (end == g_other_end && !g_staff && contains(r, kDeveloper) && !contains(r, kPage) && r->len < r->cap)
-        r->ptr[r->len++] = kPage;
-    return r;
+void write_smol(uint8_t* out, const char* s) {   // inline SmolStr: length byte, then the bytes
+    size_t n = strlen(s);
+    memset(out, 0, 24);
+    out[0] = (uint8_t)n;
+    memcpy(out + 1, s, n);
+}
+
+bool patch_rel32(int32_t* at, int32_t v) {
+    DWORD old;
+    if (!VirtualProtect(at, 4, PAGE_READWRITE, &old)) return false;
+    *at = v;
+    VirtualProtect(at, 4, old, &old);
+    return true;
+}
+
+// First time a borrowed page's visibility is asked: decide whether this account is staff.
+void decide(bool real_visible) {
+    int expect = 0;
+    if (!g_mode.compare_exchange_strong(expect, real_visible ? 2 : 1)) return;
+    if (real_visible) {
+        vp_log("settings entry: this account sees the staff pages, no Cinder category");
+        return;
+    }
+    uint16_t* icons = (uint16_t*)cinder_symbol("settings_page_icons");
+    for (int i = 0; i < g_npages; i++) {
+        int icon = phoenix_icon(kIcons[i]);
+        DWORD old;
+        if (icons && icon >= 0 && VirtualProtect(icons + g_pages[i], 2, PAGE_READWRITE, &old)) {
+            icons[g_pages[i]] = (uint16_t)icon;
+            VirtualProtect(icons + g_pages[i], 2, old, &old);
+        }
+        patch_rel32(g_jump + g_pages[i], g_jump_empty);
+    }
+    vp_log("settings entry: Cinder category on (%d pages)", g_npages);
+}
+
+bool ours() { return g_active && g_mode == 1; }
+
+bool hook_visible(uint8_t page, uint64_t gates) {
+    bool r = g_visible(page, gates);
+    if (!g_active || index_of(page) < 0) return r;
+    decide(r);
+    return g_mode == 1 ? true : r;
 }
 
 void* hook_title(uint8_t* out, uint8_t page) {
-    if (page != kPage || g_staff || !g_active) return g_title(out, page);
-    memset(out, 0, 24);   // inline SmolStr: length byte, then the bytes
-    out[0] = 6;
-    memcpy(out + 1, "Cinder", 6);
+    int i = ours() ? index_of(page) : -1;
+    if (i < 0) return g_title(out, page);
+    write_smol(out, kNames[i]);
+    return out;
+}
+
+// out: {u32 kind, SmolStr text @ +8}; kind 2 is what Phoenix uses for this category.
+uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
+    if (category != g_category || !ours()) return g_header(out, category);
+    memset(out, 0, 8);
+    *(uint32_t*)out = 2;
+    write_smol(out + 8, kHeader);
     return out;
 }
 
 void hook_changed(uint8_t* state, void* cx) {
-    if (g_active && !g_staff && state[g_page_off] == kPage) {
-        state[g_page_off] = state[g_prev_off];   // stay on the page that was open
-        settings_ui_show();
+    if (ours()) {
+        int i = index_of(state[g_page_off]);
+        int was = g_shown.exchange(i);
+        if (i != was) settings_panel_show(i);   // -1 hides
     }
     g_changed(state, cx);
 }
@@ -104,54 +160,71 @@ const uint8_t* category_table() {
     return nullptr;
 }
 
-bool find_groups() {
+// The category holding Developer Options (Staff Only), and its pages.
+bool find_category() {
     const uint8_t* table = category_table();
     if (!table) return false;
     __try {
-        for (int k = 0; k < 8; k++) {
+        for (int k = 0; k < 8 && !g_category; k++) {
             const uint8_t* e = table + 0x40 * k;
             const uint8_t* pages = *(const uint8_t* const*)(e + 0x30);
             size_t n = *(const size_t*)(e + 0x38);
             if (!pages || n == 0 || n > 31) break;
-            for (size_t i = 0; i < n; i++) {
-                if (pages[i] == kDeveloper) g_other_end = pages + n;
-                if (pages[i] == kPage) g_staff_end = pages + n;
-            }
+            bool has = false;
+            for (size_t i = 0; i < n; i++) has |= pages[i] == kDevOptions;
+            if (!has) continue;
+            g_category = e;
+            for (size_t i = 0; i < n && g_npages < kMaxPages; i++) g_pages[g_npages++] = pages[i];
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    return g_other_end && g_staff_end;
+    return g_category && g_npages > 0;
 }
 
-void set_icon() {
-    uint16_t* icons = (uint16_t*)cinder_symbol("settings_page_icons");
-    int icon = phoenix_icon("PuzzlePiece");
-    if (!icons || icon < 0) { vp_log("settings entry: no icon (%d)", icon); return; }
-    DWORD old;
-    if (VirtualProtect(icons + kPage, 2, PAGE_READWRITE, &old)) {
-        icons[kPage] = (uint16_t)icon;
-        VirtualProtect(icons + kPage, 2, old, &old);
+// Body dispatcher: `movzx eax, byte ptr [r + PAGE_OFF]`, `lea rcx, [rip + table]`, `movsxd`.
+// Page 1 (Account) is drawn elsewhere, so its case only returns an Empty element:
+// `mov rcx, [rbp + out]; call Empty; nop; jmp merge`. Borrowed pages are pointed at that case.
+bool find_jump_table() {
+    const uint8_t* f = cinder_symbol("settings_page_dispatch");
+    if (!f) return false;
+    for (int i = 0; i < 0x2000; i++) {
+        if (f[i] != 0x0F || f[i + 1] != 0xB6) continue;
+        uint32_t d;
+        memcpy(&d, f + i + 3, 4);
+        if (d != g_page_off) continue;
+        const uint8_t* lea = f + i + 7;
+        if (lea[0] != 0x48 || lea[1] != 0x8D || (lea[2] & 0xC7) != 0x05) continue;
+        int32_t rel;
+        memcpy(&rel, lea + 3, 4);
+        g_jump = (int32_t*)(lea + 7 + rel);
+        const uint8_t* empty = (const uint8_t*)g_jump + g_jump[1];
+        bool shape = empty[0] == 0x48 && empty[1] == 0x8B && empty[2] == 0x8D && empty[7] == 0xE8 &&
+                     empty[12] == 0x90 && (empty[13] == 0xE9 || empty[13] == 0xEB);
+        if (!shape) return false;
+        g_jump_empty = g_jump[1];
+        for (int k = 0; k < g_npages; k++) g_jump_old[k] = g_jump[g_pages[k]];
+        return true;
     }
+    return false;
 }
 }  // namespace
 
 void settings_entry_install() {
-    if (!decode_offsets() || !find_groups()) {
-        vp_log("settings entry: layout not recognised (page %#x, prev %#x), no Cinder row", g_page_off, g_prev_off);
+    static const char* const kSyms[] = {"settings_page_changed", "settings_page_title", "settings_page_visible",
+                                        "settings_category_header", "settings_page_icons", "settings_page_dispatch"};
+    for (const char* s : kSyms)
+        if (!cinder_symbol(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
+    if (!decode_offsets() || !find_category() || !find_jump_table()) {
+        vp_log("settings entry: layout not recognised (page %#x, prev %#x, %d pages, table %p), no Cinder category",
+               g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
     }
-    // All or nothing: a half-installed set would send a real page to Cinder Settings, or show
-    // a row that opens the staff page. The hooks pass through until g_active is set.
-    if (!cinder_symbol("settings_page_changed") || !cinder_symbol("settings_page_title") ||
-        !cinder_symbol("settings_page_vec") || !cinder_symbol("settings_page_icons")) {
-        vp_log("settings entry: symbols missing, no Cinder row");
-        return;
-    }
+    // All or nothing: the hooks pass through until g_active is set.
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
         !cinder_hook("settings_page_title", (void*)&hook_title, (void**)&g_title) ||
-        !cinder_hook("settings_page_vec", (void*)&hook_vec, (void**)&g_vec)) {
-        vp_log("settings entry: a hook failed, no Cinder row");
+        !cinder_hook("settings_category_header", (void*)&hook_header, (void**)&g_header) ||
+        !cinder_hook("settings_page_visible", (void*)&hook_visible, (void**)&g_visible)) {
+        vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
-    set_icon();
     g_active = true;
 }
