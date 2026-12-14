@@ -499,6 +499,7 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
+C.userById = id => users.get(id);
 C.guildOwnerId = id => guilds.get(id)?.owner_id ?? "";
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.

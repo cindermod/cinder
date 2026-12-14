@@ -10,3 +10,9 @@ using SmolStrFilter = bool (*)(const char* ptr, size_t len, std::string& replace
 
 // Adds a filter, installing the hook on first use. False if SmolStr::new is not found on this build.
 bool cinder_smolstr_filter(SmolStrFilter filter);
+
+// Builds a SmolStr in `out` (24 bytes) from UTF-8 text with Phoenix's own SmolStr::new (inline up to
+// 23 bytes, else a shared Arc<str>), bypassing the filters. False if SmolStr::new is not found.
+bool cinder_smolstr_make(void* out, const char* ptr, size_t len);
+// Releases a SmolStr made by Phoenix (a no-op unless it holds an Arc<str>).
+void cinder_smolstr_drop(void* s);

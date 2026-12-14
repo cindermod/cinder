@@ -28,6 +28,17 @@ SmolStrFilter g_filters[kMax];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
 bool g_tried = false, g_ok = false;
+uint8_t* g_fn = nullptr;   // SmolStr::new itself (resolved once)
+
+uint8_t* resolve() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        uint8_t* exe = cinder_exe_base();
+        g_fn = cinder_symbol_opt("smolstr_new");
+        if (!g_fn && exe && memcmp(exe + kRva, kHead, sizeof kHead) == 0) g_fn = exe + kRva;
+    });
+    return g_fn;
+}
 
 u64 __fastcall smol_hook(ARGS8) {
     int n = g_count.load(std::memory_order_acquire);
@@ -44,9 +55,7 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_tried) {
         g_tried = true;
-        uint8_t* exe = cinder_exe_base();
-        uint8_t* p = cinder_symbol_opt("smolstr_new");
-        if (!p && exe && memcmp(exe + kRva, kHead, sizeof kHead) == 0) p = exe + kRva;
+        uint8_t* p = resolve();
         MH_STATUS st = p ? MH_CreateHook(p, (void*)&smol_hook, (void**)&g_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
         if (st == MH_OK) st = MH_EnableHook(p);
         g_ok = st == MH_OK;
@@ -56,4 +65,26 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
     g_filters[g_count.load()] = filter;
     g_count.fetch_add(1, std::memory_order_release);
     return true;
+}
+
+bool cinder_smolstr_make(void* out, const char* ptr, size_t len) {
+    uint8_t* fn = resolve();
+    if (!fn) return false;
+    using new_t = void(__fastcall*)(void* out, const char* ptr, size_t len);
+    // Hooked: the trampoline skips the filters. Not hooked: the function itself.
+    new_t f = g_ok && g_orig ? (new_t)(void*)g_orig : (new_t)(void*)fn;
+    f(out, ptr, len);
+    return true;
+}
+
+void cinder_smolstr_drop(void* s) {
+    uint8_t* b = (uint8_t*)s;
+    if (b[0] != 25) return;   // 0..23 inline, 24 static: nothing owned
+    // 25: Arc<str> {ptr, len} at +8; ArcInner = {strong, weak, bytes}.
+    static auto dealloc = (void (*)(void*, size_t, size_t))cinder_symbol_opt("rust_dealloc");
+    auto* inner = *(volatile LONG64**)(b + 8);
+    size_t len = *(size_t*)(b + 16);
+    if (!inner || InterlockedDecrement64(inner) != 0) return;
+    if (InterlockedDecrement64(inner + 1) != 0 || !dealloc) return;
+    dealloc((void*)inner, (16 + len + 7) & ~size_t(7), 8);
 }

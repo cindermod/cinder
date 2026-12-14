@@ -2,11 +2,12 @@
  * Cinder port of Vencord's PlatformIndicators (Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven).
  *
  * Same settings and the same data (each user's client status from presences; your own from your
- * sessions). Phoenix has no member-list or profile-badge slots Cinder can add to yet, so only the
- * "Inside messages" location works: the platforms are shown as text after the message's time
- * ("2:41 PM  ·  desktop, mobile") instead of coloured icons with tooltips.
+ * sessions). The platforms are text instead of coloured icons with tooltips: after the message's
+ * time ("2:41 PM  ·  Desktop, Mobile") and after the name in the server member list. Phoenix has no
+ * profile-badge slot Cinder can add to yet.
  */
 
+import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";
 import { addMessageDecoration, removeMessageDecoration } from "@api/MessageDecorations";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -23,8 +24,8 @@ const platformMap: Record<string, string> = {
 const indicatorLocations = {
     list: {
         description: "In the member list",
-        onEnable: () => { },
-        onDisable: () => { }
+        onEnable: () => addMemberListDecorator("platform-indicator", props => renderPlatformIndicators(props.user), "guilds"),
+        onDisable: () => removeMemberListDecorator("platform-indicator")
     },
     badges: {
         description: "In user profiles, as badges",
@@ -43,7 +44,7 @@ const settings = definePluginSettings({
         Object.entries(indicatorLocations).map(([key, value]) => {
             return [key, {
                 type: OptionType.BOOLEAN,
-                description: `Show indicators ${value.description.toLowerCase()}` + (key === "messages" ? "" : " (not on Phoenix yet)"),
+                description: `Show indicators ${value.description.toLowerCase()}` + (key === "badges" ? " (not on Phoenix yet)" : ""),
                 restartNeeded: true,
                 default: true
             }];

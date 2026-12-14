@@ -788,6 +788,16 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
     return true;
 }
 
+// MemberListDecoratorsAPI: the decorator text for a server member list row ("" = none). Phoenix's
+// UI thread: false when the JS thread is busy.
+bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
+    return true;
+}
+
 // ForceOwnerCrown: the owner of guild `id` (0 when not known). Phoenix's UI thread: false when the
 // JS thread is busy.
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {

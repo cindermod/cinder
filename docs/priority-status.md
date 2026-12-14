@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 46, partial 8, n/a 12, stock 4, todo 24, unknown 3
+Counts: core 8, done 46, partial 9, n/a 12, stock 4, todo 23, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -47,7 +47,7 @@ Counts: core 8, done 46, partial 8, n/a 12, stock 4, todo 24, unknown 3
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
-| MemberListDecoratorsAPI | todo D | row props found: member_row_a/b/c, MemberRowProps +0x08 guild, +0x240 name (SmolStr), +0x270 user, +0x29e is_owner |
+| MemberListDecoratorsAPI | partial | text after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`); no icons/tooltips, takes the name's colour; DM list not yet
 | MessageAccessoriesAPI | todo D | needs - |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
@@ -70,7 +70,7 @@ Counts: core 8, done 46, partial 8, n/a 12, stock 4, todo 24, unknown 3
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | todo C | the Pin DM item is now possible (user-context / gdm-context); reordering the DM list needs a hook on its sort |
-| PlatformIndicators | partial | "Inside messages" as text after the header time; member list and profile badges not on Phoenix yet |
+| PlatformIndicators | partial | as text: after the header time in messages and after the name in the server member list; profile badges not on Phoenix yet
 | PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
