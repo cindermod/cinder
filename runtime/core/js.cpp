@@ -25,6 +25,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <wincodec.h>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -300,6 +301,42 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
+// __native.decodeImage(bytes): decodes a PNG, JPEG, GIF (first frame), BMP or TIFF with Windows
+// Imaging Component into { width, height, data } (data: ArrayBuffer of RGBA, straight alpha), or
+// null. Up to 4096x4096. Synchronous; for small images (avatars, emoji, stickers).
+JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_NULL;
+    std::string bytes = arg_bytes(ctx, argv[0]);
+    if (bytes.empty() || bytes.size() > (64u << 20)) return JS_NULL;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* f = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    JSValue out = JS_NULL;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+        SUCCEEDED(f->CreateStream(&st)) &&
+        SUCCEEDED(st->InitializeFromMemory((BYTE*)bytes.data(), (DWORD)bytes.size())) &&
+        SUCCEEDED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) &&
+        SUCCEEDED(frame->GetSize(&w, &h)) && w && h && w <= 4096 && h <= 4096 &&
+        SUCCEEDED(f->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+        std::string px((size_t)w * h * 4, '\0');
+        if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), (BYTE*)px.data()))) {
+            out = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, out, "width", JS_NewInt32(ctx, (int)w));
+            JS_SetPropertyStr(ctx, out, "height", JS_NewInt32(ctx, (int)h));
+            JS_SetPropertyStr(ctx, out, "data", JS_NewArrayBufferCopy(ctx, (const uint8_t*)px.data(), px.size()));
+        }
+    }
+    for (IUnknown* u : {(IUnknown*)conv, (IUnknown*)frame, (IUnknown*)dec, (IUnknown*)st, (IUnknown*)f}) if (u) u->Release();
+    if (SUCCEEDED(co)) CoUninitialize();
+    return out;
+}
+
 // __native.requestRedraw(): asks Phoenix's windows to draw again (after data plugins show changed).
 JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
     native_page_request_redraw();
@@ -409,7 +446,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));

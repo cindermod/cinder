@@ -25,6 +25,8 @@ for (const name of readdirSync(join(root, "plugins"))) {
             target: "es2023",
             platform: "neutral",
             external: ["@*", "cinder/*"],
+            nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
+            mainFields: ["module", "main"],
             jsx: "transform",
             jsxFactory: "__cinder.h",
             jsxFragment: "__cinder.Fragment",
