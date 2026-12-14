@@ -319,3 +319,18 @@ All three run on Phoenix's async worker threads. Keep callbacks short and synchr
 3. Confirm the InnerResponse offsets (+0x60 status, +0x68 body) on a `GET /channels/:id/messages`.
 4. Map the multipart/stream entry `0xa472ae0` (24 callers) if message sends with attachments need content rewriting.
 5. Policy note: docs/inprocess-design.md says nothing may change what is sent to Discord in a way an official client would not send. Rewriting message content is within that rule. Blocking typing and science is too, since the official client can be configured not to send them. Keep any header or body changes inside that limit.
+
+## Bytes vtable calling convention (verified 2026-12-14)
+
+Phoenix's `bytes` vtable is `{clone, to_vec, to_mut, is_unique, drop}` (STATIC_VTABLE at
+`0x1676c930`, SHARED at `0x1676c9d8`, promotable ones right after), but the arguments are not what
+the Rust signatures suggest:
+
+| entry | call |
+|---|---|
+| clone | `clone(Bytes* out, AtomicPtr* &data, ptr, len)` (SHARED clone starts `mov rdx, [rdx]`) |
+| is_unique | `is_unique(AtomicPtr* &data)` (`mov rcx, [rcx]`) |
+| drop | `drop(void* data, ptr, len)`: the data **word itself**. Phoenix's Bytes drop (`0x90b0`) loads `[bytes+0x18]` before the call, SHARED drop does `lock dec [rcx+0x10]` on it directly. |
+
+Passing `&data` to drop (as bytes' source reads) corrupted the heap: a SHARED body's drop then
+decremented a "ref count" inside our own struct and freed garbage.
