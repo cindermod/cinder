@@ -13,11 +13,12 @@
 #include <deque>
 #include "msglog.h"
 #include "settings.h"
+#include "probe.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
 
-static void vp_log(const char* fmt, ...) {
+void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
     SYSTEMTIME t; GetLocalTime(&t);
@@ -120,12 +121,15 @@ static bool install(const std::string& json, uint8_t* base, const char* name, vo
     return st == MH_OK;
 }
 
+static std::wstring g_dir;
+
 static DWORD WINAPI vp_main(LPVOID self) {
     wchar_t* local = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
         std::wstring dir = std::wstring(local) + L"\\Cinder";
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
+        g_dir = dir;
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
         cinder_settings_init(dir + L"\\settings.json");
         msglog_open(dir + L"\\msglog.jsonl");
@@ -143,6 +147,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;
 }
 
