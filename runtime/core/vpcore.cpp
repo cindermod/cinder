@@ -9,6 +9,7 @@
 #include <string>
 #include <mutex>
 #include <atomic>
+#include <intrin.h>
 #include <unordered_map>
 #include "MinHook.h"
 #include <deque>
@@ -133,9 +134,10 @@ static std::deque<std::string> g_inject_queue;
 
 bool gateway_can_inject() { return g_on_message_orig && g_decode_text; }
 
+static void wake_gateway();
 void gateway_inject(std::string frame) {
-    std::lock_guard<std::mutex> lk(g_inject_mu);
-    g_inject_queue.push_back(std::move(frame));
+    { std::lock_guard<std::mutex> lk(g_inject_mu); g_inject_queue.push_back(std::move(frame)); }
+    wake_gateway();
 }
 
 static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint64_t a6) {
@@ -166,11 +168,67 @@ static void drain_injected(void* transport, uint64_t a5, uint64_t a6) {
 
 static std::wstring g_dir;
 
+// --- instant delivery. Queued frames are decoded inside gateway_on_message, which only runs when
+// the gateway task receives a websocket message. gateway_ws_next(out, stream, cx) is the task's
+// poll of its merged input stream (websocket messages and internal commands). When frames are
+// queued and it has nothing, it returns an empty binary message instead; gateway_on_message
+// recognises it by its data pointer, decodes the queued frames and reports "no event", so the
+// task processes them exactly as if they had arrived with a real message.
+// The task is woken through the Waker of its last poll (Context's first field -> Waker).
+using ws_next_t = void*(__fastcall*)(void* out, void* stream, void* cx);
+static ws_next_t g_ws_next_orig = nullptr;
+static uint8_t* g_gw_poll = nullptr;              // gateway_poll start: ws_next's caller check
+static const uint8_t kEmptyMessage[1] = {0};      // dangling-but-valid pointer of the empty message
+constexpr int64_t kWsPending = -2, kWsMessage = 26, kMsgBinary = 3;
+static std::atomic<bool> g_empty_sent{false};
+static std::atomic<ULONGLONG> g_empty_at{0};
+static std::atomic<void*> g_wake_data{nullptr};
+static std::atomic<void**> g_wake_vt{nullptr};
+static std::atomic<ULONGLONG> g_last_poll{0};
+static uint8_t* g_exe_lo = nullptr; static uint8_t* g_exe_hi = nullptr;
+
+static bool inject_pending() { std::lock_guard<std::mutex> lk(g_inject_mu); return !g_inject_queue.empty(); }
+
+static void capture_waker(void* cx) {
+    __try {
+        void** waker = *(void***)cx;              // &Waker = RawWaker { data, vtable } in some order
+        void* a = waker[0]; void* b = waker[1];
+        auto in_exe = [](void* p) { return (uint8_t*)p >= g_exe_lo && (uint8_t*)p < g_exe_hi; };
+        if (in_exe(b) && !in_exe(a)) { g_wake_data = a; g_wake_vt = (void**)b; }
+        else if (in_exe(a) && !in_exe(b)) { g_wake_data = b; g_wake_vt = (void**)a; }
+        g_last_poll = GetTickCount64();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+static void wake_gateway() {
+    void** vt = g_wake_vt; void* data = g_wake_data;
+    if (!vt || GetTickCount64() - g_last_poll > 90000) return;   // task gone or idle: next message delivers
+    __try { ((void(*)(void*))vt[2])(data); }                      // RawWakerVTable::wake_by_ref
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_wake_vt = nullptr; }
+}
+
+static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
+    void* r = g_ws_next_orig(out, stream, cx);
+    uint8_t* ret = (uint8_t*)_ReturnAddress();
+    if (!g_gw_poll || ret < g_gw_poll || ret > g_gw_poll + 0x20000) return r;   // another stream
+    capture_waker(cx);
+    int64_t* q = (int64_t*)out;
+    if (q[0] != kWsPending || !inject_pending()) return r;
+    if (g_empty_sent && GetTickCount64() - g_empty_at < 5000) return r;          // one in flight
+    q[0] = kWsMessage; q[1] = kMsgBinary;                     // Ready(message: Binary(Vec { cap, ptr, len }))
+    q[2] = 0; q[3] = (int64_t)(uintptr_t)kEmptyMessage; q[4] = 0; q[5] = 0;      // cap 0: never freed
+    g_empty_sent = true; g_empty_at = GetTickCount64();
+    return r;
+}
+
 
 static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6) {
-    bool pending;
-    { std::lock_guard<std::mutex> lk(g_inject_mu); pending = !g_inject_queue.empty(); }
-    if (pending && g_decode_text) drain_injected(transport, a5, a6);
+    if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
+    if (r8 == (void*)kEmptyMessage) {   // ours (see ws_next_hook): nothing of its own to decode
+        g_empty_sent = false;
+        *(int64_t*)out = -1;            // None
+        return out;
+    }
     return g_on_message_orig(out, transport, r8, nbytes, a5, a6);
 }
 
@@ -237,6 +295,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
         if (find_symbol(json, "gateway_decode_text", s) && head_matches(exe + s.rva, s.head)) {
             if (install(json, exe, "gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
                 g_decode_text = (decode_text_t)(exe + s.rva);
+            {
+                auto* nt = (IMAGE_NT_HEADERS*)(exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
+                g_exe_lo = exe; g_exe_hi = exe + nt->OptionalHeader.SizeOfImage;
+                g_gw_poll = cinder_symbol("gateway_poll");
+                if (!g_gw_poll || !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
+                    vp_log("inject: no instant delivery, injected events wait for the next gateway message");
+            }
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
     }
     {

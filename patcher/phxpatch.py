@@ -290,6 +290,32 @@ def sym_gateway_poll(img):
     return funcs.pop()
 
 
+def sym_gateway_ws_next(img):
+    """fn(out, stream, cx): the gateway websocket's Stream::poll_next, called from gateway_poll.
+    The one call in gateway_poll whose result tag is compared with -2 (Poll::Pending) and then
+    dispatched through a jump table on tag - 0x17 (the Message variants)."""
+    poll = sym_gateway_poll(img)
+    b, e = img.func_of(poll)
+    ins = list(img.disasm(b, e))
+    out = set()
+    for k, i in enumerate(ins):
+        if i.mnemonic != "call" or not i.op_str.startswith("0x"):
+            continue
+        tail = ins[k + 1:k + 5]
+        reg = next((x.op_str.split(",")[0] for x in tail if x.mnemonic == "cmp" and x.op_str.endswith(", -2")), None)
+        if reg is None or " " in reg:
+            continue
+        # Message dispatch: mov rax, <tag reg>; sub rax, 0x17; mov ecx, 7 (Text..Frame, else Err)
+        body = [(x.mnemonic, x.op_str) for x in ins[k + 1:k + 60]]
+        for j in range(len(body) - 2):
+            if body[j] == ("mov", f"rax, {reg}") and body[j + 1] == ("sub", "rax, 0x17") and body[j + 2] == ("mov", "ecx, 7"):
+                out.add(int(i.op_str, 16))
+                break
+    if len(out) != 1:
+        raise PatchError(f"gateway_ws_next: expected 1 websocket poll_next in gateway_poll, found {len(out)}")
+    return out.pop()
+
+
 def sym_gateway_decode_text(img):
     """fn(out, transport, ptr, len, a5, a6): gateway_decode on an uncompressed text frame.
     A small caller of gateway_decode that stores ptr (r8) and len (r9) as the frame slice;
@@ -484,6 +510,7 @@ SYMBOLS = [
     ("gateway_on_message", sym_gateway_on_message, "discord.exe"),
     ("gateway_decode_text", sym_gateway_decode_text, "discord.exe"),
     ("gateway_poll", sym_gateway_poll, "discord.exe"),
+    ("gateway_ws_next", sym_gateway_ws_next, "discord.exe"),
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("icon_names", sym_icon_names, "discord.exe"),
