@@ -17,6 +17,7 @@ runtime/test/*.dll
 __pycache__/
 *.pyc
 runtime/test/*.jsonl
+runtime/test/settings_ui_test.json*
 sandbox-online/
 build-sbx/
 sandbox-phx/
