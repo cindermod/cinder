@@ -151,10 +151,21 @@ static DWORD WINAPI vp_main(LPVOID self) {
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
     {
-        Symbol s;
-        if (!find_symbol(json, "text_paint", s)) vp_log("hook text_paint: not in symbol map (text-only MessageLogger)");
-        else if (!head_matches(exe + s.rva, s.head)) vp_log("hook text_paint: bytes do not match this build, skipped");
-        else if (render_install(exe + s.rva)) msglog_set_styled(true);   // Vencord look from here on
+        // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
+        // other two cover plain text blocks and single shaped lines.
+        const char* names[3] = {"text_paint", "wrapped_line_paint", "shaped_line_paint"};
+        bool any = false, body = false;
+        for (int k = 0; k < 3; k++) {
+            Symbol s;
+            if (!find_symbol(json, names[k], s)) { vp_log("hook %s: not in symbol map", names[k]); continue; }
+            if (!head_matches(exe + s.rva, s.head)) { vp_log("hook %s: bytes do not match this build, skipped", names[k]); continue; }
+            bool ok = render_install(k, names[k], exe + s.rva);
+            any |= ok;
+            if (k == 1) body = ok;
+        }
+        if (body) msglog_set_styled(true);   // Vencord look from here on
+        else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
+        (void)any;
     }
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;

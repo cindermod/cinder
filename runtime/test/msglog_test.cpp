@@ -49,12 +49,17 @@ int main() {
     fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":true}}})", f); fclose(f);
     Sleep(1100);
     msglog_set_styled(true);
-    const std::string OLD = "\xE2\x80\x8C\xE2\x80\x8B", DEL = "\xE2\x80\x8B\xE2\x80\x8C";
+    const std::string OLD = "\xE2\x80\x8C", DEL = "\xE2\x80\x8D";
+    const std::string HIST = "line" + OLD + " one" + OLD + "\nline" + OLD + " two" + OLD + " (edited)" + OLD + "\n";
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"120","channel_id":"900","content":"line one\nline two","author":{"id":"45","username":"d"}}})J");
     auto se = nlohmann::json::parse(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"120","channel_id":"900","content":"new","author":{"id":"45","username":"d"}}})J"), nullptr, false);
-    check(!se.is_discarded() && se["d"]["content"] == "line one" + OLD + "\nline two (edited)" + OLD + "\nnew", "styled edit: old version above, faded markers");
+    check(!se.is_discarded() && se["d"]["content"] == HIST + "new", "styled edit: old version above, faded markers");
     auto sd = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"120","channel_id":"900"}})J"), nullptr, false);
-    check(!sd.is_discarded() && sd["d"]["content"] == "line one" + OLD + "\nline two (edited)" + OLD + "\nnew" + DEL, "styled delete: red marker, no badge line");
+    check(!sd.is_discarded() && sd["d"]["content"] == HIST + "new" + DEL, "styled delete: red marker, no badge line");
+    // markdown syntax and URLs keep working
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"121","channel_id":"900","content":"# big https://x.y/z","author":{"id":"45","username":"d"}}})J");
+    auto su = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"121","channel_id":"900"}})J"), nullptr, false);
+    check(!su.is_discarded() && su["d"]["content"] == "# big" + DEL + " " + DEL + "https://x.y/z", "heading kept, URL marked in front");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

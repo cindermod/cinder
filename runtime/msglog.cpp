@@ -11,6 +11,8 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <cstring>
+#include <cctype>
 #include <unordered_map>
 #include "json.hpp"
 
@@ -107,22 +109,43 @@ std::string one_line(std::string s, size_t max) {
     return s;
 }
 
-// Invisible line-end markers that render.cpp recolors at paint time.
-const char kMarkDeleted[] = "\xE2\x80\x8B\xE2\x80\x8C";   // U+200B U+200C
-const char kMarkOld[] = "\xE2\x80\x8C\xE2\x80\x8B";       // U+200C U+200B
+// Invisible word markers that render.cpp recolors at paint time. Phoenix lays message text
+// out word by word, so every word of a marked line carries one. Phoenix drops U+200B and U+2060
+// from message text and collapses runs of zero-width characters to the first one, so each
+// marker is a single ZWJ / ZWNJ (both survive and never break a line).
+const char kMarkDeleted[] = "\xE2\x80\x8D";   // U+200D (ZWJ)
+const char kMarkOld[] = "\xE2\x80\x8C";       // U+200C (ZWNJ)
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
-// Appends mark to every line of s (and suffix to the last line).
+// Bare markdown syntax at a line start (#, ##, -#, >, >>>, -, *, 1.) must stay untouched.
+bool md_syntax(const std::string& w) {
+    if (w.empty()) return true;
+    bool digits = true;
+    for (size_t i = 0; i + 1 < w.size(); i++) digits &= isdigit((unsigned char)w[i]) != 0;
+    if (digits && w.size() >= 2 && (w.back() == '.' || w.back() == ')')) return true;
+    for (char c : w) if (!strchr("#->*", c)) return false;
+    return true;
+}
+
+// Marks every word of every line of s (suffix, or prefix for URLs so links stay intact),
+// then appends suffix (already marked) to the last line.
 std::string mark_lines(const std::string& s, const char* mark, const char* suffix = "") {
-    std::string out;
-    size_t a = 0;
-    while (true) {
-        size_t b = s.find('\n', a);
-        std::string line = s.substr(a, b == std::string::npos ? std::string::npos : b - a);
-        if (b == std::string::npos) { out += line + suffix + mark; break; }
-        out += line + mark + "\n";
-        a = b + 1;
+    std::string out, word;
+    bool line_start = true;
+    auto flush = [&]() {
+        if (word.empty()) return;
+        if (line_start && md_syntax(word)) out += word;
+        else if (word.find("://") != std::string::npos) out += mark + word;
+        else out += word + mark;
+        word.clear();
+        line_start = false;
+    };
+    for (char c : s) {
+        if (c == ' ' || c == '\n' || c == '\t') { flush(); out += c; if (c == '\n') line_start = true; }
+        else word += c;
     }
+    flush();
+    if (*suffix) { out += ' '; word = suffix; line_start = false; flush(); }
     return out;
 }
 
@@ -135,7 +158,7 @@ std::string compose(const json& hist, const std::string& current, bool deleted) 
         if (deleted) out = (out.empty() ? std::string() : out + "\n") + "-# \xF0\x9F\x97\x91\xEF\xB8\x8F deleted";
         return out;
     }
-    for (const json& h : hist) out += mark_lines(h.get<std::string>(), kMarkOld, " (edited)") + "\n";
+    for (const json& h : hist) out += mark_lines(h.get<std::string>(), kMarkOld, "(edited)") + "\n";
     return out + (deleted ? mark_lines(current, kMarkDeleted) : current);
 }
 
