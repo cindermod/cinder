@@ -17,6 +17,8 @@ const raw = new WeakMap();       // Message -> the message as Discord sent it (m
 const MAX_PER_CHANNEL = 100, MAX_CHANNELS = 300;
 const readStates = new Map();    // channelId -> last acked message id
 const lastMessageIds = new Map(); // channelId -> newest message id seen
+const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
+const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 let me = undefined;
 let selectedChannelId = undefined, selectedGuildId = undefined;
 
@@ -64,14 +66,33 @@ function putMember(guildId, m) {
     if (!members.has(guildId)) members.set(guildId, new Map());
     const mem = Object.assign(members.get(guildId).get(uid) ?? {}, m, { userId: uid, guildId });
     mem.nick ??= null;
+    mem.communicationDisabledUntil = mem.communication_disabled_until ?? null;
+    mem.joinedAt = mem.joined_at;
     members.get(guildId).set(uid, mem);
+}
+
+// Voice states (Vencord's VoiceStateStore): guildId ("@me" for calls) -> Map(userId -> state).
+function putVoiceState(v, guildId) {
+    const uid = v?.user_id ?? v?.member?.user?.id;
+    if (!uid) return;
+    const gid = v.guild_id ?? guildId ?? "@me";
+    if (v.member) putMember(gid, v.member);
+    for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
+    if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
+    if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
+    voiceStates.get(gid).set(uid, {
+        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
+        mute: !!v.mute, deaf: !!v.deaf, selfMute: !!v.self_mute, selfDeaf: !!v.self_deaf,
+        selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
+        requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null,
+    });
 }
 
 function putGuild(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
-    delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences;
+    delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
     if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, r]));
     guild.getRole ??= id => guild.roles[id];
@@ -81,6 +102,10 @@ function putGuild(g) {
     for (const t of g.threads ?? []) putChannel(t, g.id);
     for (const m of g.members ?? []) putMember(g.id, m);
     for (const p of g.presences ?? []) putPresence(p);
+    if (Array.isArray(g.voice_states)) {
+        voiceStates.delete(g.id);
+        for (const v of g.voice_states) putVoiceState(v, g.id);
+    }
 }
 
 function putPresence(p) {
@@ -146,11 +171,43 @@ const handlers = {
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
-    GUILD_DELETE(d) { if (!d.unavailable) guilds.delete(d.id); },
+    GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
-    GUILD_MEMBER_ADD(d) { putMember(d.guild_id, d); }, GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
-    GUILD_MEMBER_REMOVE(d) { members.get(d.guild_id)?.delete(d.user?.id); },
+    GUILD_MEMBER_ADD(d) {
+        putMember(d.guild_id, d);
+        const g = guilds.get(d.guild_id);
+        if (g && typeof g.member_count === "number") g.member_count++;
+    },
+    GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    GUILD_MEMBER_REMOVE(d) {
+        members.get(d.guild_id)?.delete(d.user?.id);
+        const g = guilds.get(d.guild_id);
+        if (g && typeof g.member_count === "number" && g.member_count > 0) g.member_count--;
+    },
+    // The member list Phoenix shows (lazy guild subscription): counts and the listed members.
+    GUILD_MEMBER_LIST_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (g && typeof d.member_count === "number") g.member_count = d.member_count;
+        if (Array.isArray(d.groups) && d.groups.length && d.groups[0].id !== "unknown")
+            onlineCounts.set(d.guild_id, d.groups.reduce((n, gr) => n + (gr.id === "offline" ? 0 : gr.count ?? 0), 0));
+        else if (typeof d.online_count === "number") onlineCounts.set(d.guild_id, d.online_count);
+        for (const op of d.ops ?? []) for (const it of op.items ?? (op.item ? [op.item] : [])) {
+            if (!it?.member?.user) continue;
+            putMember(d.guild_id, it.member);
+            if (it.member.presence) putPresence({ ...it.member.presence, user: it.member.user });
+        }
+    },
+    VOICE_STATE_UPDATE(d) { putVoiceState(d); },
+    // Guilds Phoenix is not subscribed to get their member/voice changes in batches.
+    PASSIVE_UPDATE_V2(d) {
+        const gid = d?.guild_id;
+        if (!gid) return;
+        for (const m of d.updated_members ?? []) putMember(gid, m);
+        for (const c of d.updated_channels ?? []) if (channels.has(c?.id)) putChannel(c, gid);
+        for (const v of d.updated_voice_states ?? []) putVoiceState(v, gid);
+        for (const r of d.removed_voice_states ?? []) voiceStates.get(gid)?.delete(typeof r === "string" ? r : r?.user_id);
+    },
     GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE: putPresence,
@@ -224,6 +281,113 @@ export const GuildMemberStore = {
     isMember: (gid, uid) => !!members.get(gid)?.has(uid),
 };
 
+// Member counts: total from the guild (READY / GUILD_CREATE, kept current by member add/remove and
+// the member list), online only once Phoenix has received a member list for the guild.
+export const GuildMemberCountStore = {
+    ...listeners(),
+    getMemberCount: gid => guilds.get(gid)?.member_count ?? guilds.get(gid)?.approximate_member_count,
+    getMemberCounts: () => Object.fromEntries([...guilds.values()].map(g => [g.id, g.member_count])),
+    getOnlineCount: gid => onlineCounts.get(gid),
+};
+
+// Roles, highest position first (the @everyone role, whose id is the guild's, last).
+const sortedRoles = gid => Object.values(guilds.get(gid)?.roles ?? {})
+    .sort((a, b) => (b.position ?? 0) - (a.position ?? 0) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+export const GuildRoleStore = {
+    ...listeners(),
+    getRolesSnapshot: gid => ({ ...(guilds.get(gid)?.roles ?? {}) }),
+    getUnsafeMutableRoles: gid => guilds.get(gid)?.roles ?? {},
+    getSortedRoles: sortedRoles,
+    getRole: (gid, rid) => guilds.get(gid)?.roles?.[rid],
+    getManyRoles: (gid, ids) => ids.map(id => guilds.get(gid)?.roles?.[id]).filter(Boolean),
+    getEveryoneRole: guild => guilds.get(guild?.id ?? guild)?.roles?.[guild?.id ?? guild],
+    getNumRoles: gid => Object.keys(guilds.get(gid)?.roles ?? {}).length,
+};
+
+export const VoiceStateStore = {
+    ...listeners(),
+    getAllVoiceStates: () => Object.fromEntries([...voiceStates].map(([g, m]) => [g, Object.fromEntries(m)])),
+    getVoiceStates: gid => Object.fromEntries(voiceStates.get(gid ?? "@me") ?? []),
+    getVoiceState: (gid, uid) => voiceStates.get(gid ?? "@me")?.get(uid),
+    getVoiceStatesForChannel: cid => {
+        const out = {};
+        for (const m of voiceStates.values()) for (const [uid, v] of m) if (v.channelId === cid) out[uid] = v;
+        return out;
+    },
+    getVoiceStateForChannel: (cid, uid = me?.id) => {
+        for (const m of voiceStates.values()) { const v = m.get(uid); if (v?.channelId === cid) return v; }
+        return undefined;
+    },
+    getVoiceStateForUser: uid => {
+        for (const m of voiceStates.values()) { const v = m.get(uid); if (v) return v; }
+        return undefined;
+    },
+    getUserVoiceChannelId: (gid, uid) => voiceStates.get(gid ?? "@me")?.get(uid)?.channelId,
+    isInChannel: (cid, uid = me?.id) => VoiceStateStore.getVoiceStateForChannel(cid, uid) != null,
+};
+
+// Discord's permission bits (Vencord: PermissionsBits from @webpack/common).
+export const PermissionsBits = Object.freeze({
+    CREATE_INSTANT_INVITE: 1n << 0n, KICK_MEMBERS: 1n << 1n, BAN_MEMBERS: 1n << 2n, ADMINISTRATOR: 1n << 3n,
+    MANAGE_CHANNELS: 1n << 4n, MANAGE_GUILD: 1n << 5n, ADD_REACTIONS: 1n << 6n, VIEW_AUDIT_LOG: 1n << 7n,
+    PRIORITY_SPEAKER: 1n << 8n, STREAM: 1n << 9n, VIEW_CHANNEL: 1n << 10n, SEND_MESSAGES: 1n << 11n,
+    SEND_TTS_MESSAGES: 1n << 12n, MANAGE_MESSAGES: 1n << 13n, EMBED_LINKS: 1n << 14n, ATTACH_FILES: 1n << 15n,
+    READ_MESSAGE_HISTORY: 1n << 16n, MENTION_EVERYONE: 1n << 17n, USE_EXTERNAL_EMOJIS: 1n << 18n,
+    VIEW_GUILD_ANALYTICS: 1n << 19n, CONNECT: 1n << 20n, SPEAK: 1n << 21n, MUTE_MEMBERS: 1n << 22n,
+    DEAFEN_MEMBERS: 1n << 23n, MOVE_MEMBERS: 1n << 24n, USE_VAD: 1n << 25n, CHANGE_NICKNAME: 1n << 26n,
+    MANAGE_NICKNAMES: 1n << 27n, MANAGE_ROLES: 1n << 28n, MANAGE_WEBHOOKS: 1n << 29n,
+    MANAGE_GUILD_EXPRESSIONS: 1n << 30n, USE_APPLICATION_COMMANDS: 1n << 31n, REQUEST_TO_SPEAK: 1n << 32n,
+    MANAGE_EVENTS: 1n << 33n, MANAGE_THREADS: 1n << 34n, CREATE_PUBLIC_THREADS: 1n << 35n,
+    CREATE_PRIVATE_THREADS: 1n << 36n, USE_EXTERNAL_STICKERS: 1n << 37n, SEND_MESSAGES_IN_THREADS: 1n << 38n,
+    USE_EMBEDDED_ACTIVITIES: 1n << 39n, MODERATE_MEMBERS: 1n << 40n, VIEW_CREATOR_MONETIZATION_ANALYTICS: 1n << 41n,
+    USE_SOUNDBOARD: 1n << 42n, CREATE_GUILD_EXPRESSIONS: 1n << 43n, CREATE_EVENTS: 1n << 44n,
+    USE_EXTERNAL_SOUNDS: 1n << 45n, SEND_VOICE_MESSAGES: 1n << 46n, SET_VOICE_CHANNEL_STATUS: 1n << 48n,
+    SEND_POLLS: 1n << 49n, USE_EXTERNAL_APPS: 1n << 50n, PIN_MESSAGES: 1n << 51n, BYPASS_SLOWMODE: 1n << 52n,
+});
+const ALL_PERMISSIONS = Object.values(PermissionsBits).reduce((a, b) => a | b, 0n);
+const big = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
+
+// Permissions computed from the stores, as Discord does: @everyone and member roles, owner and
+// ADMINISTRATOR, then the channel's (a thread's parent's) overwrites for @everyone, roles, member.
+// Timed-out members keep only VIEW_CHANNEL and READ_MESSAGE_HISTORY. Unknown members: no roles.
+function computePermissions(channelOrGuild, guildId, overwrites, userId = me?.id) {
+    let channel = channelOrGuild && !guilds.has(channelOrGuild.id) ? channelOrGuild : undefined;
+    const gid = guildId ?? channel?.guild_id ?? channel?.guildId ?? channelOrGuild?.id;
+    const guild = guilds.get(gid);
+    if (!guild || !userId) return 0n;
+    if (guild.owner_id === userId) return ALL_PERMISSIONS;
+    const member = members.get(gid)?.get(userId);
+    const roles = member?.roles ?? [];
+    let perms = big(guild.roles?.[gid]?.permissions);
+    for (const r of roles) perms |= big(guild.roles?.[r]?.permissions);
+    if (perms & PermissionsBits.ADMINISTRATOR) return ALL_PERMISSIONS;
+    if (channel && (channel.type === 10 || channel.type === 11 || channel.type === 12) && channel.parent_id)
+        channel = channels.get(channel.parent_id) ?? channel;
+    const ows = overwrites ? Object.values(overwrites) : channel?.permission_overwrites ?? [];
+    if (channel || overwrites) {
+        const everyone = ows.find(o => o.id === gid);
+        if (everyone) perms = (perms & ~big(everyone.deny)) | big(everyone.allow);
+        let allow = 0n, deny = 0n;
+        for (const o of ows) if ((o.type === 0 || o.type === "role") && o.id !== gid && roles.includes(o.id)) { allow |= big(o.allow); deny |= big(o.deny); }
+        perms = (perms & ~deny) | allow;
+        const mine = ows.find(o => (o.type === 1 || o.type === "member") && o.id === userId);
+        if (mine) perms = (perms & ~big(mine.deny)) | big(mine.allow);
+    }
+    const until = member?.communication_disabled_until;
+    if (until && Date.parse(until) > Date.now())
+        perms &= PermissionsBits.VIEW_CHANNEL | PermissionsBits.READ_MESSAGE_HISTORY;
+    return perms;
+}
+
+export const PermissionStore = {
+    ...listeners(),
+    computePermissions,
+    can: (permission, channelOrGuild, guildId, overwrites, userId) =>
+        (computePermissions(channelOrGuild, guildId, overwrites, userId) & BigInt(permission)) === BigInt(permission),
+    getChannelPermissions: channel => computePermissions(channel),
+    getGuildPermissions: guild => computePermissions(guilds.get(guild?.id ?? guild)),
+};
+
 export const RelationshipStore = {
     ...listeners(),
     getRelationshipType: uid => relationships.get(uid) ?? 0,
@@ -233,6 +397,8 @@ export const RelationshipStore = {
     getNickname: uid => nicknames.get(uid),
     isBlockedOrIgnored: uid => relationships.get(uid) === 2 || ignored.has(uid),
     getFriendIDs: () => [...relationships].filter(([, t]) => t === 1).map(([id]) => id),
+    getBlockedIDs: () => [...relationships].filter(([, t]) => t === 2).map(([id]) => id),
+    getIgnoredIDs: () => [...ignored],
     getRelationships: () => Object.fromEntries(relationships),
     getMutableRelationships: () => new Map(relationships),
 };

@@ -46,6 +46,7 @@ export const ClipboardUtils = Clipboard;
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
+    VoiceStateStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore,
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
