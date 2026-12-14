@@ -43,6 +43,7 @@ FUNCS = {
     "click_row_render": 0xe464865, "click_hitbox_is_hovered": 0x9b92300, "click_msg_command_mods": 0x6d811c5,
     # message decorations (runtime/ui/message_header.cpp)
     "header_time_build": 0x6b6c75e,
+    "submit_classify": 0xf1349a4,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

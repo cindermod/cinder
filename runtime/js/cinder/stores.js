@@ -184,10 +184,13 @@ const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.s
 
 // ---- gateway feed --------------------------------------------------------------------------------
 // Sessions as Vencord's SessionsStore has them: { sessionId, status, active, clientInfo: { client, os, version } }.
+let spotifyActivity = null;   // the Spotify activity Discord shows on you (from SESSIONS_REPLACE)
 function putSessions(list) {
     if (!Array.isArray(list)) return;
     sessions.clear();
+    spotifyActivity = null;
     for (const x of list) {
+        spotifyActivity ??= (x?.activities ?? []).find(a => a?.type === 2 && a.name === "Spotify" && a.sync_id) ?? null;
         if (!x?.session_id || x.session_id === "all") continue;
         sessions.set(x.session_id, {
             sessionId: x.session_id, status: x.status, active: !!x.active, activities: x.activities ?? [],
@@ -481,6 +484,31 @@ export const SessionsStore = {
     ...listeners(),
     getSessions: () => Object.fromEntries(sessions),
     getSession: () => undefined,
+};
+
+// Vencord's SpotifyStore, from the Spotify activity Discord shows on you (Phoenix has no Spotify
+// player connection of its own): getTrack() gives { id, name, duration, isLocal, album, artists }
+// while you listen; album/artist ids come from the activity's metadata.
+export const SpotifyStore = {
+    ...listeners(),
+    getTrack() {
+        const a = spotifyActivity;
+        if (!a) return null;
+        const names = (a.state ?? "").split("; ");
+        const ids = a.metadata?.artist_ids ?? [];
+        const img = a.assets?.large_image?.startsWith("spotify:") ? `https://i.scdn.co/image/${a.assets.large_image.slice(8)}` : undefined;
+        return {
+            id: a.sync_id, name: a.details ?? "", isLocal: false,
+            duration: a.timestamps?.end && a.timestamps?.start ? a.timestamps.end - a.timestamps.start : 0,
+            album: { id: a.metadata?.album_id, name: a.assets?.large_text ?? "", image: img && { url: img, width: 640, height: 640 } },
+            artists: ids.map((id, i) => ({
+                id, name: names[i] ?? "", type: "artist", uri: `spotify:artist:${id}`,
+                href: `https://api.spotify.com/v1/artists/${id}`, external_urls: { spotify: `https://open.spotify.com/artist/${id}` },
+            })),
+        };
+    },
+    isPlaying: () => !!spotifyActivity,
+    getActivity: () => spotifyActivity,
 };
 
 export const MessageStore = {

@@ -61,7 +61,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
@@ -70,6 +70,8 @@ Imports use Vencord's paths. What exists:
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
+| `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
+| `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
@@ -146,6 +148,14 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   message. Messages that join the group above show no header, so no decoration (as in Vencord).
   Rows Phoenix draws from its own cache before Cinder has seen the message get their decoration
   once Cinder has loaded the open channel's history around them (one request, then a redraw).
+- `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
+  picker cannot list them, so they run when you send a message typed as `/name ...`: a command
+  whose only option is a string takes the rest of the line (`/track check this out`), others take
+  `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
+  async; return `{ content }` to send a message, or use `sendBotMessage(channelId, { content })`
+  for a message only you see. `ATTACHMENT` options are not available.
+- npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
+  get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
@@ -155,7 +165,8 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   and `lastMessageId` also use each channel's `last_message_id` from READY.
 - `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
   sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
-  logged-in clients.
+  logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
+  Discord shows on you).
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally).
 

@@ -732,6 +732,14 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     return true;
 }
 
+// Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).
+// True when a Cinder command took it (the text must then not be sent).
+bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return false;
+    JsScope js(250);
+    return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

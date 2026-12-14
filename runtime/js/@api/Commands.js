@@ -1,13 +1,14 @@
 // Vencord's Commands API (src/api/Commands). Plugins list `commands` in definePlugin, or call
 // registerCommand(); each has a name, options and execute(args, ctx). On Phoenix the command picker
 // is not extensible, so a command runs when a message typed as "/name ..." is sent: Cinder parses
-// the options (see parseArgs), calls execute and sends what it returns ({ content }) instead.
+// the options (see parseArgs) and calls execute; text commands (BUILT_IN_TEXT, like /shrug) send
+// what execute returns ({ content }), as on Discord.
 //
 // Typing options: a command whose only option is a string ("message", as /shrug) takes the rest of
 // the line. Otherwise options are written "name:value" (quotes allowed, `name:"two words"`); a USER
 // option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number.
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
-import { ApplicationCommandOptionType } from "@vencord/discord-types/enums";
+import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
 import { ChannelStore, GuildStore } from "cinder/stores";
 import { sendMessage } from "@utils/discord";
@@ -118,10 +119,14 @@ C.runCommand = (text, channelId) => {
     Promise.resolve().then(async () => {
         const args = parseArgs(command, m[2] ?? "");
         const r = await command.execute(args, ctx);
-        if (r?.content) await sendMessage(channelId, { content: r.content });
-    }).catch(e => {
-        console.error(`[Commands] /${command.name} failed`, e);
-        sendBotMessage(channelId, { content: typeof e === "string" ? e : `Something went wrong running /${command.name}.` });
+        // As Discord does: only text commands (/shrug style) send what they return.
+        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
+            await sendMessage(channelId, { content: r.content });
+    }).catch(err => {
+        const msg = `An Error occurred while executing command "${command.name}"`;
+        const reason = err instanceof Error ? err.stack || err.message : String(err);
+        console.error(msg, err);
+        sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
     });
     return true;
 };

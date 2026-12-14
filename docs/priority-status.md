@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 38, partial 1, n/a 12, stock 3, todo 40, unknown 3
+Counts: core 8, done 40, partial 1, n/a 12, stock 3, todo 38, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -93,7 +93,7 @@ Counts: core 8, done 38, partial 1, n/a 12, stock 3, todo 40, unknown 3
 | SilentTyping | done | `runtime/plugins/silentTyping` |
 | SpotifyControls | todo D | needs UI_INJECT |
 | SpotifyCrack | todo B | needs HTTP_OUT, HTTP_IN, SETTINGS |
-| SpotifyShareCommands | todo B | needs HTTP_OUT, STORE |
+| SpotifyShareCommands | done | /track /album /artist typed in the message box; track from your Spotify activity |
 | StartupTimings | n/a | Electron/React timings |
 | Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | SuperReactionTweaks | todo D | needs UI_INJECT |
@@ -113,4 +113,4 @@ Counts: core 8, done 38, partial 1, n/a 12, stock 3, todo 40, unknown 3
 | VolumeBooster | todo C | needs AUDIO |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
-| petpet | todo C | needs REST_CALL, NATIVE, HTTP_OUT |
+| petpet | done | /petpet url: or user:; the GIF is sent right away; no image attachment option |
