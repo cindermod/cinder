@@ -8,6 +8,7 @@
  * whole file and refuses files over 10 MiB the same way.
  */
 
+import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin from "@utils/types";
@@ -36,7 +37,7 @@ async function copyFile(a: any) {
         copyWithToast(await res.text());
     } catch (e) {
         console.error("[CopyFileContents] download failed", e);
-        showToast("Could not download the file", Toasts.Type.FAILURE);
+        showNotification({ title: "CopyFileContents", body: `Could not download ${a.filename}` });
     }
 }
 

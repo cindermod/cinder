@@ -175,7 +175,7 @@ export default definePlugin({
             const author = message.author;
             const items = [
                 author?.id && !message.webhook_id && (
-                    <Menu.MenuItem id="perm-viewer-user" label={author.globalName ?? author.username} icon="ShieldUser"
+                    <Menu.MenuItem id="perm-viewer-user" label={UserStore.getUser(author.id)?.globalName ?? author.global_name ?? author.username} icon="ShieldUser"
                         action={() => viewUserPermissions(guildId, author.id)} />
                 ),
                 <Menu.MenuItem id="perm-viewer-channel" label={`#${channel.name}`} icon="ShieldLock"
