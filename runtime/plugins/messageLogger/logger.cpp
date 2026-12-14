@@ -373,3 +373,65 @@ MsgLogStats msglog_stats() {
 }
 
 void msglog_set_styled(bool on) { g_styled = on; }
+
+namespace {
+json clean(const json& full) {
+    json d = full;
+    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off"}) d.erase(k);
+    return d;
+}
+std::string dump_frame(const char* t, const json& d) {
+    return json({{"t", t}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
+}
+} // namespace
+
+MsgLogMenuState msglog_menu_state(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    MsgLogMenuState st;
+    Cached* c = find(id);
+    if (!c) return st;
+    st.cached = true;
+    st.deleted = c->full.value("_cinder_deleted", false);
+    st.edited = !c->full.value("_cinder_history", json::array()).empty();
+    st.highlight_off = c->full.value("_cinder_hl_off", false);
+    return st;
+}
+
+std::string msglog_toggle_highlight(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Cached* c = find(id);
+    if (!c || !c->full.value("_cinder_deleted", false)) return {};
+    bool off = !c->full.value("_cinder_hl_off", false);
+    c->full["_cinder_hl_off"] = off;
+    json d = clean(c->full);
+    d["content"] = compose(c->full.value("_cinder_history", json::array()), c->original, !off);
+    return dump_frame("MESSAGE_UPDATE", d);
+}
+
+std::string msglog_clear_history(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Cached* c = find(id);
+    if (!c) return {};
+    if (c->full.value("_cinder_deleted", false)) {
+        json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
+        if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
+        g_order.erase(c->lru);
+        g_cache.erase(id);
+        return dump_frame("MESSAGE_DELETE", d);
+    }
+    c->full.erase("_cinder_history");
+    json d = clean(c->full);
+    d["content"] = c->original;
+    return dump_frame("MESSAGE_UPDATE", d);
+}
+
+std::string msglog_update_frame(const std::string& id, const std::string& content) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Cached* c = find(id);
+    if (!c) return {};
+    json d = c->full;
+    d.erase("_cinder_deleted");
+    d.erase("_cinder_history");
+    d["content"] = content;
+    return json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
+}

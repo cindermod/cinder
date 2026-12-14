@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <mutex>
+#include <atomic>
 #include <unordered_map>
 #include "MinHook.h"
 #include <deque>
@@ -16,6 +17,10 @@
 #include "core/settings.h"
 #include "ui/settings_ui.h"
 #include "core/probe.h"
+#include "core/gateway.h"
+#include "core/context_menu.h"
+#include "core/plugins.h"
+#include "core/symbols.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
@@ -83,7 +88,10 @@ static std::string event_name(const uint8_t* p, size_t len) {
 }
 
 // Returns a replacement frame (stable pointer) or nullptr.
+static thread_local bool g_injecting = false;
+
 static const std::string* on_gateway_message(const uint8_t* ptr, size_t len) {
+    if (g_injecting) return nullptr;   // our own frame: already in its final form
     std::string name = event_name(ptr, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
@@ -112,6 +120,80 @@ static void* __fastcall parse_b_hook(void* out, const uint8_t* ptr, size_t len) 
     return g_parse_b_orig(out, ptr, len);
 }
 
+// --- frame injection. gateway_on_message(out, transport, _, nbytes, a5, a6) runs on the gateway
+// task for every inbound websocket message; gateway_decode_text(out, transport, ptr, len, a5, a6)
+// decodes one uncompressed text frame into the transport's event queue. Queued frames are
+// decoded right before the next real message, with that call's transport and trailing arguments.
+using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6);
+using decode_text_t = void*(__fastcall*)(void* out, void* transport, const uint8_t* p, size_t n, uint64_t a5, uint64_t a6);
+static on_message_t g_on_message_orig = nullptr;
+static decode_text_t g_decode_text = nullptr;
+static std::mutex g_inject_mu;
+static std::deque<std::string> g_inject_queue;
+
+bool gateway_can_inject() { return g_on_message_orig && g_decode_text; }
+
+void gateway_inject(std::string frame) {
+    std::lock_guard<std::mutex> lk(g_inject_mu);
+    g_inject_queue.push_back(std::move(frame));
+}
+
+static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint64_t a6) {
+    alignas(16) uint8_t out[0x100] = {};
+    g_injecting = true;
+    bool ok = true;
+    __try { g_decode_text(out, transport, (const uint8_t*)f->data(), f->size(), a5, a6); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    g_injecting = false;
+    return ok;
+}
+
+static void drain_injected(void* transport, uint64_t a5, uint64_t a6) {
+    std::deque<std::string> q;
+    { std::lock_guard<std::mutex> lk(g_inject_mu); q.swap(g_inject_queue); }
+    for (std::string& f : q) {
+        const std::string* kept;
+        {   // the decoded event may borrow from the text, so it lives in the same ring as rewrites
+            std::lock_guard<std::mutex> lk(g_kept_mu);
+            g_kept.push_back(std::move(f));
+            if (g_kept.size() > kKeptFrames) g_kept.pop_front();
+            kept = &g_kept.back();
+        }
+        bool ok = decode_one(transport, kept, a5, a6);
+        vp_log("inject: %s %zu bytes%s", event_name((const uint8_t*)kept->data(), kept->size()).c_str(), kept->size(), ok ? "" : " FAULTED");
+    }
+}
+
+static std::wstring g_dir;
+
+
+static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6) {
+    bool pending;
+    { std::lock_guard<std::mutex> lk(g_inject_mu); pending = !g_inject_queue.empty(); }
+    if (pending && g_decode_text) drain_injected(transport, a5, a6);
+    return g_on_message_orig(out, transport, r8, nbytes, a5, a6);
+}
+
+
+static std::string g_symbols_json;
+static uint8_t* g_exe = nullptr;
+
+uint8_t* cinder_symbol(const char* name) {
+    Symbol s;
+    if (!g_exe || !find_symbol(g_symbols_json, name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
+    if (!head_matches(g_exe + s.rva, s.head)) { vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva); return nullptr; }
+    return g_exe + s.rva;
+}
+
+bool cinder_hook(const char* name, void* detour, void** orig) {
+    uint8_t* target = cinder_symbol(name);
+    if (!target) return false;
+    MH_STATUS st = MH_CreateHook(target, detour, orig);
+    if (st == MH_OK) st = MH_EnableHook(target);
+    vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st));
+    return st == MH_OK;
+}
+
 static bool install(const std::string& json, uint8_t* base, const char* name, void* detour, void** orig) {
     Symbol s;
     if (!find_symbol(json, name, s)) { vp_log("hook %s: not in symbol map", name); return false; }
@@ -122,8 +204,6 @@ static bool install(const std::string& json, uint8_t* base, const char* name, vo
     vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)s.rva, MH_StatusToString(st));
     return st == MH_OK;
 }
-
-static std::wstring g_dir;
 
 static DWORD WINAPI vp_main(LPVOID self) {
     wchar_t* local = nullptr;
@@ -147,9 +227,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
     fclose(f);
 
+    g_symbols_json = json;
+    g_exe = exe;
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    {
+        Symbol s;
+        if (find_symbol(json, "gateway_decode_text", s) && head_matches(exe + s.rva, s.head)) {
+            if (install(json, exe, "gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
+                g_decode_text = (decode_text_t)(exe + s.rva);
+        } else vp_log("inject: gateway_decode_text missing or changed, injection off");
+    }
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
@@ -168,6 +257,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
+    context_menu_install();
+    for (const PluginDef& p : cinder_plugins())
+        if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;
 }

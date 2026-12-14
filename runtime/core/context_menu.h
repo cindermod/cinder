@@ -1,0 +1,40 @@
+#pragma once
+// Message context menu patches (Vencord: addContextMenuPatch("message", (children, { message }) => ...)).
+//
+// Phoenix builds the right-click menu of a message from a list of built-in item kinds. A patch
+// runs for the message being right-clicked and can hide built-in items by id and append its own
+// items. Built-in ids: add-reaction reactions reply forward thread copy-text pin guild-official-set
+// guild-official-unset publish bookmark reminder apps resend mark-unread configure copy-link
+// share-link tts end-poll-early view-interaction-info remove-emoji-reactions remove-reactions delete
+// report staff-test-message-report report-to-mod copy-id.
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+struct MenuItem {
+    std::string id;      // unique per menu, at most 23 bytes (Vencord: the item's id prop)
+    std::string label;
+    std::string icon;    // Phoenix icon name ("Eye", "EyeSlash", "Clock", "Trash", ...); "" keeps a stock icon
+    bool danger = false; // red like "Report Message" (Vencord: color="danger")
+    std::function<void(uint64_t message_id)> action;   // runs on the UI thread
+};
+
+struct MessageMenu {
+    uint64_t message_id = 0;
+    std::vector<std::string> hide;   // built-in item ids to remove
+    std::vector<MenuItem> add;       // appended after the built-in items
+};
+
+using MessageMenuPatch = std::function<void(MessageMenu&)>;
+
+// The patch only runs while the plugin is enabled.
+void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch);
+
+// Hooks message_menu_item / message_menu_next. Returns false (menus stay stock) when this build's
+// symbols are missing; item layout is checked against the first built menu and patches turn off
+// if it does not match.
+bool context_menu_install();
+
+// Phoenix icon enum value for a name, -1 if unknown.
+int phoenix_icon(const std::string& name);

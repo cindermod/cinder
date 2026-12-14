@@ -223,6 +223,18 @@ def _call_sites(img, target):
     return [int(x) for x in site[site + 5 + rel == target]]
 
 
+def _jmp_sites(img, target):
+    """RVAs of every `jmp rel32` (E9) in .text that lands on target."""
+    b = img.text
+    n = len(b) - 5
+    idx = np.nonzero(b[:n] == 0xE9)[0]
+    rel = (b[idx + 1].astype(np.int64) | (b[idx + 2].astype(np.int64) << 8) |
+           (b[idx + 3].astype(np.int64) << 16) | (b[idx + 4].astype(np.int64) << 24))
+    rel = np.where(rel >= 1 << 31, rel - (1 << 32), rel)
+    site = idx.astype(np.int64) + img.text_rva
+    return [int(x) for x in site[site + 5 + rel == target]]
+
+
 def _gateway_parsers(img):
     """Functions fn(out, ptr, len) that deserialize one inbound gateway text frame.
 
@@ -239,6 +251,61 @@ def _gateway_parsers(img):
         if not any(x.mnemonic == "call" for x in head):
             raise PatchError(f"gateway_parse: {f:#x} does not look like a parser")
     return fns
+
+
+def sym_gateway_decode(img):
+    """fn(out, transport, frame: &{ptr, len}, ctx) in gateway/src/transport.rs.
+
+    Decodes one inflated text frame and pushes the resulting event onto the
+    transport's event Vec (at transport+0). The only function that calls both
+    gateway parsers. Calling it on the transport task with our own JSON hands
+    Phoenix a frame the server never sent.
+    """
+    a, b = _gateway_parsers(img)
+    both = ({img.func_of(c)[0] for c in _call_sites(img, a)} &
+            {img.func_of(c)[0] for c in _call_sites(img, b)})
+    if len(both) != 1:
+        raise PatchError(f"gateway_decode: expected 1 function calling both parsers, found {len(both)}")
+    return both.pop()
+
+
+def sym_gateway_on_message(img):
+    """fn(out, transport, _, nbytes, a5, a6): pulls one frame out of the inflater at
+    transport+0x338 and runs gateway_decode on it. The only caller of gateway_decode;
+    runs on the transport task once per inbound websocket message."""
+    dec = sym_gateway_decode(img)
+    fns = [f for f in {img.func_of(c)[0] for c in _call_sites(img, dec)}
+           if any(x.mnemonic == "lea" and "0x338]" in x.op_str for x in img.disasm(f, f + 0x60))]
+    if len(fns) != 1:
+        raise PatchError(f"gateway_on_message: expected 1 caller of gateway_decode using the inflater, found {len(fns)}")
+    return fns[0]
+
+
+def sym_gateway_poll(img):
+    """fn(out, self, cx: &mut Context): the gateway task's Future::poll, the one caller of gateway_on_message."""
+    sites = _call_sites(img, sym_gateway_on_message(img))
+    funcs = {img.func_of(c)[0] for c in sites}
+    if len(funcs) != 1:
+        raise PatchError(f"gateway_poll: expected 1 caller of gateway_on_message, found {len(funcs)}")
+    return funcs.pop()
+
+
+def sym_gateway_decode_text(img):
+    """fn(out, transport, ptr, len, a5, a6): gateway_decode on an uncompressed text frame.
+    A small caller of gateway_decode that stores ptr (r8) and len (r9) as the frame slice;
+    same trailing arguments as gateway_on_message, so its a5/a6 can be passed through."""
+    dec = sym_gateway_decode(img)
+    out = []
+    for f in {img.func_of(c)[0] for c in _call_sites(img, dec)}:
+        b, e = img.func_of(f)
+        if e - b > 0x60:
+            continue
+        ops = [x.op_str for x in img.disasm(b, e)]
+        if "qword ptr [rsp + 0x38], r8" in ops and "qword ptr [rsp + 0x40], r9" in ops:
+            out.append(b)
+    if len(out) != 1:
+        raise PatchError(f"gateway_decode_text: expected 1 text-frame wrapper of gateway_decode, found {len(out)}")
+    return out[0]
 
 
 def _location_funcs(img, path, line):
@@ -360,6 +427,50 @@ def sym_rich_text_glyph_runs(img):
         raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
     return funcs.pop()
 
+def sym_message_menu_item(img):
+    """fn(out, ctx, kind: u8, flag) -> out: builds one message context menu item (out tag -1 = none).
+    The only function referencing the concatenated item-id blob "add-reactionreactionsreply..."."""
+    funcs = {img.func_of(r)[0] for s in img.strings("add-reactionreactionsreply") for r in img.refs(s)}
+    if len(funcs) != 1:
+        raise PatchError(f"message_menu_item: expected 1 function using the menu item ids, found {len(funcs)}")
+    return funcs.pop()
+
+
+def sym_message_menu_next(img):
+    """fn(out, iter) -> out: Iterator::next over the menu's (kind, flag) byte pairs. Reads [r15] and
+    [r15 + 1], passes iter + 0x20 (a &ctx) to a thunk `mov rdx, [rdx]; jmp message_menu_item`."""
+    item = sym_message_menu_item(img)
+    thunks = []
+    for j in _jmp_sites(img, item):
+        off = img.rva_to_off(j - 3)
+        if bytes(img.data[off:off + 3]) == bytes.fromhex("488b12"):   # mov rdx, qword ptr [rdx]
+            thunks.append(j - 3)
+    out = set()
+    for t in thunks:
+        for c in _call_sites(img, t):
+            try:
+                b, e = img.func_of(c)
+            except PatchError:
+                continue
+            if e - b > 0x100:
+                continue
+            ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+            if ("mov", "r9b, byte ptr [r15 + 1]") in ops and ("lea", "rdi, [rdx + 0x20]") in ops:
+                out.add(b)
+    if len(out) != 1:
+        raise PatchError(f"message_menu_next: expected 1 (kind, flag) iterator over message_menu_item, found {len(out)}")
+    return out.pop()
+
+
+def sym_icon_names(img):
+    """Data: the icon enum's variant names, space separated, starting at variant 1 ("Accessibility";
+    variant 0 is "A"). Icon u16 n is the n-th name. The runtime checks this against built menu items."""
+    hits = img.strings("A Accessibility Achievements Activities ")
+    if not hits:
+        raise PatchError("icon_names: icon name list not found")
+    return hits[0] + 2
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -369,6 +480,13 @@ SYMBOLS = [
     ("shaped_line_paint", sym_shaped_line_paint, "discord.exe"),
     ("shaped_line_paint_runs", sym_shaped_line_paint_runs, "discord.exe"),
     ("rich_text_glyph_runs", sym_rich_text_glyph_runs, "discord.exe"),
+    ("gateway_decode", sym_gateway_decode, "discord.exe"),
+    ("gateway_on_message", sym_gateway_on_message, "discord.exe"),
+    ("gateway_decode_text", sym_gateway_decode_text, "discord.exe"),
+    ("gateway_poll", sym_gateway_poll, "discord.exe"),
+    ("message_menu_item", sym_message_menu_item, "discord.exe"),
+    ("message_menu_next", sym_message_menu_next, "discord.exe"),
+    ("icon_names", sym_icon_names, "discord.exe"),
 ]
 
 

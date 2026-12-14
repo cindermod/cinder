@@ -28,6 +28,9 @@ struct PluginDef {
     std::vector<const char*> authors;
     std::vector<PluginOption> options;
     bool enabledByDefault = true;
+    // Vencord's start(): runs once at load, after the core hooks. Register patches here
+    // (context menus, gateway handlers); they only take effect while the plugin is enabled.
+    void (*start)() = nullptr;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
