@@ -152,8 +152,11 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
-  async; return `{ content }` to send a message, or use `sendBotMessage(channelId, { content })`
-  for a message only you see. `ATTACHMENT` options are not available.
+  async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
+  returns; other commands send what they want themselves (`sendMessage`), and
+  `sendBotMessage(channelId, { content })` shows a message only you see. `ATTACHMENT` options are
+  not available. A Cinder command takes precedence over a bot's slash command with the same name
+  typed in full.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:

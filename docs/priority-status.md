@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 40, partial 2, n/a 12, stock 3, todo 37, unknown 3
+Counts: core 8, done 39, partial 3, n/a 12, stock 3, todo 37, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -93,7 +93,7 @@ Counts: core 8, done 40, partial 2, n/a 12, stock 3, todo 37, unknown 3
 | SilentTyping | done | `runtime/plugins/silentTyping` |
 | SpotifyControls | todo D | needs UI_INJECT |
 | SpotifyCrack | todo B | needs HTTP_OUT, HTTP_IN, SETTINGS |
-| SpotifyShareCommands | done | /track /album /artist typed in the message box; track from your Spotify activity |
+| SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
 | Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | SuperReactionTweaks | todo D | needs UI_INJECT |
