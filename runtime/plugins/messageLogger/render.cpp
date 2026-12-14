@@ -40,8 +40,9 @@ const uint8_t kVs15[3] = {0xEF, 0xB8, 0x8E};   // U+FE0E
 volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_lines = 0;
 bool g_ok = false;
 
-// Vencord's deleted-text color, #f04747, as gpui Hsla.
-constexpr float kRedH = 0.0f, kRedS = 0.8505f, kRedL = 0.6098f;
+// Vencord's deleted-text color: var(--status-danger), which is #da3e44 in the current Discord theme
+// (sampled from Vencord on the desktop client; #f04747 is only the CSS fallback), as gpui Hsla.
+constexpr float kRedH = 0.9936f, kRedS = 0.6783f, kRedL = 0.5490f;
 
 // SmolStr: tag byte 0..23 = inline length (bytes follow), 24 = &'static str, 25 = Arc<str>.
 bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
@@ -88,8 +89,11 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
         for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
             float* c = (float*)(run + o);
             if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
-            if (del) { c[0] = kRedH; c[1] = kRedS; c[2] = kRedL; }
-            else if (c[3] > 0.5f) c[3] *= 0.5f;   // runs are rebuilt on layout, but never fade twice
+            // deleteStyleText.css: --text-default/--text-muted -> --status-danger (muted text too, so full alpha).
+            if (del) { c[0] = kRedH; c[1] = kRedS; c[2] = kRedL; c[3] = 1.0f; }
+            // messageLogger.css, dark theme: .messagelogger-edited { filter: brightness(80%) }. Runs can be
+            // painted again from a cached layout, so the alpha's last bit marks a run already dimmed.
+            else if (!(*(uint32_t*)&c[3] & 1)) { c[2] *= 0.8f; *(uint32_t*)&c[3] |= 1; }
         }
     }
     if (InterlockedIncrement(&g_recolored) <= 4)
