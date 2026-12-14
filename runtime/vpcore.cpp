@@ -13,6 +13,7 @@
 #include <deque>
 #include "msglog.h"
 #include "settings.h"
+#include "settings_ui.h"
 #include "probe.h"
 
 static FILE* g_log = nullptr;
@@ -134,6 +135,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_settings_init(dir + L"\\settings.json");
         msglog_open(dir + L"\\msglog.jsonl");
     }
+    settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
 
