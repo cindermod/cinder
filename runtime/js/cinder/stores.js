@@ -105,9 +105,18 @@ const memberColorProps = {
 };
 
 // Voice states (Vencord's VoiceStateStore): guildId ("@me" for calls) -> Map(userId -> state).
+// When this account joined its current voice channel (CallTimer): N.now() at the change, 0 if none.
+let myVoice = { channelId: null, since: 0 };
+function trackMyVoice(uid, channelId) {
+    if (!me || uid !== me.id) return;
+    channelId = channelId || null;
+    if (channelId !== myVoice.channelId) myVoice = { channelId, since: channelId ? N.now() : 0 };
+}
+
 function putVoiceState(v, guildId) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
+    trackMyVoice(uid, v.channel_id);
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
@@ -440,7 +449,11 @@ const handlers = {
         for (const m of d.updated_members ?? []) putMember(gid, m);
         for (const c of d.updated_channels ?? []) if (channels.has(c?.id)) putChannel(c, gid);
         for (const v of d.updated_voice_states ?? []) putVoiceState(v, gid);
-        for (const r of d.removed_voice_states ?? []) voiceStates.get(gid)?.delete(typeof r === "string" ? r : r?.user_id);
+        for (const r of d.removed_voice_states ?? []) {
+            const uid = typeof r === "string" ? r : r?.user_id;
+            voiceStates.get(gid)?.delete(uid);
+            trackMyVoice(uid, null);
+        }
     },
     GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
@@ -486,6 +499,13 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
+C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
+// FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
+setTimeout(function preloadFavorites() {
+    if (favoriteEmojis !== null || favoritesLoading) return;
+    if (!me) return void setTimeout(preloadFavorites, 5000);
+    if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
+}, 5000);
 
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
 const listeners = () => {
