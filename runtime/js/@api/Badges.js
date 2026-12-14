@@ -23,6 +23,10 @@ export function addProfileBadge(badge) {
         installed = true;
         addHttpInterceptor("response", "GET /users/:id/profile", injectBadges);
         addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory);
+        // The badge editor on your profile ("Customize your badges") lists them too; keep
+        // Cinder's ids out of what it saves (display_order, hidden_badges).
+        for (const m of ["PATCH", "PUT", "POST"])
+            addHttpInterceptor("request", `${m} /users/@me/badges/settings`, stripDirectoryIds);
     }
 }
 
@@ -118,4 +122,16 @@ function injectDirectory(body) {
         added++;
     }
     return added ? body : undefined;
+}
+
+const isCinderId = id => Number(id) >= 2_000_000_000 && Number(id) < 2_000_000_000 + 1_000_000;
+function stripDirectoryIds(body) {
+    if (!body || typeof body !== "object") return;
+    let changed = false;
+    for (const key of ["display_order", "hidden_badges"]) {
+        if (!Array.isArray(body[key])) continue;
+        const kept = body[key].filter(id => !isCinderId(id));
+        if (kept.length !== body[key].length) { body[key] = kept; changed = true; }
+    }
+    return changed ? body : undefined;
 }
