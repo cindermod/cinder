@@ -364,6 +364,7 @@
                     .map(([key, d]) => ({
                         key, type: d.type, description: d.description ?? "", default: defaultOf(d) ?? null,
                         choices: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
+                        multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                     })),
             })));
         },

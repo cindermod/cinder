@@ -4,6 +4,8 @@
 // Everything is custom-drawn (GDI text + GDI+ shapes) in Discord's dark palette, and laid
 // out from the plugin registry: one card per plugin with an enable switch, click to expand
 // its options. Paint records clickable rects ("hits"); input just looks them up.
+// String/Number options are edited in an EDIT child laid over their field, Select options
+// through a popup menu; Boolean options toggle on click.
 #include "ui/settings_ui.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -14,6 +16,8 @@
 #include <gdiplus.h>
 #include <atomic>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <string>
@@ -33,6 +37,9 @@ namespace {
 
 constexpr int kHotkeyId = 0xC1D0;
 constexpr UINT kMsgShow = WM_APP + 1;
+constexpr UINT kMsgEditEnd = WM_APP + 2;   // wParam: kEnd*, lParam: S.edit_seq of the edit it is for
+enum { kEndCancel, kEndCommit, kEndBlur };
+constexpr int kEditId = 100;
 constexpr UINT_PTR kTimerId = 1;
 const wchar_t kWndClass[] = L"CinderSettings";
 const wchar_t kHostClass[] = L"CinderSettingsHost";
@@ -42,7 +49,8 @@ constexpr COLORREF kBg = RGB(0x31, 0x33, 0x38), kCard = RGB(0x2b, 0x2d, 0x31), k
                    kTitlebar = RGB(0x1e, 0x1f, 0x22), kDivider = RGB(0x3f, 0x41, 0x47), kHeader = RGB(0xf2, 0xf3, 0xf5),
                    kText = RGB(0xdb, 0xde, 0xe1), kSubtle = RGB(0xb5, 0xba, 0xc1), kMuted = RGB(0x94, 0x9b, 0xa4),
                    kAccent = RGB(0x58, 0x65, 0xf2), kOff = RGB(0x80, 0x84, 0x8e), kKnob = RGB(0xff, 0xff, 0xff),
-                   kScrollbar = RGB(0x1a, 0x1b, 0x1e), kError = RGB(0xf2, 0x3f, 0x43);
+                   kScrollbar = RGB(0x1a, 0x1b, 0x1e), kError = RGB(0xf2, 0x3f, 0x43),
+                   kInput = RGB(0x1e, 0x1f, 0x22), kInputHover = RGB(0x23, 0x24, 0x28);   // text inputs
 
 HINSTANCE g_inst;
 std::atomic<HWND> g_host{};
@@ -51,7 +59,7 @@ LONG g_started;
 std::atomic<bool> g_show_pending{false};
 std::atomic<int> g_expand_pending{-1};
 
-enum HitKind { kEnable, kExpand, kOption };
+enum HitKind { kEnable, kExpand, kOption, kField };   // kOption: Boolean row, kField: value field of the rest
 struct Hit { RECT r; HitKind kind; int plugin, option; };
 
 struct {
@@ -64,6 +72,12 @@ struct {
     int hover = -1, pressed = -1;
     unsigned gen = 0;
     bool write_failed = false, tracking = false;
+    // inline editor (String/Number): at most one, for plugins[edit_plugin].options[edit_option]
+    HWND edit{};
+    int edit_plugin = -1, edit_option = -1;
+    unsigned edit_seq = 0;   // bumped per edit end, so a stale kMsgEditEnd is ignored
+    bool edit_multiline = false, edit_number = false, edit_invalid = false;
+    HBRUSH field_brush{};   // WM_CTLCOLOREDIT background, == kInput
 } S;
 
 int px(int v) { return MulDiv(v, (int)S.dpi, 96); }
@@ -85,6 +99,47 @@ std::wstring title_of(const char* key) {
     return s;
 }
 
+std::string narrow(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+// A multi-line EDIT wants CRLF; settings keep LF.
+std::wstring to_crlf(const std::wstring& s) {
+    std::wstring r;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == L'\n' && (i == 0 || s[i - 1] != L'\r')) r += L'\r';
+        r += s[i];
+    }
+    return r;
+}
+
+std::wstring to_lf(const std::wstring& s) {
+    std::wstring r;
+    for (size_t i = 0; i < s.size(); i++)
+        if (!(s[i] == L'\r' && i + 1 < s.size() && s[i + 1] == L'\n')) r += s[i];
+    return r;
+}
+
+// Integer or decimal ("42", "-3.5", ".5", "1e3"; "," also works as the decimal point), surrounding
+// blanks ignored. Locale-independent. False for anything else, including inf/nan and out of range.
+bool parse_number(const std::wstring& w, double& out) {
+    size_t a = w.find_first_not_of(L" \t"), b = w.find_last_not_of(L" \t");
+    if (a == std::wstring::npos) return false;
+    std::string s;
+    for (size_t i = a; i <= b; i++) {
+        wchar_t c = w[i];
+        if (!wcschr(L"0123456789+-.,eE", c)) return false;
+        s += c == L',' ? '.' : (char)c;
+    }
+    if (s[0] == '+') s.erase(0, 1);   // from_chars takes '-' but not '+'
+    if (s.empty()) return false;
+    auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), out, std::chars_format::general);
+    return ec == std::errc() && end == s.data() + s.size() && std::isfinite(out);
+}
+
 // ---- settings access
 bool enabled_of(const PluginDef& p) { return cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
 
@@ -96,6 +151,22 @@ json value_of(const PluginDef& p, const PluginOption& o) {
                                             : !v.is_null();
     return ok ? v : o.def;
 }
+
+bool bool_of(const PluginDef& p, const PluginOption& o) {   // JS options may have a null default
+    json v = value_of(p, o);
+    return v.is_boolean() && v.get<bool>();
+}
+
+// What a field shows: the choice label for Select, the text for String, the number for Number.
+std::wstring shown(const PluginOption& o, const json& v) {
+    if (o.type == OptionType::Select)
+        for (const SelectChoice& c : o.choices)
+            if (c.value == v) return widen(c.label);
+    if (v.is_null()) return L"";
+    return widen(v.is_string() ? v.get<std::string>() : v.dump());
+}
+
+bool editing(int plugin, int option) { return S.edit && S.edit_plugin == plugin && S.edit_option == option; }
 
 // ---- fonts and drawing helpers
 HFONT make_font(int size, const wchar_t* face, int weight = FW_NORMAL) {
@@ -175,12 +246,63 @@ void draw_chevron(Gdiplus::Graphics& g, int cx, int cy, bool up) {
     g.DrawLines(&pen, pts, 3);
 }
 
+// Text input look: rounded box with a 1px border; lighter on hover, accent (or red for a bad
+// number) while its EDIT is open. The EDIT draws the text then; begin_edit() lines it up with this.
+void draw_field(Gdiplus::Graphics& g, HDC dc, RECT f, const PluginOption& o, const json& v, bool open) {
+    const bool hot = !open && PtInRect(&f, S.mouse);
+    const COLORREF border = open ? (S.edit_invalid ? kError : kAccent) : hot ? kOff : kDivider;
+    const int w = f.right - f.left, h = f.bottom - f.top, r = px(4), b = px(1) > 0 ? px(1) : 1;
+    round_rect(g, border, f.left, f.top, w, h, r);
+    round_rect(g, hot ? kInputHover : kInput, f.left + b, f.top + b, w - 2 * b, h - 2 * b, r - b > 1 ? r - b : 1);
+    const bool select = o.type == OptionType::Select;
+    if (select) draw_chevron(g, f.right - px(16), (f.top + f.bottom) / 2, false);
+    if (open) return;
+    RECT t{f.left + px(10), f.top, f.right - (select ? px(30) : px(10)), f.bottom};
+    if (o.type == OptionType::String && o.multiline) {
+        InflateRect(&t, 0, -px(8));
+        text(dc, S.body, kText, shown(o, v), t, DT_WORDBREAK | DT_EDITCONTROL);   // clipped to the field
+    } else {
+        text(dc, S.body, kText, shown(o, v), t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
+}
+
 void add_hit(RECT r, HitKind kind, int plugin, int option = -1) { S.hits.push_back({r, kind, plugin, option}); }
 
 int hit_at(POINT pt) {
     for (size_t i = 0; i < S.hits.size(); i++)
         if (PtInRect(&S.hits[i].r, pt)) return (int)i;
     return -1;
+}
+
+// One option row, offsets relative to the row top. Measured once per paint and used to draw.
+struct OptRow {
+    int lx1, lh, dh;   // label/description column right edge and heights
+    int h;             // row height
+    RECT field;        // value field (not Boolean); x absolute, y relative to the row top
+};
+
+// Boolean: switch on the right. String/Number/Select: a field on the right; a multiline String
+// gets a full-width box under its description. cx1 = right edge of the controls.
+OptRow measure_option(HDC dc, const PluginOption& o, int tx0, int cx1) {
+    const int sw = px(40), sh = px(24), fh = px(32);
+    int fw = (cx1 - tx0) * 2 / 5;
+    fw = fw < px(140) ? px(140) : fw > px(260) ? px(260) : fw;
+    const bool multi = o.type == OptionType::String && o.multiline;
+    OptRow r{};
+    r.lx1 = o.type == OptionType::Boolean ? cx1 - sw - px(16) : multi ? cx1 : cx1 - fw - px(16);
+    r.lh = text_h(dc, S.label, title_of(o.key), r.lx1 - tx0);
+    r.dh = text_h(dc, S.caption, widen(o.description), r.lx1 - tx0);
+    const int texth = r.lh + px(2) + r.dh;
+    if (multi) {
+        int mh = text_h(dc, S.body, L"Ag", 1000) * 4 + px(16);   // four lines
+        r.field = {tx0, texth + px(8), cx1, texth + px(8) + mh};
+        r.h = r.field.bottom;
+    } else {
+        const int ch = o.type == OptionType::Boolean ? sh : fh;
+        r.h = texth < ch ? ch : texth;
+        r.field = {cx1 - fw, (r.h - fh) / 2, cx1, (r.h - fh) / 2 + fh};
+    }
+    return r;
 }
 
 // ---- layout + paint (one pass: draws and records hit rects)
@@ -219,16 +341,14 @@ void draw(HDC dc, int W, int H) {
         const int head = ip + nh + px(4) + dh + px(6) + mh + ip;
 
         // option rows: label + description on the left, control on the right
-        const int ox1 = x1 - ip - sw - px(16), gap = px(16);
-        std::vector<int> rows;
+        const int cx1 = x1 - ip, gap = px(16);
+        std::vector<OptRow> rows;
         int body = 0;
         if (open) {
             body = ip;
             for (const PluginOption& o : p.options) {
-                int lh = text_h(dc, S.label, title_of(o.key), ox1 - tx0), odh = text_h(dc, S.caption, widen(o.description), ox1 - tx0);
-                int row = lh + px(2) + odh;
-                rows.push_back(row < sh ? sh : row);
-                body += rows.back() + gap;
+                rows.push_back(measure_option(dc, o, tx0, cx1));
+                body += rows.back().h + gap;
             }
             body += ip - gap;
         }
@@ -256,22 +376,19 @@ void draw(HDC dc, int W, int H) {
             int oy = y + head + ip;
             for (int j = 0; j < (int)p.options.size(); j++) {
                 const PluginOption& o = p.options[j];
-                std::wstring label = title_of(o.key), odesc = widen(o.description);
-                int lh = text_h(dc, S.label, label, ox1 - tx0);
-                text(dc, S.label, kText, label, {tx0, oy, ox1, oy + lh});
-                text(dc, S.caption, kMuted, odesc, {tx0, oy + lh + px(2), ox1, oy + rows[j]});
-                json v = value_of(p, o);
-                switch (o.type) {
-                case OptionType::Boolean:
-                    draw_switch(g, x1 - ip - sw, oy + (rows[j] - sh) / 2, v.get<bool>());
-                    break;
-                default:   // String/Number/Select: shown read-only until they get their own editors
-                    text(dc, S.body, kMuted, widen(v.is_string() ? v.get<std::string>() : v.dump()),
-                         {ox1, oy, x1 - ip, oy + rows[j]}, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
-                    break;
+                const OptRow& r = rows[j];
+                text(dc, S.label, kText, title_of(o.key), {tx0, oy, r.lx1, oy + r.lh});
+                text(dc, S.caption, kMuted, widen(o.description), {tx0, oy + r.lh + px(2), r.lx1, oy + r.lh + px(2) + r.dh});
+                if (o.type == OptionType::Boolean) {
+                    draw_switch(g, cx1 - sw, oy + (r.h - sh) / 2, bool_of(p, o));
+                    add_hit({x0, oy - gap / 2, x1, oy + r.h + gap / 2}, kOption, i, j);   // whole row toggles
+                } else {
+                    RECT f = r.field;
+                    OffsetRect(&f, 0, oy);
+                    draw_field(g, dc, f, o, value_of(p, o), editing(i, j));
+                    add_hit(f, kField, i, j);   // only the field opens the editor
                 }
-                add_hit({x0, oy - gap / 2, x1, oy + rows[j] + gap / 2}, kOption, i, j);
-                oy += rows[j] + gap;
+                oy += r.h + gap;
             }
         }
         y += head + body + px(12);
@@ -287,12 +404,153 @@ void draw(HDC dc, int W, int H) {
     }
 }
 
+// ---- inline editor: an EDIT child over a String/Number field while it is edited.
+// Its subclass only posts kMsgEditEnd; ending (and destroying the EDIT) always happens in the
+// main window proc, never inside the EDIT's own window procedure.
+WNDPROC g_edit_proc;   // the EDIT class proc the subclass chains to
+
+std::wstring edit_text() {
+    std::wstring t(GetWindowTextLengthW(S.edit), L'\0');
+    if (!t.empty()) GetWindowTextW(S.edit, t.data(), (int)t.size() + 1);
+    return t;
+}
+
+// Closes the editor. commit: save its text first (only if it changed). An invalid number is not
+// saved; with keep_invalid the editor then stays open (Enter) instead of closing (focus loss).
+// Returns false only when it stayed open.
+bool end_edit(bool commit, bool keep_invalid = false) {
+    if (!S.edit) return true;
+    if (commit) {
+        const PluginDef& p = cinder_plugins()[S.edit_plugin];
+        const PluginOption& o = p.options[S.edit_option];
+        const json cur = value_of(p, o);
+        const std::wstring t = edit_text();
+        bool ok = true;
+        if (o.type == OptionType::Number) {
+            double d;
+            if (parse_number(t, d)) {
+                if (!cur.is_number() || cur.get<double>() != d) ok = cinder_setting_set_number(p.name, o.key, d);
+            } else if (keep_invalid) {
+                MessageBeep(MB_ICONWARNING);
+                SendMessageW(S.edit, EM_SETSEL, 0, -1);
+                return false;
+            }
+        } else {
+            std::string v = narrow(to_lf(t));
+            if (v != (cur.is_string() ? cur.get<std::string>() : std::string())) ok = cinder_setting_set_string(p.name, o.key, v);
+        }
+        S.write_failed = !ok;
+    }
+    HWND e = S.edit;
+    S.edit = nullptr;   // first: the WM_KILLFOCUS sent below must not post another end
+    S.edit_seq++;
+    S.edit_invalid = false;
+    if (GetFocus() == e) SetFocus(g_wnd);
+    DestroyWindow(e);
+    InvalidateRect(g_wnd, nullptr, FALSE);
+    return true;
+}
+
+LRESULT edit_proc(HWND e, UINT m, WPARAM wp, LPARAM lp) {
+    if (e == S.edit) {
+        const bool multi = S.edit_multiline;
+        switch (m) {
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) { PostMessageW(g_wnd, kMsgEditEnd, kEndCancel, S.edit_seq); return 0; }
+            if ((wp == VK_RETURN && (!multi || GetKeyState(VK_CONTROL) < 0)) || (wp == VK_TAB && !multi)) {
+                PostMessageW(g_wnd, kMsgEditEnd, kEndCommit, S.edit_seq);
+                return 0;
+            }
+            break;
+        case WM_CHAR:   // the WM_CHARs of the keys handled above: the EDIT would beep or insert them
+            if (wp == 0x1B || wp == L'\n' || (!multi && (wp == L'\r' || wp == L'\t'))) return 0;
+            if (wp == 0x01) { SendMessageW(e, EM_SETSEL, 0, -1); return 0; }   // Ctrl+A (older EDITs beep)
+            if (S.edit_number && wp >= 0x20 && !wcschr(L"0123456789+-.,eE ", (wchar_t)wp)) { MessageBeep(MB_OK); return 0; }
+            break;
+        case WM_KILLFOCUS:   // another app, the menu bar...: save
+            PostMessageW(g_wnd, kMsgEditEnd, kEndBlur, S.edit_seq);
+            break;
+        case WM_MOUSEWHEEL:   // scroll the page (which commits) rather than the EDIT
+            PostMessageW(g_wnd, m, wp, lp);
+            return 0;
+        }
+    }
+    return CallWindowProcW(g_edit_proc, e, m, wp, lp);
+}
+
+LRESULT CALLBACK edit_proc_safe(HWND e, UINT m, WPARAM wp, LPARAM lp) {
+    __try { return edit_proc(e, m, wp, lp); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+void begin_edit(HWND w, const Hit& h) {
+    const PluginDef& p = cinder_plugins()[h.plugin];
+    const PluginOption& o = p.options[h.option];
+    const bool multi = o.type == OptionType::String && o.multiline;
+    const json v = value_of(p, o);
+    std::wstring t = v.is_string() ? widen(v.get<std::string>()) : v.is_number() ? widen(v.dump()) : L"";
+    if (multi) t = to_crlf(t);
+    // same text position as draw_field, so nothing jumps when the EDIT appears
+    HDC dc = GetDC(w);
+    HGDIOBJ oldf = SelectObject(dc, S.body);
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, oldf);
+    ReleaseDC(w, dc);
+    const RECT& r = h.r;
+    int x = r.left + px(10), cw = r.right - r.left - px(20), y, ch;
+    if (multi) { y = r.top + px(8); ch = r.bottom - r.top - px(16); }
+    else { ch = tm.tmHeight; y = r.top + (r.bottom - r.top - ch) / 2; }
+    DWORD style = WS_CHILD | WS_VISIBLE | ES_LEFT | (multi ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN : ES_AUTOHSCROLL);
+    HWND e = CreateWindowExW(0, L"EDIT", t.c_str(), style, x, y, cw, ch, w, (HMENU)(INT_PTR)kEditId, g_inst, nullptr);
+    if (!e) { vp_log("settings ui: edit control failed (%lu)", GetLastError()); return; }
+    SendMessageW(e, WM_SETFONT, (WPARAM)S.body, FALSE);
+    SendMessageW(e, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    WNDPROC prev = (WNDPROC)SetWindowLongPtrW(e, GWLP_WNDPROC, (LONG_PTR)edit_proc_safe);
+    if (!prev) { DestroyWindow(e); return; }
+    g_edit_proc = prev;
+    S.edit = e;
+    S.edit_plugin = h.plugin;
+    S.edit_option = h.option;
+    S.edit_multiline = multi;
+    S.edit_number = o.type == OptionType::Number;
+    S.edit_invalid = false;
+    if (multi) SendMessageW(e, EM_SETSEL, t.size(), t.size());   // caret at the end
+    else SendMessageW(e, EM_SETSEL, 0, -1);
+    SetFocus(e);
+    InvalidateRect(w, nullptr, FALSE);
+}
+
+// Select: native popup menu under the field, current choice checked. Returns false on a failed write.
+bool pick_choice(HWND w, const Hit& h) {
+    const PluginDef& p = cinder_plugins()[h.plugin];
+    const PluginOption& o = p.options[h.option];
+    if (o.choices.empty()) return true;
+    const json cur = value_of(p, o);
+    HMENU m = CreatePopupMenu();
+    if (!m) return true;
+    for (size_t k = 0; k < o.choices.size(); k++) {
+        std::wstring label;
+        for (wchar_t c : widen(o.choices[k].label)) { label += c; if (c == L'&') label += L'&'; }   // literal &, no mnemonics
+        AppendMenuW(m, MF_STRING | (o.choices[k].value == cur ? MF_CHECKED : MF_UNCHECKED), k + 1, label.c_str());
+    }
+    RECT r = h.r;
+    MapWindowPoints(w, nullptr, (POINT*)&r, 2);
+    TPMPARAMS tp{sizeof tp, r};   // never cover the field: below it, or above when there is no room
+    int cmd = (int)TrackPopupMenuEx(m, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTBUTTON,
+                                    r.left, r.bottom, w, &tp);
+    DestroyMenu(m);
+    if (cmd <= 0 || cmd > (int)o.choices.size()) return true;   // 0: dismissed
+    const json& nv = o.choices[cmd - 1].value;
+    return nv == cur || cinder_setting_set(p.name, o.key, nv);
+}
+
 int max_scroll() { return S.content > S.view ? S.content - S.view : 0; }
 
 void scroll_to(HWND w, int v) {
     int m = max_scroll();
     v = v < 0 ? 0 : v > m ? m : v;
-    if (v != S.scroll) { S.scroll = v; InvalidateRect(w, nullptr, FALSE); }
+    if (v != S.scroll) { end_edit(true); S.scroll = v; InvalidateRect(w, nullptr, FALSE); }
 }
 
 void paint(HWND w) {
@@ -315,13 +573,17 @@ void paint(HWND w) {
     EndPaint(w, &ps);
 }
 
-void activate(HWND w, const Hit& h) {
+void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, which rebuilds S.hits
+    end_edit(true);
     const PluginDef& p = cinder_plugins()[h.plugin];
     bool ok = true;
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
-    else if (p.options[h.option].type == OptionType::Boolean)
-        ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !value_of(p, p.options[h.option]).get<bool>());
+    else if (h.kind == kField) {
+        if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);
+        else begin_edit(w, h);
+    } else if (p.options[h.option].type == OptionType::Boolean)
+        ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !bool_of(p, p.options[h.option]));
     S.write_failed = !ok;
     InvalidateRect(w, nullptr, FALSE);
 }
@@ -330,9 +592,10 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: paint(w); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: InvalidateRect(w, nullptr, FALSE); return 0;
+    case WM_SIZE: end_edit(true); InvalidateRect(w, nullptr, FALSE); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)lp)->ptMinTrackSize = {px(420), px(320)}; return 0;
     case WM_DPICHANGED: {
+        end_edit(true);   // it uses S.body, which make_fonts() deletes
         S.dpi = HIWORD(wp);
         make_fonts();
         RECT* r = (RECT*)lp;
@@ -357,10 +620,20 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         S.mouse = {-1, -1};
         if (S.hover != -1) { S.hover = -1; InvalidateRect(w, nullptr, FALSE); }
         return 0;
-    case WM_SETCURSOR:
-        if (LOWORD(lp) == HTCLIENT) { SetCursor(LoadCursorA(nullptr, S.hover >= 0 ? IDC_HAND : IDC_ARROW)); return TRUE; }
+    case WM_SETCURSOR:   // (HWND)wp == w: not over the EDIT, which asks us first and wants its I-beam
+        if ((HWND)wp == w && LOWORD(lp) == HTCLIENT) { SetCursor(LoadCursorA(nullptr, S.hover >= 0 ? IDC_HAND : IDC_ARROW)); return TRUE; }
         break;
-    case WM_LBUTTONDOWN: S.pressed = hit_at({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}); return 0;
+    case WM_LBUTTONDOWN: {
+        int h = hit_at({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (h >= 0 && S.hits[h].kind == kField && editing(S.hits[h].plugin, S.hits[h].option)) {   // its own padding
+            SetFocus(S.edit);
+            S.pressed = -1;
+            return 0;
+        }
+        end_edit(true);   // clicks here don't take the focus from the EDIT, so they would not end it
+        S.pressed = h;
+        return 0;
+    }
     case WM_LBUTTONUP: {
         int h = hit_at({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         if (h >= 0 && h == S.pressed) activate(w, S.hits[h]);
@@ -368,9 +641,32 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEWHEEL: scroll_to(w, S.scroll - GET_WHEEL_DELTA_WPARAM(wp) * px(48) / WHEEL_DELTA); return 0;
+    case kMsgEditEnd:   // from edit_proc: Esc / Enter / focus lost
+        if (S.edit && (unsigned)lp == S.edit_seq) end_edit(wp != kEndCancel, wp == kEndCommit);
+        return 0;
+    case WM_COMMAND:   // live check of a number being typed: red border while it doesn't parse
+        if (S.edit && (HWND)lp == S.edit && HIWORD(wp) == EN_CHANGE && S.edit_number) {
+            double d;
+            bool bad = !parse_number(edit_text(), d);
+            if (bad != S.edit_invalid) { S.edit_invalid = bad; InvalidateRect(w, nullptr, FALSE); }
+        }
+        return 0;
+    case WM_CTLCOLOREDIT:
+        if (S.edit && (HWND)lp == S.edit) {
+            if (!S.field_brush) S.field_brush = CreateSolidBrush(kInput);
+            SetTextColor((HDC)wp, kText);
+            SetBkColor((HDC)wp, kInput);
+            return (LRESULT)S.field_brush;
+        }
+        break;
+    case WM_CLOSE:   // keep what is being typed
+        end_edit(true);
+        break;
     case WM_KEYDOWN:
         switch (wp) {
-        case VK_ESCAPE: PostMessageW(w, WM_CLOSE, 0, 0); break;
+        case VK_ESCAPE:   // not a repeat: a held Esc that just cancelled an edit must not close the window
+            if (!(lp & (1 << 30))) PostMessageW(w, WM_CLOSE, 0, 0);
+            break;
         case VK_UP: scroll_to(w, S.scroll - px(40)); break;
         case VK_DOWN: scroll_to(w, S.scroll + px(40)); break;
         case VK_PRIOR: scroll_to(w, S.scroll - S.view * 9 / 10); break;
@@ -379,7 +675,11 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         case VK_END: scroll_to(w, max_scroll()); break;
         }
         return 0;
-    case WM_DESTROY:
+    case WM_DESTROY:   // the EDIT is destroyed with us, after this
+        S.edit = nullptr;
+        S.edit_seq++;
+        S.edit_invalid = false;
+        if (S.field_brush) { DeleteObject(S.field_brush); S.field_brush = nullptr; }
         KillTimer(w, kTimerId);
         free_fonts();
         S.hits.clear();
@@ -402,7 +702,8 @@ LRESULT CALLBACK wnd_proc_safe(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 
 void show_window() {
     if (!g_wnd) {
-        g_wnd = CreateWindowExW(0, kWndClass, L"Cinder Settings", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+        // WS_CLIPCHILDREN: paint() blits the whole client area and must not paint over the EDIT
+        g_wnd = CreateWindowExW(0, kWndClass, L"Cinder Settings", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
                                 100, 100, nullptr, nullptr, g_inst, nullptr);
         if (!g_wnd) { vp_log("settings ui: CreateWindow failed (%lu)", GetLastError()); return; }
         BOOL dark = TRUE;
@@ -426,6 +727,7 @@ void show_window() {
     }
     int expand = g_expand_pending.exchange(-1);
     if (expand >= 0 && expand < (int)cinder_plugins().size()) {
+        end_edit(true);   // the layout moves
         S.expanded.resize(cinder_plugins().size(), 0);
         S.expanded[expand] = 1;
         InvalidateRect(g_wnd, nullptr, FALSE);
