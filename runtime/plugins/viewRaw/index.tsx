@@ -1,7 +1,8 @@
 /*
  * Cinder port of Vencord's ViewRaw (Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna).
  * Phoenix has no modals or message popover, so the message menu gets "Copy Raw Content" and
- * "Copy Raw Data" (the two buttons of Vencord's modal).
+ * "Copy Raw Data" (the two buttons of Vencord's modal), and the server, channel, group DM and user
+ * menus get "Copy Raw Data" where Vencord has "View Raw".
  */
 
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
@@ -59,6 +60,19 @@ function cleanMessage(msg: any) {
     return msg;
 }
 
+// Vencord's MakeContextCallback, with the modal's "Copy Raw Data" as the action.
+function copyRawCallback(name: "Guild" | "Channel" | "User") {
+    return (children: any[], props: any) => {
+        const value = props[name.toLowerCase()];
+        if (!value?.id) return;
+        const data = name === "User" ? redactUser(cloneObject(value)) : cloneObject(value);
+        children.push(
+            <Menu.MenuItem id={`vc-view-${name.toLowerCase()}-raw`} label="Copy Raw Data" icon="QrCode"
+                action={() => copyWithToast(JSON.stringify(sortObject(data), null, 4), `${name} data copied to clipboard!`)} />
+        );
+    };
+}
+
 export default definePlugin({
     name: "ViewRaw",
     description: "Copy and view the raw content/data of any message, channel or guild",
@@ -66,6 +80,11 @@ export default definePlugin({
     settings,
 
     contextMenus: {
+        "guild-context": copyRawCallback("Guild"),
+        "channel-context": copyRawCallback("Channel"),
+        "thread-context": copyRawCallback("Channel"),
+        "gdm-context": copyRawCallback("Channel"),
+        "user-context": copyRawCallback("User"),
         message(children, { message }) {
             if (!message?.id) return;
             const group = findGroupChildrenByChildId("copy-id", children) ?? children;

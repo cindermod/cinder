@@ -134,7 +134,9 @@ void* __fastcall thunk_call_once(uint8_t* self, void* a, void* b, void* d) {
     Click c;
     bool known = find_click(self, c);
     thunk_call(self, a, b, d);
-    if (known && c.orig_vt) ((void(__fastcall*)(void*))c.orig_vt[0])(self);   // drop_in_place, as the original
+    // drop_in_place, as the original. Rust leaves the slot NULL for a closure without drop glue (the
+    // user and channel menus' closures), and skips it then.
+    if (known && c.orig_vt && c.orig_vt[0]) ((void(__fastcall*)(void*))c.orig_vt[0])(self);
     return nullptr;
 }
 
@@ -269,7 +271,7 @@ uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* ctx, uint8_t kind, uint32_
 }
 
 // Turn a freshly built donor item into `item`.
-void convert(uint8_t* out, const MenuItem& item, uint64_t message) {
+void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_known = false) {
     static std::mutex intern_mu;
     static std::set<std::string> interned;   // labels must outlive every menu
     const std::string* label;
@@ -283,11 +285,11 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message) {
     out[kId] = (uint8_t)n;
     memcpy(out + kId + 1, item.id.data(), n);
 
-    if (g_icons == 1 && !item.icon.empty()) {
+    if ((g_icons == 1 || layout_known) && !item.icon.empty()) {
         int icon = phoenix_icon(item.icon);
         if (icon >= 0) *(uint16_t*)(out + kIcon) = (uint16_t)icon;
     }
-    if (g_danger == 1) out[kVariant] = item.danger ? 2 : 0;
+    if (g_danger == 1 || layout_known) out[kVariant] = item.danger ? 2 : 0;
 
     const uint64_t* donor_vt = *(const uint64_t**)(out + kVtable);
     uint8_t* data = *(uint8_t**)(out + kData);
@@ -362,6 +364,10 @@ int phoenix_icon(const std::string& name) {
     for (size_t i = 0; i < g_icon_names.size(); i++)
         if (g_icon_names[i] == name) return (int)i;
     return -1;
+}
+
+void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
+    convert(out, item, 0, true);
 }
 
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch) {

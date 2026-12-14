@@ -1,15 +1,14 @@
 /*
  * Cinder port of Vencord's ServerInfo (Devs.Ven, Devs.Nuckyz).
  *
- * Phoenix exposes no server context menu or modals yet, so "Server Info" is a message menu item on
- * messages in a server. It copies what Vencord's modal shows to the clipboard (the Server Info
+ * "Server Info" is in the server menu, as on Vencord. Phoenix has no modals yet, so it copies what
+ * Vencord's modal shows to the clipboard (the Server Info
  * tab: owner, creation and join dates, vanity link, locale, verification level, boosts, channel
  * and role counts, icon and banner links; then the Friends, Blocked Users and Ignored Users tabs)
  * and shows a notification with the main facts. The user lists only include members Cinder has
  * seen (Vencord asks Discord for the missing ones over the gateway, which Cinder cannot yet).
  */
 
-import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -88,16 +87,14 @@ export default definePlugin({
     searchTerms: ["guild", "info", "ServerProfile"],
 
     contextMenus: {
-        message(children, { message }) {
-            const guildId = message?.channel_id && ChannelStore.getChannel(message.channel_id)?.guild_id;
-            if (!guildId || !GuildStore.getGuild(guildId)) return;
-            const group = findGroupChildrenByChildId("copy-id", children) ?? children;
-            group.push(
+        "guild-context"(children, { guild }) {
+            if (!guild?.id) return;
+            children.push(
                 <Menu.MenuItem
                     id="vc-server-info"
                     label="Server Info"
                     icon="CircleInformation"
-                    action={() => openGuildInfo(guildId)}
+                    action={() => openGuildInfo(guild.id)}
                 />
             );
         },

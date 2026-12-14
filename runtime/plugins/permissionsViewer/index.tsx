@@ -1,9 +1,8 @@
 /*
  * Cinder port of Vencord's PermissionsViewer (Devs.Nuckyz, Devs.Ven).
  *
- * Phoenix exposes only the message menu and has no modals or popouts yet, so Vencord's three
- * "View Permissions" items (user, channel and server menus) are message menu items on messages in
- * a server: for the author, for the message's channel, and for the server. Each copies what
+ * Vencord's three "View Permissions" items are in the same places: the user menu (in a server),
+ * the channel menu and the server menu. Phoenix has no modals or popouts yet, so each copies what
  * Vencord's modal or popout shows to the clipboard, as text, and shows a notification:
  *   - author: their roles and each permission with the role granting it (sorted by
  *     "permissionsSortOrder", owner first), like the popout in the user profile;
@@ -168,24 +167,20 @@ export default definePlugin({
     settings,
 
     contextMenus: {
-        message(children, { message }) {
-            const channel = message?.channel_id && ChannelStore.getChannel(message.channel_id);
-            const guildId = channel?.guild_id;
-            const guild = guildId && GuildStore.getGuild(guildId);
-            if (!guild) return;
-
-            const author = message.author;
-            const items = [
-                author?.id && !message.webhook_id && (
-                    <Menu.MenuItem id="perm-viewer-user" label={UserStore.getUser(author.id)?.globalName ?? author.global_name ?? author.username} icon="ShieldUser"
-                        action={() => viewUserPermissions(guildId, author.id)} />
-                ),
-                <Menu.MenuItem id="perm-viewer-channel" label={`#${channel.name}`} icon="ShieldLock"
-                    action={() => viewChannelPermissions(guildId, channel.id)} />,
-                <Menu.MenuItem id="perm-viewer-guild" label={guild.name} icon="Shield"
-                    action={() => viewGuildPermissions(guildId)} />,
-            ];
-            children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions">{items}</Menu.MenuItem>);
+        "user-context"(children, { user, guildId }) {
+            if (!user?.id || !guildId || !GuildStore.getGuild(guildId)) return;
+            children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldUser"
+                action={() => viewUserPermissions(guildId, user.id)} />);
+        },
+        "channel-context"(children, { channel, guild }) {
+            if (!channel?.id || !guild?.id) return;
+            children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldLock"
+                action={() => viewChannelPermissions(guild.id, channel.id)} />);
+        },
+        "guild-context"(children, { guild }) {
+            if (!guild?.id) return;
+            children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="Shield"
+                action={() => viewGuildPermissions(guild.id)} />);
         },
     },
 });
