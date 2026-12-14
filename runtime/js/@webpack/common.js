@@ -51,7 +51,7 @@ export const ClipboardUtils = Clipboard;
 
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
-    MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
+    MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
     VoiceStateStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore,
 } from "cinder/stores";
 

@@ -8,10 +8,16 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
 
 // One line per plugin folder under plugins/; each defines plugin_<folder>() in its index.cpp.
 const PluginDef& plugin_messageLogger();
+const PluginDef& plugin_characterCounter();
+const PluginDef& plugin_showAllMessageButtons();
+const PluginDef& plugin_dontRoundMyTimestamps();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
         plugin_messageLogger(),
+        plugin_characterCounter(),
+        plugin_showAllMessageButtons(),
+        plugin_dontRoundMyTimestamps(),
     };
     return plugins;
 }

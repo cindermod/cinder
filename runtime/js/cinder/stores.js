@@ -230,9 +230,73 @@ function putSessions(list) {
     }
 }
 
+// Who is typing where (Vencord's TypingStore): TYPING_START lasts 10 s or until that user's message.
+const typing = new Map();   // channelId -> Map(userId -> expires at, ms)
+const typingListeners = new Set();
+let typingTimer = null;
+function typingChanged() {
+    for (const fn of typingListeners) { try { fn(); } catch (e) { C.report("TypingStore listener", e); } }
+}
+function stopTyping(channelId, userId) {
+    if (typing.get(channelId)?.delete(userId)) {
+        if (!typing.get(channelId).size) typing.delete(channelId);
+        typingChanged();
+    }
+}
+function expireTyping() {
+    const now = N.now();
+    let changed = false;
+    for (const [cid, users] of typing) {
+        for (const [uid, at] of users) if (at <= now) { users.delete(uid); changed = true; }
+        if (!users.size) typing.delete(cid);
+    }
+    if (!typing.size) { clearInterval(typingTimer); typingTimer = null; }
+    if (changed) typingChanged();
+}
+export const TypingStore = {
+    addChangeListener: fn => typingListeners.add(fn),
+    removeChangeListener: fn => typingListeners.delete(fn),
+    getTypingUsers: channelId => Object.fromEntries(typing.get(channelId) ?? []),
+    isTyping: (channelId, userId) => typing.get(channelId)?.has(userId) ?? false,
+    getName: () => "TypingStore",
+};
+
+// Notification settings per server (Vencord's UserGuildSettingsStore, mute state only).
+const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, channels: Map(channelId -> { muted, until }) }
+const activeMute = o => !!o?.muted && (!o.until || Date.parse(o.until) > Date.now());
+function putGuildSettings(e) {
+    if (!e) return;
+    const channels = new Map();
+    for (const c of e.channel_overrides ?? []) channels.set(c.channel_id, { muted: !!c.muted, until: c.mute_config?.end_time ?? null });
+    guildSettings.set(e.guild_id ?? "", { muted: !!e.muted, until: e.mute_config?.end_time ?? null, channels });
+}
+export const UserGuildSettingsStore = {
+    addChangeListener() { }, removeChangeListener() { },
+    isMuted: guildId => activeMute(guildSettings.get(guildId ?? "")),
+    isChannelMuted: (guildId, channelId) => {
+        const g = guildSettings.get(guildId ?? "");
+        const c = g?.channels.get(channelId) ?? g?.channels.get(channels.get(channelId)?.parent_id);
+        return activeMute(c);
+    },
+    getName: () => "UserGuildSettingsStore",
+};
+
 const handlers = {
+    USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); },
+    TYPING_START(d) {
+        if (!d?.channel_id || !d.user_id) return;
+        if (d.member?.user) putUser(d.member.user);
+        if (d.guild_id && d.member) putMember(d.guild_id, { ...d.member, user: d.member.user ?? { id: d.user_id } });
+        if (!typing.has(d.channel_id)) typing.set(d.channel_id, new Map());
+        const isNew = !typing.get(d.channel_id).has(d.user_id);
+        typing.get(d.channel_id).set(d.user_id, N.now() + 10000);
+        typingTimer ??= setInterval(expireTyping, 1000);
+        if (isNew) typingChanged();
+    },
+
     READY(d) {
         me = putUser(d.user);
+        for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
         for (const u of d.users ?? []) putUser(u);
         for (const g of d.guilds ?? []) putGuild(g);
@@ -308,6 +372,7 @@ const handlers = {
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
+        if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
         if (d?.channel_id && d.id) {
             const prev = lastMessageIds.get(d.channel_id);
             if (!prev || BigInt(d.id) > BigInt(prev)) lastMessageIds.set(d.channel_id, d.id);
@@ -594,6 +659,7 @@ export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGu
 
 // The server a channel belongs to (messages loaded over REST carry no guild_id).
 C.channelGuild = id => channels.get(id)?.guild_id;
+C.channelById = id => channels.get(id);
 
 // Props of a Vencord context menu (by navId) for the menus Phoenix builds natively (ui/nav_menus.cpp).
 // a and b are the menu's target ids: user + guild, channel, or guild.
