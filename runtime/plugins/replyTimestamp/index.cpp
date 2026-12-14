@@ -1,8 +1,9 @@
 // ReplyTimestamp: the replied-to message's time on reply previews, "Name [6:39 PM]", as Vencord's.
 //
 // Phoenix (2.0.101321) builds a message's reply preview in reply_quote (0xad3f4b3)(out, props, ...):
-// out is the preview's props, filled before it is drawn (lazily, later). Checked live: out+0x08
-// author id, out+0x18 the replied-to message id, out+0x110 the author name as Arc<str> {ptr, len};
+// out is the preview's props, written in full in one block before it is drawn (lazily, later).
+// Checked live: out+0x00 1 when the author is known (0 for a deleted original), out+0x08 author
+// id, out+0x18 the replied-to message id, out+0x110 the author name as Arc<str> {ptr, len};
 // props+0x1e8 the replying message's id. After the original returns, the name Arc is swapped for
 // "Name [time]" (Phoenix's allocator; the old reference released). Vencord puts the time in its own
 // element after the name; here it sits inside the name, so it takes the name's colour.
@@ -49,6 +50,7 @@ struct Name { u64 arc, len; };
 // SEH-guarded reads (POD only).
 bool read_ids(u64 out, u64 props, u64* ref, u64* base, Name* name) {
     __try {
+        if (*(const u64*)out != 1) return false;   // author None: deleted / not loaded (checked live)
         *ref = *(const u64*)(out + kRefId);
         *base = props ? *(const u64*)(props + kBaseId) : 0;
         name->arc = *(const u64*)(out + kName);

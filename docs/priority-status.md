@@ -62,7 +62,7 @@ Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
 | NoF1 | done | `runtime/plugins/noF1` |
 | NoOnboardingDelay | todo D | needs UI_INJECT |
 | NoTrack | done | `runtime/plugins/noTrack` |
-| NoUnblockToJump | todo C | needs LOGIC_HOOK |
+| NoUnblockToJump | todo C | untestable here (needs a blocked user's message): the "unblock to jump" dialog is built by `0xaac2d00`, opened from `0x835ce82` (6 callers); the jump-vs-dialog decision is upstream of that |
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
 | NoticesAPI | core | `showToast` / `@api/Notifications` |
 | OpenInApp | done | `runtime/plugins/openInApp` |
@@ -96,7 +96,7 @@ Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
 | SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
 | Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
-| SuperReactionTweaks | todo D | needs UI_INJECT |
+| SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` |
 | TypingIndicator | partial | "Name is typing... •••" after the channel name, all of Vencord's settings; shows on voice channel rows only, text rows draw their name in a component not mapped yet |

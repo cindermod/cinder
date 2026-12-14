@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -36,7 +37,8 @@ constexpr uintptr_t kRva = 0xe4b590e;
 const uint8_t kHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8,
                            0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x45,0x40,0xfe};
 
-// Called on Phoenix's UI thread only, so no lock.
+// The query runs on more than one thread (chat composer, client autocomplete ops): one lock.
+std::mutex g_mu;
 std::string g_raw;
 std::unordered_set<std::string> g_favs;
 
@@ -104,6 +106,7 @@ void sort_favorites_first(RVec* v) {
 u64 __fastcall hook(ARGS12) {
     u64 r = g_orig(PASS12);
     if (cinder_plugin_enabled("FavoriteEmojiFirst", false)) {
+        std::lock_guard<std::mutex> lk(g_mu);
         refresh_favorites();
         if (!g_favs.empty()) sort_favorites_first((RVec*)a1);
     }

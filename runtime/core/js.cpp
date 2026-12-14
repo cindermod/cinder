@@ -788,6 +788,17 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
     return true;
 }
 
+// CallTimer: ms since this account joined its voice channel (-1 unknown). Phoenix's UI thread:
+// false when the JS thread is busy.
+bool cinder_js_voice_elapsed(long long& ms) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    std::string r = call_cinder("voiceElapsed", {});
+    ms = r.empty() ? -1 : std::atoll(r.c_str());
+    return true;
+}
+
 // Favourite emoji (custom ids / unicode, one per line) for FavoriteEmojiFirst. Phoenix's UI thread:
 // false when the JS thread is busy (the caller keeps its last answer).
 bool cinder_js_favorite_emojis(std::string& out) {

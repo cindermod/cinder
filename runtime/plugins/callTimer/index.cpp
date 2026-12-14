@@ -5,8 +5,8 @@
 // (0x82506fe) for its status line, which formats the label with status_label (0xc1b1b80)(out String,
 // u8 status, locale); status 1 = voice connected, 2 = video connected. While rtc_panel_text runs,
 // the label String is replaced with "label  00:42" (Phoenix frees it after copying it). The start is
-// when the status first reads connected; it resets when it reads anything else. The panel only
-// redraws on voice events, so a 1 s timer asks for a redraw while connected.
+// when this account joined its channel (VOICE_STATE_UPDATE, through JS). The panel only redraws on
+// voice events, so a 1 s timer asks for a redraw while connected.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -21,6 +21,7 @@
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
+bool cinder_js_voice_elapsed(long long& ms);   // core/js.cpp
 
 namespace {
 
@@ -41,6 +42,8 @@ const Fn kLabel = {"rtc_status_label", 0xc1b1b80,
 thread_local bool t_in_panel = false;
 std::atomic<ULONGLONG> g_start{0};       // GetTickCount64 when connected, 0 when not
 std::atomic<ULONGLONG> g_last_seen{0};   // last panel render that saw "connected"
+long long g_js_ms = -1;                 // last answer from JS (ms in the call), -1 unknown
+ULONGLONG g_js_at = 0;                  // when it was given
 
 bool enabled() { return cinder_plugin_enabled("CallTimer", false); }
 
@@ -79,10 +82,15 @@ u64 __fastcall label_hook(ARGS8) {
     uint8_t status = (uint8_t)a2;
     ULONGLONG now = GetTickCount64();
     if (status != 1 && status != 2) { g_start = 0; return r; }
+    // The join time comes from this account's voice state (JS, VOICE_STATE_UPDATE): the panel stops
+    // drawing while Phoenix is minimized, so its draws can't tell a new call from a hidden one.
+    // Without it (Cinder started mid-call) the first connected draw is the start.
     ULONGLONG start = g_start.load();
-    // The panel redraws every second while connected, so a longer gap means a new call.
-    if (!start || now - g_last_seen.load() > 5000) { g_start = start = now; }
+    if (!start) g_start = start = now;
     g_last_seen = now;
+    long long js = -1;
+    if (cinder_js_voice_elapsed(js)) { g_js_ms = js; g_js_at = now; }
+    if (g_js_ms >= 0 && g_js_at) start = now - ((ULONGLONG)g_js_ms + (now - g_js_at));
     if (!enabled() || !g_dealloc) return r;
     RString* s = (RString*)a1;
     if (!s || !s->ptr || s->len > 256) return r;

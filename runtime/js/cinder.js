@@ -620,6 +620,11 @@
             return "";
         },
 
+        // CallTimer: ms since this account joined its voice channel, -1 when unknown.
+        voiceElapsed() {
+            return String(globalThis.__cinder.myVoiceElapsed?.() ?? -1);
+        },
+
         // Favourite emoji for the native autocomplete sort (FavoriteEmojiFirst): ids / unicode, one per line.
         favoriteEmojis() {
             return (globalThis.__cinder.favoriteEmojiList?.() ?? []).join("\n");
