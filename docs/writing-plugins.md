@@ -118,7 +118,8 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   `{ channel }`, `{ guild }`, from Cinder's stores (`{ id }` alone when it has not seen them).
   Here `children` starts empty: these menus can only take additions, which go at the end of the
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu
-  items show no icon. Submenus are flattened as in the message menu.
+  items show no icon. Submenus are flattened as in the message menu. Item ids are at most 23 bytes
+  (Phoenix keeps them inline); longer ids are cut.
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` to drop the event, or

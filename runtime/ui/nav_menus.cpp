@@ -121,12 +121,13 @@ const std::vector<Item>& items_for(const Ctx& c) {
 }
 
 // Runs a clicked item: a native plugin's action on this thread, a JS plugin's on the JS thread.
-void run_item(const std::string& plugin, const std::string& id, const std::function<void()>& native) {
+void run_item(const std::string& nav, const std::string& plugin, const std::string& id,
+              const std::function<void()>& native) {
     if (native) {
         try { native(); }
         catch (...) { vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str()); }
     } else {
-        cinder_js_menu_action(plugin, id);
+        cinder_js_menu_action(plugin, nav + "|" + id);   // navMenu keys actions by menu and id
     }
 }
 
@@ -148,8 +149,15 @@ using item_new_t = uint8_t*(__fastcall*)(uint8_t* out, const uint8_t* label, u64
 using push_t = void(__fastcall*)(void* vec, uint8_t* item);
 using guild_item_new_t = uint8_t*(__fastcall*)(uint8_t* out, const char* id, size_t id_len, const uint8_t* label);
 
+// The Vec {cap, ptr, len} the builder fills looks like one (a menu has tens of items, not thousands).
+bool plausible_vec(void* vec) {
+    const u64* v = (const u64*)vec;
+    return vec && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
+}
+
 // ---- user, channel and group DM menus (0x210-byte items)
 void append_a(void* vec, const Ctx& c) {
+    if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     for (const Item& it : items) {
         alignas(16) uint8_t buf[kItemA];
@@ -173,7 +181,8 @@ void append_a(void* vec, const Ctx& c) {
         m.danger = it.danger;
         std::string plugin = it.plugin, id = it.id;
         std::function<void()> native = it.native;
-        m.action = [plugin, id, native](uint64_t) { run_item(plugin, id, native); };
+        std::string nav = c.nav;
+        m.action = [nav, plugin, id, native](uint64_t) { run_item(nav, plugin, id, native); };
         context_menu_convert_item(buf, m);
         ((push_t)g_fn[PUSH_A])(vec, buf);   // moves the item into the Vec
     }
@@ -204,7 +213,10 @@ u64 __fastcall user_collect_hook(ARGS20) {
 
 // (out, Vec<item>*): channel and group DM menus are finished inside their builders.
 u64 __fastcall finish_a_hook(ARGS20) {
-    if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") != 0 && !g_failed_a && a2) {
+    // The user menu is finished after its builder returns (items go in via user_collect_hook);
+    // finishes inside it are submenus (DM list: the mute submenu).
+    if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") != 0 &&
+        strcmp(t_ctx.nav, "user-context") != 0 && !g_failed_a && a2) {
         t_ctx.done = true;   // submenus are finished later; ours go in the menu itself
         append_a((void*)a2, t_ctx);
     }
@@ -217,6 +229,7 @@ struct GuildAction { std::string plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
 
 void append_b(void* vec, const Ctx& c) {
+    if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     size_t n = 0;
     for (const Item& it : items) {
@@ -267,7 +280,7 @@ u64 __fastcall guild_click_hook(ARGS20) {
         }
         if (!target.plugin.empty()) {
             vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
-            run_item(target.plugin, target.id, target.native);
+            run_item("guild-context", target.plugin, target.id, target.native);
         }
         // Let Phoenix finish the click as for an id it does not know: no action of its own, and the
         // value it returns for that (returning anything ourselves would mean one of its actions).
@@ -304,6 +317,8 @@ bool hook(Fn f, void* detour) {
 
 void context_menu_add_nav_patch(const char* plugin, NavMenuPatch patch) {
     std::lock_guard<std::mutex> lk(g_native_mu);
+    for (auto& e : g_native)   // start() runs again on each re-enable: keep one patch per plugin
+        if (e.first == plugin) { e.second = std::move(patch); return; }
     g_native.emplace_back(plugin, std::move(patch));
 }
 

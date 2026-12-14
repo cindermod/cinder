@@ -414,7 +414,7 @@
             const stock = new Set(), added = [];
             collect(children, stock, added);
             for (const it of added) {
-                actions.set(`${p.name}\0${it.id}`, it.action);
+                actions.set(`${p.name}\0${navId}|${it.id}`, it.action);   // same id may be in several menus
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
                 out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger" });
             }

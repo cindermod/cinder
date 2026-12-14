@@ -234,3 +234,23 @@ Donor approach per menu:
 - Guild uses a different record type and an id-string dispatcher. Cinder's message-menu code cannot be reused
   as is there. (high)
 - Common 16-byte heads (`Vec::push` copies, `__chkstk` prologues): use longer patterns for the generator. (high)
+
+## 6. What Cinder does (implemented in `runtime/ui/nav_menus.cpp`, verified live)
+
+- **Context:** wrappers on the builders (`0x152e280` user, `0x40485e5` channel, `0x2f63540` group DM,
+  `0x740398b` guild) set a thread-local `{navId, target, guild}` for the duration of the build.
+- **Where items go:** the user menu's finish runs *after* its builder returns, so its items are appended in the
+  collect call `0x152dd21` (verified: no finish inside the user builder). Channel and group DM: in the finish
+  `0x71ec47d` inside the build (one per build, full list). Guild: in the guild finish `0x7402650` (first call is the
+  main menu; the "Move to" submenu follows and is skipped).
+- **Type A items** are made by Phoenix's own "item with a click capturing a u64" constructor `0x4005850`, signature
+  `(out, &label SmolStr (moved in), u64 capture, u64 flag)`; `flag` (r9) must be 0. Passing a null label crashed
+  in the item template. The fresh item is checked (tag 2, id None, vtable set) and then converted like a message
+  menu item (label, icon, id, our closure thunk; the thunk skips a NULL drop slot).
+- **Type B (guild) records** come from `0x828488b` `(out, id ptr, id len, &label)`; ours carry the id
+  `cinder:<n>:<plugin>:<id>`. The click dispatcher `0x740290e` gets the clicked id in args 5 and 6: for a
+  `cinder:` id Cinder runs the action, then calls the original with an unknown id ("cinder") so Phoenix closes the
+  menu and does nothing. Returning 0 ourselves selected Phoenix's first action ("Invite to Server").
+- **Rebuilds:** the menus are rebuilt a few times while open; answers are cached for 500 ms per target.
+- **Add-only:** hiding stock items would need their drop glue, so `children` starts empty for these navIds.
+- **Not yet seen live:** the group DM menu (no group DM on the test account).
