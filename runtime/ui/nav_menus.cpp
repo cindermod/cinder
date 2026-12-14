@@ -1,5 +1,6 @@
-// Plugin items in Phoenix's user, channel, group DM and server context menus (Vencord navIds
-// "user-context", "channel-context", "gdm-context", "guild-context"). See
+// Plugin items in Phoenix's user, channel, group DM and server context menus and in the emoji
+// picker's menu (Vencord navIds "user-context", "channel-context", "gdm-context", "guild-context",
+// "expression-picker"). See
 // docs/context-menus-research.md; checked live on 2.0.101321.
 //
 // Unlike the message menu, these menus have no list of item kinds to walk: a builder pushes ready
@@ -47,7 +48,8 @@ using u64 = uint64_t;
 using fn20 = u64(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
-          ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, kFns };
+          ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
+          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, kFns };
 struct Def { const char* name; uintptr_t rva; const char* head; };   // 32-byte head
 const Def kDef[kFns] = {
     {"menu_user_build", 0x152e280, "554157415641554154565753b868160000e8ca92950f4829c4488dac24800000"},
@@ -62,6 +64,12 @@ const Def kDef[kFns] = {
     {"menu_guild_item_new", 0x828488b, "55564883ec48488d6c244048c74500feffffff4c894df84889ce488d4de0e8fb"},
     {"menu_guild_items_push", 0x73fc2d0, "5541565657534883ec30488d6c243048c745f8feffffff488955f04889cb4c8b"},
     {"menu_user_collect", 0x152dd21, "55564881ec98000000488dac248000000048c74510feffffff488955004889ce"},
+    {"menu_emoji_build", 0x350bb0e, "5541574156415541545657534881eca8040000488dac248000000048c7852004"},
+    {"menu_chain_item_new", 0x83e539d, "564883ec204889ce4883c130e822adfe004883662000c6868000000000c64618"},
+    {"menu_chain_icon", 0x8875780, "55564881eca8000000488dac248000000048c74520feffffff4889ce488b4260"},
+    {"menu_chain_set_click", 0x33df0ee, "55564883ec58488d6c245048c74500feffffff4889ce4c8945d04c894dd8803a"},
+    {"menu_chain_push", 0x83e6031, "55415741565657534881ec18010000488dac248000000048c78590000000feff"},
+    {"rc_alloc", 0x64345c, "56574883ec284889ce4885d2741d4889d74889f1e82bbff3ff4885c075104889"},
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -291,6 +299,115 @@ u64 __fastcall guild_click_hook(ARGS20) {
     return g_orig[GUILD_CLICK](PASS20);
 }
 
+// ---- builder-chain menus (the emoji picker's): no Vec of items, but a menu value (0xb0 bytes) that
+// `menu.item(out, menu, item)` extends with an item value (0xe0 bytes) made by `Item::new(out, _, _,
+// &label)`. An item keeps its label and click in a boxed element (slot at item+0x30: tag 0x1a, box
+// pointer); the click is an Rc<dyn Fn> at element+0x100, set by `set_click(out, slot, rc, vtable)`.
+// Ours is an RcBox {strong, weak, {magic, index, 0}} from Phoenix's allocator with our own vtable, so
+// Phoenix frees it like its own (drop does nothing; size 0x18, align 8).
+constexpr size_t kChainItem = 0xe0, kChainMenu = 0xb0, kChainSlot = 0x30, kElemLabel = 0x88, kElemClick = 0x100;
+constexpr u64 kChainMagic = 0x6e69756372656e63ull;
+using chain_item_new_t = void(__fastcall*)(uint8_t* out, const char* id, size_t len, const uint8_t* label);
+using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_t* icon);
+using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* rc, const u64* vtable);
+using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
+using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
+
+struct ChainClick { std::string nav, plugin, id; std::function<void()> native; };
+std::mutex g_chain_mu;
+ChainClick g_chain[256];
+unsigned g_chain_next = 0;
+bool g_failed_chain = false;
+
+void __fastcall chain_drop(void*) {}
+void* __fastcall chain_call(const u64* self, void*, void*, void*) {
+    if (!self || self[0] != kChainMagic) return nullptr;
+    ChainClick c;
+    { std::lock_guard<std::mutex> lk(g_chain_mu); c = g_chain[self[1] % 256]; }
+    if (c.plugin.empty()) return nullptr;
+    vp_log("menus: click %s (%s)", c.id.c_str(), c.plugin.c_str());
+    run_item(c.nav, c.plugin, c.id, c.native);
+    return nullptr;
+}
+// {drop_in_place, size, align, call_once, call_mut, call}
+const u64 kChainVt[6] = {(u64)&chain_drop, 0x18, 8, (u64)&chain_call, (u64)&chain_call, (u64)&chain_call};
+
+bool read_u64(u64 p, u64& v) { return p > 0x10000 && read_bytes((const void*)p, &v, 8); }
+
+void append_chain(uint8_t* menu, const Ctx& c) {
+    if (!plausible_vec(menu)) { vp_log("menus: %s: unexpected menu value, no plugin items", c.nav); return; }
+    const std::vector<Item>& items = items_for(c);
+    for (const Item& it : items) {
+        uint8_t label[24] = {};
+        label[0] = 24;   // SmolStr: &'static str
+        const char* text = intern(it.label);
+        *(const char**)(label + 8) = text;
+        *(u64*)(label + 16) = strlen(text);
+        alignas(16) uint8_t item[kChainItem], tmp[kChainItem];
+        memset(item, 0, sizeof item);
+        ((chain_item_new_t)g_fn[CHAIN_ITEM_NEW])(item, it.id.data(), it.id.size(), label);
+        u64 elem = *(u64*)(item + kChainSlot + 8), click = 1, lab = 0;
+        if (item[kChainSlot] != 0x1a || !read_u64(elem + kElemClick, click) || click != 0 ||
+            !read_u64(elem + kElemLabel + 8, lab) || lab != (u64)text) {
+            g_failed_chain = true;   // the item leaks once; better than adding a bad one
+            vp_log("menus: unexpected emoji menu item layout, plugin items there off");
+            return;
+        }
+        int icon = it.icon.empty() ? -1 : phoenix_icon(it.icon);
+        if (icon >= 0) {
+            uint8_t arg[16] = {};
+            *(u64*)arg = 5;   // as the stock items pass it
+            *(uint16_t*)(arg + 8) = (uint16_t)icon;
+            memset(tmp, 0, sizeof tmp);
+            ((chain_icon_t)g_fn[CHAIN_ICON])(tmp, item, arg);
+            memcpy(item, tmp, sizeof item);
+        }
+        unsigned idx;
+        {
+            std::lock_guard<std::mutex> lk(g_chain_mu);
+            idx = g_chain_next++ % 256;
+            g_chain[idx] = ChainClick{c.nav, it.plugin, it.id, it.native};
+        }
+        u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
+        rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = idx; rc[4] = 0;
+        alignas(16) uint8_t slot[0x38];
+        ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
+        memcpy(item + kChainSlot, slot, sizeof slot);
+        alignas(16) uint8_t next[kChainMenu];
+        ((chain_push_t)g_fn[CHAIN_PUSH])(next, menu, item);   // moves the menu and the item
+        memcpy(menu, next, sizeof next);
+    }
+}
+
+// (out menu, &picker, &emoji, Rc<dyn _> (2 words)): the emoji picker's right-click menu. The emoji
+// starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", .gif
+// when animated); a standard emoji has none (u64::MAX there). Checked live.
+bool emoji_from_url(u64 s, u64& id, bool& animated) {
+    u64 str[3] = {};
+    if (!s || !read_bytes((const void*)s, str, sizeof str) || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;
+    char url[513] = {};
+    if (!read_bytes((const void*)str[1], url, (size_t)str[2])) return false;
+    const char* p = strstr(url, "/emojis/");
+    if (!p) return false;
+    p += 8;
+    id = 0;
+    while (*p >= '0' && *p <= '9') id = id * 10 + (u64)(*p++ - '0');
+    animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
+    return id != 0;
+}
+
+u64 __fastcall emoji_build_hook(ARGS20) {
+    u64 r = g_orig[EMOJI_BUILD](PASS20);
+    if (!g_failed_chain && a1) {
+        u64 id = 0;
+        bool animated = false;
+        if (!emoji_from_url(a3, id, animated)) id = 0;   // a standard emoji (or not understood)
+        Ctx c{"expression-picker", id, animated ? 1ull : 0ull};
+        append_chain((uint8_t*)a1, c);
+    }
+    return r;
+}
+
 // ---- install
 uint8_t* resolve(Fn f, uint8_t* exe) {
     if (uint8_t* p = cinder_symbol_opt(kDef[f].name)) return p;
@@ -345,6 +462,9 @@ bool nav_menus_install() {
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
         hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
         menus++;
-    vp_log("menus: %d of 4 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
+    if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
+        g_fn[RC_ALLOC] && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
+        menus++;
+    vp_log("menus: %d of 5 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
