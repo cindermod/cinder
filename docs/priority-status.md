@@ -39,7 +39,7 @@ Counts: core 8, done 46, partial 8, n/a 12, stock 4, todo 24, unknown 3
 | FixDiscordCss | n/a | CSS only |
 | FixSpotifyEmbeds | n/a | Electron webview audio |
 | FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
-| ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's |
+| ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
 | FriendInvites | done | `runtime/plugins/friendInvites` |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
 | FullSearchContext | todo D | needs - |
