@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
+Counts: core 8, done 42, partial 7, n/a 12, stock 4, todo 29, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -20,7 +20,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
 | BetterUploadButton | todo D | needs UI_INJECT |
 | BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
 | CallTimer | todo D | needs UI_INJECT |
-| CharacterCounter | todo D | needs UI_INJECT |
+| CharacterCounter | done | native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
 | ChatInputButtonAPI | n/a | no chat bar buttons in Phoenix; plugins use menus/settings instead |
 | ClearURLs | done | `runtime/plugins/clearURLs` |
 | CommandsAPI | core | text triggers via `onBeforeMessageSend` (no slash-command UI) |
@@ -29,7 +29,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
 | CopyEmojiMarkdown | todo C | Phoenix's emoji picker menu (Favorite / Copy Emoji ID / Copy Emoji Image Link) is a builder-chain menu (0x350bb0e: Item::new 0x83e539d, menu.item 0x83e6031) that Cinder cannot extend yet |
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
 | CrashHandler | n/a | React crash recovery |
-| DontRoundMyTimestamps | todo D | needs UI_INJECT |
+| DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |
 | DynamicImageModalAPI | n/a | React modals |
 | Experiments | done | staff bit on your own user flags (READY/USER_UPDATE) unlocks Phoenix's DevTools sidebar (Experiments, Stores, Triggers, Playgrounds); Ctrl+Shift+I |
 | ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
@@ -84,7 +84,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
 | ServerListIndicators | todo D | needs UI_INJECT |
 | Settings | core | Cinder's settings pages |
 | ShikiCodeblocks | todo B | needs PAINT, NATIVE, SETTINGS |
-| ShowAllMessageButtons | todo D | needs UI_INJECT |
+| ShowAllMessageButtons | partial | native: the hover bar always gets Copy ID, Copy Link, Mark Unread and Reply; Pin, Thread and Bookmark still need Shift (Phoenix checks their permissions where it builds the list, which is not mapped) |
 | ShowConnections | done | `runtime/plugins/showConnections` |
 | ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |
 | ShowHiddenThings | todo D | needs UI_INJECT |
@@ -99,7 +99,7 @@ Counts: core 8, done 40, partial 5, n/a 12, stock 4, todo 33, unknown 3
 | SuperReactionTweaks | todo D | needs UI_INJECT |
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` |
-| TypingIndicator | todo D | needs UI_INJECT |
+| TypingIndicator | partial | "Name is typing... •••" after the channel name, all of Vencord's settings; shows on voice channel rows only, text rows draw their name in a component not mapped yet |
 | TypingTweaks | todo D | needs UI_INJECT |
 | Unindent | done | `runtime/plugins/unindent` |
 | UnsuppressEmbeds | done | `runtime/plugins/unsuppressEmbeds` |

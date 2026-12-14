@@ -620,6 +620,20 @@
             return "";
         },
 
+        // channelListName(channel, name) answer for a server channel list row. "" keeps Phoenix's name.
+        channelListName(channelId, name) {
+            if (!plugins.some(p => p.started && typeof p.channelListName === "function")) return "";
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
+            for (const p of plugins) {
+                if (!p.started || typeof p.channelListName !== "function") continue;
+                try {
+                    const r = p.channelListName(channel, name);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} channelListName`, e); }
+            }
+            return "";
+        },
+
         messageDecoration(messageJson) {
             if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
             let raw = JSON.parse(messageJson);

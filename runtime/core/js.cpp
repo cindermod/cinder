@@ -778,6 +778,16 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     return true;
 }
 
+// The name a server's channel list shows for a channel (ui/channel_list.cpp), while Phoenix draws:
+// never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name.
+bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    out = call_cinder("channelListName", {std::to_string(channel_id), name});
+    return true;
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

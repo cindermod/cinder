@@ -386,6 +386,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool composer_install(); composer_install(); }
     { extern bool role_colors_install(); role_colors_install(); }
     { extern bool nav_menus_install(); nav_menus_install(); }
+    { extern bool channel_list_install(); channel_list_install(); }
     gateway_out_install();
     http_install();
     { extern void links_install(); links_install(); }

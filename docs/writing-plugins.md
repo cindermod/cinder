@@ -61,7 +61,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
@@ -76,7 +76,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -162,6 +162,12 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   to keep it. The first started plugin that answers wins. Only the header changes (the member
   list, mentions and replies keep Phoenix's name), plain text in the name's own style. Asked
   while Phoenix draws and cached for 3 seconds per message, as decorations are.
+- `channelListName(channel, name)` (Cinder only): the name a server's channel list shows for a
+  channel. `channel` is Cinder's channel object (`{ id }` when not seen), `name` Phoenix's name.
+  Return a string to show instead, or nothing. Asked when Phoenix draws the row (answers are cached
+  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
+  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. For now only
+  voice channel rows ask it: text channel rows draw their name in a part of Phoenix not mapped yet.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take

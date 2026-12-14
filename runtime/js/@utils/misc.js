@@ -5,3 +5,5 @@ export function isNonNullish(v) { return v != null; }
 export function pluralise(amount, singular, plural = singular + "s") { return amount === 1 ? `${amount} ${singular}` : `${amount} ${plural}`; }
 export function classes(...c) { return c.filter(Boolean).join(" "); }
 export function openUrl(url) { globalThis.__native.openUrl(String(url)); }
+// Cinder: asks Phoenix to redraw its windows, so hooks like channelListName are asked again.
+export function requestRedraw() { globalThis.__native.requestRedraw?.(); }

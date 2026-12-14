@@ -267,6 +267,20 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
 3. Have a second account type in a non-open channel. Check that `TYPING_START` reaches JS (`vp_log` counts).
    Then check how soon the row re-renders with the suffix and whether it clears after 10 s.
 
+### 3.5 Live results (Cinder, Dec 14)
+
+- **Voice rows: works.** `label_new` `0x3fea2db` with key `"ch-name"` is reached only for voice channel
+  rows. The Arc swap shows the plugin's name, and `requestRedraw()` plus the 10 s typing expiry update it.
+- **Text rows: not this path.** For `#general`, none of these fire: `0x3fea2db`, `0x666a94e` (key `"ch"`,
+  also voice only), `0xd0d2450` (static `"ch-name"` SmolStr; not the channel list), `0xc32c484` /
+  `0xc32bd6c` / `0x70e8ecd` (the row builder's other name consumers).
+- **Where the text name is.** A `SmolStr::new("general")` stack shows the row component `0xffda330`
+  (1 caller, reached through a vtable). It calls `0x3ff327f` → `0x95d06c0`, which **measures** the name
+  (returns its width in xmm0) from a gpui SharedString at `struct+0x28`. The label that draws it was not
+  found, and the name is not in the first 0x40 bytes of the component's `self` (rdx).
+- **Next idea:** follow where `0xffda330` builds the 0xa0-byte struct at `rbp+0xa0` (from `self+0x38` via
+  `0x147bfe`), find the SharedString it later hands to a text element, and swap it at component entry.
+
 ## 4. Not followed / open
 
 - CallTimer subtitle: `0x8250eb7` is identified (1.3), but its exact output text was not checked live.
