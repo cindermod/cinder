@@ -63,7 +63,9 @@ struct State {
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, phoenix, installed, version;
     bool status_error = false, status_ok = false;
+    int tick = 0;   // progress animation frame while busy
 } S;
+constexpr UINT_PTR kAnimTimer = 1;
 
 int px(int v) { return MulDiv(v, (int)S.dpi, 96); }
 
@@ -403,6 +405,7 @@ void start(bool install) {
     if (!close_cinder_discord()) return;
     S.busy = true;
     S.status_error = S.status_ok = false;
+    SetTimer(S.wnd, kAnimTimer, 30, nullptr);
     HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge}, 0, nullptr);
     if (t) CloseHandle(t);
     else S.busy = false;
@@ -541,6 +544,15 @@ void paint(HWND w) {
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
                                   : L"Cinder installs for your Windows user only. The official Discord files are never changed.";
+        if (S.busy) {   // indeterminate bar: an ember segment sliding along a dark track
+            RECT track{m, y, rc.right - m, y + px(6)};
+            round_rect(g, kBox, track, px(3));
+            int tw = track.right - track.left, seg = tw / 4;
+            int pos = (S.tick * px(6)) % (tw + seg) - seg;
+            RECT bar{track.left + std::max(pos, 0), track.top, track.left + std::min(pos + seg, tw), track.bottom};
+            if (bar.right > bar.left) round_rect(g, kAccent, bar, px(3));
+            y += px(18);
+        }
         text(dc, S.body, S.status.empty() ? kMuted : sc, st, {m, y, rc.right - m, rc.bottom - px(16)});
     }
     BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
@@ -571,6 +583,9 @@ void click(int b) {
 LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: paint(w); return 0;
+    case WM_TIMER:
+        if (wp == kAnimTimer) { S.tick++; InvalidateRect(w, nullptr, FALSE); }
+        return 0;
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
         int h = hit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
@@ -607,6 +622,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         S.status = s->substr(S.status_error || S.status_ok ? 1 : 0);
         delete s;
         S.busy = false;
+        KillTimer(w, kAnimTimer);
         refresh();
         InvalidateRect(w, nullptr, FALSE);
         return 0;
@@ -660,7 +676,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(430)};
+    RECT r{0, 0, px(600), px(400)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
