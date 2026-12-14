@@ -82,7 +82,11 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
     if (g_decos.size() > 4000) g_decos.clear();
-    if (text.size() > 200) text.resize(200);
+    if (text.size() > 200) {   // cut on a UTF-8 character boundary
+        size_t cut = 200;
+        while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
+        text.resize(cut);
+    }
     g_decos[k] = {text, now};
     return text;
 }
@@ -118,6 +122,10 @@ void decorate(uint8_t* p, u64 guild, u64 user) {
         cinder_smolstr_drop(fresh);
         return;
     }
+    if (p[kName] == 25) {
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) vp_log("member row: replacing a shared name (strong %lld)", **(long long**)(p + kName + 8));
+    }
     cinder_smolstr_drop(p + kName);
     memcpy(p + kName, fresh, 24);
 }
@@ -127,6 +135,10 @@ void before(int which, u64 props) {
     uint8_t* p = (uint8_t*)props;
     u64 guild = *(const u64*)(p + kGuild), user = *(const u64*)(p + kUser);
     if (!snowflake(guild) || !snowflake(user) || p[kIsOwner] > 1) return;
+    if (which != 1) {   // rows a and c: which views they serve is not known yet
+        static std::atomic<bool> seen[3];
+        if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], guild, user);
+    }
     if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
         u64 owner = owner_of(guild);
         if (owner) p[kIsOwner] = owner == user;
