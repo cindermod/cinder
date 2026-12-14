@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 46, partial 9, n/a 12, stock 4, todo 23, unknown 3
+Counts: core 8, done 47, partial 9, n/a 12, stock 4, todo 22, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -26,7 +26,7 @@ Counts: core 8, done 46, partial 9, n/a 12, stock 4, todo 23, unknown 3
 | CommandsAPI | core | text triggers via `onBeforeMessageSend` (no slash-command UI) |
 | ConcatenatedComponentExtractor | n/a | webpack internals |
 | ContextMenuAPI | core | `contextMenus` + `@api/ContextMenu` |
-| CopyEmojiMarkdown | todo C | Phoenix's emoji picker menu (Favorite / Copy Emoji ID / Copy Emoji Image Link) is a builder-chain menu (0x350bb0e: Item::new 0x83e539d, menu.item 0x83e6031) that Cinder cannot extend yet |
+| CopyEmojiMarkdown | done | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
 | CrashHandler | n/a | React crash recovery |
 | DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |

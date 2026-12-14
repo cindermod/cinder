@@ -54,6 +54,9 @@ FUNCS = {
     "menu_gdm_build": 0x2f63540, "menu_finish": 0x71ec47d, "menu_item_new_u64": 0x4005850,
     "menu_items_push": 0x403a8cb, "menu_guild_build": 0x740398b, "menu_guild_finish": 0x7402650,
     "menu_guild_click": 0x740290e, "menu_guild_item_new": 0x828488b, "menu_guild_items_push": 0x73fc2d0,
+    # the emoji picker's menu, a builder-chain menu (runtime/ui/nav_menus.cpp)
+    "menu_emoji_build": 0x350bb0e, "menu_chain_item_new": 0x83e539d, "menu_chain_icon": 0x8875780,
+    "menu_chain_set_click": 0x33df0ee, "menu_chain_push": 0x83e6031, "rc_alloc": 0x64345c,
     # channel list names (runtime/ui/channel_list.cpp)
     "channel_list_label": 0x3fea2db,
     # CharacterCounter, ShowAllMessageButtons (runtime/plugins/*)

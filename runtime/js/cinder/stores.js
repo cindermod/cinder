@@ -411,6 +411,7 @@ const handlers = {
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
+    GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
@@ -777,8 +778,21 @@ C.navMenuProps = (navId, a, b) => {
         }
         case "guild-context":
             return { guild: guilds.get(a) ?? { id: a } };
+        case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated
+            const id = a && a !== "0" ? String(a) : "";
+            const e = id ? C.emojiById(id) : undefined;
+            const animated = !!e?.animated || (b && b !== "0");
+            const src = id ? `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48&animated=${animated}` : "";
+            return { target: { dataset: { type: "emoji", id, name: e?.name ?? (id ? "emoji" : ""), animated: String(animated) }, firstChild: { src } } };
+        }
     }
     return {};
+};
+
+// A custom emoji of a server the user is in (the guild objects keep their emoji lists).
+C.emojiById = id => {
+    for (const g of guilds.values()) for (const e of g.emojis ?? []) if (e.id === id) return e;
+    return undefined;
 };
 
 // Lookup used by the native message menu when MessageLogger has not cached the message.

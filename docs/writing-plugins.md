@@ -117,10 +117,13 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
-  `"gdm-context"`, `"guild-context"` (also through `addContextMenuPatch`): the user menu
-  (members, avatars, DM list), a server channel's menu, a group DM's menu and the server icon's
-  menu. Props as Vencord's: `{ user, guildId }` (no guild outside servers), `{ channel, guild }`,
-  `{ channel }`, `{ guild }`, from Cinder's stores (`{ id }` alone when it has not seen them).
+  `"gdm-context"`, `"guild-context"`, `"expression-picker"` (also through `addContextMenuPatch`):
+  the user menu (members, avatars, DM list), a server channel's menu, a group DM's menu, the
+  server icon's menu and the emoji picker's menu. Props as Vencord's: `{ user, guildId }` (no
+  guild outside servers), `{ channel, guild }`, `{ channel }`, `{ guild }`, from Cinder's stores
+  (`{ id }` alone when it has not seen them). For the emoji picker there is no DOM element:
+  `{ target: { dataset: { type: "emoji", id, name, animated }, firstChild: { src } } }`, where `src`
+  is the emoji's CDN URL; a standard emoji has an empty `id` and `name` (Phoenix does not say which).
   Here `children` starts empty: these menus can only take additions, which go at the end of the
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu
   items show no icon. Submenus are flattened as in the message menu. Item ids are at most 23 bytes

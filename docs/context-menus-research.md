@@ -255,7 +255,7 @@ Donor approach per menu:
 - **Add-only:** hiding stock items would need their drop glue, so `children` starts empty for these navIds.
 - **Not yet seen live:** the group DM menu (no group DM on the test account).
 
-## 7. Builder-chain menus (not supported yet)
+## 7. Builder-chain menus (the emoji picker's is supported, section 8)
 
 Some menus are built with a fluent API instead of a `Vec` of 0x210 items: `Item::new(out, id ptr, id len,
 &label)` `0x83e539d`, `.icon(out, item, {5, icon})` `0x8875780`, a per-menu `.on_click` that captures the
@@ -264,3 +264,24 @@ target (for the emoji menu `0x33e31af`/`0x33e3515`/`0x33e33f3`), and `menu.item(
 (`0x350bb0e`: Favorite Emoji, Copy Emoji ID, Copy Emoji Image Link; arg r8 is captured by the clicks), GIF
 picker, game library, clips settings, backups, slash-command menus. Extending them needs the item layout and a
 closure of our own.
+
+## 8. The emoji picker's menu (implemented, `runtime/ui/nav_menus.cpp`, checked live)
+
+- **Builder** `0x350bb0e(out menu, &picker, &emoji, Rc<dyn _> data, [stack] its vtable)`. It runs a few times
+  while the menu is open. The emoji (`a3`) starts with its image URL as a `String` {cap, ptr, len}:
+  `https://cdn.discordapp.com/emojis/<id>.webp?size=32` (`.gif` when animated). A standard emoji has
+  `u64::MAX` there and an `a2` string with the character itself. The `Rc<dyn _>` is moved into the
+  "Favorite Emoji" closure (no clone), so it must not be reused.
+- **Menu value** 0xb0 bytes, starting with the item `Vec` {cap, ptr, len}; items are 0xe0 bytes.
+- **`Item::new(out, _, _, &label)` `0x83e539d`**: the id arguments are ignored; the label is a SmolStr.
+  Item `+0x30` is the slot made by `0x93d00d0`: tag `0x1a` and a pointer to a boxed 0x178-byte
+  element (label SmolStr at `+0x88`, click `Option<Rc<dyn Fn>>` (ptr, vtable) at `+0x100`, None at first).
+- **`.icon(out, item, &{u64 5, u16 icon})` `0x8875780`**: the icon is the same enum as the message menu's.
+- **`set_click(out slot, slot, rc, vtable)` `0x33df0ee`**: generic over the closure (vtable passed in);
+  replaces element `+0x100/+0x108` if the slot's tag is `0x1a`, else drops the new Rc. The stock
+  `.on_click` wrappers (`0x33e31af` etc.) allocate `RcBox {strong 1, weak 1, capture}` with
+  `0x64345c(align 8, size)` and call it.
+- **`menu.item(out, menu, item)` `0x83e6031`**: moves both in, returns the extended menu.
+- **Cinder's items**: after the builder returns, `Item::new` + `.icon` + an RcBox of our own
+  (`{1, 1, {magic, index, 0}}` from `0x64345c`) with our vtable (`drop` no-op, size 0x18, align 8,
+  all three call slots dispatch by index) + `menu.item`. Phoenix frees the RcBox as its own.
