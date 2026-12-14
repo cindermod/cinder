@@ -65,6 +65,12 @@ $p = New-Object SbxIn+POINT; [void][SbxIn]::GetCursorPos([ref]$p)
 if ($Actions -notcontains 'nofocus') { [SbxIn]::Button($r.L + 700, $r.T + 17, 2, 4); Start-Sleep -Milliseconds 300 }   # 'nofocus': sandbox already focused (e.g. a menu is open)
 foreach ($a in $Actions) {
   $kind, $args_ = $a -split ':', 2
+  # Keys go to whatever window is in front: never send them unless that is the sandbox (the
+  # user may be typing on the host at the same time).
+  if ($kind -in 'type', 'key', 'chord' -and [SbxIn]::GetForegroundWindow() -ne $h) {
+    [void][SbxIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 200
+    if ([SbxIn]::GetForegroundWindow() -ne $h) { Write-Error "sandbox is not the foreground window: '$a' not sent"; break }
+  }
   if ($kind -eq 'type') { [SbxIn]::Type($args_); Start-Sleep -Milliseconds 250; continue }   # type:<ascii text>
   $n = @(); if ($args_) { $n = $args_ -split ',' | ForEach-Object { [int]$_ } }
   switch ($kind) {

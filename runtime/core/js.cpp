@@ -24,6 +24,8 @@
 #include "quickjs.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <thread>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -143,6 +145,20 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
     return out;
 }
 
+// call_cinder with a binary last argument (an ArrayBuffer).
+void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, const std::string& bytes) {
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
+    std::vector<JSValue> argv;
+    for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
+    argv.push_back(JS_NewArrayBufferCopy(g_ctx, (const uint8_t*)bytes.data(), bytes.size()));
+    JSValue r = JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data());
+    if (JS_IsException(r)) log_exception(fn);
+    for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
+    JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
+}
+
 // ---- __native -----------------------------------------------------------------------------------
 std::string arg_str(JSContext* ctx, JSValueConst v) {
     size_t n = 0;
@@ -233,6 +249,23 @@ JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
 // __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
+// Bytes of an ArrayBuffer or typed array (a Uint8Array, a DataView...), else the value as UTF-8 text.
+std::string arg_bytes(JSContext* ctx, JSValueConst v) {
+    size_t n = 0;
+    if (uint8_t* p = JS_GetArrayBuffer(ctx, &n, v)) return std::string((const char*)p, n);
+    JS_FreeValue(ctx, JS_GetException(ctx));   // not an ArrayBuffer: clear the TypeError
+    size_t off = 0, len = 0, per = 0;
+    JSValue buf = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &per);
+    if (!JS_IsException(buf)) {
+        uint8_t* p = JS_GetArrayBuffer(ctx, &n, buf);
+        std::string out = p && off + len <= n ? std::string((const char*)p + off, len) : std::string();
+        JS_FreeValue(ctx, buf);
+        return out;
+    }
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return arg_str(ctx, v);
+}
+
 JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 5) return JS_FALSE;
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
@@ -240,9 +273,9 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
     if (h.is_object())
         for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
-    cinder_fetch(method, url, std::move(headers), arg_str(ctx, argv[4]), [id](FetchResult r) {
+    cinder_fetch(method, url, std::move(headers), arg_bytes(ctx, argv[4]), [id](FetchResult r) {
         post([id, r = std::move(r)] {
-            call_cinder("fetchDone", {id, std::to_string(r.status), r.error, r.headers, r.body});
+            call_cinder_bin("fetchDone", {id, std::to_string(r.status), r.error, r.headers}, r.body);
         });
     });
     return JS_TRUE;
@@ -283,6 +316,47 @@ JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueCons
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
+// openFile(id, title): the Windows "Open" dialog on a worker thread, then
+// __cinder.fileDone(id, name, error, bytes) on the JS thread (name "" when cancelled).
+JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    std::string id = argc > 0 ? arg_str(ctx, argv[0]) : "";
+    std::wstring title = widen(argc > 1 ? arg_str(ctx, argv[1]) : std::string("Choose a file"));
+    std::thread([id, title] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        wchar_t path[MAX_PATH * 4] = L"";
+        OPENFILENAMEW of{sizeof of};
+        of.hwndOwner = GetForegroundWindow();
+        of.lpstrFile = path;
+        of.nMaxFile = (DWORD)std::size(path);
+        of.lpstrTitle = title.c_str();
+        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        std::string name, error, bytes;
+        if (GetOpenFileNameW(&of)) {
+            std::wstring w = path;
+            std::wstring base = w.substr(w.find_last_of(L"\\/") + 1);
+            int n = WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), nullptr, 0, nullptr, nullptr);
+            name.assign(n, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), name.data(), n, nullptr, nullptr);
+            HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            LARGE_INTEGER size{};
+            if (f == INVALID_HANDLE_VALUE || !GetFileSizeEx(f, &size)) error = "could not open the file";
+            else if (size.QuadPart > (500ll << 20)) error = "the file is larger than 500 MB";
+            else {
+                bytes.resize((size_t)size.QuadPart);
+                DWORD got = 0;
+                if (!ReadFile(f, bytes.data(), (DWORD)bytes.size(), &got, nullptr) || got != bytes.size()) error = "could not read the file";
+            }
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            if (!error.empty()) bytes.clear();
+        }
+        CoUninitialize();
+        post([id, name = std::move(name), error = std::move(error), bytes = std::move(bytes)] {
+            call_cinder_bin("fileDone", {id, name, error}, bytes);
+        });
+    }).detach();
+    return JS_UNDEFINED;
+}
+
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
@@ -290,7 +364,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);

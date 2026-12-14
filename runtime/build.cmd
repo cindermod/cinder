@@ -23,7 +23,7 @@ cl %CF% %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde
 set OBJS=
 for /r out\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
 for %%f in (out\qjs\*.obj) do call set OBJS=%%OBJS%% "%%f"
-link /nologo /DLL /MAP:out\vpcore.map /OUT:out\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib >nul || exit /b 1
+link /nologo /DLL /MAP:out\vpcore.map /OUT:out\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib comdlg32.lib >nul || exit /b 1
 echo built out\vpcore.dll
 exit /b 0
 
