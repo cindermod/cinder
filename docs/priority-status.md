@@ -5,14 +5,14 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 47, partial 10, n/a 12, stock 4, todo 21, unknown 3
+Counts: core 8, done 47, partial 11, n/a 12, stock 4, todo 20, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
 | AccountPanelServerProfile | todo D | needs UI_INJECT |
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
-| BadgeAPI | todo D | needs - |
+| BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image. Not possible: images on other hosts (so no Vencord donor/contributor badges), `component` badges, `onClick` |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterRoleContext | partial | "Copy Role Color" (checked live) and "View Role Icon" (untested here: no role with an icon) in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`). Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none). Needs Developer Mode on (no role menu without it; Vencord turns it on, Cinder cannot yet) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
