@@ -1,0 +1,41 @@
+/*
+ * Cinder port of Vencord's Experiments (Devs.Megu, Devs.Ven, Devs.Nickyux, Devs.BanTheNons, Devs.Nuckyz).
+ *
+ * Phoenix keeps its developer tools (the DevTools sidebar: Experiments, Analytics, Stores, Triggers,
+ * Playgrounds and more) for staff. Vencord makes Discord think you are a developer; on Cinder the
+ * plugin sets the staff bit of your own user's flags as Phoenix receives them (READY and your own
+ * USER_UPDATE), only in this client. Open the sidebar with Ctrl+Shift+I, Ctrl+Alt+I or F12, or the
+ * DevTools button that appears in the title bar.
+ *
+ * Phoenix may also treat you as staff elsewhere (for example a Staff badge on your own profile,
+ * shown only to you). Server-side features stay unavailable.
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+const STAFF = 1 << 0;
+let selfId: string | undefined;
+
+function markStaff(user: any) {
+    if (user && typeof user === "object") user.flags = (user.flags ?? 0) | STAFF;
+}
+
+export default definePlugin({
+    name: "Experiments",
+    description: "Enable Access to Experiments & other dev-only features in Discord! On Cinder: Phoenix's DevTools sidebar (Ctrl+Shift+I). Takes effect on the next start",
+    authors: [Devs.Megu, Devs.Ven, Devs.Nickyux, Devs.BanTheNons, Devs.Nuckyz],
+    tags: ["Developers", "Utility"],
+
+    gateway: {
+        READY(d: any) {
+            selfId = d?.user?.id;
+            markStaff(d?.user);
+            return d;
+        },
+        USER_UPDATE(d: any) {
+            if (selfId && d?.id === selfId) markStaff(d);
+            return d;
+        },
+    },
+});

@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 39, partial 5, n/a 12, stock 3, todo 35, unknown 3
+Counts: core 8, done 40, partial 5, n/a 12, stock 3, todo 34, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -31,7 +31,7 @@ Counts: core 8, done 39, partial 5, n/a 12, stock 3, todo 35, unknown 3
 | CrashHandler | n/a | React crash recovery |
 | DontRoundMyTimestamps | todo D | needs UI_INJECT |
 | DynamicImageModalAPI | n/a | React modals |
-| Experiments | todo C | needs EXPERIMENTS |
+| Experiments | done | staff bit on your own user flags (READY/USER_UPDATE) unlocks Phoenix's DevTools sidebar (Experiments, Stores, Triggers, Playgrounds); Ctrl+Shift+I |
 | ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
 | FakeNitro | done | `runtime/plugins/fakeNitro` |
 | FavoriteEmojiFirst | todo D | needs UI_INJECT |
