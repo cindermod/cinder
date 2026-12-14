@@ -752,6 +752,19 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
     return true;
 }
 
+// The author name of a message header, from Phoenix's UI thread (ui/message_header.cpp). Like
+// cinder_js_message_decoration: never waits for JS; false when it is busy.
+bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::string id = std::to_string(message_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    JsScope js(20);
+    out = call_cinder("messageAuthorName", {message.dump(), name});
+    return true;
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

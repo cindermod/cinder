@@ -148,6 +148,11 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   message. Messages that join the group above show no header, so no decoration (as in Vencord).
   Rows Phoenix draws from its own cache before Cinder has seen the message get their decoration
   once Cinder has loaded the open channel's history around them (one request, then a redraw).
+- `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
+  string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
+  to keep it. The first started plugin that answers wins. Only the header changes (the member
+  list, mentions and replies keep Phoenix's name), plain text in the name's own style. Asked
+  while Phoenix draws and cached for 3 seconds per message, as decorations are.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
