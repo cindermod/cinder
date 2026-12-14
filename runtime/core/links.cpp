@@ -1,0 +1,165 @@
+// Links Phoenix opens (ShellExecuteW / ShellExecuteExW with an http(s) URL) go past the JS
+// plugins first: plugin `onOpenLink(url)` can return another URL to open instead (OpenInApp),
+// or false to not open it at all (NoF1).
+#include <windows.h>
+#include <shellapi.h>
+#include <string>
+#include <cstring>
+#include "MinHook.h"
+#include "core/js.h"
+extern void vp_log(const char* fmt, ...);
+
+namespace {
+using ShellExecuteW_t = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
+using ShellExecuteExW_t = BOOL(WINAPI*)(SHELLEXECUTEINFOW*);
+ShellExecuteW_t g_se = nullptr;
+ShellExecuteExW_t g_seex = nullptr;
+thread_local bool t_inside = false;   // our own opens skip the plugins
+
+std::string narrow(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(n > 0 ? n - 1 : 0, '\0');
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    return s;
+}
+std::wstring widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+bool is_link(LPCWSTR verb, LPCWSTR file) {
+    if (!file || (verb && _wcsicmp(verb, L"open") != 0)) return false;
+    return _wcsnicmp(file, L"https://", 8) == 0 || _wcsnicmp(file, L"http://", 7) == 0;
+}
+
+// A plugin's replacement goes to ShellExecute, which would also run programs, open local files or
+// start dangerous protocol handlers (ms-msdt:, search-ms:, file:). Only these schemes are allowed,
+// as in Vencord's openExternal (ALLOWED_PROTOCOLS); anything else is refused and the original
+// link opens instead.
+bool allowed_replacement(const std::string& u) {
+    static const char* kSchemes[] = {
+        "https://", "http://", "spotify:", "steam://", "com.epicgames.launcher://", "tidal://", "itunes://",
+    };
+    for (unsigned char c : u) if (c < 0x20 || c == '"') return false;   // no control chars or quote tricks
+    for (const char* sch : kSchemes) if (_strnicmp(u.c_str(), sch, strlen(sch)) == 0) return u.size() > strlen(sch);
+    return false;
+}
+
+// "" keeps the link, "CANCEL" drops it, anything else replaces it.
+std::string ask(LPCWSTR file) {
+    if (t_inside) return {};
+    t_inside = true;
+    std::string url = narrow(file);
+    size_t host_end = url.find('/', url.find("//") + 2);
+    vp_log("links: opening %s", url.substr(0, host_end).c_str());   // scheme and host only
+    std::string r = cinder_js_open_link(url);
+    t_inside = false;
+    if (r == "CANCEL") vp_log("links: a plugin stopped it");
+    if (!r.empty() && r != "CANCEL" && !allowed_replacement(r)) {
+        size_t end = r.find(':');
+        vp_log("links: refused a plugin's replacement link (scheme \"%s\" not allowed)", r.substr(0, end == std::string::npos ? 16 : end).c_str());
+        return {};
+    }
+    return r;
+}
+
+HINSTANCE WINAPI hook_se(HWND h, LPCWSTR verb, LPCWSTR file, LPCWSTR params, LPCWSTR dir, INT show) {
+    if (is_link(verb, file)) {
+        std::string r = ask(file);
+        if (r == "CANCEL") return (HINSTANCE)(INT_PTR)33;   // > 32 means success to the caller
+        if (!r.empty()) {
+            std::wstring w = widen(r);
+            return g_se(h, verb, w.c_str(), params, dir, show);
+        }
+    }
+    return g_se(h, verb, file, params, dir, show);
+}
+
+BOOL WINAPI hook_seex(SHELLEXECUTEINFOW* info) {
+    if (info && is_link(info->lpVerb, info->lpFile)) {
+        std::string r = ask(info->lpFile);
+        if (r == "CANCEL") { info->hInstApp = (HINSTANCE)(INT_PTR)33; return TRUE; }
+        if (!r.empty()) {
+            std::wstring w = widen(r);
+            LPCWSTR old = info->lpFile;
+            info->lpFile = w.c_str();
+            BOOL ok = g_seex(info);
+            info->lpFile = old;
+            return ok;
+        }
+    }
+    return g_seex(info);
+}
+
+bool hook(const char* name, void* detour, void** orig) {
+    HMODULE m = LoadLibraryW(L"shell32.dll");
+    void* target = m ? (void*)GetProcAddress(m, name) : nullptr;
+    MH_STATUS st = target ? MH_CreateHook(target, detour, orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+    if (st == MH_OK) st = MH_EnableHook(target);
+    vp_log("hook %s: %s", name, MH_StatusToString(st));
+    return st == MH_OK;
+}
+}  // namespace
+
+namespace {
+// Last key-down time per virtual key, seen in Phoenix's own UI thread messages (WH_GETMESSAGE on
+// that thread only, so nothing outside Phoenix is watched). For "was F1 just pressed" checks: by
+// the time Phoenix acts on a key, it is usually released already.
+ULONGLONG g_key_down_at[256] = {};
+HHOOK g_msg_hook = nullptr;
+
+LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        const MSG* m = (const MSG*)lp;
+        if ((m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam < 256)
+            g_key_down_at[m->wParam] = GetTickCount64();
+    }
+    return CallNextHookEx(g_msg_hook, code, wp, lp);
+}
+
+BOOL CALLBACK find_window(HWND h, LPARAM out) {
+    DWORD pid = 0;
+    DWORD tid = GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+    *(DWORD*)out = tid;
+    return FALSE;
+}
+
+DWORD WINAPI watch_keys(LPVOID) {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&on_msg, &self);
+    for (int i = 0; i < 600 && !g_msg_hook; i++) {   // up to 5 minutes for Phoenix's window
+        DWORD tid = 0;
+        EnumWindows(find_window, (LPARAM)&tid);
+        if (tid) g_msg_hook = SetWindowsHookExW(WH_GETMESSAGE, on_msg, self, tid);
+        if (!g_msg_hook) Sleep(500);
+    }
+    vp_log("links: key watch %s", g_msg_hook ? "on" : "unavailable");
+    // A hook goes away when the thread that set it exits, so this thread stays.
+    MSG m;
+    while (g_msg_hook && GetMessageW(&m, nullptr, 0, 0) > 0) {}
+    return 0;
+}
+}  // namespace
+
+bool cinder_key_pressed_within(int vk, unsigned ms) {
+    if (vk < 0 || vk > 255) return false;
+    if (GetAsyncKeyState(vk) & 0x8000) return true;
+    ULONGLONG at = g_key_down_at[vk];
+    return at && GetTickCount64() - at <= ms;
+}
+
+void links_install() {
+    if (HANDLE t = CreateThread(nullptr, 0, watch_keys, nullptr, 0, nullptr)) CloseHandle(t);
+    hook("ShellExecuteW", (void*)&hook_se, (void**)&g_se);
+    hook("ShellExecuteExW", (void*)&hook_seex, (void**)&g_seex);
+}
+
+// For Cinder's own opens (__native.openUrl): straight to Windows, no plugins.
+void cinder_open_url_direct(const std::wstring& url) {
+    t_inside = true;
+    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    t_inside = false;
+}

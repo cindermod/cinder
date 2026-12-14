@@ -9,7 +9,7 @@ Usage:
   python phxpatch.py check  <Discord.exe>              # locate only, print plan
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
 """
-import sys, bisect, hashlib
+import sys, bisect, hashlib, struct
 import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -582,6 +582,139 @@ def sym_rest_encode_body(img):
     return _one((f for f, _ in funcs_referencing(img, "invalid Content-Type")), "encode_body")
 
 
+# ---------------------------------------------------------------- user settings sidebar
+# Cinder borrows the Developer Options page id (24, hidden from non-staff) for a "Cinder" row in
+# Phoenix's User Settings sidebar. See docs/settings-injection-research.md.
+
+SETTINGS_BORROWED_PAGE = 24
+SETTINGS_SECTION_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+                       "discord-desktop-user-settings/src\\nav\\settings\\user\\host\\section.rs")
+_settings_cache = {}
+
+
+def _settings(img):
+    """Sidebar function, category table, page-vec builder and icon table (cached per image)."""
+    if img.path in _settings_cache:
+        return _settings_cache[img.path]
+    key = "USER_SETTINGS_USER_SECTION"
+    nitro = {f for f, _ in funcs_referencing(img, "sidebar.nitro.offer-badge")}
+    tables = []
+    for srva in img.strings(key):
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q[:-1] == np.uint64(img.base + srva))[0]:
+                if int(q[i + 1]) == len(key) and i + 6 < len(q) and int(q[i + 3]) == 7 and int(q[i + 6]) < 32:
+                    tables.append(sec_rva + int(i) * 8 - 8)
+    used = []
+    for t in tables:
+        users = set()
+        for r in img.refs(t):
+            try:
+                users.add(img.func_of(r)[0])
+            except PatchError:
+                pass
+        if users & nitro:
+            used.append((t, users & nitro))
+    if len(used) != 1 or len(used[0][1]) != 1:
+        raise PatchError(f"settings sidebar: expected 1 category table used by the sidebar, found {len(used)}")
+    table, sidebar = used[0][0], next(iter(used[0][1]))
+    ins = img.disasm(*img.func_of(sidebar))
+    vec = icons = None
+    for k, x in enumerate(ins):
+        if vec is None and x.mnemonic == "mov" and x.op_str.endswith("+ 0x30]") and "rcx" in x.op_str \
+                and k + 1 < len(ins) and ins[k + 1].op_str.endswith("+ 0x38]"):
+            for y in ins[k:k + 20]:
+                if y.mnemonic == "call" and y.op_str.startswith("0x"):
+                    vec = int(y.op_str, 16)
+                    break
+        if icons is None and x.mnemonic == "lea" and k + 1 < len(ins) and ins[k + 1].mnemonic == "mov" \
+                and ins[k + 1].op_str.endswith("word ptr [rcx + rax*2]"):
+            icons = rip_target(x)
+    if vec is None or icons is None:
+        raise PatchError("settings sidebar: page-vec builder or icon table not found")
+    calls = {int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")}
+    _settings_cache[img.path] = {"table": table, "sidebar": sidebar, "vec": vec, "icons": icons, "calls": calls}
+    return _settings_cache[img.path]
+
+
+def sym_settings_page_title(img):
+    """title(out: *SmolStr, page: u8): 31-case jump table. Also checks that the Developer Options
+    case is the page id Cinder borrows."""
+    title = _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
+                 & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+    if title not in _settings(img)["calls"]:
+        raise PatchError("settings page title: not called by the sidebar")
+    ins = img.disasm(*img.func_of(title))
+    jt = None
+    for k, x in enumerate(ins[:12]):
+        if x.mnemonic == "lea" and k + 1 < len(ins) and ins[k + 1].mnemonic == "movsxd":
+            jt = rip_target(x)
+            break
+    if jt is None:
+        raise PatchError("settings page title: no jump table")
+    dev = set(img.strings("Developer Options"))
+    off = img.rva_to_off(jt)
+    pages = []
+    for page in range(31):
+        case = (jt + struct.unpack_from("<i", img.data, off + 4 * page)[0]) & 0xFFFFFFFF
+        for x in img.disasm(case, case + 0x60)[:16]:
+            t = rip_target(x)
+            if t is not None and any(t == d for d in dev):
+                pages.append(page)
+                break
+            if x.mnemonic in ("jmp", "ret"):
+                break
+    if pages != [SETTINGS_BORROWED_PAGE]:
+        raise PatchError(f"settings page title: Developer Options is page {pages}, Cinder borrows {SETTINGS_BORROWED_PAGE}")
+    return title
+
+
+def _section_page_offset(img):
+    """Offset of the selected page in HostState, from the body dispatcher in host/section.rs."""
+    funcs = set()
+    for srva in img.strings(SETTINGS_SECTION_RS):
+        want = np.uint64(img.base + srva)
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q == want)[0]:
+                if i + 1 < len(q) and int(q[i + 1]) == len(SETTINGS_SECTION_RS):
+                    for site in img.refs(sec_rva + int(i) * 8):
+                        try:
+                            funcs.add(img.func_of(site))
+                        except PatchError:
+                            pass
+    offs = set()
+    for b, e in funcs:
+        ins = img.disasm(b, e)
+        for k, x in enumerate(ins[:-2]):
+            if x.mnemonic == "movzx" and "byte ptr [r" in x.op_str and "+ 0x" in x.op_str \
+                    and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd":
+                offs.add(int(x.op_str.split("+ ")[1].rstrip("]"), 16))
+    return _one(offs, "settings page offset (section.rs dispatcher)")
+
+
+def sym_settings_set_page(img):
+    """set_page(state, page: dl): small fn doing `mov byte ptr [rcx + PAGE_OFF], dl` (88 91 disp32)."""
+    pat = b"\x88\x91" + _section_page_offset(img).to_bytes(4, "little")
+    t = bytes(img.text)
+    hits, i = set(), -1
+    while (i := t.find(pat, i + 1)) >= 0:
+        try:
+            b, e = img.func_of(img.text_rva + i)
+        except PatchError:
+            continue
+        if e - b < 0x80:
+            hits.add(b)
+    return _one(hits, "settings set_page")
+
+
+def sym_settings_page_changed(img):
+    """on_page_changed(state, cx): what set_page calls right after storing the page."""
+    sp = sym_settings_set_page(img)
+    ins = img.disasm(*img.func_of(sp))
+    calls = [int(x.op_str, 16) for x in ins if x.mnemonic in ("call", "jmp") and x.op_str.startswith("0x")]
+    keyed = {f for f, _ in funcs_referencing(img, "account_paneldata_and_privacy_panel")}
+    return _one([c for c in calls if c in keyed], "settings on_page_changed")
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -606,6 +739,12 @@ SYMBOLS = [
     ("rest_encode_body", sym_rest_encode_body, "discord.exe"),
     ("rest_future_poll", lambda img: _rest_future(img)["poll"], "discord.exe"),
     ("rest_future_drop", lambda img: _rest_future(img)["drop"], "discord.exe"),
+    ("settings_sidebar", lambda img: _settings(img)["sidebar"], "discord.exe"),
+    ("settings_page_vec", lambda img: _settings(img)["vec"], "discord.exe"),
+    ("settings_page_icons", lambda img: _settings(img)["icons"], "discord.exe"),
+    ("settings_page_title", sym_settings_page_title, "discord.exe"),
+    ("settings_set_page", sym_settings_set_page, "discord.exe"),
+    ("settings_page_changed", sym_settings_page_changed, "discord.exe"),
 ]
 
 
