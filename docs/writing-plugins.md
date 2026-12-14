@@ -58,10 +58,11 @@ Imports use Vencord's paths. What exists:
 
 | Module | Exports |
 |---|---|
-| `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault` |
+| `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
 | `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `React` (`createElement` only), stores: `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
@@ -125,6 +126,8 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fe
   `{ cancel: true }` is not supported yet.
 - Stores are rebuilt from the gateway (Cinder asks Discord for a full READY, as a client
   without a cache would) and from the message history Phoenix loads over REST.
+  Messages keep their `reactions` current from the reaction events; `ReadStateStore.hasUnread`
+  and `lastMessageId` also use each channel's `last_message_id` from READY.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally).
 
