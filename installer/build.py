@@ -55,6 +55,7 @@ def freeze(icon):
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
+                    "--add-data", f"{os.path.join(REPO, 'patcher', 'native_patterns.py')};patcher",
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 
