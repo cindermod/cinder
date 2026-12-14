@@ -1,0 +1,680 @@
+// Cinder installer: a small native window that installs, repairs or removes Cinder for the
+// current user. Nothing needs admin rights; everything lives under %LOCALAPPDATA%\Cinder.
+//
+// Install / Repair:
+//   1. closes a running Cinder-patched Discord (after asking),
+//   2. unpacks the payload (Cinder.exe launcher, vpcore.dll, ...) into Cinder\app
+//      (via app.new, swapped in at the end so a failed install leaves the old one working),
+//   3. copies itself to Cinder\app\CinderInstaller.exe and registers that in Apps & Features,
+//   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
+//   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
+// Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app and Cinder\builds.
+// Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
+// The official Discord install is never touched.
+//
+// The payload is an RCDATA resource (id 1) written by installer/build.py:
+//   "CNDRPAK1", then per file: u32 path length, UTF-8 path, u64 size, bytes; a 0 length ends it.
+// RCDATA id 2 holds the version text.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <objbase.h>
+#include <tlhelp32.h>
+#include <dwmapi.h>
+#include <gdiplus.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "gdiplus.lib")
+
+namespace {
+
+// ---- palette (Discord dark, Cinder ember accent) ------------------------------------------
+constexpr COLORREF kBg = RGB(0x31, 0x33, 0x38), kCard = RGB(0x2b, 0x2d, 0x31), kTitlebar = RGB(0x1e, 0x1f, 0x22),
+                   kHeader = RGB(0xf2, 0xf3, 0xf5), kText = RGB(0xdb, 0xde, 0xe1), kMuted = RGB(0x94, 0x9b, 0xa4),
+                   kAccent = RGB(0xf2, 0x6b, 0x2a), kAccentHot = RGB(0xff, 0x80, 0x40), kButton = RGB(0x4e, 0x50, 0x58),
+                   kButtonHot = RGB(0x6d, 0x6f, 0x78), kDanger = RGB(0xda, 0x37, 0x3c), kDangerHot = RGB(0xf2, 0x3f, 0x43),
+                   kDisabled = RGB(0x3f, 0x41, 0x47), kOk = RGB(0x23, 0xa5, 0x59), kBox = RGB(0x1e, 0x1f, 0x22);
+
+constexpr UINT kMsgDone = WM_APP + 1;     // worker finished; lParam: heap std::wstring* result text
+constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::wstring*
+
+enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kBtnCount };
+
+struct State {
+    HWND wnd = nullptr;
+    UINT dpi = 96;
+    HFONT title = nullptr, body = nullptr, note = nullptr, button = nullptr;
+    RECT btn[kBtnCount]{};
+    int hot = -1, down = -1;
+    bool busy = false, desktop = false, purge = false, uninstall_mode = false;
+    std::wstring status, phoenix, installed, version;
+    bool status_error = false, status_ok = false;
+} S;
+
+int px(int v) { return MulDiv(v, (int)S.dpi, 96); }
+
+// ---- paths ----------------------------------------------------------------------------------
+std::wstring env(const wchar_t* name) {
+    wchar_t b[MAX_PATH * 2];
+    DWORD n = GetEnvironmentVariableW(name, b, MAX_PATH * 2);
+    return n && n < MAX_PATH * 2 ? std::wstring(b, n) : std::wstring();
+}
+std::wstring local_app() { return env(L"LOCALAPPDATA"); }
+std::wstring cinder_home() { return local_app() + L"\\Cinder"; }
+std::wstring app_dir() { return cinder_home() + L"\\app"; }
+std::wstring builds_dir() { return cinder_home() + L"\\builds"; }
+std::wstring known_folder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring r;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p;
+    CoTaskMemFree(p);
+    return r;
+}
+std::wstring start_menu_lnk() { return known_folder(FOLDERID_Programs) + L"\\Cinder.lnk"; }
+std::wstring desktop_lnk() { return known_folder(FOLDERID_Desktop) + L"\\Cinder.lnk"; }
+bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+std::wstring self_path() {
+    wchar_t b[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH);
+    return std::wstring(b, n);
+}
+
+std::wstring widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+// Newest complete Discord Phoenix folder (%LOCALAPPDATA%\Discord\phoenix-<a.b.c>), as "a.b.c".
+std::wstring find_phoenix() {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((local_app() + L"\\Discord\\phoenix-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring best;
+    unsigned long long best_v = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring name = fd.cFileName;
+        unsigned a = 0, b = 0, c = 0;
+        if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3) continue;
+        if (!exists(local_app() + L"\\Discord\\" + name + L"\\Discord.exe")) continue;
+        unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
+        if (v >= best_v) { best_v = v; best = name.substr(8); }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return best;
+}
+
+// ---- payload --------------------------------------------------------------------------------
+bool resource(int id, const uint8_t** data, size_t* size) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    if (!r) return false;
+    HGLOBAL g = LoadResource(nullptr, r);
+    *data = g ? (const uint8_t*)LockResource(g) : nullptr;
+    *size = SizeofResource(nullptr, r);
+    return *data != nullptr;
+}
+
+std::wstring payload_version() {
+    const uint8_t* d;
+    size_t n;
+    if (!resource(2, &d, &n)) return L"dev";
+    return widen(std::string((const char*)d, n));
+}
+
+bool make_dirs(const std::wstring& dir) {
+    int r = SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    return r == ERROR_SUCCESS || r == ERROR_ALREADY_EXISTS || r == ERROR_FILE_EXISTS;
+}
+
+bool write_file(const std::wstring& path, const uint8_t* data, size_t size) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    while (size && ok) {
+        DWORD chunk = (DWORD)std::min<size_t>(size, 1 << 24), wrote = 0;
+        ok = WriteFile(f, data, chunk, &wrote, nullptr) && wrote == chunk;
+        data += chunk;
+        size -= chunk;
+    }
+    CloseHandle(f);
+    return ok;
+}
+
+// Unpacks the payload under dir. Paths are checked: relative, no "..", no drive or colon.
+bool unpack(const std::wstring& dir, std::wstring* err) {
+    const uint8_t* d;
+    size_t n;
+    if (!resource(1, &d, &n) || n < 8 || memcmp(d, "CNDRPAK1", 8) != 0) { *err = L"this installer has no Cinder files in it"; return false; }
+    size_t at = 8;
+    for (;;) {
+        if (at + 4 > n) { *err = L"the installer's files are damaged"; return false; }
+        uint32_t len;
+        memcpy(&len, d + at, 4);
+        at += 4;
+        if (!len) return true;
+        if (len > 1024 || at + len + 8 > n) { *err = L"the installer's files are damaged"; return false; }
+        std::wstring rel = widen(std::string((const char*)d + at, len));
+        at += len;
+        uint64_t size;
+        memcpy(&size, d + at, 8);
+        at += 8;
+        if (size > n - at || rel.find(L"..") != std::wstring::npos || rel.find(L':') != std::wstring::npos || rel[0] == L'\\' || rel[0] == L'/') {
+            *err = L"the installer's files are damaged";
+            return false;
+        }
+        for (auto& c : rel) if (c == L'/') c = L'\\';
+        std::wstring path = dir + L"\\" + rel;
+        make_dirs(path.substr(0, path.find_last_of(L'\\')));
+        if (!write_file(path, d + at, (size_t)size)) { *err = L"could not write " + rel; return false; }
+        at += (size_t)size;
+    }
+}
+
+// ---- file helpers ---------------------------------------------------------------------------
+bool remove_tree(const std::wstring& dir) {
+    if (!exists(dir)) return true;
+    std::wstring from = dir + L'\0';   // double-NUL terminated
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_NO_UI;
+    return SHFileOperationW(&op) == 0 && !exists(dir);
+}
+
+bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& dir, const std::wstring& desc) {
+    IShellLinkW* sl = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
+    sl->SetPath(target.c_str());
+    sl->SetWorkingDirectory(dir.c_str());
+    sl->SetDescription(desc.c_str());
+    sl->SetIconLocation(target.c_str(), 0);
+    IPersistFile* pf = nullptr;
+    bool ok = SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Save(lnk.c_str(), TRUE));
+    if (pf) pf->Release();
+    sl->Release();
+    return ok;
+}
+
+const wchar_t kUninstallKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Cinder";
+
+void reg_str(HKEY k, const wchar_t* name, const std::wstring& v) {
+    RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+}
+void reg_dword(HKEY k, const wchar_t* name, DWORD v) { RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof v); }
+
+bool register_uninstall(const std::wstring& installer, const std::wstring& version) {
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kUninstallKey, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    reg_str(k, L"DisplayName", L"Cinder");
+    reg_str(k, L"DisplayVersion", version);
+    reg_str(k, L"Publisher", L"Cinder");
+    reg_str(k, L"DisplayIcon", app_dir() + L"\\Cinder.exe");
+    reg_str(k, L"InstallLocation", app_dir());
+    reg_str(k, L"UninstallString", L"\"" + installer + L"\" --uninstall");
+    reg_dword(k, L"NoModify", 1);
+    reg_dword(k, L"NoRepair", 1);
+    RegCloseKey(k);
+    return true;
+}
+
+std::wstring installed_version() {
+    wchar_t b[128];
+    DWORD n = sizeof b;
+    if (RegGetValueW(HKEY_CURRENT_USER, kUninstallKey, L"DisplayVersion", RRF_RT_REG_SZ, nullptr, b, &n) != ERROR_SUCCESS) return {};
+    return exists(app_dir() + L"\\Cinder.exe") ? std::wstring(b) : std::wstring();
+}
+
+// Patched Discord processes are the ones running from Cinder\builds.
+std::vector<DWORD> cinder_discord_pids() {
+    std::vector<DWORD> out;
+    std::wstring prefix = builds_dir() + L"\\";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return out;
+    PROCESSENTRY32W pe{sizeof pe};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, L"Discord.exe") != 0) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        if (!p) continue;
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &n) && _wcsnicmp(path, prefix.c_str(), prefix.size()) == 0)
+            out.push_back(pe.th32ProcessID);
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
+    return out;
+}
+
+bool close_cinder_discord() {
+    auto pids = cinder_discord_pids();
+    if (pids.empty()) return true;
+    if (MessageBoxW(S.wnd, L"Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?",
+                    L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        return false;
+    for (DWORD pid : pids)
+        if (HANDLE p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid)) {
+            TerminateProcess(p, 0);
+            WaitForSingleObject(p, 5000);
+            CloseHandle(p);
+        }
+    return cinder_discord_pids().empty();
+}
+
+// ---- work (runs on a worker thread) ---------------------------------------------------------
+void post_status(const std::wstring& s) { PostMessageW(S.wnd, kMsgStatus, 0, (LPARAM) new std::wstring(s)); }
+
+// Result text: prefix "!" marks an error, "+" a success.
+std::wstring do_install(bool desktop) {
+    std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
+    post_status(L"Unpacking Cinder...");
+    remove_tree(fresh);
+    if (!make_dirs(fresh)) return L"!Could not create " + fresh;
+    std::wstring err;
+    if (!unpack(fresh, &err)) { remove_tree(fresh); return L"!Install failed: " + err; }
+    std::wstring version = payload_version();
+    std::string v8(version.begin(), version.end());
+    write_file(fresh + L"\\version.txt", (const uint8_t*)v8.data(), v8.size());
+    if (!CopyFileW(self_path().c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE) &&
+        _wcsicmp(self_path().c_str(), (app + L"\\CinderInstaller.exe").c_str()) != 0) {
+        remove_tree(fresh);
+        return L"!Could not copy the installer";
+    }
+    post_status(L"Replacing the old version...");
+    remove_tree(old);
+    if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
+        remove_tree(fresh);
+        return L"!Could not replace the installed Cinder (is something using its files?)";
+    }
+    if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
+        if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
+        return L"!Could not move the new files into place";
+    }
+    if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+
+    post_status(L"Creating shortcuts...");
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    std::wstring exe = app + L"\\Cinder.exe";
+    make_shortcut(start_menu_lnk(), exe, app, L"Discord with Cinder");
+    if (desktop) make_shortcut(desktop_lnk(), exe, app, L"Discord with Cinder");
+    else DeleteFileW(desktop_lnk().c_str());
+    CoUninitialize();
+    register_uninstall(app + L"\\CinderInstaller.exe", version);
+
+    post_status(L"Patching Discord (first start)...");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + exe + L"\" --build-only";
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
+        return L"+Cinder is installed. Start it from the Start Menu (it patches Discord on its first start).";
+    WaitForSingleObject(pi.hProcess, 15 * 60 * 1000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code != 0)
+        return L"!Cinder is installed, but patching this Discord version failed. Details: " + cinder_home() + L"\\launcher.log";
+    return L"+Cinder is installed. Start \"Cinder\" from the Start Menu.";
+}
+
+std::wstring do_uninstall(bool purge) {
+    post_status(L"Removing Cinder...");
+    DeleteFileW(start_menu_lnk().c_str());
+    DeleteFileW(desktop_lnk().c_str());
+    RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
+    remove_tree(builds_dir());
+    std::wstring app = app_dir();
+    bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
+    if (!running_from_app) remove_tree(app);
+    if (purge) {
+        // Settings, DataStore, plugin and theme folders: everything else under Cinder.
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((cinder_home() + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                std::wstring name = fd.cFileName;
+                if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"app") == 0) continue;
+                std::wstring p = cinder_home() + L"\\" + name;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
+                else DeleteFileW(p.c_str());
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    if (running_from_app) {
+        // This installer lives in Cinder\app: remove that folder once it has exited.
+        std::wstring cmd = L"cmd.exe /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + app + L"\"";
+        if (purge) cmd += L" & rmdir \"" + cinder_home() + L"\"";
+        STARTUPINFOW si{sizeof si};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    } else if (purge) {
+        RemoveDirectoryW(cinder_home().c_str());
+    }
+    return L"+Cinder is uninstalled. Discord itself was not changed.";
+}
+
+struct Job { bool install; bool flag; };
+
+DWORD WINAPI worker(LPVOID p) {
+    Job j = *(Job*)p;
+    delete (Job*)p;
+    std::wstring r = j.install ? do_install(j.flag) : do_uninstall(j.flag);
+    PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(r));
+    return 0;
+}
+
+void refresh() {
+    S.phoenix = find_phoenix();
+    S.installed = installed_version();
+    S.version = payload_version();
+}
+
+void start(bool install) {
+    if (S.busy) return;
+    if (install && S.phoenix.empty()) {
+        S.status = L"Discord Phoenix is not installed for this user. Install it first, then run this again.";
+        S.status_error = true;
+        InvalidateRect(S.wnd, nullptr, FALSE);
+        return;
+    }
+    if (!install && MessageBoxW(S.wnd, S.purge ? L"Uninstall Cinder and delete its settings and plugin data?"
+                                               : L"Uninstall Cinder? Your settings are kept.",
+                                L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        return;
+    if (!close_cinder_discord()) return;
+    S.busy = true;
+    S.status_error = S.status_ok = false;
+    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge}, 0, nullptr);
+    if (t) CloseHandle(t);
+    else S.busy = false;
+    InvalidateRect(S.wnd, nullptr, FALSE);
+}
+
+void launch() {
+    std::wstring exe = app_dir() + L"\\Cinder.exe";
+    ShellExecuteW(S.wnd, L"open", exe.c_str(), nullptr, app_dir().c_str(), SW_SHOWNORMAL);
+    PostMessageW(S.wnd, WM_CLOSE, 0, 0);
+}
+
+// ---- drawing ----------------------------------------------------------------------------------
+void make_fonts() {
+    for (HFONT f : {S.title, S.body, S.note, S.button}) if (f) DeleteObject(f);
+    auto font = [](int size, int weight) {
+        return CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    };
+    S.title = font(28, FW_BOLD);
+    S.body = font(14, FW_NORMAL);
+    S.note = font(12, FW_NORMAL);
+    S.button = font(14, FW_SEMIBOLD);
+}
+
+void text(HDC dc, HFONT f, COLORREF c, const std::wstring& s, RECT r, UINT flags = DT_WORDBREAK) {
+    SelectObject(dc, f);
+    SetTextColor(dc, c);
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, s.c_str(), -1, &r, flags | DT_NOPREFIX);
+}
+
+void round_rect(Gdiplus::Graphics& g, COLORREF c, RECT r, int rad) {
+    Gdiplus::GraphicsPath p;
+    int d = rad * 2, x = r.left, y = r.top, w = r.right - r.left, h = r.bottom - r.top;
+    p.AddArc(x, y, d, d, 180, 90);
+    p.AddArc(x + w - d, y, d, d, 270, 90);
+    p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    p.AddArc(x, y + h - d, d, d, 90, 90);
+    p.CloseFigure();
+    Gdiplus::SolidBrush b(Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c)));
+    g.FillPath(&b, &p);
+}
+
+// The Cinder mark: an ember drop (flame) in the accent colour.
+void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
+    Gdiplus::GraphicsPath p;
+    float x = (float)cx, y = (float)cy, f = (float)s;
+    p.AddBezier(x, y - f, x + f * 0.9f, y - f * 0.1f, x + f * 0.8f, y + f * 0.75f, x, y + f * 0.8f);
+    p.AddBezier(x, y + f * 0.8f, x - f * 0.8f, y + f * 0.75f, x - f * 0.9f, y - f * 0.1f, x, y - f);
+    Gdiplus::LinearGradientBrush b(Gdiplus::Point(cx, cy - s), Gdiplus::Point(cx, cy + s), Gdiplus::Color(255, 255, 190, 90),
+                                   Gdiplus::Color(255, GetRValue(kAccent), GetGValue(kAccent), GetBValue(kAccent)));
+    g.FillPath(&b, &p);
+    Gdiplus::GraphicsPath q;
+    float t = s * 0.45f;
+    q.AddBezier((float)cx, cy - t * 0.2f, cx + t * 0.7f, cy + t * 0.5f, cx + t * 0.5f, cy + t * 1.5f, (float)cx, cy + t * 1.5f);
+    q.AddBezier((float)cx, cy + t * 1.5f, cx - t * 0.5f, cy + t * 1.5f, cx - t * 0.7f, cy + t * 0.5f, (float)cx, cy - t * 0.2f);
+    Gdiplus::SolidBrush in(Gdiplus::Color(255, 255, 228, 160));
+    g.FillPath(&in, &q);
+}
+
+bool enabled(int b) {
+    if (S.busy) return false;
+    if (b == kUninstall || b == kLaunch || b == kPurge) return !S.installed.empty();
+    return true;
+}
+
+void draw_button(Gdiplus::Graphics& g, HDC dc, int b, const std::wstring& label, COLORREF base, COLORREF hot) {
+    COLORREF c = !enabled(b) ? kDisabled : (S.hot == b ? hot : base);
+    round_rect(g, c, S.btn[b], px(4));
+    text(dc, S.button, enabled(b) ? RGB(255, 255, 255) : kMuted, label, S.btn[b], DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+}
+
+void draw_check(Gdiplus::Graphics& g, HDC dc, int b, bool on, const std::wstring& label) {
+    RECT r = S.btn[b];
+    int s = px(18);
+    RECT box{r.left, r.top + (r.bottom - r.top - s) / 2, r.left + s, r.top + (r.bottom - r.top + s) / 2};
+    round_rect(g, !enabled(b) ? kDisabled : on ? kAccent : kBox, box, px(4));
+    if (on) {
+        Gdiplus::Pen pen(Gdiplus::Color(255, 255, 255, 255), (float)px(2));
+        Gdiplus::Point pts[3] = {{box.left + px(4), box.top + px(9)}, {box.left + px(8), box.top + px(13)}, {box.left + px(14), box.top + px(5)}};
+        g.DrawLines(&pen, pts, 3);
+    }
+    RECT t{box.right + px(10), r.top, r.right, r.bottom};
+    text(dc, S.body, enabled(b) ? kText : kMuted, label, t, DT_SINGLELINE | DT_VCENTER);
+}
+
+void paint(HWND w) {
+    PAINTSTRUCT ps;
+    HDC wdc = BeginPaint(w, &ps);
+    RECT rc;
+    GetClientRect(w, &rc);
+    HDC dc = CreateCompatibleDC(wdc);
+    HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+    HGDIOBJ oldb = SelectObject(dc, bmp);
+    HBRUSH bg = CreateSolidBrush(kBg);
+    FillRect(dc, &rc, bg);
+    DeleteObject(bg);
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        int m = px(32), y = px(28);
+        draw_mark(g, m + px(20), y + px(26), px(24));
+        text(dc, S.title, kHeader, L"Cinder", {m + px(56), y, rc.right - m, y + px(40)}, DT_SINGLELINE | DT_VCENTER);
+        text(dc, S.note, kMuted, L"Plugins for Discord's new desktop app", {m + px(56), y + px(36), rc.right - m, y + px(56)}, DT_SINGLELINE);
+        y += px(80);
+
+        RECT card{m, y, rc.right - m, y + px(92)};
+        round_rect(g, kCard, card, px(8));
+        int cy = y + px(14), lx = m + px(16), vx = m + px(170);
+        auto row = [&](const std::wstring& k, const std::wstring& v, COLORREF vc) {
+            text(dc, S.body, kMuted, k, {lx, cy, vx, cy + px(20)}, DT_SINGLELINE);
+            text(dc, S.body, vc, v, {vx, cy, card.right - px(16), cy + px(20)}, DT_SINGLELINE | DT_END_ELLIPSIS);
+            cy += px(22);
+        };
+        row(L"Discord Phoenix", S.phoenix.empty() ? L"not found" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
+        row(L"Installed Cinder", S.installed.empty() ? L"not installed" : S.installed, kText);
+        row(L"This installer", S.version, kText);
+        y = card.bottom + px(20);
+
+        int bw = (rc.right - 2 * m - px(24)) / 3, bh = px(38);
+        S.btn[kInstall] = {m, y, m + bw, y + bh};
+        S.btn[kUninstall] = {m + bw + px(12), y, m + 2 * bw + px(12), y + bh};
+        S.btn[kLaunch] = {m + 2 * bw + px(24), y, rc.right - m, y + bh};
+        draw_button(g, dc, kInstall, S.installed.empty() ? L"Install" : L"Repair / Update", kAccent, kAccentHot);
+        draw_button(g, dc, kUninstall, L"Uninstall", kDanger, kDangerHot);
+        draw_button(g, dc, kLaunch, L"Start Cinder", kButton, kButtonHot);
+        y += bh + px(14);
+        S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
+        draw_check(g, dc, kDesktop, S.desktop, L"Desktop shortcut");
+        S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
+        draw_check(g, dc, kPurge, S.purge, L"Uninstall: also delete my settings");
+        y += px(42);
+
+        COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
+        std::wstring st = S.busy ? S.status + L"" : S.status;
+        if (st.empty())
+            st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
+                                  : L"Cinder installs for your Windows user only. The official Discord files are never changed.";
+        text(dc, S.body, S.status.empty() ? kMuted : sc, st, {m, y, rc.right - m, rc.bottom - px(16)});
+    }
+    BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldb);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    EndPaint(w, &ps);
+}
+
+int hit(POINT p) {
+    for (int b = 0; b < kBtnCount; b++)
+        if (PtInRect(&S.btn[b], p)) return b;
+    return -1;
+}
+
+void click(int b) {
+    if (b < 0 || !enabled(b)) return;
+    switch (b) {
+    case kInstall: start(true); break;
+    case kUninstall: start(false); break;
+    case kLaunch: launch(); break;
+    case kDesktop: S.desktop = !S.desktop; break;
+    case kPurge: S.purge = !S.purge; break;
+    }
+    InvalidateRect(S.wnd, nullptr, FALSE);
+}
+
+LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_PAINT: paint(w); return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_MOUSEMOVE: {
+        int h = hit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (h != S.hot) { S.hot = h; InvalidateRect(w, nullptr, FALSE); }
+        TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0};
+        TrackMouseEvent(&t);
+        return 0;
+    }
+    case WM_MOUSELEAVE: S.hot = -1; InvalidateRect(w, nullptr, FALSE); return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, S.hot >= 0 && enabled(S.hot) ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_LBUTTONDOWN: S.down = hit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}); return 0;
+    case WM_LBUTTONUP: {
+        int h = hit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        if (h == S.down) click(h);
+        S.down = -1;
+        return 0;
+    }
+    case kMsgStatus: {
+        std::wstring* s = (std::wstring*)lp;
+        S.status = *s;
+        delete s;
+        InvalidateRect(w, nullptr, FALSE);
+        return 0;
+    }
+    case kMsgDone: {
+        std::wstring* s = (std::wstring*)lp;
+        S.status_error = !s->empty() && (*s)[0] == L'!';
+        S.status_ok = !s->empty() && (*s)[0] == L'+';
+        S.status = s->substr(S.status_error || S.status_ok ? 1 : 0);
+        delete s;
+        S.busy = false;
+        refresh();
+        InvalidateRect(w, nullptr, FALSE);
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        S.dpi = HIWORD(wp);
+        make_fonts();
+        RECT* r = (RECT*)lp;
+        SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_CLOSE:
+        if (S.busy) return 0;   // finish first: a half-done install is worse than waiting
+        break;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // One installer at a time.
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\CinderInstaller");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND other = FindWindowW(L"CinderInstaller", nullptr)) SetForegroundWindow(other);
+        return 0;
+    }
+    S.uninstall_mode = cmd && wcsstr(cmd, L"--uninstall");
+    ULONG_PTR gdiplus = 0;
+    Gdiplus::GdiplusStartupInput gin;
+    Gdiplus::GdiplusStartup(&gdiplus, &gin, nullptr);
+    refresh();
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(100));
+    wc.hIconSm = wc.hIcon;
+    wc.lpszClassName = L"CinderInstaller";
+    RegisterClassExW(&wc);
+
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    S.wnd = CreateWindowExW(0, wc.lpszClassName, L"Cinder Installer", style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, inst, nullptr);
+    if (!S.wnd) return 1;
+    S.dpi = GetDpiForWindow(S.wnd);
+    make_fonts();
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+    COLORREF caption = kTitlebar;
+    DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
+    RECT r{0, 0, px(600), px(430)};
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    SetWindowPos(S.wnd, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2,
+                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2, ww, wh, SWP_NOZORDER);
+    ShowWindow(S.wnd, SW_SHOW);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    Gdiplus::GdiplusShutdown(gdiplus);
+    if (mutex) CloseHandle(mutex);
+    return 0;
+}

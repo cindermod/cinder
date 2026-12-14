@@ -1,0 +1,104 @@
+"""Builds installer/out/CinderInstaller.exe: one file that installs Cinder for the current user.
+
+  python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\vpcore.dll)
+
+Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
+one folder, no console), add vpcore.dll next to it, pack that folder into payload.bin (format in
+installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
+Needs: pip install pyinstaller pillow numpy pefile capstone; MSVC (vcvars64).
+"""
+import os, struct, subprocess, sys, shutil
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+OUT = os.path.join(HERE, "out")
+VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+
+
+def version():
+    base = "0.1.0"
+    try:
+        h = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        return f"{base}+{h}"
+    except (OSError, subprocess.CalledProcessError):
+        return base
+
+
+def draw_icon(path):
+    """The Cinder mark (an ember flame) as a multi-size .ico."""
+    from PIL import Image, ImageDraw
+    S = 256
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((8, 8, S - 8, S - 8), radius=56, fill=(30, 31, 34, 255))
+
+    def flame(cx, top, bottom, half, colour):
+        pts = []
+        for i in range(41):   # right side: tip down to the bottom, then mirrored
+            t = i / 40
+            y = top + (bottom - top) * t
+            w = half * (1 - (1 - t) ** 2.2) * (1 - t ** 6 * 0.9) ** 0.5
+            pts.append((cx + w, y))
+        pts += [(2 * cx - x, y) for x, y in reversed(pts)]
+        d.polygon(pts, fill=colour)
+
+    flame(128, 36, 222, 78, (242, 107, 42, 255))
+    flame(128, 100, 214, 44, (255, 190, 90, 255))
+    flame(128, 150, 208, 20, (255, 236, 180, 255))
+    im.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+
+
+def freeze(icon):
+    work = os.path.join(OUT, "pyi")
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Cinder",
+                    "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "build"), "--specpath", work,
+                    "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch",
+                    "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
+                    "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
+                    "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
+    return os.path.join(work, "dist", "Cinder")
+
+
+def pack(folder, path):
+    n = 0
+    with open(path, "wb") as f:
+        f.write(b"CNDRPAK1")
+        for root, _, files in os.walk(folder):
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, folder).replace("\\", "/").encode()
+                data = open(full, "rb").read()
+                f.write(struct.pack("<I", len(rel)) + rel + struct.pack("<Q", len(data)) + data)
+                n += 1
+        f.write(struct.pack("<I", 0))
+    return n
+
+
+def main():
+    dll = os.path.join(REPO, "runtime", "out", "vpcore.dll")
+    if not os.path.isfile(dll):
+        sys.exit("runtime\\out\\vpcore.dll is missing: run runtime\\build.cmd first")
+    os.makedirs(OUT, exist_ok=True)
+    icon = os.path.join(OUT, "cinder.ico")
+    draw_icon(icon)
+    app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
+    shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
+    n = pack(app, os.path.join(OUT, "payload.bin"))
+    ver = version()
+    open(os.path.join(OUT, "version.txt"), "w").write(ver)
+    with open(os.path.join(OUT, "installer.rc"), "w") as f:
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.bin"\n2 RCDATA "version.txt"\n')
+        f.write('1 24 "../manifest.xml"\n')
+    script = os.path.join(OUT, "compile.cmd")
+    with open(script, "w") as f:
+        f.write(f'@echo off\ncall "{VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'
+                'rc /nologo installer.rc || exit /b 1\n'
+                'cl /nologo /O2 /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE ..\\installer.cpp installer.res '
+                '/Fe:CinderInstaller.exe /link /SUBSYSTEM:WINDOWS || exit /b 1\n')
+    subprocess.run(["cmd", "/c", script], check=True)
+    exe = os.path.join(OUT, "CinderInstaller.exe")
+    print(f"built {exe} ({os.path.getsize(exe) // 1024} KiB, {n} files, version {ver})")
+
+
+if __name__ == "__main__":
+    main()

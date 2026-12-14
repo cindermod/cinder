@@ -29,3 +29,4 @@ runtime/plugins/*/test/*.jsonl
 runtime/*.jsonl
 runtime/settings_test.json
 runtime/plugins/*/test/settings_test.json
+installer/out/

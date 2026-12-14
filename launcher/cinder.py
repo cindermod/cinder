@@ -19,7 +19,8 @@ import argparse, contextlib, io, json, logging, logging.handlers, os, re, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(REPO, "patcher"))
+if not getattr(sys, "frozen", False):
+    sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -99,6 +100,10 @@ def builds_to_prune(out, keep=KEEP, protect=()):
 
 def shortcut_spec(out=DEFAULT_OUT, python=sys.executable):
     """(target, arguments, working dir) for the Start Menu shortcut. Never adds --app-access."""
+    if buildinfo.FROZEN:   # the installed Cinder.exe starts itself
+        args = "" if os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(DEFAULT_OUT)) \
+            else f'--out "{os.path.abspath(out)}"'
+        return sys.executable, args, os.path.dirname(sys.executable)
     d = os.path.dirname(python)
     pyw = os.path.join(d, "pythonw.exe")
     target = pyw if os.path.isfile(pyw) else python
