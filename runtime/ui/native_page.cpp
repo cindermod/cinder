@@ -648,6 +648,19 @@ bool native_page_init(uint8_t* exe) {
 
 bool native_page_ready() { return g_ready; }
 
+// Wraps an element in a vertical flex div (no gap): `decorate` gets the div before the element
+// is added (e.g. to add a listener). `any` (an AnyElement) is replaced by the wrapper. UI thread,
+// inside a render. The caller guards against faults.
+bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !any) return false;
+    DivBuf d, t;
+    column(d, 0);
+    if (decorate) decorate(d.b, ctx);
+    fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return true;
+}
+
 bool native_page_build(int page, void* out, void* window, void* cx) {
     if (!g_ready || !cx) return false;
     g_app = *(void**)cx;

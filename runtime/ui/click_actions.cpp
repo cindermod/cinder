@@ -1,0 +1,282 @@
+// Clicks on messages, for MessageClickActions (Vencord: double-click to edit or reply, Backspace +
+// click to delete). See docs/click-actions-research.md for where every address comes from.
+//
+// How it works (Discord Phoenix 2.0.101321):
+//   - Phoenix's message row render is hooked. While a plugin wants message clicks, the row it
+//     returns is wrapped in a div carrying a mouse-down listener (gpui's on_mouse_down list), whose
+//     closure data is the message id itself (a zero-sized closure, so gpui never frees it).
+//   - The listener runs inside Phoenix's own event dispatch, where `app` and `window` are lent to it
+//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held, it asks
+//     the JS plugins (onMessageClick) synchronously; commands they queue (edit, reply) run right
+//     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
+//   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
+//     one on every build) or from a bounded scan of the row render's frame; both are checked
+//     against ChatPaneView's type id before use.
+// Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <string>
+#include "MinHook.h"
+#include "core/settings.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+
+extern void vp_log(const char* fmt, ...);
+extern uint8_t* cinder_exe_base();
+std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
+
+namespace {
+
+using json = nlohmann::json;
+
+// ---- Phoenix functions and offsets (2.0.101321), each checked against its first bytes
+struct Spec { const char* name; uint32_t rva; uint8_t head[16]; };
+enum { S_ROW, S_PUSH, S_HOVERED, S_EDIT, S_REPLY, S_MODS, S_COUNT };
+const Spec kSpecs[S_COUNT] = {
+    {"row_render", 0xe464865, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0xe8,0x48,0x00}},
+    {"listeners_push", 0x147c39, {0x55,0x56,0x57,0x48,0x83,0xec,0x50,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45,0xf8}},
+    {"hitbox_is_hovered", 0x9b92300, {0x56,0x48,0x83,0xec,0x30,0x48,0x8b,0x09,0x83,0xba,0x00,0x1c,0x00,0x00,0x01,0x75}},
+    {"msg_edit_handler", 0x6ab84fb, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xa0,0x00,0x00}},
+    {"msg_reply_handler", 0x6ab865e, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xa0,0x00,0x00}},
+    {"msg_command_mods", 0x6d811c5, {0x48,0x83,0xec,0x38,0x4c,0x8b,0x54,0x24,0x60,0x41,0x8b,0x81,0x3e,0x41,0x00,0x00}},
+};
+// Edit and reply share their first bytes; each loads its own closure vtable, which tells them apart.
+constexpr uint32_t kEditVtable = 0x142f00b8, kReplyVtable = 0x142f00e0;
+constexpr uint32_t kPaneTypeIdRva = 0x142dc4b0;   // ChatPaneView's TypeId; its type name follows at +0x10
+const char kPaneName[] = "discord_desktop_chat::chat::pane::ChatPaneView";
+constexpr size_t kRowId = 0x7d0;                   // message id in the row
+constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
+constexpr size_t kEvClicks = 0x08, kEvButton = 0x10;
+constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
+constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
+
+using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
+                                        uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
+                                        uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7);
+using push_t = void(__fastcall*)(void* vec, void* data, const void* vtable);
+using hovered_t = bool(__fastcall*)(const void* hitbox, void* window);
+using cmd_t = uintptr_t(__fastcall*)(const uint8_t* pane, void** app_slot, const uint64_t* id, void* window);
+
+uint8_t* g_fn[S_COUNT];
+row_render_t g_row_orig = nullptr;
+uint8_t g_pane_type[16];
+bool g_have_type = false;
+size_t g_shift_off = 0;                    // Window: the Shift modifier byte
+std::atomic<bool> g_on{false};             // hooks installed and every check passed
+std::atomic<bool> g_failed{false};         // a fault happened: off for the session
+std::atomic<int> g_logs{0};
+
+std::mutex g_pane_mu;
+uint8_t g_pane[0x20];
+bool g_have_pane = false;
+
+// ---- guarded memory access (no C++ objects in __try functions)
+uint64_t read_u64(const uint8_t* p) {
+    __try { return *(const uint64_t*)p; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+bool read_bytes(const uint8_t* p, void* out, size_t n) {
+    __try { memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+long scan_type(const uint8_t* base, size_t len) {
+    __try {
+        for (size_t o = 0x10; o + 16 <= len; o += 8)
+            if (memcmp(base + o, g_pane_type, 16) == 0) return (long)o;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return -1;
+}
+
+// A pane handle is usable when its type id matches and its weak pointer is set.
+bool valid_handle(const uint8_t h[0x20]) {
+    uint64_t weak = *(const uint64_t*)(h + 8);
+    return memcmp(h + 0x10, g_pane_type, 16) == 0 && weak != 0 && weak != ~0ull;
+}
+void note_pane(const uint8_t h[0x20], const char* from) {
+    std::lock_guard<std::mutex> lk(g_pane_mu);
+    bool changed = !g_have_pane || memcmp(g_pane, h, 0x20) != 0;
+    memcpy(g_pane, h, 0x20);
+    g_have_pane = true;
+    if (changed && g_logs.fetch_add(1) < 40)
+        vp_log("clicks: pane handle from %s (slot %u gen %u)", from, *(const uint32_t*)h, *(const uint32_t*)(h + 4));
+}
+
+// The rip-relative lea targets in [fn, fn+len) include `want` (rva).
+bool loads(const uint8_t* exe, const uint8_t* fn, size_t len, uint32_t want) {
+    for (size_t i = 0; i + 7 <= len; i++) {
+        uint8_t rex = fn[i], op = fn[i + 1], modrm = fn[i + 2];
+        if ((rex == 0x48 || rex == 0x4c) && op == 0x8d && (modrm & 0xc7) == 0x05) {
+            int32_t disp = *(const int32_t*)(fn + i + 3);
+            if (fn + i + 7 + disp == exe + want) return true;
+        }
+    }
+    return false;
+}
+
+// ---- running a command (Phoenix's own Edit / Reply), inside the listener
+uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window, uint8_t* shift, int shift_val) {
+    __try {
+        uint8_t saved = 0;
+        if (shift && shift_val >= 0) { saved = *shift; *shift = (uint8_t)shift_val; }
+        uintptr_t r = f(pane, app, id, window);
+        if (shift && shift_val >= 0) *shift = saved;
+        return r;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_failed = true;
+        return (uintptr_t)-2;
+    }
+}
+
+void run_commands(const std::string& res, uint64_t id, void* window, void* app) {
+    json r = json::parse(res, nullptr, false);
+    if (!r.is_object()) return;
+    uint8_t pane[0x20];
+    bool have;
+    { std::lock_guard<std::mutex> lk(g_pane_mu); have = g_have_pane; memcpy(pane, g_pane, 0x20); }
+    for (const json& c : r.value("cmds", json::array())) {
+        if (!c.is_object()) continue;
+        std::string cmd = c.value("cmd", "");
+        std::string cid = c.value("id", "");
+        uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
+        if (mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
+        if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
+        uintptr_t rc;
+        if (cmd == "edit") {
+            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window, nullptr, -1);
+        } else if (cmd == "reply") {
+            // Phoenix reads Shift to decide the mention: Shift held = no mention.
+            bool mention = c.value("mention", true);
+            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window,
+                                 g_shift_off ? (uint8_t*)window + g_shift_off : nullptr, mention ? 0 : 1);
+        } else {
+            continue;
+        }
+        vp_log("clicks: %s message %llu -> %s", cmd.c_str(), (unsigned long long)mid,
+               rc == 0 ? "ok" : rc == (uintptr_t)-2 ? "FAULT, message clicks off" : "pane gone");
+    }
+}
+
+bool stop_guarded(void* app) {
+    __try { *((uint8_t*)app + kAppPropagate) = 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
+Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
+    Press p{};
+    __try {
+        p.clicks = *(const uint64_t*)(ev + kEvClicks);
+        p.button = ev[kEvButton];
+        p.hovered = ((hovered_t)g_fn[S_HOVERED])(hitbox, window);
+        p.ok = true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return p;
+}
+
+void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_on || g_failed) return;
+    Press p = read_press(ev, hitbox, window);
+    if (!p.ok) { g_failed = true; vp_log("clicks: reading a mouse event faulted, message clicks off"); return; }
+    if (!p.hovered || p.button != kButtonLeft) return;
+    // The key state of this input message, or the key's physical state (Backspace may have been
+    // pressed while another window had focus, or its keydown not reached this thread yet).
+    bool back = (GetKeyState(VK_BACK) & 0x8000) || (GetAsyncKeyState(VK_BACK) & 0x8000);
+    if (g_logs.load() < 40 && (p.clicks >= 2 || back)) {
+        g_logs++;
+        vp_log("clicks: press id %llu clicks %llu phase %u back %d", (unsigned long long)(uintptr_t)data,
+               (unsigned long long)p.clicks, phase, back);
+    }
+    if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
+    json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
+                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+    uint64_t id = (uint64_t)(uintptr_t)data;
+    std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
+    if (res.empty()) return;
+    run_commands(res, id, window, app);
+    json r = json::parse(res, nullptr, false);
+    if (r.is_object() && r.value("prevented", false)) stop_guarded(app);
+}
+
+// Box<dyn Fn> vtable for a zero-sized closure: {drop, size, align, call_once, call_mut, call}.
+void __fastcall noop_drop(void*) {}
+const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&row_press, (void*)&row_press, (void*)&row_press};
+
+struct WrapCtx { uint64_t id; };
+void add_listener(uint8_t* div, void* ctx) {
+    uint8_t* inter = *(uint8_t**)(div + 8);
+    ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
+}
+bool wrap_guarded(void* sret, uint64_t id) {
+    __try {
+        WrapCtx c{id};
+        return native_page_wrap(sret, &add_listener, &c);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool wanted() {
+    static ULONGLONG last = 0;
+    static bool on = false;
+    ULONGLONG now = GetTickCount64();
+    if (now - last > 1000) { last = now; on = cinder_plugin_enabled("MessageClickActions", false); }
+    return on;
+}
+
+void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2,
+                                 uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
+    void* r = g_row_orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
+    if (!g_on || g_failed || !wanted() || !native_page_ready()) return r;
+    uint64_t id = read_u64(row + kRowId);
+    if (!id) return r;
+    long off = scan_type(a2, 0x1000);
+    uint8_t h[0x20];
+    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
+    static std::atomic<int> rows{0};
+    if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
+    if (!wrap_guarded(sret, id)) {
+        g_failed = true;
+        vp_log("clicks: wrapping a message row faulted, message clicks off");
+    }
+    return r;
+}
+
+}  // namespace
+
+// Called by the message menu builder with its context: *ctx is the pane handle (0x20 bytes).
+void click_actions_note_menu(uint8_t* ctx) {
+    if (!g_have_type) return;
+    uint8_t* p = (uint8_t*)read_u64(ctx);
+    uint8_t h[0x20];
+    if (p && read_bytes(p, h, 0x20) && valid_handle(h)) note_pane(h, "message menu");
+}
+
+bool click_actions_install() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe) return false;
+    char name[sizeof kPaneName - 1];
+    if (read_bytes(exe + kPaneTypeIdRva + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0)
+        g_have_type = read_bytes(exe + kPaneTypeIdRva, g_pane_type, 16);
+    if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
+    for (int i = 0; i < S_COUNT; i++) {
+        char sym[64];
+        snprintf(sym, sizeof sym, "click_%s", kSpecs[i].name);
+        uint8_t* p = cinder_symbol_opt(sym);
+        if (!p && memcmp(exe + kSpecs[i].rva, kSpecs[i].head, 16) == 0) p = exe + kSpecs[i].rva;
+        if (!p) { vp_log("clicks: %s not found on this build, message clicks off", kSpecs[i].name); return false; }
+        g_fn[i] = p;
+    }
+    if (!loads(exe, g_fn[S_EDIT], 0x130, kEditVtable) || !loads(exe, g_fn[S_REPLY], 0x130, kReplyVtable)) {
+        vp_log("clicks: edit/reply handlers do not load their command vtables, message clicks off");
+        return false;
+    }
+    // msg_command_mods starts with `mov eax, [r9 + disp32]` (the modifier block); Shift is 2 bytes in.
+    g_shift_off = *(const uint32_t*)(g_fn[S_MODS] + 12) + 2;
+    MH_STATUS st = MH_CreateHook(g_fn[S_ROW], (void*)&row_render_hook, (void**)&g_row_orig);
+    if (st == MH_OK) st = MH_EnableHook(g_fn[S_ROW]);
+    vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx)", (unsigned long long)(g_fn[S_ROW] - exe),
+           MH_StatusToString(st), g_shift_off);
+    g_on = st == MH_OK;
+    return g_on;
+}

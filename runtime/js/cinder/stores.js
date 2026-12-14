@@ -508,6 +508,9 @@ export const ReadStateStore = {
 export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: () => undefined, getLastSelectedChannelId: () => selectedChannelId };
 export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGuildId, getLastSelectedGuildId: () => selectedGuildId };
 
+// The server a channel belongs to (messages loaded over REST carry no guild_id).
+C.channelGuild = id => channels.get(id)?.guild_id;
+
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
     for (const list of messages.values()) { const m = list.get(id); if (m) return m; }
