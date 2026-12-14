@@ -88,8 +88,19 @@ bool read_rstring(u64 p, RString* s, char* text /*257*/) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+std::atomic<int> g_clock{0};   // Phoenix's clock in message headers: 0 not seen yet, 12 or 24
+
 u64 __fastcall time_hook(ARGS20) {
     if (g_failed || !a1 || a10 < 0x10000) return g_orig(PASS20);
+    if (!g_clock.load(std::memory_order_relaxed)) {
+        RString t;
+        char text[257];
+        if (read_rstring(a10, &t, text)) {   // "2:41 PM" has letters, "14:41" none
+            bool letters = false;
+            for (u64 i = 0; i < t.len; i++) letters |= (text[i] | 0x20) >= 'a' && (text[i] | 0x20) <= 'z';
+            g_clock = letters ? 12 : 24;
+        }
+    }
     std::string extra = decoration_for(a1);
     if (extra.empty()) return g_orig(PASS20);
     RString old;
@@ -192,6 +203,9 @@ constexpr uintptr_t kNameRva = 0x6b620b8;
 const uint8_t kNameHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xb8};
 
 }  // namespace
+
+// 12 or 24: the clock Phoenix uses for message times (learned from the first header drawn); 12 until then.
+int cinder_clock_hours() { int c = g_clock.load(); return c ? c : 12; }
 
 bool message_author_name_install() {
     uint8_t* exe = cinder_exe_base();

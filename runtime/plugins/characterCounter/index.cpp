@@ -15,9 +15,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/smolstr.h"
 #include "core/symbols.h"
 
 extern void vp_log(const char* fmt, ...);
@@ -29,15 +31,13 @@ using u64 = uint64_t;
 #define ARGS8 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8
 #define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
 using fn8_t = u64(__fastcall*)(ARGS8);
-fn8_t g_state_orig = nullptr, g_render_orig = nullptr, g_smol_orig = nullptr;
+fn8_t g_state_orig = nullptr, g_render_orig = nullptr;
 
 struct Fn { const char* sym; uintptr_t rva; uint8_t head[32]; };
 const Fn kState = {"char_counter_state", 0xbdc9d4d,
     {0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0x4c,0x89,0xc3,0x48,0x89,0xd7,0x48,0x89,0xce,0x4c,0x8d,0x74,0x24,0x20,0x4c,0x89,0xf1,0xe8,0x5c,0xe0,0x00,0x00,0x49}};
 const Fn kRender = {"char_counter_render", 0x670234f,
     {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x00,0x01,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x45,0x78,0xfe,0xff,0xff}};
-const Fn kSmolNew = {"smolstr_new", 0xaefc9a9,
-    {0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x40,0x4c,0x89,0xc7,0x48,0x89,0xd3,0x48,0x89,0xce,0x4c,0x8d,0x74,0x24,0x28,0x4c,0x89,0xf1,0xe8,0xb6,0xfe,0xff}};
 
 thread_local char t_text[48];
 thread_local bool t_armed = false;
@@ -72,13 +72,12 @@ u64 __fastcall render_hook(ARGS8) {
     return r;
 }
 
-// SmolStr::new(out, ptr, len): the counter's number while counter_render runs.
-u64 __fastcall smol_hook(ARGS8) {
-    if (t_armed) {
-        t_armed = false;
-        return g_smol_orig(a1, (u64)t_text, strlen(t_text), a4, a5, a6, a7, a8);
-    }
-    return g_smol_orig(PASS8);
+// SmolStr::new filter (core/smolstr.h): the counter's number while counter_render runs.
+bool smol_filter(const char*, size_t, std::string& out) {
+    if (!t_armed) return false;
+    t_armed = false;
+    out = t_text;
+    return true;
 }
 
 uint8_t* find(uint8_t* exe, const Fn& f) {
@@ -98,11 +97,10 @@ void start() {
     if (!exe) return;
     uint8_t* state = find(exe, kState);
     uint8_t* render = find(exe, kRender);
-    uint8_t* smol = find(exe, kSmolNew);
-    if (!state || !render || !smol) { vp_log("CharacterCounter: composer counter not found on this build"); return; }
+    if (!state || !render) { vp_log("CharacterCounter: composer counter not found on this build"); return; }
     bool ok = hook(state, (void*)&state_hook, (void**)&g_state_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && hook(smol, (void*)&smol_hook, (void**)&g_smol_orig)) hook(render, (void*)&render_hook, (void**)&g_render_orig);
+    if (ok && cinder_smolstr_filter(smol_filter)) hook(render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
 }
 
