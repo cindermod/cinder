@@ -199,6 +199,15 @@ const handlers = {
         }
     },
     VOICE_STATE_UPDATE(d) { putVoiceState(d); },
+    // Guilds Phoenix is not subscribed to get their member/voice changes in batches.
+    PASSIVE_UPDATE_V2(d) {
+        const gid = d?.guild_id;
+        if (!gid) return;
+        for (const m of d.updated_members ?? []) putMember(gid, m);
+        for (const c of d.updated_channels ?? []) if (channels.has(c?.id)) putChannel(c, gid);
+        for (const v of d.updated_voice_states ?? []) putVoiceState(v, gid);
+        for (const r of d.removed_voice_states ?? []) voiceStates.get(gid)?.delete(typeof r === "string" ? r : r?.user_id);
+    },
     GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE: putPresence,
