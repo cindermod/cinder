@@ -3,12 +3,16 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, os, re
+import hashlib, os, re, sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
+# under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
+FROZEN = bool(getattr(sys, "frozen", False))
+HERE = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
-DEFAULT_RUNTIME = os.path.join(REPO, "runtime", "out", "vpcore.dll")
+DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") if FROZEN
+                   else os.path.join(REPO, "runtime", "out", "vpcore.dll"))
 PATCHER_FILES = ("phxpatch.py", "update.py")
 
 _VERSION_RE = re.compile(r"phoenix-(\d+)\.(\d+)\.(\d+)")
