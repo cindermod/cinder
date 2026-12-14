@@ -748,6 +748,12 @@ SYMBOLS = [
 ]
 
 
+# Symbols for cosmetic features: if one cannot be located, the build still succeeds (with a
+# warning) and the runtime leaves that feature off.
+OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icons", "settings_page_title",
+                    "settings_set_page", "settings_page_changed"}
+
+
 def symbols(img):
     import os
     here = os.path.basename(img.path).lower()

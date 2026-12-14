@@ -30,6 +30,7 @@ PageChanged g_changed = nullptr;
 const uint8_t* g_other_end = nullptr;   // end of the "Other" group's page list
 const uint8_t* g_staff_end = nullptr;   // end of the group that holds page 24 (Staff Only)
 std::atomic<bool> g_staff{false};       // this account sees the real page 24: stay out
+std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
 uint32_t g_page_off = 0, g_prev_off = 0;
 
 bool contains(const VecU8* v, uint8_t page) {
@@ -40,7 +41,7 @@ bool contains(const VecU8* v, uint8_t page) {
 VecU8* hook_vec(VecU8* out, PageIter* it) {
     const uint8_t* end = it ? it->end : nullptr;
     VecU8* r = g_vec(out, it);
-    if (!r || !end) return r;
+    if (!r || !end || !g_active) return r;
     if (end == g_staff_end && contains(r, kPage) && !g_staff.exchange(true))
         vp_log("settings entry: this account sees Developer Options, no Cinder row");
     // Only while the stock list still shows Developer (a search that hides it hides Cinder too).
@@ -50,7 +51,7 @@ VecU8* hook_vec(VecU8* out, PageIter* it) {
 }
 
 void* hook_title(uint8_t* out, uint8_t page) {
-    if (page != kPage || g_staff) return g_title(out, page);
+    if (page != kPage || g_staff || !g_active) return g_title(out, page);
     memset(out, 0, 24);   // inline SmolStr: length byte, then the bytes
     out[0] = 6;
     memcpy(out + 1, "Cinder", 6);
@@ -58,7 +59,7 @@ void* hook_title(uint8_t* out, uint8_t page) {
 }
 
 void hook_changed(uint8_t* state, void* cx) {
-    if (!g_staff && state[g_page_off] == kPage) {
+    if (g_active && !g_staff && state[g_page_off] == kPage) {
         state[g_page_off] = state[g_prev_off];   // stay on the page that was open
         settings_ui_show();
     }
@@ -138,9 +139,19 @@ void settings_entry_install() {
         vp_log("settings entry: layout not recognised (page %#x, prev %#x), no Cinder row", g_page_off, g_prev_off);
         return;
     }
-    // The click handler first: without it, the row would open the real (staff) page.
-    if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed)) return;
-    if (!cinder_hook("settings_page_title", (void*)&hook_title, (void**)&g_title)) return;
+    // All or nothing: a half-installed set would send a real page to Cinder Settings, or show
+    // a row that opens the staff page. The hooks pass through until g_active is set.
+    if (!cinder_symbol("settings_page_changed") || !cinder_symbol("settings_page_title") ||
+        !cinder_symbol("settings_page_vec") || !cinder_symbol("settings_page_icons")) {
+        vp_log("settings entry: symbols missing, no Cinder row");
+        return;
+    }
+    if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
+        !cinder_hook("settings_page_title", (void*)&hook_title, (void**)&g_title) ||
+        !cinder_hook("settings_page_vec", (void*)&hook_vec, (void**)&g_vec)) {
+        vp_log("settings entry: a hook failed, no Cinder row");
+        return;
+    }
     set_icon();
-    cinder_hook("settings_page_vec", (void*)&hook_vec, (void**)&g_vec);
+    g_active = true;
 }
