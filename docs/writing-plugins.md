@@ -74,6 +74,7 @@ Imports use Vencord's paths. What exists:
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
+| `@api/MemberListDecorators` | `addMemberListDecorator(id, fn, onlyIn?)`, `removeMemberListDecorator(id)`; or `renderMemberListDecorator(props)` in `definePlugin` (text after the name in a server member list row; `props` = `{ type, user, guildId, isOwner }`) |
 | `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
