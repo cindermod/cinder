@@ -1,0 +1,15 @@
+/**
+ * @name Rose Accent (sample)
+ * @author Cinder
+ * @description A Vencord-style theme: only the colour variables are used on Phoenix.
+ */
+:root {
+  --brand-experiment: #f38ba8;
+  --text-link: rgb(250, 179, 135);
+  --accent: #f38ba8;
+}
+.theme-dark {
+  --background-modifier-hover: hsla(343, 81%, 75%, 0.12);
+  --interactive-hover: var(--accent);
+}
+.some-class { color: red; padding: 4px; }

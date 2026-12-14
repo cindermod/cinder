@@ -1,0 +1,32 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Themes: colour overrides for Phoenix's theme tokens, loaded from %LOCALAPPDATA%\Cinder\themes.
+// See docs/themes-research.md. Phoenix keeps every colour of a theme in one table of u32 RGBA
+// values indexed by token; Cinder writes its overrides into those tables (the built-in ones and
+// every table Phoenix resolves later) and restores the originals when a theme is turned off.
+
+struct ThemeInfo {
+    std::string file;          // file name inside the themes folder (UTF-8)
+    std::string name, author, description;
+    bool enabled = false;
+    int colours = 0;           // overrides this theme sets
+    std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
+};
+
+// Finds Phoenix's theme functions, reads the token names, loads the theme files and hooks the
+// theme resolver. Call once at startup, before Phoenix builds its first theme.
+bool themes_init(uint8_t* exe_base);
+bool themes_ready();
+
+// Re-reads the theme files and the enabled list (no colours change until themes_apply).
+void themes_reload();
+// Writes the current overrides into every known colour table and repaints. UI thread only, outside
+// a frame (a click or switch callback), with Phoenix's App*.
+void themes_apply(void* app);
+
+std::vector<ThemeInfo> themes_list();
+void themes_set_enabled(const std::string& file, bool on);
+std::wstring themes_dir();

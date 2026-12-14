@@ -1,0 +1,28 @@
+{
+  "name": "Catppuccin Mocha (sample)",
+  "author": "Cinder",
+  "description": "Catppuccin Mocha colours on Phoenix's dark themes.",
+  "themes": [
+    { "name": "Mocha", "base": "dark", "colors": {
+      "app-frame-background": "#11111b",
+      "background-base-lowest": "#181825",
+      "background-base-lower": "#1e1e2e",
+      "background-base-low": "#24273a",
+      "chat-background": "#1e1e2e",
+      "background-surface-high": "#313244",
+      "background-surface-higher": "#363a4f",
+      "background-surface-highest": "#45475a",
+      "modal-background": "#313244",
+      "channeltextarea-background": "#313244",
+      "text-default": "#cdd6f4",
+      "text-strong": "#ffffff",
+      "text-muted": "#a6adc8",
+      "text-subtle": "#bac2de",
+      "text-link": "#89b4fa",
+      "channels-default": "#9399b2",
+      "background-brand": "#cba6f7",
+      "text-brand": "#cba6f7",
+      "control-brand-foreground": "#cba6f7"
+    } }
+  ]
+}

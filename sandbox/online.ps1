@@ -9,7 +9,7 @@ function Start-Cinder {
   if (Test-Path $app) { Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue }
   Copy-Item C:\phx $app -Recurse
   New-Item -ItemType Directory -Force $cinder | Out-Null
-  if (Test-Path C:\script\cinder) { Copy-Item C:\script\cinder\* $cinder -Force }
+  if (Test-Path C:\script\cinder) { Copy-Item C:\script\cinder\* $cinder -Recurse -Force }
   Start-Process "$app\Discord.exe"
   "launched $(Get-Date -Format o)" | Out-File "$out\online-progress.txt" -Append
 }
