@@ -22,6 +22,10 @@ covers midnight and darker. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `r
 }
 ```
 
+`"brand"` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
+token whose default is blurple or one of its shades (hover, active, lighter text) gets the new
+colour in the same shade, with its own transparency.
+
 The token names are the keys of Phoenix's built-in theme file; the patcher locates it on each
 build (`theme_tokens_json`), and the runtime reads the names from there.
 
