@@ -674,6 +674,19 @@ void cinder_js_start() {
     CreateThread(nullptr, 1 << 20, js_thread, nullptr, 0, nullptr);
 }
 
+// Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
+// Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
+bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::string id = std::to_string(message_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    JsScope js(20);
+    out = call_cinder("messageDecoration", {message.dump()});
+    return true;
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

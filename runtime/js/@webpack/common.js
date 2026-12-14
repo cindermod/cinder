@@ -49,7 +49,7 @@ export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: tr
 export const ClipboardUtils = Clipboard;
 
 export {
-    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore,
+    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
     VoiceStateStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore,
 } from "cinder/stores";
@@ -108,3 +108,10 @@ export const WindowStore = { isFocused: () => true, isElementFullScreen: () => f
 // Discord's MessageTypeSets (message types that can be replied to, deleted, ...).
 const REPLYABLE = [0, 7, 8, 9, 10, 11, 12, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 36, 37, 38, 39, 44, 45, 46];
 export const MessageTypeSets = { REPLYABLE: new Set(REPLYABLE) };
+
+// Discord ids carry their creation time (ms since 2015-01-01 in the top 42 bits).
+export const SnowflakeUtils = {
+    extractTimestamp: id => Number(BigInt(id) >> 22n) + 1420070400000,
+    fromTimestamp: ms => String(BigInt(Math.floor(ms) - 1420070400000) << 22n),
+    age: id => Date.now() - SnowflakeUtils.extractTimestamp(id),
+};

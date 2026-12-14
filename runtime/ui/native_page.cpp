@@ -661,6 +661,12 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+// Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
+void* native_alloc(size_t align, size_t size) {
+    if (!g_ready) return nullptr;
+    return fn<Alloc>(F_ALLOC)(align, size);
+}
+
 bool native_page_build(int page, void* out, void* window, void* cx) {
     if (!g_ready || !cx) return false;
     g_app = *(void**)cx;

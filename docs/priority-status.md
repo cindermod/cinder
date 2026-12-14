@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 36, n/a 12, stock 3, todo 43, unknown 3
+Counts: core 8, done 37, partial 1, n/a 12, stock 3, todo 41, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -52,7 +52,7 @@ Counts: core 8, done 36, n/a 12, stock 3, todo 43, unknown 3
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | todo D | needs - |
 | MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend` |
-| MessageLatency | todo B | needs FLUX_IN, PAINT, SETTINGS |
+| MessageLatency | done | delay shown as text after the header time (message decorations); no icon/tooltip |
 | MessageLogger | done | `runtime/plugins/messageLogger` |
 | MessagePopoverAPI | core | message context menu |
 | MessageUpdaterAPI | core | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
@@ -70,7 +70,7 @@ Counts: core 8, done 36, n/a 12, stock 3, todo 43, unknown 3
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | todo C | needs LOGIC_HOOK, MENU, STORE |
-| PlatformIndicators | todo B | needs FLUX_IN, STORE, PAINT, SETTINGS |
+| PlatformIndicators | partial | "Inside messages" as text after the header time; member list and profile badges not on Phoenix yet |
 | PreviewMessage | todo C | needs COMPOSER, FLUX_IN |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |

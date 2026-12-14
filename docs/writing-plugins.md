@@ -69,6 +69,7 @@ Imports use Vencord's paths. What exists:
 | `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
+| `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
@@ -137,6 +138,14 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
   Messages Cinder has not seen (author unknown) are not reported.
+- `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
+  as Vencord's message decorations, but text only: return a string (or an element; its text is
+  used, without icons, colours or tooltips) and it is shown after the time in the message's
+  header ("2:41 PM  ·  your text"), in the time's style. Several plugins' texts are joined with
+  `·`. It is asked while Phoenix draws, so keep it fast; answers are cached for 3 seconds per
+  message. Messages that join the group above show no header, so no decoration (as in Vencord).
+  Known gap: rows Phoenix draws from its own cache before Cinder has seen the message (no gateway
+  event or history request since start) get no decoration yet.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
