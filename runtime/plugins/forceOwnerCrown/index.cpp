@@ -5,7 +5,8 @@
 // Checked live: +0x08 guild id, +0x270 the row's user id, +0x29e is_owner (the crown). The builders
 // only read is_owner (checked: forcing it off hides the crown), so it is set from the guild's owner
 // (JS GuildStore) before the original runs.
-// A guild whose owner isn't known yet is left as Phoenix has it.
+// Checked live: with a hoisted Administrator role Phoenix sets is_owner 0 (no crown); the plugin
+// brings it back. A guild whose owner isn't known yet is left as Phoenix has it.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>

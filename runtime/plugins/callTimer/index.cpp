@@ -81,7 +81,7 @@ u64 __fastcall label_hook(ARGS8) {
     if (!t_in_panel) return r;
     uint8_t status = (uint8_t)a2;
     ULONGLONG now = GetTickCount64();
-    if (status != 1 && status != 2) { g_start = 0; return r; }
+    if (status != 1 && status != 2) { g_start = 0; g_js_ms = -1; g_js_at = 0; return r; }
     // The join time comes from this account's voice state (JS, VOICE_STATE_UPDATE): the panel stops
     // drawing while Phoenix is minimized, so its draws can't tell a new call from a hidden one.
     // Without it (Cinder started mid-call) the first connected draw is the start.
