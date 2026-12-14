@@ -1,0 +1,15 @@
+<Configuration>
+  <Networking>Disable</Networking>
+  <vGPU>Enable</vGPU>
+  <MemoryInMB>3584</MemoryInMB>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <MappedFolders>
+    <MappedFolder><HostFolder>C:\cinder\build\phoenix-2.0.101321</HostFolder><SandboxFolder>C:\phx</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\cinder\sandbox</HostFolder><SandboxFolder>C:\script</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\cinder\sandbox-out</HostFolder><SandboxFolder>C:\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\cinder\build\variants</HostFolder><SandboxFolder>C:\variants</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+  </MappedFolders>
+  <LogonCommand><Command>powershell.exe -ExecutionPolicy Bypass -File C:\script\variants.ps1</Command></LogonCommand>
+</Configuration>

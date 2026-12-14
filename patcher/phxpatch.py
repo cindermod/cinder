@@ -1,0 +1,371 @@
+"""Vencord Phoenix binary patcher (Windows x64).
+
+Every patch locates its target by anchors that survive rebuilds: string
+literals the code references, plus the shape of the surrounding instructions.
+No hardcoded addresses. A patch that cannot find exactly what it expects
+refuses, so a changed build fails loudly instead of being corrupted.
+
+Usage:
+  python phxpatch.py check  <Discord.exe>              # locate only, print plan
+  python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
+"""
+import sys, bisect, hashlib
+import numpy as np
+import pefile
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+
+class PatchError(Exception):
+    pass
+
+
+class Image:
+    def __init__(self, path):
+        self.path = path
+        self.data = bytearray(open(path, "rb").read())
+        self.pe = pefile.PE(data=bytes(self.data), fast_load=True)
+        self.base = self.pe.OPTIONAL_HEADER.ImageBase
+        self.secs = {s.Name.rstrip(b"\0").decode(): s for s in self.pe.sections}
+        t = self.secs[".text"]
+        self.text_rva = t.VirtualAddress
+        self.text_off = t.PointerToRawData
+        self.text = np.frombuffer(bytes(self.data[t.PointerToRawData:t.PointerToRawData + t.SizeOfRawData]), dtype=np.uint8)
+        self._rip_index = None
+        self._funcs = None
+        self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
+
+    # --- address helpers
+    def rva_to_off(self, rva):
+        for s in self.pe.sections:
+            if s.VirtualAddress <= rva < s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData):
+                return s.PointerToRawData + rva - s.VirtualAddress
+        raise PatchError(f"rva {rva:#x} not in any section")
+
+    def strings(self, text):
+        """RVAs of every occurrence of a literal in .rdata (Rust strs are not NUL-terminated)."""
+        s = self.secs[".rdata"]
+        blob = bytes(self.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+        out, i, needle = [], -1, text.encode()
+        while (i := blob.find(needle, i + 1)) >= 0:
+            out.append(s.VirtualAddress + i)
+        return out
+
+    # --- RIP-relative reference index (lea/mov r64, [rip+disp32])
+    def _build_rip(self):
+        b = self.text
+        n = len(b) - 7
+        rex = b[:n]
+        op = b[1:n + 1]
+        modrm = b[2:n + 2]
+        m = ((rex & 0xF0) == 0x40) & ((rex & 0x08) != 0) & ((op == 0x8D) | (op == 0x8B)) & ((modrm & 0xC7) == 0x05)
+        idx = np.nonzero(m)[0]
+        disp = (b[idx + 3].astype(np.int64) | (b[idx + 4].astype(np.int64) << 8) |
+                (b[idx + 5].astype(np.int64) << 16) | (b[idx + 6].astype(np.int64) << 24))
+        disp = np.where(disp >= 1 << 31, disp - (1 << 32), disp)
+        site = idx.astype(np.int64) + self.text_rva
+        tgt = site + 7 + disp
+        order = np.argsort(tgt, kind="stable")
+        self._rip_index = (tgt[order], site[order])
+
+    def refs(self, rva):
+        if self._rip_index is None:
+            self._build_rip()
+        t, s = self._rip_index
+        lo, hi = np.searchsorted(t, rva, "left"), np.searchsorted(t, rva, "right")
+        return [int(x) for x in s[lo:hi]]
+
+    # --- functions from .pdata
+    def _build_funcs(self):
+        d = self.pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
+        raw = bytes(self.data[self.rva_to_off(d.VirtualAddress):self.rva_to_off(d.VirtualAddress) + d.Size])
+        a = np.frombuffer(raw, dtype=np.uint32).reshape(-1, 3)
+        order = np.argsort(a[:, 0])
+        self._funcs = (a[order, 0].astype(np.int64), a[order, 1].astype(np.int64))
+
+    def func_of(self, rva):
+        if self._funcs is None:
+            self._build_funcs()
+        b, e = self._funcs
+        i = int(np.searchsorted(b, rva, "right")) - 1
+        if i < 0 or not (b[i] <= rva < e[i]):
+            raise PatchError(f"no function covers {rva:#x}")
+        return int(b[i]), int(e[i])
+
+    def disasm(self, beg, end):
+        off = self.rva_to_off(beg)
+        return list(self.cs.disasm(bytes(self.data[off:off + end - beg]), beg))
+
+    def write(self, rva, raw):
+        off = self.rva_to_off(rva)
+        self.data[off:off + len(raw)] = raw
+
+
+def rip_target(insn):
+    if "rip + " not in insn.op_str and "rip - " not in insn.op_str:
+        return None
+    sign = 1 if "rip + " in insn.op_str else -1
+    disp = int(insn.op_str.split("rip " + ("+ " if sign > 0 else "- "))[1].split("]")[0], 16)
+    return insn.address + insn.size + sign * disp
+
+
+def jmp_rel32(src, dst):
+    rel = dst - (src + 5)
+    return b"\xE9" + (rel & 0xFFFFFFFF).to_bytes(4, "little")
+
+
+def funcs_referencing(img, text):
+    hits = set()
+    for s in img.strings(text):
+        for site in img.refs(s):
+            hits.add(img.func_of(site))
+    return hits
+
+
+# ---------------------------------------------------------------- patches
+
+def patch_crash_reports_off(img):
+    """Force the crash-report gate down its own 'no DSN in this build' branch.
+
+    The gate function references "no DSN in this build", "debug build" and
+    "local stack (LIBDISCORD_ENV=local)". It returns an enabled tag via
+    `movabs rax, 0x8000000000000000` (on) or `0x8000000000000001` (forced on).
+    Each of those is redirected to the 'no DSN' branch, so the app reports
+    crash reports off and never uploads (panic, WER and game-hook minidumps
+    all honour this switch).
+    """
+    cands = (funcs_referencing(img, "no DSN in this build")
+             & funcs_referencing(img, "debug build")
+             & funcs_referencing(img, "local stack (LIBDISCORD_ENV=local)"))
+    if len(cands) != 1:
+        raise PatchError(f"crash gate: expected 1 function, found {len(cands)}")
+    beg, end = cands.pop()
+    ins = img.disasm(beg, end)
+    nodsn = [s for s in img.strings("no DSN in this build")]
+    lea = [x for x in ins if x.mnemonic == "lea" and rip_target(x) in nodsn]
+    if len(lea) != 1:
+        raise PatchError(f"crash gate: expected 1 'no DSN' lea, found {len(lea)}")
+    target = lea[0].address
+    enables = [x for x in ins if x.mnemonic == "movabs" and x.op_str.endswith(("0x8000000000000000", "0x8000000000000001"))]
+    if len(enables) != 2:
+        raise PatchError(f"crash gate: expected 2 enable returns, found {len(enables)}")
+    edits = []
+    for x in enables:
+        raw = jmp_rel32(x.address, target) + b"\x90" * (x.size - 5)
+        edits.append((x.address, bytes(x.bytes), raw, f"{x.mnemonic} {x.op_str} -> jmp no-DSN branch {target:#x}"))
+    return edits
+
+
+def patch_krisp_host_check(img):
+    """Treat the host exe as signed by Discord so Krisp loads.
+
+    discord_media_core.dll checks the host's Authenticode signature (pinned
+    "Discord Inc." key). Our patched Discord.exe fails that, so Krisp noise
+    suppression is disabled. The decision function takes the check's
+    Result: `cmp qword ptr [rcx], -1 ; je <ok>`; the Err path logs
+    "krisp: host not verified ..." and returns status 4, the Ok path logs
+    "krisp: host is signed by Discord" and returns 2. The je becomes jmp.
+    """
+    bad = [r for s in img.strings("krisp: host not verified as signed by Discord") for r in img.refs(s)]
+    good = [r for s in img.strings("krisp: host is signed by Discord") for r in img.refs(s)]
+    if len(bad) != 1 or len(good) != 1:
+        raise PatchError(f"krisp: expected 1 ref to each log string, found {len(bad)}/{len(good)}")
+    lo = bad[0] - 0x100
+    code = bytes(img.data[img.rva_to_off(lo):img.rva_to_off(bad[0])])
+    at = code.rfind(b"\x48\x83\x39\xFF\x0F\x84")
+    if at < 0:
+        raise PatchError("krisp: no `cmp qword [rcx], -1 ; je` before the Err log")
+    je = lo + at + 4
+    rel = int.from_bytes(code[at + 6:at + 10], "little", signed=True)
+    ok = je + 6 + rel
+    if not (ok < good[0] < ok + 0x80):
+        raise PatchError(f"krisp: je target {ok:#x} is not the 'signed' branch ({good[0]:#x})")
+    old = code[at + 4:at + 10]
+    new = jmp_rel32(je, ok) + b"\x90"
+    return [(je, old, new, f"je {ok:#x} -> jmp (host always 'signed by Discord')")]
+
+
+# ---------------------------------------------------------------- symbols
+# Functions the runtime DLL hooks. Resolved here, at build time, by anchors;
+# written to vp-symbols.json next to the DLL. Each entry carries the first
+# bytes of the function so the DLL can refuse a map from another build.
+
+def sym_gateway_peek(img):
+    """Raw-JSON peek over every inbound gateway message.
+
+    In gateway/src/compression.rs: fn(out, ptr: *const u8, len: usize) that
+    checks the text starts with '{' then '"', then scans keys up to '":', and
+    references the literal "\"READY\"". Called on each inflated text frame
+    before the real parse, so hooking it sees every event as plain JSON.
+    """
+    fns = funcs_referencing(img, '"READY"')
+    exact = set()
+    for s in img.strings('"READY"'):
+        for site in img.refs(s):
+            exact.add(img.func_of(site))
+    if len(exact) != 1:
+        raise PatchError(f"gateway_peek: expected 1 function referencing '\"READY\"', found {len(exact)}")
+    beg, end = exact.pop()
+    head = img.disasm(beg, min(end, beg + 0x60))
+    if not any(x.mnemonic == "mov" and x.op_str.endswith(", 0x7b") for x in head):
+        raise PatchError("gateway_peek: no '{' check at function start")
+    return beg
+
+
+SYMBOLS = [
+    ("gateway_peek", sym_gateway_peek, "discord.exe"),
+]
+
+
+def symbols(img):
+    import os
+    here = os.path.basename(img.path).lower()
+    out, errors = {}, []
+    for name, fn, file in SYMBOLS:
+        if here != file:
+            continue
+        try:
+            rva = fn(img)
+            off = img.rva_to_off(rva)
+            out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
+        except PatchError as err:
+            errors.append((name, str(err)))
+    return out, errors
+
+
+# ---------------------------------------------------------------- runtime loader
+
+def add_entry_loader(data, dll):
+    """Return new PE bytes that load `dll` from the app folder before the real entry.
+
+    Discord.exe sets DependentLoadFlags = LOAD_LIBRARY_SEARCH_SYSTEM32, so a
+    DLL added to its import table is never found. Instead a new code section holds a stub:
+
+        sub  rsp, 28h
+        lea  rcx, [rip+name]          ; L"<dll>"
+        xor  edx, edx
+        mov  r8d, 200h                ; LOAD_LIBRARY_SEARCH_APPLICATION_DIR
+        call [rip+LoadLibraryExW]     ; existing IAT slot
+        add  rsp, 28h
+        jmp  <__scrt_common_main_seh>
+
+    The entry point itself is NOT moved: ntdll calls it through a Control
+    Flow Guard check, and our stub is not in the CFG table (fast-fail 0xa).
+    The MSVC entry is `sub rsp,28h; call cookie_init; add rsp,28h; jmp main_seh`;
+    that final direct `jmp` (not CFG-checked) is redirected to the stub, which
+    runs after the security cookie is initialised. Only this one DLL name is looked up
+    in the app folder; every other import stays System32-only. If the DLL is
+    missing, LoadLibraryExW fails and the app starts unmodded. The (already
+    invalid) Authenticode certificate is stripped.
+    """
+    import struct
+    pe = pefile.PE(data=bytes(data), fast_load=True)
+    pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+    oh = pe.OPTIONAL_HEADER
+    iat = [i.address - oh.ImageBase for e in pe.DIRECTORY_ENTRY_IMPORT if e.dll.lower() == b"kernel32.dll"
+           for i in e.imports if i.name == b"LoadLibraryExW"]
+    if len(iat) != 1:
+        raise PatchError("entry loader: no kernel32!LoadLibraryExW import")
+    out = bytearray(data)
+    sec = oh.DATA_DIRECTORY[4]
+    if sec.VirtualAddress:
+        del out[sec.VirtualAddress:]
+    last = pe.sections[-1]
+    falign, salign = oh.FileAlignment, oh.SectionAlignment
+    up = lambda v, a: (v + a - 1) // a * a
+    va = up(last.VirtualAddress + max(last.Misc_VirtualSize, last.SizeOfRawData), salign)
+    raw_off = up(len(out), falign)
+    entry_rva = oh.AddressOfEntryPoint
+    eoff = pe.get_offset_from_rva(entry_rva)
+    head = bytes(data[eoff:eoff + 0x20])
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    ins = list(cs.disasm(head, entry_rva))
+    shape = [x.mnemonic for x in ins[:4]]
+    if shape != ["sub", "call", "add", "jmp"] or ins[3].size != 5 or ins[3].bytes[0] != 0xE9:
+        raise PatchError(f"entry loader: unexpected entry shape {shape}")
+    tail = ins[3].address
+    entry = int(ins[3].op_str, 16)          # original jmp target
+    name = dll.encode("utf-16-le") + b"\0\0"
+    stub_len = 4 + 7 + 2 + 6 + 6 + 4 + 5
+    o_name = up(stub_len, 16)
+    rel = lambda at, size, tgt: struct.pack("<i", tgt - (va + at + size))
+    code = b"\x48\x83\xEC\x28"
+    code += b"\x48\x8D\x0D" + rel(len(code), 7, va + o_name)
+    code += b"\x31\xD2"
+    code += b"\x41\xB8\x00\x02\x00\x00"
+    code += b"\xFF\x15" + rel(len(code), 6, iat[0])
+    code += b"\x48\x83\xC4\x28"
+    code += b"\xE9" + rel(len(code), 5, entry)
+    assert len(code) == stub_len
+    body = code + b"\xCC" * (o_name - len(code)) + name
+    raw_size = up(len(body), falign)
+    hdr_off = last.get_file_offset() + 40
+    first_raw = min(x.PointerToRawData for x in pe.sections if x.PointerToRawData)
+    if hdr_off + 40 > min(oh.SizeOfHeaders, first_raw):
+        raise PatchError("entry loader: no room for another section header")
+    # code | initialized data | execute | read
+    out[hdr_off:hdr_off + 40] = struct.pack("<8sIIIIIIHHI", b".vpload\0", len(body), va, raw_size, raw_off, 0, 0, 0, 0, 0x60000060)
+    out += b"\0" * (raw_off - len(out))
+    out += body + b"\0" * (raw_size - len(body))
+    fh = pe.FILE_HEADER.get_file_offset()
+    struct.pack_into("<H", out, fh + 2, pe.FILE_HEADER.NumberOfSections + 1)
+    o = oh.get_file_offset()
+    # redirect the entry's tail jmp to the stub (entry point unchanged)
+    toff = pe.get_offset_from_rva(tail)
+    out[toff:toff + 5] = b"\xE9" + struct.pack("<i", va - (tail + 5))
+    struct.pack_into("<I", out, o + 56, up(va + len(body), salign))       # SizeOfImage
+    struct.pack_into("<I", out, o + 64, 0)                                # CheckSum
+    struct.pack_into("<II", out, o + 112 + 4 * 8, 0, 0)                   # security dir
+    return bytes(out)
+
+
+# (name, function, binaries it applies to)
+PATCHES = [
+    ("crash-reports-off", patch_crash_reports_off, ("discord.exe", "discord_clips.exe")),
+    ("krisp-host-check", patch_krisp_host_check, ("discord_media_core.dll",)),
+]
+
+
+def plan(img):
+    out, errors = [], []
+    import os
+    here = os.path.basename(img.path).lower()
+    for name, fn, files in PATCHES:
+        if here not in files:
+            continue
+        try:
+            for e in fn(img):
+                out.append((name,) + e)
+        except PatchError as err:
+            errors.append((name, str(err)))
+    return out, errors
+
+
+def main(argv):
+    if len(argv) < 3 or argv[1] not in ("check", "patch"):
+        print(__doc__)
+        return 2
+    img = Image(argv[2])
+    print(f"{argv[2]}  sha256 {hashlib.sha256(img.data).hexdigest()[:16]}")
+    edits, errors = plan(img)
+    for name, rva, old, new, why in edits:
+        print(f"  [{name}] {rva:#x}: {old.hex()} -> {new.hex()}  ({why})")
+    for name, err in errors:
+        print(f"  [{name}] FAILED: {err}")
+    if errors:
+        return 1
+    if argv[1] == "patch":
+        if len(argv) < 4:
+            print("patch needs an output path")
+            return 2
+        for _, rva, old, new, _ in edits:
+            off = img.rva_to_off(rva)
+            if bytes(img.data[off:off + len(old)]) != old:
+                raise PatchError(f"bytes at {rva:#x} changed")
+            img.write(rva, new)
+        open(argv[3], "wb").write(img.data)
+        print(f"wrote {argv[3]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

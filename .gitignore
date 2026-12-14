@@ -1,0 +1,18 @@
+# Discord binaries, extracted/third-party reference material, analysis dumps
+_ref/
+analysis/
+*.npz
+# patched builds and sandbox run outputs (contain Discord binaries / logs)
+build/
+sandbox-out*/
+# build artifacts
+runtime/out/
+runtime/test/*.exe
+runtime/test/*.obj
+runtime/test/*.dll
+*.obj
+*.exp
+*.lib
+*.pdb
+__pycache__/
+*.pyc
