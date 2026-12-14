@@ -51,11 +51,26 @@ export {
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
 import { UserStore as _Users } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
+// Users fetched over REST: one request per id at a time, kept 10 minutes; ids Discord does not
+// know (404) are remembered too, so plugins that check many ids do not repeat requests.
+const _fetchedUsers = new Map();   // id -> { at, promise }
+function fetchUser(id) {
+    const hit = _fetchedUsers.get(id);
+    if (hit && Date.now() - hit.at < 600_000) return hit.promise;
+    const promise = RestAPI_.get({ url: `/users/${id}` }).then(r => r.body, e => {
+        if (e?.status !== 404) _fetchedUsers.delete(id);   // retry later after a transient failure
+        throw e;
+    });
+    promise.catch(() => { });
+    _fetchedUsers.set(id, { at: Date.now(), promise });
+    if (_fetchedUsers.size > 2000) _fetchedUsers.delete(_fetchedUsers.keys().next().value);
+    return promise;
+}
 export { RestAPI } from "cinder/rest";
 export const UserUtils = {
     getUser: id => {
         const u = _Users.getUser(id);
-        return u ? Promise.resolve(u) : RestAPI_.get({ url: `/users/${id}` }).then(r => r.body);
+        return u ? Promise.resolve(u) : fetchUser(String(id));
     },
 };
 export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
