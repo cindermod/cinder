@@ -22,6 +22,43 @@
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
     const timers = new Map();
+    // TextEncoder / TextDecoder (UTF-8 only), which QuickJS does not have.
+    if (!globalThis.TextEncoder) {
+        globalThis.TextEncoder = class TextEncoder {
+            get encoding() { return "utf-8"; }
+            encode(str = "") {
+                const out = [];
+                for (const ch of String(str)) {
+                    let c = ch.codePointAt(0);
+                    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;   // lone surrogate
+                    if (c < 0x80) out.push(c);
+                    else if (c < 0x800) out.push(0xc0 | c >> 6, 0x80 | c & 63);
+                    else if (c < 0x10000) out.push(0xe0 | c >> 12, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+                    else out.push(0xf0 | c >> 18, 0x80 | c >> 12 & 63, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+                }
+                return Uint8Array.from(out);
+            }
+        };
+        globalThis.TextDecoder = class TextDecoder {
+            get encoding() { return "utf-8"; }
+            decode(buf) {
+                if (buf == null) return "";
+                const b = buf instanceof Uint8Array ? buf : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf);
+                let out = "";
+                for (let i = 0; i < b.length;) {
+                    let c = b[i++], n = 0;
+                    if (c >= 0xf0 && c < 0xf8) { n = 3; c &= 7; } else if (c >= 0xe0) { n = 2; c &= 15; } else if (c >= 0xc0) { n = 1; c &= 31; } else if (c >= 0x80) { out += "\ufffd"; continue; }
+                    let ok = i + n <= b.length;
+                    for (let k = 0; ok && k < n; k++) { const x = b[i + k]; if ((x & 0xc0) !== 0x80) ok = false; else c = (c << 6) | (x & 63); }
+                    if (!ok) { out += "\ufffd"; continue; }
+                    i += n;
+                    out += String.fromCodePoint(c > 0x10ffff ? 0xfffd : c);
+                }
+                return out;
+            }
+        };
+    }
+
     // fetch(): a small WHATWG-style fetch over WinHTTP (no Discord auth, no streaming).
     const fetches = new Map();
     let fetchId = 0;
@@ -43,16 +80,20 @@
     }
     class Response {
         constructor(body, init = {}) {
-            this._body = body ?? "";
+            // body: an ArrayBuffer (from the network) or a string.
+            this._bytes = body instanceof ArrayBuffer ? body : null;
+            this._body = this._bytes ? null : body ?? "";
             this.status = init.status ?? 200;
             this.ok = this.status >= 200 && this.status < 300;
             this.statusText = init.statusText ?? "";
             this.headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
             this.url = init.url ?? "";
         }
-        async text() { return this._body; }
-        async json() { return JSON.parse(this._body); }
-        async arrayBuffer() { const b = new Uint8Array(this._body.length); for (let i = 0; i < b.length; i++) b[i] = this._body.charCodeAt(i) & 255; return b.buffer; }
+        async text() { return this._body ??= new TextDecoder().decode(this._bytes); }
+        async json() { return JSON.parse(await this.text()); }
+        async arrayBuffer() { return this._bytes ? this._bytes.slice(0) : new TextEncoder().encode(this._body).buffer; }
+        async bytes() { return new Uint8Array(await this.arrayBuffer()); }
+        async blob() { const b = await this.arrayBuffer(); return { size: b.byteLength, type: this.headers.get("content-type") ?? "", arrayBuffer: async () => b }; }
     }
     globalThis.Headers = Headers;
     globalThis.Response = Response;
@@ -61,7 +102,7 @@
         const headers = {};
         new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
         let body = init.body ?? "";
-        if (typeof body !== "string") {
+        if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
             else body = JSON.stringify(body);
         }
@@ -461,6 +502,7 @@
 
         messageMenu, menuAction,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
+        fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
 
         // Runs due timers; returns ms until the next one (-1: none).

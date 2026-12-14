@@ -1,5 +1,5 @@
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
-import { Clipboard, showToast } from "@webpack/common";
+import { Clipboard, RestAPI, showToast } from "@webpack/common";
 import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";
 
 export const Theme = { Dark: 1, Light: 2 };
@@ -22,4 +22,11 @@ export const insertTextIntoChatInputBox = text => { Clipboard.copy(text); showTo
 export const fetchUserProfile = async () => undefined;
 export const confirmAction = async ({ onConfirm }) => onConfirm?.();
 export const openImageModal = item => item?.url && open(item.url);
-export function sendMessage() { console.warn("[utils/discord] sendMessage is not available on Cinder yet"); }
+// Vencord: sendMessage(channelId, data, waitForChannelReady, extra). Sent through Phoenix's own
+// client (so message pre-send handlers run on it too); resolves to the sent message.
+export async function sendMessage(channelId, data = {}, _waitForChannelReady, extra = {}) {
+    const body = { content: "", tts: false, nonce: String((BigInt(Date.now() - 1420070400000) << 22n)), ...data, ...extra };
+    if (body.messageReference) { body.message_reference = body.messageReference; delete body.messageReference; }
+    if (body.allowedMentions) { body.allowed_mentions = body.allowedMentions; delete body.allowedMentions; }
+    return (await RestAPI.post({ url: `/channels/${channelId}/messages`, body })).body;
+}
