@@ -86,3 +86,27 @@ Tooling: `tools/xref.py` (RIP-relative + pointer + direct-call xref index, .pdat
 ## launch_signature
 - Electron client (cached JS): `S = xd() ? xy(globalThis) : null; extendSuperProperties({launch_signature: S})` where `xy = e => libdiscore().generateLaunchSignature(e)` (Rust core compiled to WASM). It receives the whole JS global object: very likely the Electron-side mod detection (globals like Vencord/BdApi), encoded into a super property sent with every request.
 - Phoenix: SuperProperties ctor 0xf7ef79d copies launch_signature (+0x118) from its input; caller 0xf7f1912 takes it from config at r14+0x120/0x128. Generator not found yet; no string "generate_launch_signature" in the binary. No JS globals exist natively, and no link to the crash-reporter DLL scan was found.
+
+### launch_signature decoded (Electron / libdiscore wasm)
+Source: `https://discord.com/assets/840134059e9c10c9.module.wasm` (export `generateLaunchSignature(globalThis)`), read with wabt.
+- Builds a random UUIDv4 (getRandomValues, version nibble 4, RFC variant), then overwrites single bits with mod-detection flags. Looks random unless you know the bit positions.
+- Probe names are stored hex-encoded and XOR 0x73. For each group, `Reflect.get(globalThis, name)`; any defined -> set bit, else clear bit:
+
+| bit | globals probed |
+|---|---|
+| 8 (byte 1, MSB) | jQuery check (`jQuery` / `$` / `fn` / `jquery`) |
+| 19 | BetterDiscord, BetterDiscordPreload, BdApi |
+| 27 | rambox |
+| 36 | revenge, vendetta, bunny, kettu |
+| 43 | Vencord, VencordNative, VesktopNative, VencordMobile |
+| 52 | replugged, RepluggedNative |
+| 66 | legcord, LegcordRPC |
+| 72 | Dorion, __DORION_CONFIG__, __DORION_INIT__ |
+| 79 | GCDP |
+| 89 | openasar |
+| 103 | shelter |
+| 116 | moonlight, moonlightNode |
+
+  (bit n = byte n>>3, mask 0x80 >> (n&7); bits 48-51 version and 64-65 variant are avoided)
+- Sent as super property `launch_signature` (X-Super-Properties on every request + gateway IDENTIFY), and in client telemetry. So Electron mods that leave these globals are flagged server-side on every request.
+- Phoenix: Discord.exe contains none of these names (plain or XOR-hex), so it has no equivalent probe table. Its launch_signature arrives as a ready string from startup config; most likely a plain random UUID. Implication for Cinder: never expose JS globals with these names if we ever host a JS runtime that Discord code can see (we won't: our runtime is separate), and re-run this check each build (search for the XOR-0x73 hex of the names).
