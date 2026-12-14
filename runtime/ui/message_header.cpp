@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -133,12 +134,15 @@ std::string author_name_for(uint64_t id, const std::string& name) {
     std::string text;
     bool asked = cinder_js_message_author_name(id, name, text);
     std::lock_guard<std::mutex> lk(g_mu);
-    if (text == "\x01") return std::string();
+    if (g_names.size() >= kMaxCache) g_names.clear();
+    if (text == "\x01") {   // author not known yet: ask again in about a second, not on every draw
+        g_names[key] = {std::string(), now - (kTtlMs > 1000 ? kTtlMs - 1000 : 0)};
+        return std::string();
+    }
     if (!asked) {
         auto it = g_names.find(key);
         return it != g_names.end() ? it->second.text : std::string();
     }
-    if (g_names.size() >= kMaxCache) g_names.clear();
     g_names[key] = {text, now};
     return text;
 }
@@ -153,8 +157,16 @@ bool read_arc_str(u64 arc, u64 len, std::string* out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// A message id is a snowflake: a millisecond timestamp since 2015 in the top 42 bits. The producer has
+// a second caller whose first argument was not checked; anything else is left alone.
+bool snowflake_like(u64 id) {
+    const u64 ms = id >> 22;
+    const u64 now = (u64)time(nullptr) * 1000 - 1420070400000ull;
+    return ms > 0 && ms < now + 86400000ull;
+}
+
 u64 __fastcall name_hook(ARGS8) {
-    if (g_name_failed || !a1 || a2 < 0x10000 || !a3) return g_name_orig(PASS8);
+    if (g_name_failed || !snowflake_like(a1) || a2 < 0x10000 || !a3) return g_name_orig(PASS8);
     std::string name;
     if (!read_arc_str(a2, a3, &name)) {
         g_name_failed = true;

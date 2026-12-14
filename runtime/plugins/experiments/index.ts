@@ -7,8 +7,9 @@
  * USER_UPDATE), only in this client. Open the sidebar with Ctrl+Shift+I, Ctrl+Alt+I or F12, or the
  * DevTools button that appears in the title bar.
  *
- * Phoenix may also treat you as staff elsewhere (for example a Staff badge on your own profile,
- * shown only to you). Server-side features stay unavailable.
+ * This is broader than Vencord's developer switch: Phoenix may treat you as staff elsewhere too (for
+ * example staff-only menu items, or a Staff badge on your own profile, shown only to you).
+ * Server-side features stay unavailable.
  */
 
 import { Devs } from "@utils/constants";
@@ -23,7 +24,7 @@ function markStaff(user: any) {
 
 export default definePlugin({
     name: "Experiments",
-    description: "Enable Access to Experiments & other dev-only features in Discord! On Cinder: Phoenix's DevTools sidebar (Ctrl+Shift+I). Takes effect on the next start",
+    description: "Enable Access to Experiments & other dev-only features in Discord! On Cinder: Phoenix's DevTools sidebar (Ctrl+Shift+I). Takes effect on the next start. Experiments are unreleased Discord features: they might not work, break your client or get your account disabled",
     authors: [Devs.Megu, Devs.Ven, Devs.Nickyux, Devs.BanTheNons, Devs.Nuckyz],
     tags: ["Developers", "Utility"],
 
