@@ -29,6 +29,7 @@ export const FluxDispatcher = {
             C.queueUiCommand?.({ cmd: "reply", id: action.message?.id, mention: action.shouldMention !== false });
             return Promise.resolve();
         }
+        if (action.type === "DELETE_PENDING_REPLY") return Promise.resolve();   // Phoenix's reply bar is its own
         const d = action.d ?? toGateway(action);
         N.inject(JSON.stringify({ t: action.type, op: 0, d }));
         return Promise.resolve();
@@ -49,7 +50,7 @@ export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: tr
 export const ClipboardUtils = Clipboard;
 
 export {
-    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore,
+    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
     VoiceStateStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore,
 } from "cinder/stores";
@@ -95,7 +96,19 @@ export const MessageActions = {
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },
+    // Reply options for sendMessage from a PendingReplyStore entry (Vencord's shape).
+    getSendMessageOptionsForReply(reply) {
+        if (!reply?.message) return {};
+        return {
+            messageReference: { channel_id: reply.channel?.id ?? reply.message.channel_id, message_id: reply.message.id },
+            allowedMentions: reply.shouldMention === false ? { parse: ["users", "roles", "everyone"], replied_user: false } : undefined,
+        };
+    },
 };
+
+// Vencord's PendingReplyStore. Phoenix keeps its reply state to itself, so Cinder never knows
+// one is pending: commands send plain messages (Phoenix's reply bar stays as it was).
+export const PendingReplyStore = { addChangeListener() { }, removeChangeListener() { }, getPendingReply: () => undefined };
 
 // Whether a message is being edited. Phoenix does not expose this; Cinder's click handler only
 // runs outside the edit box, so "not editing" is what plugins see there.

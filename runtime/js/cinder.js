@@ -520,6 +520,10 @@
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
         // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
+        // which replaces this when a plugin uses it).
+        runCommand() { return false; },
+
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
