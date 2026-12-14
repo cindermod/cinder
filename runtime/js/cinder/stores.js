@@ -17,6 +17,7 @@ const raw = new WeakMap();       // Message -> the message as Discord sent it (m
 const MAX_PER_CHANNEL = 100, MAX_CHANNELS = 300;
 const readStates = new Map();    // channelId -> last acked message id
 const lastMessageIds = new Map(); // channelId -> newest message id seen
+const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 let me = undefined;
@@ -182,9 +183,23 @@ function setRelationship(d) {
 const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 
 // ---- gateway feed --------------------------------------------------------------------------------
+// Sessions as Vencord's SessionsStore has them: { sessionId, status, active, clientInfo: { client, os, version } }.
+function putSessions(list) {
+    if (!Array.isArray(list)) return;
+    sessions.clear();
+    for (const x of list) {
+        if (!x?.session_id || x.session_id === "all") continue;
+        sessions.set(x.session_id, {
+            sessionId: x.session_id, status: x.status, active: !!x.active, activities: x.activities ?? [],
+            clientInfo: { client: x.client_info?.client ?? "unknown", os: x.client_info?.os ?? "unknown", version: x.client_info?.version ?? 0 },
+        });
+    }
+}
+
 const handlers = {
     READY(d) {
         me = putUser(d.user);
+        putSessions(d.sessions);
         for (const u of d.users ?? []) putUser(u);
         for (const g of d.guilds ?? []) putGuild(g);
         for (const c of d.private_channels ?? []) putChannel(c);
@@ -250,6 +265,7 @@ const handlers = {
     GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE: putPresence,
+    SESSIONS_REPLACE(d) { putSessions(d); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
@@ -459,6 +475,12 @@ export const PresenceStore = {
     getActivities: uid => presences.get(uid)?.activities ?? [],
     getClientStatus: uid => presences.get(uid)?.clientStatus ?? {},
     getState: () => ({ clientStatuses: Object.fromEntries([...presences].map(([k, v]) => [k, v.clientStatus])) }),
+};
+
+export const SessionsStore = {
+    ...listeners(),
+    getSessions: () => Object.fromEntries(sessions),
+    getSession: () => undefined,
 };
 
 export const MessageStore = {

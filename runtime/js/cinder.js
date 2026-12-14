@@ -338,6 +338,20 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click is handled
+    const decorationsFactories = new Map();   // @api/MessageDecorations
+
+    // The text of a rendered element tree (strings, numbers, children of elements).
+    function textOf(node) {
+        if (node == null || node === false || node === true) return "";
+        if (typeof node === "string" || typeof node === "number") return String(node);
+        if (Array.isArray(node)) return node.map(textOf).join("");
+        if (typeof node === "object") {
+            const p = node.props ?? {};
+            if (typeof node.type === "function") { try { return textOf(node.type(p)); } catch { return ""; } }
+            return textOf(p.children);
+        }
+        return "";
+    }
 
     // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
     // "<submenu>: <item>".
@@ -538,6 +552,26 @@
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);
             return true;
+        },
+
+        decorationsFactories,
+        // Text shown after the time in a message's header: every decoration (addMessageDecoration and
+        // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
+        messageDecoration(messageJson) {
+            if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
+            let raw = JSON.parse(messageJson);
+            if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
+            if (!raw?.author?.id) return "\x01";   // not known yet (the hook asks again later)
+            const message = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw);
+            const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
+            const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
+            const parts = [];
+            const add = (who, fn) => {
+                try { const t = textOf(fn(props)).trim(); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
+            };
+            for (const [key, fn] of decorationsFactories) add(key, fn);
+            for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q));
+            return parts.join("  ·  ");
         },
 
         messageMenu, menuAction,

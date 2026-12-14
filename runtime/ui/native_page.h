@@ -11,4 +11,5 @@ bool native_page_build(int page, void* out, void* window, void* cx);
 // Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
 void native_page_request_redraw();
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
+void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);

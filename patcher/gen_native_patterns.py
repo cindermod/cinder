@@ -41,6 +41,8 @@ FUNCS = {
     # (the edit/reply handlers are 2 of 52 identical-looking command handlers and the listener push has
     # 2 copies: a pattern cannot tell them apart, so those stay on the fixed addresses in click_actions.cpp)
     "click_row_render": 0xe464865, "click_hitbox_is_hovered": 0x9b92300, "click_msg_command_mods": 0x6d811c5,
+    # message decorations (runtime/ui/message_header.cpp)
+    "header_time_build": 0x6b6c75e,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
