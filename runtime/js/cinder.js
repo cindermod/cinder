@@ -226,6 +226,12 @@
                 return { type, channelId: d.channel_id, guildId: d.guild_id, userId: d.user_id };
             case "PRESENCE_UPDATE":
                 return { type, updates: [{ ...camel(d), user: d.user, guildId: d.guild_id }] };
+            // The payload's own `type` (normal 0 / burst 1) is Flux's `reactionType`.
+            case "MESSAGE_REACTION_ADD": case "MESSAGE_REACTION_REMOVE":
+                return {
+                    type, channelId: d.channel_id, messageId: d.message_id, guildId: d.guild_id, userId: d.user_id, emoji: d.emoji,
+                    optimistic: false, burst: !!d.burst, reactionType: d.type ?? (d.burst ? 1 : 0), colors: d.burst_colors, messageAuthorId: d.message_author_id,
+                };
             default:
                 return { type, ...camel(d) };
         }
