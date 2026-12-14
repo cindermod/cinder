@@ -21,7 +21,9 @@ namespace {
 using Poll = void* (__fastcall*)(int64_t* out, uint8_t* self, void* cx);
 using Drop = void (__fastcall*)(uint8_t* self);
 using Encode = void* (__fastcall*)(int64_t* out, void* json, void* opts);
-using BytesDrop = void (*)(void** data, const uint8_t* ptr, size_t len);
+// Phoenix's bytes calls drop with the `data` word itself (its SHARED drop does `lock dec [rcx+0x10]`
+// on it), not with &data as bytes' Rust signature reads. Passing &data corrupted the heap.
+using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 Poll g_poll = nullptr;
 Drop g_drop = nullptr;
 Encode g_encode = nullptr;
@@ -53,7 +55,7 @@ std::string route_of(const std::string& path) {
 // ---- Replacement bodies are Bytes with bytes' own STATIC_VTABLE (clone and drop do nothing)
 // over a buffer that is never freed: Phoenix may keep a body (response cache, retries), so there is
 // no safe moment to free it. Only bodies a plugin actually changed cost memory this way.
-// (A refcounted vtable of our own crashed: Phoenix's bytes copy did not call it as bytes 1.10 does.)
+// (A refcounted vtable of our own crashed only because its drop expected &data, see BytesDrop.)
 const void* g_static_vtable = nullptr;
 
 bool set_bytes(uint64_t* b, const std::string& s) {
@@ -61,7 +63,7 @@ bool set_bytes(uint64_t* b, const std::string& s) {
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, s.size() ? s.size() : 1);
     if (!buf) return false;
     memcpy(buf, s.data(), s.size());
-    ((BytesDrop)((void**)b[0])[4])((void**)&b[3], (const uint8_t*)b[1], (size_t)b[2]);
+    ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
     b[0] = (uint64_t)g_static_vtable;
     b[1] = (uint64_t)buf;
     b[2] = s.size();

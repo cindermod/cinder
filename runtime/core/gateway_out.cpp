@@ -17,7 +17,9 @@ extern void vp_log(const char* fmt, ...);
 
 namespace {
 using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uint64_t* frame);
-using BytesDrop = void (*)(void** data, const uint8_t* ptr, size_t len);
+// Phoenix's bytes calls drop with the `data` word itself (its SHARED drop does `lock dec [rcx+0x10]`
+// on it), not with &data as bytes' Rust signature reads.
+using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_orig_a = nullptr, g_orig_b = nullptr;
 const void* g_static_vtable = nullptr;
 std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
@@ -54,7 +56,7 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
     if (!buf) return orig(out, self, stream, frame);
     memcpy(buf, res.data(), res.size());
-    ((BytesDrop)((void**)frame[0])[4])((void**)&frame[3], ptr, len);   // drop the old payload
+    ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
     frame[0] = (uint64_t)g_static_vtable;
     frame[1] = (uint64_t)buf;
     frame[2] = res.size();
