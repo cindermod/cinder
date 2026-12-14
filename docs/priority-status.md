@@ -42,7 +42,7 @@ Counts: core 8, done 47, partial 10, n/a 12, stock 4, todo 21, unknown 3
 | ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
 | FriendInvites | done | `runtime/plugins/friendInvites` |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
-| FullSearchContext | todo D | needs - |
+| FullSearchContext | todo C | search results have their own reduced menu (Pin, Mark Unread, Copy Message Link, Delete, Copy Message ID, Copy Author ID), not the message menu Cinder extends; its builder is not found yet ("mark-unread" id users `0x6c5c038`, `0x74c19d5` are candidates; `0x74c19d5` also runs outside menus) |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
