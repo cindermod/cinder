@@ -14,3 +14,6 @@ bool msglog_wants(const std::string& t);
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n);
 MsgLogStats msglog_stats();
+// True once the paint hook is live: rewrite with invisible line markers (Vencord look)
+// instead of the text-only "-# (edited)" / "deleted" lines.
+void msglog_set_styled(bool on);

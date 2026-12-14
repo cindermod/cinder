@@ -241,10 +241,55 @@ def _gateway_parsers(img):
     return fns
 
 
+def _location_funcs(img, path, line):
+    """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
+    out = set()
+    for srva in img.strings(path):
+        want = np.uint64(img.base + srva)
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q == want)[0]:
+                slot = sec_rva + int(i) * 8
+                if int(q[i + 1]) != len(path) or i + 2 >= len(q):
+                    continue
+                if int(q[i + 2]) & 0xFFFFFFFF != line:
+                    continue
+                for site in img.refs(slot):
+                    try:
+                        out.add(img.func_of(site))
+                    except PatchError:
+                        pass
+    return out
+
+
+GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+                "vendor/gpui-pre/src\\elements\\text.rs")
+
+
+def sym_text_paint(img):
+    """gpui TextLayout paint: walks the hard lines of a laid-out text block and paints each.
+
+    Anchors: the only function with panic Locations at elements/text.rs lines 857 and 878.
+    Shape check: iterates 0x38-byte line entries (imul 0x38) holding 0x5c-byte decoration
+    runs (imul 0x5c). Cinder recolors those runs on entry (deleted / edited message lines).
+    """
+    a = _location_funcs(img, GPUI_TEXT_RS, 857)
+    b = _location_funcs(img, GPUI_TEXT_RS, 878)
+    both = a & b
+    if len(both) != 1:
+        raise PatchError(f"text_paint: expected 1 function at text.rs:857+878, found {len(both)}")
+    beg, end = both.pop()
+    body = img.disasm(beg, end)
+    if not any(x.mnemonic == "imul" and x.op_str.endswith("0x38") for x in body) or \
+       not any(x.mnemonic == "imul" and x.op_str.endswith("0x5c") for x in body):
+        raise PatchError("text_paint: line/run strides (0x38/0x5c) not found")
+    return beg
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
     ("gateway_parse_b", lambda img: _gateway_parsers(img)[1], "discord.exe"),
+    ("text_paint", sym_text_paint, "discord.exe"),
 ]
 
 

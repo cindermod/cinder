@@ -44,6 +44,17 @@ int main() {
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten);
     check(s.deletes_logged == 4 && s.deletes_uncached == 1 && s.edits_logged == 1 && s.parse_errors == 1 && s.frames_rewritten == 2, "stats");
+    // styled mode (paint hook live): old versions above, invisible line-end markers, no text badges
+    f = _wfopen(L"settings_test.json", L"wb");
+    fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":true}}})", f); fclose(f);
+    Sleep(1100);
+    msglog_set_styled(true);
+    const std::string OLD = "\xE2\x80\x8C\xE2\x80\x8B", DEL = "\xE2\x80\x8B\xE2\x80\x8C";
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"120","channel_id":"900","content":"line one\nline two","author":{"id":"45","username":"d"}}})J");
+    auto se = nlohmann::json::parse(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"120","channel_id":"900","content":"new","author":{"id":"45","username":"d"}}})J"), nullptr, false);
+    check(!se.is_discarded() && se["d"]["content"] == "line one" + OLD + "\nline two (edited)" + OLD + "\nnew", "styled edit: old version above, faded markers");
+    auto sd = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"120","channel_id":"900"}})J"), nullptr, false);
+    check(!sd.is_discarded() && sd["d"]["content"] == "line one" + OLD + "\nline two (edited)" + OLD + "\nnew" + DEL, "styled delete: red marker, no badge line");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

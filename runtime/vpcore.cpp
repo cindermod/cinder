@@ -12,6 +12,7 @@
 #include "MinHook.h"
 #include <deque>
 #include "msglog.h"
+#include "render.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "probe.h"
@@ -149,6 +150,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    {
+        Symbol s;
+        if (!find_symbol(json, "text_paint", s)) vp_log("hook text_paint: not in symbol map (text-only MessageLogger)");
+        else if (!head_matches(exe + s.rva, s.head)) vp_log("hook text_paint: bytes do not match this build, skipped");
+        else if (render_install(exe + s.rva)) msglog_set_styled(true);   // Vencord look from here on
+    }
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;
 }
