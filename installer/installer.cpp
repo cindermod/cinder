@@ -12,7 +12,8 @@
 // Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
 // The official Discord install is never touched.
 //
-// The payload is an RCDATA resource (id 1) written by installer/build.py:
+// The payload is an RCDATA resource (id 1) written by installer/build.py, LZMS-compressed
+// (see inflate). Unpacked it is:
 //   "CNDRPAK1", then per file: u32 path length, UTF-8 path, u64 size, bytes; a 0 length ends it.
 // RCDATA id 2 holds the version text.
 #define WIN32_LEAN_AND_MEAN
@@ -26,6 +27,7 @@
 #include <tlhelp32.h>
 #include <dwmapi.h>
 #include <gdiplus.h>
+#include <compressapi.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -38,6 +40,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "cabinet.lib")
 #pragma comment(lib, "gdiplus.lib")
 
 namespace {
@@ -158,11 +161,32 @@ bool write_file(const std::wstring& path, const uint8_t* data, size_t size) {
     return ok;
 }
 
+// The payload resource is "CNDRLZMS", u64 unpacked size, then the pack compressed with Windows'
+// LZMS (cabinet.dll Compression API).
+bool inflate(const uint8_t* d, size_t n, std::vector<uint8_t>* out) {
+    if (n < 16 || memcmp(d, "CNDRLZMS", 8) != 0) return false;
+    uint64_t raw;
+    memcpy(&raw, d + 8, 8);
+    if (raw > (1ull << 32)) return false;
+    DECOMPRESSOR_HANDLE h;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &h)) return false;
+    out->resize((size_t)raw);
+    SIZE_T got = 0;
+    bool ok = Decompress(h, d + 16, n - 16, out->data(), out->size(), &got) && got == raw;
+    CloseDecompressor(h);
+    return ok;
+}
+
 // Unpacks the payload under dir. Paths are checked: relative, no "..", no drive or colon.
 bool unpack(const std::wstring& dir, std::wstring* err) {
     const uint8_t* d;
     size_t n;
-    if (!resource(1, &d, &n) || n < 8 || memcmp(d, "CNDRPAK1", 8) != 0) { *err = L"this installer has no Cinder files in it"; return false; }
+    std::vector<uint8_t> buf;
+    if (!resource(1, &d, &n)) { *err = L"this installer has no Cinder files in it"; return false; }
+    if (!inflate(d, n, &buf)) { *err = L"the installer's files are damaged"; return false; }
+    d = buf.data();
+    n = buf.size();
+    if (n < 8 || memcmp(d, "CNDRPAK1", 8) != 0) { *err = L"the installer's files are damaged"; return false; }
     size_t at = 8;
     for (;;) {
         if (at + 4 > n) { *err = L"the installer's files are damaged"; return false; }
