@@ -5,13 +5,13 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 42, partial 7, n/a 12, stock 4, todo 29, unknown 3
+Counts: core 8, done 43, partial 7, n/a 12, stock 4, todo 28, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
 | AccountPanelServerProfile | todo D | needs UI_INJECT |
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
-| AlwaysExpandRoles | todo D | needs UI_INJECT |
+| AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | todo D | needs - |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterRoleContext | todo C | role menus (Copy Role ID at 0x13d0c9a, 0x27404dc, 0x27f56ca, 0x6535a2d, 0x73e8aa0) are not among the 4 menus Cinder can extend yet |
