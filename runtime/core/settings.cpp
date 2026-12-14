@@ -79,6 +79,13 @@ json cinder_setting(const char* name, const char* key) {
     return it != p->end() ? *it : json();
 }
 
+json cinder_plugin_settings(const char* name) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_path.empty()) return nullptr;
+    const json* p = plugin(name);
+    return p ? *p : json();
+}
+
 bool cinder_setting_bool(const char* name, const char* key, bool def) {
     json v = cinder_setting(name, key);
     return v.is_boolean() ? v.get<bool>() : def;

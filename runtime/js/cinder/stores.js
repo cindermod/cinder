@@ -276,6 +276,13 @@ export const EmojiStore = {
         getFavoriteEmojis: () => favorites(),
         isFavoriteEmojiWithoutFetchingLatest: isFavorite,
     }),
+    // A server emoji with its guildId, from the servers' emoji lists (Vencord's CustomEmoji shape).
+    getCustomEmojiById: id => {
+        for (const g of guilds.values()) for (const e of g.emojis ?? [])
+            if (e.id === id) return { ...e, guildId: g.id, require_colons: e.require_colons ?? true };
+        return undefined;
+    },
+    getGuildEmoji: guildId => guilds.get(guildId)?.emojis ?? [],
 };
 
 export const TypingStore = {

@@ -21,3 +21,18 @@ export const Settings = {
     }),
 };
 export function useSettings() { return Settings; }
+
+// Vencord: migratePluginSettings(name, ...oldNames). For a renamed plugin: when there are no
+// settings under the new name yet, copy the first old name's settings (enabled state included).
+// Call it at the top of the plugin's module, before definePlugin.
+export function migratePluginSettings(name, ...oldNames) {
+    if (N.pluginSettings(name) !== undefined) return;
+    for (const old of oldNames) {
+        const raw = N.pluginSettings(old);
+        if (raw === undefined) continue;
+        for (const [key, value] of Object.entries(JSON.parse(raw)))
+            N.settingSet(name, key, JSON.stringify(value));
+        console.info(`Settings: moved ${old}'s settings to ${name}`);
+        return;
+    }
+}

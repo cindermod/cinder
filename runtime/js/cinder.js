@@ -22,6 +22,34 @@
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
     const timers = new Map();
+    // btoa / atob as in browsers: binary strings (one char per byte) to and from base64.
+    if (!globalThis.btoa) {
+        const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        globalThis.btoa = (str = "") => {
+            str = String(str);
+            let out = "";
+            for (let i = 0; i < str.length; i += 3) {
+                const a = str.charCodeAt(i), b = str.charCodeAt(i + 1), c = str.charCodeAt(i + 2);
+                if (a > 255 || b > 255 || c > 255) throw new Error("btoa: the string has characters outside Latin1");
+                const n = (a << 16) | ((b || 0) << 8) | (c || 0);
+                out += B64[n >> 18] + B64[(n >> 12) & 63]
+                    + (i + 1 < str.length ? B64[(n >> 6) & 63] : "=")
+                    + (i + 2 < str.length ? B64[n & 63] : "=");
+            }
+            return out;
+        };
+        globalThis.atob = (str = "") => {
+            const clean = String(str).replace(/[\t\n\f\r =]/g, "");
+            let out = "", acc = 0, bits = 0;
+            for (const ch of clean) {
+                const v = B64.indexOf(ch);
+                if (v < 0) throw new Error("atob: invalid character");
+                acc = (acc << 6) | v; bits += 6;
+                if (bits >= 8) { bits -= 8; out += String.fromCharCode((acc >> bits) & 0xff); }
+            }
+            return out;
+        };
+    }
     // TextEncoder / TextDecoder (UTF-8 only), which QuickJS does not have.
     if (!globalThis.TextEncoder) {
         globalThis.TextEncoder = class TextEncoder {

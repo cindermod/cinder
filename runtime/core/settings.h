@@ -11,6 +11,8 @@ bool cinder_plugin_enabled(const char* plugin, bool def);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // Raw value of plugins.<plugin>.<key>, null when unset.
 nlohmann::json cinder_setting(const char* plugin, const char* key);
+// The whole plugins.<plugin> object (null when there is none).
+nlohmann::json cinder_plugin_settings(const char* plugin);
 
 // Sets plugins.<plugin>.<key> and writes settings.json at once (temp file + MoveFileExW).
 // The in-memory copy changes immediately; returns false if the file could not be written.
