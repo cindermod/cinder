@@ -1,0 +1,154 @@
+// ReplyTimestamp: the replied-to message's time on reply previews, "Name [6:39 PM]", as Vencord's.
+//
+// Phoenix (2.0.101321) builds a message's reply preview in reply_quote (0xad3f4b3)(out, props, ...):
+// out is the preview's props, filled before it is drawn (lazily, later). Checked live: out+0x08
+// author id, out+0x18 the replied-to message id, out+0x110 the author name as Arc<str> {ptr, len};
+// props+0x1e8 the replying message's id. After the original returns, the name Arc is swapped for
+// "Name [time]" (Phoenix's allocator; the old reference released). Vencord puts the time in its own
+// element after the name; here it sits inside the name, so it takes the name's colour.
+//
+// The time comes from the replied-to message id (a snowflake holds its creation time): "6:39 PM" when
+// it is from the same day as the reply, otherwise moment's calendar format ("Yesterday at 6:39 PM",
+// "Last Monday at 6:39 PM", "12/01/2026"), in Phoenix's 12/24 hour clock.
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include "MinHook.h"
+#include "core/plugins.h"
+#include "core/settings.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+
+extern void vp_log(const char* fmt, ...);
+extern uint8_t* cinder_exe_base();
+int cinder_clock_hours();   // ui/message_header.cpp
+
+namespace {
+
+using u64 = uint64_t;
+#define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
+#define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
+using fn_t = u64(__fastcall*)(ARGS12);
+fn_t g_orig = nullptr;
+using Dealloc = void (*)(void* ptr, size_t size, size_t align);
+Dealloc g_dealloc = nullptr;
+
+constexpr uintptr_t kRva = 0xad3f4b3;
+const uint8_t kHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8,
+                           0x07,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x85,0x70,0x07};
+
+constexpr size_t kRefId = 0x18, kName = 0x110, kBaseId = 0x1e8;
+constexpr u64 kEpoch = 1420070400000ull;
+
+bool snowflake(u64 v) { return v > (1ull << 40) && v < 4000000000000000000ull; }
+
+struct Name { u64 arc, len; };
+// SEH-guarded reads (POD only).
+bool read_ids(u64 out, u64 props, u64* ref, u64* base, Name* name) {
+    __try {
+        *ref = *(const u64*)(out + kRefId);
+        *base = props ? *(const u64*)(props + kBaseId) : 0;
+        name->arc = *(const u64*)(out + kName);
+        name->len = *(const u64*)(out + kName + 8);
+        if (!snowflake(*ref) || name->arc < 0x10000 || name->len == 0 || name->len > 200) return false;
+        u64 strong = *(const u64*)name->arc;
+        if (strong == 0 || strong > (1ull << 32)) return false;
+        const uint8_t* b = (const uint8_t*)(name->arc + 16);
+        for (u64 i = 0; i < name->len; i++) if (b[i] == 0) return false;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+SYSTEMTIME local_of(u64 ms) {
+    ULARGE_INTEGER u;
+    u.QuadPart = (ms + 11644473600000ull) * 10000ull;   // Unix ms -> FILETIME
+    FILETIME ft{u.LowPart, u.HighPart}, lft;
+    FileTimeToLocalFileTime(&ft, &lft);
+    SYSTEMTIME st;
+    FileTimeToSystemTime(&lft, &st);
+    return st;
+}
+u64 day_number(const SYSTEMTIME& t) {   // local calendar day, for same-day / yesterday tests
+    FILETIME ft;
+    SYSTEMTIME d = t; d.wHour = d.wMinute = d.wSecond = d.wMilliseconds = 0;
+    SystemTimeToFileTime(&d, &ft);
+    return (((u64)ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 864000000000ull;
+}
+std::string clock(const SYSTEMTIME& t) {
+    char b[16];
+    if (cinder_clock_hours() == 24) snprintf(b, sizeof b, "%02u:%02u", t.wHour, t.wMinute);
+    else snprintf(b, sizeof b, "%u:%02u %s", t.wHour % 12 ? t.wHour % 12 : 12, t.wMinute, t.wHour < 12 ? "AM" : "PM");
+    return b;
+}
+// Vencord: DateUtils.dateFormat(ts, "LT") on the reply's day, else DateUtils.calendarFormat(ts).
+std::string format_time(u64 ref_ms, u64 base_ms) {
+    static const char* days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    SYSTEMTIME r = local_of(ref_ms), b = local_of(base_ms);
+    FILETIME nf; GetSystemTimeAsFileTime(&nf);
+    u64 now_ms = ((((u64)nf.dwHighDateTime << 32) | nf.dwLowDateTime) / 10000ull) - 11644473600000ull;
+    SYSTEMTIME n = local_of(now_ms);
+    u64 rd = day_number(r);
+    if (rd == day_number(b)) return clock(r);
+    u64 nd = day_number(n);
+    if (rd == nd) return "Today at " + clock(r);
+    if (rd + 1 == nd) return "Yesterday at " + clock(r);
+    if (rd < nd && nd - rd < 7) return std::string("Last ") + days[r.wDayOfWeek] + " at " + clock(r);
+    char d[16];
+    snprintf(d, sizeof d, "%02u/%02u/%04u", r.wMonth, r.wDay, r.wYear);
+    return d;
+}
+
+std::atomic<int> g_logged{0};
+
+u64 __fastcall hook(ARGS12) {
+    u64 r = g_orig(PASS12);
+    if (!a1 || !g_dealloc || !cinder_plugin_enabled("ReplyTimestamp", false)) return r;
+    u64 ref = 0, base = 0;
+    Name name;
+    if (!read_ids(a1, a2, &ref, &base, &name)) return r;   // not loaded / deleted / other layout
+    u64 ref_ms = (ref >> 22) + kEpoch;
+    u64 base_ms = snowflake(base) ? (base >> 22) + kEpoch : ref_ms;
+    std::string text((const char*)(name.arc + 16), (size_t)name.len);
+    text += " [" + format_time(ref_ms, base_ms) + "]";
+    size_t size = (16 + text.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
+    uint8_t* arc = (uint8_t*)native_alloc(8, size);
+    if (!arc) return r;
+    ((u64*)arc)[0] = 1;
+    ((u64*)arc)[1] = 1;
+    memcpy(arc + 16, text.data(), text.size());
+    *(u64*)(a1 + kName) = (u64)arc;
+    *(u64*)(a1 + kName + 8) = text.size();
+    if (InterlockedDecrement64((volatile LONG64*)name.arc) == 0 && InterlockedDecrement64((volatile LONG64*)(name.arc + 8)) == 0)
+        g_dealloc((void*)name.arc, (16 + name.len + 7) & ~7ull, 8);
+    if (g_logged.fetch_add(1) < 3) vp_log("ReplyTimestamp: reply to %llu shows \"%s\"", (unsigned long long)ref, text.c_str());
+    return r;
+}
+
+void start() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe) return;
+    g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
+    uint8_t* p = cinder_symbol_opt("reply_quote");
+    if (!p && memcmp(exe + kRva, kHead, sizeof kHead) == 0) p = exe + kRva;
+    if (!p || !g_dealloc) { vp_log("ReplyTimestamp: reply preview not found on this build"); return; }
+    MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
+    if (st == MH_OK) st = MH_EnableHook(p);
+    vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
+}
+
+}  // namespace
+
+const PluginDef& plugin_replyTimestamp() {
+    static const PluginDef def = {
+        .name = "ReplyTimestamp",
+        .description = "Shows a timestamp on replied-message previews",
+        .authors = {"Kyuuhachi"},
+        .options = {},
+        .enabledByDefault = false,
+        .start = start,
+    };
+    return def;
+}

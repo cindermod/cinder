@@ -62,6 +62,7 @@ FUNCS = {
     "profile_roles_count": 0xcb11fce, "profile_roles_section": 0x12033fd,
     "rtc_panel_text": 0x82506fe, "rtc_status_label": 0xc1b1b80,
     "emoji_query": 0xe4b590e,
+    "reply_quote": 0xad3f4b3,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

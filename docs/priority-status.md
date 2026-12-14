@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 44, partial 8, n/a 12, stock 4, todo 26, unknown 3
+Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -75,7 +75,7 @@ Counts: core 8, done 44, partial 8, n/a 12, stock 4, todo 26, unknown 3
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
-| ReplyTimestamp | todo D | needs UI_INJECT |
+| ReplyTimestamp | done | native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list coloured; Phoenix colours authors/member list itself; mentions, member list headers, reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps` |

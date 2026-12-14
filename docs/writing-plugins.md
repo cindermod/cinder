@@ -51,6 +51,10 @@ export default definePlugin({
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 A plugin can also be C++ (`index.cpp`, see `plugins/messageLogger`) when it needs native hooks.
+Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher's symbol table),
+`native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
+`cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
+text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
 
 ## API
 
