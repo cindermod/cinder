@@ -1,0 +1,478 @@
+// JS plugin runtime (QuickJS-ng). Plugins are ES modules written like Vencord's:
+//
+//   import definePlugin, { OptionType } from "@utils/types";
+//   import { definePluginSettings } from "@api/Settings";
+//   export default definePlugin({ name, description, authors, settings, flux, contextMenus, start, stop });
+//
+// Built-in plugins (plugins/<name>/*.js) and the API modules (js/...) are embedded in the DLL;
+// user plugins are loaded from %LOCALAPPDATA%\Cinder\userplugins\ (<name>.js or <name>\index.js).
+//
+// Threads: QuickJS is single-threaded, so every call into it holds g_mu. Gateway events and menu
+// clicks are queued to the "cinder-js" thread, which also runs timers and promise jobs; only menu
+// building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
+// enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
+#include "core/js.h"
+#include "core/js_bundle.h"
+#include "core/context_menu.h"
+#include "core/gateway.h"
+#include "core/plugins.h"
+#include "core/settings.h"
+#include "plugins/messageLogger/logger.h"   // message cache (until core has a message store)
+#include "quickjs.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+void vp_log(const char* fmt, ...);
+
+using json = nlohmann::json;
+
+namespace {
+
+JSRuntime* g_rt = nullptr;
+JSContext* g_ctx = nullptr;
+std::recursive_mutex g_mu;
+std::wstring g_user_dir;
+std::atomic<ULONGLONG> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
+
+std::mutex g_q_mu;
+std::condition_variable g_q_cv;
+std::deque<std::function<void()>> g_queue;
+bool g_wake = false;
+
+std::string narrow(const std::wstring& w) {
+    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
+    return s;
+}
+std::wstring widen(const std::string& s) {
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), (int)w.size());
+    return w;
+}
+
+bool read_file(const std::wstring& path, std::string& out) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char b[8192]; size_t n;
+    out.clear();
+    while ((n = fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+    fclose(f);
+    return true;
+}
+
+const EmbeddedJs* embedded(const std::string& path) {
+    for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
+        if (path == e->path) return e;
+    return nullptr;
+}
+
+void post(std::function<void()> fn) {
+    { std::lock_guard<std::mutex> lk(g_q_mu); g_queue.push_back(std::move(fn)); g_wake = true; }
+    g_q_cv.notify_one();
+}
+
+// ---- errors -------------------------------------------------------------------------------------
+void log_exception(const char* where) {
+    JSValue e = JS_GetException(g_ctx);
+    const char* msg = JS_ToCString(g_ctx, e);
+    std::string stack;
+    if (JS_IsObject(e)) {
+        JSValue st = JS_GetPropertyStr(g_ctx, e, "stack");
+        if (const char* s = JS_ToCString(g_ctx, st)) { stack = s; JS_FreeCString(g_ctx, s); }
+        JS_FreeValue(g_ctx, st);
+    }
+    vp_log("js: %s: %s %s", where, msg ? msg : "?", stack.c_str());
+    if (msg) JS_FreeCString(g_ctx, msg);
+    JS_FreeValue(g_ctx, e);
+}
+
+void run_jobs() {
+    JSContext* c;
+    for (int i = 0; i < 10000; i++) {
+        int r = JS_ExecutePendingJob(g_rt, &c);
+        if (r == 0) break;
+        if (r < 0) log_exception("promise job");
+    }
+}
+
+// Enter/leave QuickJS from the current thread with a time budget.
+struct JsScope {
+    std::lock_guard<std::recursive_mutex> lk{g_mu};
+    ULONGLONG saved;
+    explicit JsScope(DWORD budget_ms) {
+        JS_UpdateStackTop(g_rt);
+        saved = g_deadline;
+        g_deadline = GetTickCount64() + budget_ms;
+    }
+    ~JsScope() { run_jobs(); g_deadline = saved; }
+};
+
+int interrupt_handler(JSRuntime*, void*) {
+    ULONGLONG d = g_deadline;
+    return d && GetTickCount64() > d;
+}
+
+// Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
+// undefined/null or on error).
+std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr) {
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
+    std::vector<JSValue> argv;
+    for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
+    JSValue r = JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data());
+    std::string out;
+    if (JS_IsException(r)) {
+        log_exception(fn);
+        if (threw) *threw = true;
+    } else if (!JS_IsUndefined(r) && !JS_IsNull(r)) {
+        if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
+    }
+    for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
+    JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
+    return out;
+}
+
+// ---- __native -----------------------------------------------------------------------------------
+std::string arg_str(JSContext* ctx, JSValueConst v) {
+    size_t n = 0;
+    const char* s = JS_ToCStringLen(ctx, &n, v);
+    std::string out = s ? std::string(s, n) : std::string();
+    if (s) JS_FreeCString(ctx, s);
+    return out;
+}
+
+JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    std::string level = argc > 0 ? arg_str(ctx, argv[0]) : "log";
+    std::string text = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    vp_log("js %s: %s", level.c_str(), text.c_str());
+    return JS_UNDEFINED;
+}
+JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)GetTickCount64()); }
+JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
+    { std::lock_guard<std::mutex> lk(g_q_mu); g_wake = true; }
+    g_q_cv.notify_one();
+    return JS_UNDEFINED;
+}
+JSValue n_setting_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_UNDEFINED;
+    json v = cinder_setting(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str());
+    if (v.is_null()) return JS_UNDEFINED;
+    std::string s = v.dump();
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 3) return JS_FALSE;
+    json v = json::parse(arg_str(ctx, argv[2]), nullptr, false);
+    if (v.is_discarded()) return JS_FALSE;
+    return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
+}
+JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    return JS_NewBool(ctx, cinder_plugin_enabled(arg_str(ctx, argv[0]).c_str(), argc > 1 && JS_ToBool(ctx, argv[1])));
+}
+JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
+    gateway_inject(arg_str(ctx, argv[0]));
+    return JS_TRUE;
+}
+JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    std::wstring w = widen(arg_str(ctx, argv[0]));
+    bool ok = false;
+    if (OpenClipboard(nullptr)) {
+        EmptyClipboard();
+        if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+            memcpy(GlobalLock(h), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(h);
+            ok = SetClipboardData(CF_UNICODETEXT, h) != nullptr;
+            if (!ok) GlobalFree(h);
+        }
+        CloseClipboard();
+    }
+    return JS_NewBool(ctx, ok);
+}
+JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    std::string url = arg_str(ctx, argv[0]);
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return JS_FALSE;   // links only
+    ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return JS_TRUE;
+}
+
+JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+
+void install_native() {
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue n = JS_NewObject(g_ctx);
+    struct { const char* name; JSCFunction* fn; int len; } fns[] = {
+        {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
+        {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1},
+    };
+    for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
+    JS_SetPropertyStr(g_ctx, global, "__native", n);
+    JS_FreeValue(g_ctx, global);
+}
+
+// ---- modules ------------------------------------------------------------------------------------
+// Names: "@utils/types" -> embedded js/@utils/types.js; "./x" relative to the importer;
+// "user:<abs path>" for user plugin files.
+char* module_normalize(JSContext* ctx, const char* base, const char* name, void*) {
+    std::string n = name, b = base ? base : "";
+    std::string out;
+    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
+        out = "js/" + n;
+        if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
+    } else if (n.rfind("./", 0) == 0 || n.rfind("../", 0) == 0) {
+        std::string dir = b.substr(0, b.find_last_of('/') + 1);
+        std::string p = dir + n;
+        if (p.size() < 3 || p.compare(p.size() - 3, 3, ".js") != 0) p += ".js";
+        // collapse ./ and ../
+        std::vector<std::string> parts; size_t i = 0;
+        std::string prefix;
+        if (p.rfind("user:", 0) == 0) { prefix = "user:"; p = p.substr(5); }
+        while (i <= p.size()) {
+            size_t j = p.find('/', i); if (j == std::string::npos) j = p.size();
+            std::string seg = p.substr(i, j - i);
+            if (seg == "..") { if (!parts.empty()) parts.pop_back(); }
+            else if (seg != "." && !(seg.empty() && !parts.empty())) parts.push_back(seg);
+            i = j + 1;
+        }
+        for (size_t k = 0; k < parts.size(); k++) out += (k ? "/" : "") + parts[k];
+        out = prefix + out;
+    } else {
+        out = n;
+    }
+    char* r = (char*)js_malloc(ctx, out.size() + 1);
+    memcpy(r, out.c_str(), out.size() + 1);
+    return r;
+}
+
+JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::string& src) {
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(v)) return nullptr;
+    JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(v);
+    JS_FreeValue(ctx, v);
+    return m;
+}
+
+JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
+    std::string n = name, src;
+    if (n.rfind("user:", 0) == 0) {
+        if (!read_file(widen(n.substr(5)), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
+    } else if (const EmbeddedJs* e = embedded(n)) {
+        src.assign(e->data, e->size);
+    } else {
+        JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
+        return nullptr;
+    }
+    return compile_module(ctx, n, src);
+}
+
+// Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder.
+bool eval_entry(const std::string& name, const std::string& src) {
+    JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
+    if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
+    run_jobs();
+    bool ok = true;
+    if (JS_PromiseState(g_ctx, v) == JS_PROMISE_REJECTED) {
+        JSValue r = JS_PromiseResult(g_ctx, v);
+        JS_Throw(g_ctx, r);
+        log_exception(name.c_str());
+        ok = false;
+    }
+    JS_FreeValue(g_ctx, v);
+    return ok;
+}
+
+// ---- registry glue -------------------------------------------------------------------------------
+std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
+const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
+
+struct JsPlugin { std::string name; std::vector<std::string> menus, flux; };
+std::vector<JsPlugin> g_js_plugins;
+
+std::atomic<bool> g_flux_any{false};
+std::mutex g_flux_mu;
+std::vector<std::string> g_flux_names;   // event types any JS plugin handles (flux key)
+
+// FluxDispatcher.subscribe(type): forward that event type to JS from now on.
+JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    for (const std::string& f : g_flux_names) if (f == t) return JS_UNDEFINED;
+    g_flux_names.push_back(t);
+    g_flux_any = true;
+    return JS_UNDEFINED;
+}
+
+void register_plugins() {
+    json list = json::parse(call_cinder("describe", {}), nullptr, false);
+    if (!list.is_array()) return;
+    for (const json& p : list) {
+        PluginDef d{};
+        d.name = keep(p.value("name", "?"));
+        d.description = keep(p.value("description", ""));
+        for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
+        d.enabledByDefault = p.value("enabledByDefault", false);
+        for (const json& o : p["options"]) {
+            int t = o.value("type", -1);
+            OptionType ot;
+            switch (t) {
+                case 0: ot = OptionType::String; break;
+                case 1: case 5: ot = OptionType::Number; break;
+                case 3: ot = OptionType::Boolean; break;
+                case 4: ot = OptionType::Select; break;
+                default: continue;   // BIGINT / COMPONENT / CUSTOM: no native editor
+            }
+            PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
+            if (o.contains("choices") && o["choices"].is_array())
+                for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
+            d.options.push_back(std::move(opt));
+        }
+        if (!p.value("hidden", false)) cinder_register_plugin(d);
+        JsPlugin jp{p.value("name", "?")};
+        for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
+        for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
+        g_js_plugins.push_back(std::move(jp));
+    }
+}
+
+// ---- the JS thread ---------------------------------------------------------------------------------
+DWORD WINAPI js_thread(LPVOID) {
+    unsigned seen_gen = cinder_settings_generation();
+    DWORD wait = 1000;
+    for (;;) {
+        std::deque<std::function<void()>> work;
+        {
+            std::unique_lock<std::mutex> lk(g_q_mu);
+            g_q_cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return g_wake; });
+            g_wake = false;
+            work.swap(g_queue);
+        }
+        JsScope js(5000);
+        for (auto& fn : work) fn();
+        unsigned gen = cinder_settings_generation();
+        if (gen != seen_gen) { seen_gen = gen; call_cinder("sync", {}); }
+        std::string next = call_cinder("tick", {});
+        double ms = next.empty() ? -1 : atof(next.c_str());
+        wait = ms < 0 ? 1000 : (DWORD)(ms < 1000 ? ms : 1000);
+    }
+}
+
+} // namespace
+
+// ---- public ------------------------------------------------------------------------------------------
+bool cinder_js_init(const std::wstring& user_dir) {
+    g_user_dir = user_dir;
+    g_rt = JS_NewRuntime();
+    if (!g_rt) return false;
+    JS_SetMaxStackSize(g_rt, 256 * 1024);
+    JS_SetMemoryLimit(g_rt, 256u * 1024 * 1024);
+    JS_SetInterruptHandler(g_rt, (JSInterruptHandler*)interrupt_handler, nullptr);
+    JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);
+    g_ctx = JS_NewContext(g_rt);
+    if (!g_ctx) return false;
+
+    JsScope js(10000);
+    install_native();
+    const EmbeddedJs* core = embedded("js/cinder.js");
+    if (!core) { vp_log("js: cinder.js missing from the bundle"); return false; }
+    JSValue r = JS_Eval(g_ctx, core->data, core->size, "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(r)) { log_exception("js/cinder.js"); return false; }
+    JS_FreeValue(g_ctx, r);
+
+    int loaded = 0, failed = 0;
+    for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
+        std::string p = e->path;
+        // plugins/<name>/index.js is a plugin's entry; other files are its modules
+        if (p.rfind("plugins/", 0) != 0 || p.size() < 9 || p.compare(p.size() - 9, 9, "/index.js") != 0) continue;
+        if (p.find('/', 8) != p.size() - 9) continue;
+        (eval_entry(p, std::string(e->data, e->size)) ? loaded : failed)++;
+    }
+    // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((user_dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            std::wstring n = fd.cFileName;
+            if (n == L"." || n == L"..") continue;
+            std::wstring path = user_dir + L"\\" + n;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) path += L"\\index.js";
+            else if (n.size() < 3 || n.compare(n.size() - 3, 3, L".js") != 0) continue;
+            std::string src;
+            if (!read_file(path, src)) continue;
+            std::string name = "user:" + narrow(path);
+            for (char& c : name) if (c == '\\') c = '/';
+            (eval_entry(name, src) ? loaded : failed)++;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    register_plugins();
+    {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        for (const JsPlugin& p : g_js_plugins)
+            for (const std::string& f : p.flux) g_flux_names.push_back(f);
+        g_flux_any = !g_flux_names.empty();
+    }
+    vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s)", loaded, failed, JS_GetVersion());
+    return true;
+}
+
+void cinder_js_start() {
+    if (!g_ctx) return;
+    // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
+    for (const JsPlugin& p : g_js_plugins) {
+        std::string name = p.name;
+        context_menu_add_message_patch(keep(name), [name](MessageMenu& m) {
+            std::string id = std::to_string(m.message_id);
+            json message = json::parse(msglog_message_json(id), nullptr, false);
+            if (!message.is_object()) message = {{"id", id}};
+            std::string res;
+            {
+                JsScope js(250);
+                res = call_cinder("messageMenu", {name, message.dump()});
+            }
+            if (res.empty()) return;
+            json r = json::parse(res, nullptr, false);
+            if (!r.is_object()) return;
+            for (const json& id : r["hide"]) m.hide.push_back(id.get<std::string>());
+            for (const json& it : r["add"]) {
+                MenuItem item;
+                item.id = it.value("id", "");
+                item.label = it.value("label", "");
+                item.icon = it.value("icon", "");
+                item.danger = it.value("danger", false);
+                std::string id = item.id;
+                item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
+                m.add.push_back(std::move(item));
+            }
+        });
+    }
+    {
+        JsScope js(10000);
+        call_cinder("sync", {});
+    }
+    CreateThread(nullptr, 1 << 20, js_thread, nullptr, 0, nullptr);
+}
+
+void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+    if (!g_flux_any) return;
+    {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        bool wanted = false;
+        for (const std::string& f : g_flux_names) if (f == type) { wanted = true; break; }
+        if (!wanted) return;
+    }
+    std::string text((const char*)frame, len);
+    post([type, text] { call_cinder("flux", {type, text}); });
+}

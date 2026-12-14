@@ -9,12 +9,16 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
 // One line per plugin folder under plugins/; each defines plugin_<folder>() in its index.cpp.
 const PluginDef& plugin_messageLogger();
 
-const std::vector<PluginDef>& cinder_plugins() {
-    static const std::vector<PluginDef> plugins = {
+static std::vector<PluginDef>& registry() {
+    static std::vector<PluginDef> plugins = {
         plugin_messageLogger(),
     };
     return plugins;
 }
+
+const std::vector<PluginDef>& cinder_plugins() { return registry(); }
+
+void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {
     json plugins = json::object();

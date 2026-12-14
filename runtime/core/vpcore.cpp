@@ -21,6 +21,7 @@
 #include "core/gateway.h"
 #include "core/context_menu.h"
 #include "core/plugins.h"
+#include "core/js.h"
 #include "core/symbols.h"
 
 static FILE* g_log = nullptr;
@@ -98,6 +99,7 @@ static const std::string* on_gateway_message(const uint8_t* ptr, size_t len) {
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
         vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
+    cinder_js_gateway_event(name, ptr, len);
     std::string repl = msglog_on_event(name, ptr, len);
     if (repl.empty()) return nullptr;
     vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
@@ -214,11 +216,12 @@ static bool read_waker(void* cx, void*& data, void**& vt) {
 static void capture_waker(void* cx) {
     void* data; void** vt;
     if (!read_waker(cx, data, vt)) return;
+    static void** rejected = nullptr;   // a waker kind whose clone did not behave as expected
     std::lock_guard<std::mutex> lk(g_wake_mu);
-    if (data == g_wake_data && vt == g_wake_vt) return;
-    if (!clone_waker(vt, data)) {   // unknown waker kind: a reference may have leaked, never woken
-        static bool logged = false;
-        if (!logged) { logged = true; vp_log("inject: gateway waker not recognised, instant delivery off"); }
+    if ((data == g_wake_data && vt == g_wake_vt) || vt == rejected) return;
+    if (!clone_waker(vt, data)) {   // a reference may have leaked; never try this kind again
+        rejected = vt;
+        vp_log("inject: gateway waker not recognised, instant delivery off");
         return;
     }
     if (g_wake_vt) drop_waker(g_wake_vt, g_wake_data);
@@ -299,11 +302,21 @@ static DWORD WINAPI vp_main(LPVOID self) {
         CreateDirectoryW(dir.c_str(), nullptr);
         g_dir = dir;
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
-        cinder_settings_init(dir + L"\\settings.json");
-        msglog_open(dir + L"\\msglog.jsonl");
+    }
+    uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
+    // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
+    // hands its arguments to the running client and exits. Only the first process gets Cinder.
+    CreateMutexW(nullptr, FALSE, L"Local\\CinderCore");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
+        return 0;
+    }
+    if (!g_dir.empty()) {
+        cinder_settings_init(g_dir + L"\\settings.json");
+        msglog_open(g_dir + L"\\msglog.jsonl");
+        if (!cinder_js_init(g_dir + L"\\userplugins")) vp_log("js: runtime failed to start, JS plugins off");
     }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
-    uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
 
     std::wstring map = module_dir((HMODULE)self) + L"\\vp-symbols.json";
@@ -353,6 +366,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     context_menu_install();
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
+    cinder_js_start();
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;
 }

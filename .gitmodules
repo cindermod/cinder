@@ -1,3 +1,6 @@
 [submodule "runtime/third_party/minhook"]
 	path = runtime/third_party/minhook
 	url = https://github.com/TsudaKageyu/minhook.git
+[submodule "runtime/third_party/quickjs"]
+	path = runtime/third_party/quickjs
+	url = https://github.com/quickjs-ng/quickjs.git

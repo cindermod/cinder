@@ -36,5 +36,7 @@ struct PluginDef {
 PluginOption plugin_bool(const char* key, const char* description, bool def);
 
 const std::vector<PluginDef>& cinder_plugins();
+// Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
+void cinder_register_plugin(const PluginDef& def);
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

@@ -1,0 +1,33 @@
+"""Embeds Cinder's JavaScript into vpcore.dll.
+
+Writes out/gen/js_bundle.cpp holding every file under js/ (the plugin API: Vencord-style
+modules such as js/@utils/types.js for `import ... from "@utils/types"`) and every bundled
+plugin under out/gen/plugins/<name>/index.js (made by tools/build_plugins.mjs from
+plugins/<name>/index.ts(x)), stored as "js/..." and "plugins/<name>/index.js".
+"""
+import os
+import sys
+
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+files = []
+for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.join(root, "out", "gen"))):
+    for d, dirs, names in os.walk(os.path.join(root, top)):
+        dirs[:] = sorted(x for x in dirs if x != "test")
+        for n in sorted(names):
+            if n.endswith(".js"):
+                p = os.path.join(d, n)
+                files.append((os.path.relpath(p, base).replace("\\", "/"), open(p, "rb").read()))
+
+out = os.path.join(root, "out", "gen")
+os.makedirs(out, exist_ok=True)
+lines = ['#include <cstddef>', '#include "core/js_bundle.h"', '']
+for i, (path, data) in enumerate(files):
+    body = ",".join(str(b) for b in data + b"\0")
+    lines.append(f"static const unsigned char f{i}[] = {{{body}}};")
+lines.append("const EmbeddedJs cinder_js_files[] = {")
+for i, (path, data) in enumerate(files):
+    lines.append(f'    {{"{path}", (const char*)f{i}, {len(data)}}},')
+lines.append("    {nullptr, nullptr, 0},")
+lines.append("};")
+open(os.path.join(out, "js_bundle.cpp"), "w").write("\n".join(lines) + "\n")
+print(f"embedded {len(files)} js files")
