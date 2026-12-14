@@ -1,0 +1,355 @@
+"""Cinder launcher: start Discord Phoenix with Cinder, re-patching after Discord updates.
+
+1. Find the current official Phoenix install (%LOCALAPPDATA%\\Discord\\phoenix-<ver>,
+   read only, never modified).
+2. If %LOCALAPPDATA%\\Cinder\\builds\\phoenix-<ver> is missing, failed or stale
+   (official Discord.exe, vpcore.dll, patcher or app-access setting changed),
+   rebuild it with patcher/update.py. Only the newest builds are kept.
+3. Start the patched Discord.exe detached and exit.
+
+If patching fails the patched client is NOT started: a message box offers to
+start stock Phoenix instead. Details go to %LOCALAPPDATA%\\Cinder\\launcher.log.
+
+Usage (pythonw for no console; launcher\\Cinder.cmd does that):
+  pythonw launcher\\cinder.py [--out DIR] [--force] [--build-only] [-- discord args]
+  python  launcher\\cinder.py --install-shortcut      # Start Menu entry "Cinder"
+  --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
+"""
+import argparse, contextlib, io, json, logging, logging.handlers, os, re, shutil, subprocess, sys, threading, time, traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "patcher"))
+import buildinfo  # noqa: E402  (light: no numpy/pefile)
+
+LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+CINDER_HOME = os.path.join(LOCAL, "Cinder")
+DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
+LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
+KEEP = 2
+LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+)")  # update.py temp folders
+
+log = logging.getLogger("cinder")
+
+
+# ---------------------------------------------------------------- decisions (unit tested)
+
+def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash):
+    """None if build_dir is a usable, current build of src_dir; else why it must be rebuilt."""
+    manifest = os.path.join(build_dir, "build.json")
+    if not os.path.isfile(manifest):
+        return "not built yet"
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError) as e:
+        return f"unreadable build.json ({e})"
+    if not isinstance(info, dict):
+        return "unreadable build.json"
+    if info.get("status") != "ok":
+        return f"previous build {info.get('status', 'incomplete')}"
+    if info.get("version") != os.path.basename(src_dir):
+        return f"build.json is for {info.get('version')}"
+    if not info.get("runtime"):
+        return "built without the Cinder runtime"
+    if bool(info.get("app_access")) != bool(app_access):
+        return "app-access patch " + ("requested" if app_access else "must be removed")
+    for f in ("Discord.exe", "vpcore.dll", "vp-symbols.json"):
+        if not os.path.isfile(os.path.join(build_dir, f)):
+            return f"{f} missing from build"
+    if "runtime_sha256" not in info or "patcher_sha256" not in info:
+        return "built by an older patcher"
+    if info["patcher_sha256"] != patcher_hash:
+        return "patcher changed"
+    if os.path.isfile(runtime) and info["runtime_sha256"] != buildinfo.sha256_file(runtime):
+        return "vpcore.dll changed"
+    recorded = (info.get("sources") or {}).get("Discord.exe")
+    if not recorded or recorded != buildinfo.sha256_file(os.path.join(src_dir, "Discord.exe")):
+        return "official Discord.exe changed"
+    return None
+
+
+def builds_to_prune(out, keep=KEEP, protect=()):
+    """Folders under out to delete: all but the newest `keep` builds, plus leftovers.
+
+    Only folders carrying our build.json count as builds; anything else is left alone.
+    `protect` names are never returned.
+    """
+    try:
+        names = os.listdir(out)
+    except OSError:
+        return []
+    builds, junk, protected = [], [], 0
+    for name in names:
+        path = os.path.join(out, name)
+        if not os.path.isdir(path):
+            continue
+        is_build = buildinfo.parse_version(name) and os.path.isfile(os.path.join(path, "build.json"))
+        if name in protect:
+            protected += bool(is_build)
+            continue
+        if LEFTOVER_RE.fullmatch(name):
+            junk.append(path)
+        elif is_build:
+            builds.append((buildinfo.parse_version(name), path))
+    builds.sort(reverse=True)
+    room = max(keep - protected, 0)
+    return [p for _, p in builds[room:]] + sorted(junk)
+
+
+def shortcut_spec(out=DEFAULT_OUT, python=sys.executable):
+    """(target, arguments, working dir) for the Start Menu shortcut. Never adds --app-access."""
+    d = os.path.dirname(python)
+    pyw = os.path.join(d, "pythonw.exe")
+    target = pyw if os.path.isfile(pyw) else python
+    args = f'"{os.path.join(HERE, "cinder.py")}"'
+    if os.path.normcase(os.path.abspath(out)) != os.path.normcase(os.path.abspath(DEFAULT_OUT)):
+        args += f' --out "{os.path.abspath(out)}"'
+    return target, args, REPO
+
+
+# ---------------------------------------------------------------- side effects
+
+def setup_logging(path=LOG_PATH):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    log.setLevel(logging.INFO)
+    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+    if sys.stderr is not None:  # None under pythonw
+        log.addHandler(logging.StreamHandler(sys.stderr))
+
+
+@contextlib.contextmanager
+def single_instance(path, timeout=900):
+    """Serialise launchers (a double-click while patching waits, then just starts)."""
+    import msvcrt
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    f = open(path, "a+")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                f.close()
+                raise TimeoutError("another Cinder launcher is still running")
+            time.sleep(0.5)
+    try:
+        yield
+    finally:
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        f.close()
+
+
+MB_OK, MB_YESNO, MB_ICONERROR, MB_ICONWARNING, MB_SETFOREGROUND, IDYES = 0x0, 0x4, 0x10, 0x30, 0x10000, 6
+
+
+def message_box(text, flags):
+    try:
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(None, text, "Cinder", flags | MB_SETFOREGROUND)
+    except Exception:
+        print(text, file=sys.stderr or sys.__stderr__)
+        return 0
+
+
+def start_detached(exe, args=()):
+    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    log.info("starting %s %s", exe, " ".join(args))
+    subprocess.Popen([exe, *args], cwd=os.path.dirname(exe), creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_patcher(source, out, name, runtime, app_access):
+    """Run update.build in-process. Returns (ok, short reason). Never raises."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            try:
+                import update
+            except ImportError as e:
+                return False, f"patcher dependencies missing ({e}); run: pip install numpy pefile capstone"
+            rc = update.build(source=source, out=out, version=name, force=True,
+                              app_access=app_access, runtime=runtime)
+    except Exception as e:
+        log.error("patcher crashed:\n%s", traceback.format_exc())
+        return False, f"{type(e).__name__}: {e}"
+    finally:
+        for line in buf.getvalue().splitlines():
+            log.info("patcher: %s", line)
+    if rc != 0:
+        failed = [l for l in buf.getvalue().splitlines() if "FAILED" in l or l.startswith("no ")]
+        return False, "\n".join(failed[:6]) or f"patcher exited with {rc}"
+    return True, ""
+
+
+def with_progress(title, text, fn):
+    """Run fn() in a worker thread while a small window says what is happening."""
+    result = {}
+
+    def work():
+        result["v"] = fn()
+
+    t = threading.Thread(target=work, daemon=True)
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+        root = tk.Tk()
+    except Exception:
+        t.start()
+        t.join()
+        return result.get("v")
+    root.title(title)
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+    root.protocol("WM_DELETE_WINDOW", lambda: None)
+    tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
+    bar = ttk.Progressbar(root, mode="indeterminate", length=320)
+    bar.pack(padx=16, pady=(0, 16))
+    bar.start(12)
+    root.update_idletasks()
+    w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
+
+    def poll():
+        if t.is_alive():
+            root.after(200, poll)
+        else:
+            root.destroy()
+
+    t.start()
+    root.after(200, poll)
+    root.mainloop()
+    t.join()
+    return result.get("v")
+
+
+def prune(out, keep, protect):
+    for path in builds_to_prune(out, keep, protect):
+        log.info("removing old build %s", path)
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def install_shortcut(source, out):
+    name = buildinfo.pick_version(source)
+    icon_src = next((p for p in ([os.path.join(source, name, "app.ico")] if name else []) + [os.path.join(source, "app.ico")]
+                     if os.path.isfile(p)), None)
+    os.makedirs(CINDER_HOME, exist_ok=True)
+    icon = os.path.join(CINDER_HOME, "cinder.ico")  # stable copy: phoenix-<ver> folders come and go
+    if icon_src:
+        shutil.copyfile(icon_src, icon)
+    target, args, workdir = shortcut_spec(out)
+    appdata = os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming")
+    lnk = os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Cinder.lnk")
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+          "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = $env:CINDER_ARGS;"
+          "$s.WorkingDirectory = $env:CINDER_WORKDIR; $s.Description = 'Discord Phoenix with Cinder';"
+          "if ($env:CINDER_ICON) { $s.IconLocation = $env:CINDER_ICON + ',0' }; $s.Save()")
+    env = dict(os.environ, CINDER_LNK=lnk, CINDER_TARGET=target, CINDER_ARGS=args,
+               CINDER_WORKDIR=workdir, CINDER_ICON=icon if os.path.isfile(icon) else "")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                   env=env, check=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    log.info("shortcut %s -> %s %s", lnk, target, args)
+    return lnk
+
+
+# ---------------------------------------------------------------- main flow
+
+def launch(a):
+    """Returns process exit code. Never starts a build that check_build rejects."""
+    gui = not a.build_only
+    name = buildinfo.pick_version(a.source)
+    if not name:
+        msg = f"No Discord Phoenix install found under\n{a.source}\n\nInstall Discord Phoenix first."
+        log.error(msg.replace("\n", " "))
+        if gui:
+            message_box(msg, MB_OK | MB_ICONERROR)
+        return 1
+    src, dst = os.path.join(a.source, name), os.path.join(a.out, name)
+    phash = buildinfo.patcher_hash()
+    reason = "--force" if a.force else check_build(dst, src, runtime=a.runtime, app_access=a.app_access, patcher_hash=phash)
+    log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
+    if a.app_access:
+        log.warning("app-access patch requested (TEMPORARY, test accounts only)")
+
+    if reason:
+        job = lambda: run_patcher(a.source, a.out, name, a.runtime, a.app_access)
+        if gui:
+            res = with_progress("Cinder", f"Patching Discord {name.removeprefix('phoenix-')} for Cinder...\n({reason})", job)
+        else:
+            res = job()
+        ok, why = res or (False, "patcher did not finish")
+        if ok:
+            # Re-check with the same rules: never start something the checker would reject.
+            why = check_build(dst, src, runtime=a.runtime, app_access=a.app_access, patcher_hash=phash)
+            ok = why is None
+            why = why and f"new build is not usable: {why}"
+        if not ok:
+            log.error("build of %s failed: %s", name, why)
+            if not gui:
+                return 1
+            stock = os.path.join(src, "Discord.exe")
+            ans = message_box(
+                f"Cinder could not patch Discord {name.removeprefix('phoenix-')}.\n\n{why}\n\n"
+                f"The modded client was not started. Start stock (unmodded) Discord Phoenix instead?\n\n"
+                f"Details: {LOG_PATH}", MB_YESNO | MB_ICONWARNING)
+            if ans == IDYES:
+                start_detached(stock, a.discord_args)
+            return 1
+        log.info("built %s", dst)
+        prune(a.out, a.keep, protect=(name,))
+
+    if a.build_only:
+        return 0
+    start_detached(os.path.join(dst, "Discord.exe"), a.discord_args)
+    return 0
+
+
+def parse_args(argv):
+    argv = list(argv)
+    extra = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, extra = argv[:i], argv[i + 1:]
+    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
+    ap.add_argument("--source", default=buildinfo.DEFAULT_SOURCE, help="official Discord folder (read only)")
+    ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
+    ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="vpcore.dll to bundle")
+    ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
+    ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
+    ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
+    ap.add_argument("--install-shortcut", action="store_true", help='create Start Menu shortcut "Cinder" and exit')
+    ap.add_argument("--app-access", action="store_true",
+                    help="TEMPORARY, test accounts only: also bypass the phoenix-app-access gate")
+    a = ap.parse_args(argv)
+    a.discord_args = extra
+    return a
+
+
+def main(argv=None):
+    a = parse_args(sys.argv[1:] if argv is None else argv)
+    setup_logging()
+    log.info("cinder launcher: %s", " ".join(sys.argv[1:] if argv is None else argv))
+    try:
+        if a.install_shortcut:
+            lnk = install_shortcut(a.source, a.out)
+            print(f"created {lnk}")
+            return 0
+        with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
+            return launch(a)
+    except Exception as e:
+        log.error("launcher crashed:\n%s", traceback.format_exc())
+        if not a.build_only:
+            message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", MB_OK | MB_ICONERROR)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

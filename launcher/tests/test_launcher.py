@@ -1,0 +1,355 @@
+"""Launcher decision logic: which Phoenix version, is a rebuild needed, what gets started.
+
+Only temp dirs and fake files; the real patcher is never run (run_patcher is
+replaced). Run with `python -m pytest launcher/tests` or, without pytest,
+`python launcher/tests/test_launcher.py`.
+"""
+import hashlib, json, os, sys
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import cinder  # noqa: E402
+import buildinfo  # noqa: E402
+
+PHASH = "p" * 64
+
+
+def write(path, data=b""):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
+    return path
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_install(source, *versions, state=None):
+    for v in versions:
+        write(os.path.join(source, f"phoenix-{v}", "Discord.exe"), f"exe {v}")
+    if state:
+        write(os.path.join(source, "install-state", "phoenix.toml"), f'next = "{state}"\n')
+
+
+def make_build(build_dir, src_dir, runtime_dll, *, status="ok", app_access=False, phash=PHASH, **override):
+    exe = open(os.path.join(src_dir, "Discord.exe"), "rb").read()
+    info = {
+        "version": os.path.basename(src_dir), "status": status, "runtime": True, "app_access": app_access,
+        "sources": {"Discord.exe": sha(exe)}, "runtime_sha256": sha(open(runtime_dll, "rb").read()),
+        "patcher_sha256": phash,
+    }
+    info.update(override)
+    for k in [k for k, v in info.items() if v is ...]:
+        del info[k]
+    write(os.path.join(build_dir, "build.json"), json.dumps(info))
+    for f in ("Discord.exe", "vpcore.dll", "vp-symbols.json"):
+        write(os.path.join(build_dir, f), "patched")
+    return info
+
+
+# ---------------------------------------------------------------- pick_version
+
+def test_pick_newest_numerically(tmp_path):
+    src = str(tmp_path)
+    make_install(src, "2.0.9", "2.0.101321", "2.0.10")
+    assert cinder.buildinfo.pick_version(src) == "phoenix-2.0.101321"
+
+
+def test_pick_ignores_incomplete_and_foreign_folders(tmp_path):
+    src = str(tmp_path)
+    make_install(src, "2.0.5")
+    os.makedirs(os.path.join(src, "phoenix-2.0.9"))          # being installed, no Discord.exe yet
+    write(os.path.join(src, "app-1.0.9273", "Discord.exe"))  # Electron client
+    write(os.path.join(src, "phoenix-old", "Discord.exe"))
+    write(os.path.join(src, "Discord.exe"))                   # top-level stub
+    assert buildinfo.pick_version(src) == "phoenix-2.0.5"
+
+
+def test_pick_prefers_install_state(tmp_path):
+    src = str(tmp_path)
+    make_install(src, "2.0.5", "2.0.9", state="2.0.5")       # 2.0.9 unpacked but not committed yet
+    assert buildinfo.pick_version(src) == "phoenix-2.0.5"
+
+
+def test_pick_install_state_pointing_nowhere_falls_back(tmp_path):
+    src = str(tmp_path)
+    make_install(src, "2.0.5", "2.0.9", state="2.0.42")
+    assert buildinfo.pick_version(src) == "phoenix-2.0.9"
+
+
+def test_pick_nothing_installed(tmp_path):
+    assert buildinfo.pick_version(str(tmp_path)) is None
+    assert buildinfo.pick_version(str(tmp_path / "missing")) is None
+
+
+# ---------------------------------------------------------------- check_build
+
+def _setup(tmp_path):
+    src = str(tmp_path / "Discord")
+    make_install(src, "2.0.7")
+    src_dir = os.path.join(src, "phoenix-2.0.7")
+    runtime = write(str(tmp_path / "runtime" / "vpcore.dll"), "runtime v1")
+    build = str(tmp_path / "builds" / "phoenix-2.0.7")
+    return src_dir, runtime, build
+
+
+def check(build, src_dir, runtime, app_access=False, phash=PHASH):
+    return cinder.check_build(build, src_dir, runtime=runtime, app_access=app_access, patcher_hash=phash)
+
+
+def test_check_current_build_ok(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    assert check(build, src_dir, runtime) is None
+
+
+def test_check_missing(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    assert check(build, src_dir, runtime) == "not built yet"
+
+
+def test_check_failed_build_is_rebuilt(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, status="failed")
+    assert "failed" in check(build, src_dir, runtime)
+
+
+def test_check_corrupt_manifest(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    write(os.path.join(build, "build.json"), "{not json")
+    assert "unreadable" in check(build, src_dir, runtime)
+
+
+def test_check_official_exe_changed(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    write(os.path.join(src_dir, "Discord.exe"), "exe 2.0.7 hotfix")
+    assert check(build, src_dir, runtime) == "official Discord.exe changed"
+
+
+def test_check_runtime_changed(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    write(runtime, "runtime v2")
+    assert check(build, src_dir, runtime) == "vpcore.dll changed"
+
+
+def test_check_runtime_source_missing_keeps_build(tmp_path):
+    # e.g. runtime/out not built on this checkout: the build carries its own copy
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    os.remove(runtime)
+    assert check(build, src_dir, runtime) is None
+
+
+def test_check_patcher_changed(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    assert check(build, src_dir, runtime, phash="q" * 64) == "patcher changed"
+
+
+def test_check_old_manifest_without_hashes(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, runtime_sha256=..., patcher_sha256=...)
+    assert check(build, src_dir, runtime) == "built by an older patcher"
+
+
+def test_check_app_access_build_rebuilt_by_default(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, app_access=True)
+    assert "app-access" in check(build, src_dir, runtime, app_access=False)
+    assert check(build, src_dir, runtime, app_access=True) is None
+
+
+def test_check_app_access_requested(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    assert "app-access" in check(build, src_dir, runtime, app_access=True)
+
+
+def test_check_build_files_missing(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    os.remove(os.path.join(build, "vpcore.dll"))
+    assert check(build, src_dir, runtime) == "vpcore.dll missing from build"
+
+
+def test_check_without_runtime(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, runtime=False)
+    assert "runtime" in check(build, src_dir, runtime)
+
+
+def test_check_wrong_version(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, version="phoenix-2.0.6")
+    assert "2.0.6" in check(build, src_dir, runtime)
+
+
+# ---------------------------------------------------------------- pruning
+
+def test_prune_keeps_newest_two(tmp_path):
+    out = str(tmp_path)
+    for v in ("2.0.1", "2.0.10", "2.0.9", "2.0.2"):
+        write(os.path.join(out, f"phoenix-{v}", "build.json"), "{}")
+    os.makedirs(os.path.join(out, "phoenix-2.0.3"))              # not ours (no build.json): leave it
+    os.makedirs(os.path.join(out, "variants"))
+    write(os.path.join(out, "phoenix-2.0.10.partial", "x"))
+    write(os.path.join(out, "phoenix-2.0.9.old-123", "x"))
+    got = sorted(os.path.basename(p) for p in cinder.builds_to_prune(out, keep=2, protect=("phoenix-2.0.10",)))
+    assert got == ["phoenix-2.0.1", "phoenix-2.0.10.partial", "phoenix-2.0.2", "phoenix-2.0.9.old-123"]
+
+
+def test_prune_never_removes_protected(tmp_path):
+    out = str(tmp_path)
+    for v in ("2.0.1", "2.0.2", "2.0.3"):
+        write(os.path.join(out, f"phoenix-{v}", "build.json"), "{}")
+    got = sorted(os.path.basename(p) for p in cinder.builds_to_prune(out, keep=2, protect=("phoenix-2.0.1",)))
+    assert got == ["phoenix-2.0.2"]
+
+
+def test_prune_missing_dir(tmp_path):
+    assert cinder.builds_to_prune(str(tmp_path / "nope")) == []
+
+
+# ---------------------------------------------------------------- launch flow
+
+class Env:
+    def __init__(self, tmp_path):
+        self.source = str(tmp_path / "Discord")
+        self.out = str(tmp_path / "builds")
+        self.runtime = write(str(tmp_path / "vpcore.dll"), "runtime v1")
+        make_install(self.source, "2.0.7")
+        self.src_dir = os.path.join(self.source, "phoenix-2.0.7")
+        self.build = os.path.join(self.out, "phoenix-2.0.7")
+        self.started, self.boxes, self.patcher_calls = [], [], []
+        self.answer = cinder.IDYES
+        self.patch_result = (True, "")
+
+    def args(self, *extra):
+        return cinder.parse_args(["--source", self.source, "--out", self.out, "--runtime", self.runtime, *extra])
+
+    def fake_patcher(self, source, out, name, runtime, app_access):
+        self.patcher_calls.append((name, app_access))
+        ok, why = self.patch_result
+        if ok:
+            make_build(self.build, self.src_dir, runtime, app_access=app_access, phash=buildinfo.patcher_hash())
+        return ok, why
+
+    def run(self, *extra):
+        with mock.patch.object(cinder, "run_patcher", self.fake_patcher), \
+             mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
+             mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
+             mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer):
+            return cinder.launch(self.args(*extra))
+
+
+def test_launch_up_to_date_starts_patched_without_patching(tmp_path):
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    assert e.run() == 0
+    assert e.patcher_calls == []
+    assert e.started == [os.path.join(e.build, "Discord.exe")]
+
+
+def test_launch_builds_then_starts(tmp_path):
+    e = Env(tmp_path)
+    assert e.run() == 0
+    assert e.patcher_calls == [("phoenix-2.0.7", False)]
+    assert e.started == [os.path.join(e.build, "Discord.exe")]
+    assert e.boxes == []
+
+
+def test_launch_patch_failure_never_starts_patched(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "[symbol:gateway_peek] FAILED: expected 1 function")
+    e.answer = 7  # IDNO
+    assert e.run() == 1
+    assert e.started == []
+    assert len(e.boxes) == 1 and "gateway_peek" in e.boxes[0] and "stock" in e.boxes[0]
+
+
+def test_launch_patch_failure_can_start_stock(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = cinder.IDYES
+    assert e.run() == 1
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_launch_rejects_unusable_build_after_patching(tmp_path):
+    e = Env(tmp_path)
+
+    def bad_patcher(source, out, name, runtime, app_access):
+        make_build(e.build, e.src_dir, runtime, status="failed")
+        return True, ""
+    e.fake_patcher = bad_patcher
+    e.answer = 7
+    assert e.run() == 1
+    assert e.started == []
+
+
+def test_launch_never_enables_app_access_by_default(tmp_path):
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, app_access=True, phash=buildinfo.patcher_hash())
+    assert e.run() == 0
+    assert e.patcher_calls == [("phoenix-2.0.7", False)]
+    assert json.load(open(os.path.join(e.build, "build.json")))["app_access"] is False
+
+
+def test_launch_app_access_only_with_flag(tmp_path):
+    e = Env(tmp_path)
+    assert e.run("--app-access") == 0
+    assert e.patcher_calls == [("phoenix-2.0.7", True)]
+
+
+def test_launch_build_only_failure_is_silent(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    assert e.run("--build-only") == 1
+    assert e.started == [] and e.boxes == []
+
+
+def test_launch_no_install(tmp_path):
+    e = Env(tmp_path)
+    e.source = str(tmp_path / "empty")
+    assert e.run() == 1
+    assert e.started == [] and len(e.boxes) == 1
+
+
+def test_launch_prunes_old_builds(tmp_path):
+    e = Env(tmp_path)
+    for v in ("2.0.5", "2.0.6"):
+        write(os.path.join(e.out, f"phoenix-{v}", "build.json"), "{}")
+    assert e.run() == 0
+    assert sorted(os.listdir(e.out)) == ["phoenix-2.0.6", "phoenix-2.0.7"]
+
+
+def test_discord_args_pass_through(tmp_path):
+    a = cinder.parse_args(["--build-only", "--", "--url", "discord://x"])
+    assert a.build_only and a.discord_args == ["--url", "discord://x"] and a.app_access is False
+
+
+def test_shortcut_never_has_app_access(tmp_path):
+    target, args, workdir = cinder.shortcut_spec()
+    assert "--app-access" not in args and args.endswith('cinder.py"')
+    assert target.lower().endswith(("pythonw.exe", "python.exe"))
+
+
+if __name__ == "__main__":  # minimal runner when pytest is not installed
+    import inspect, pathlib, tempfile, traceback
+    failed = 0
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    for n, f in tests:
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                f(*([pathlib.Path(d)] if inspect.signature(f).parameters else []))
+                print(f"PASS {n}")
+            except Exception:
+                failed += 1
+                print(f"FAIL {n}")
+                traceback.print_exc()
+    print(f"{len(tests) - failed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
