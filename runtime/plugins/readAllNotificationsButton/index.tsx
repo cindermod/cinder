@@ -1,0 +1,98 @@
+/*
+ * Cinder port of Vencord's ReadAllNotificationsButton (Devs.kemo).
+ *
+ * Phoenix has no slot above the server list for Vencord's "Read All" button, so it is a message
+ * menu item, "Read All Notifications", on every message. It only runs when clicked. Like Vencord it
+ * marks every unread channel in every server read: text, announcement, forum, voice and stage
+ * channels you can see, and the threads you have joined, each up to its newest message. Vencord
+ * hands those to Discord's client (a BULK_ACK action, which then calls the API); Cinder calls the
+ * same API itself (POST /read-states/ack-bulk, 100 channels per request) through Phoenix's client.
+ * Unread state comes from Cinder's stores: READY's read states and each channel's newest message,
+ * kept current from the gateway (Cinder asks for complete read states at login). Acked channels
+ * are marked read in Cinder's stores at once. The result is shown in a notification.
+ */
+
+import { showNotification } from "@api/Notifications";
+import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
+import definePlugin from "@utils/types";
+import { ChannelStore, GuildStore, Menu, PermissionsBits, PermissionStore, ReadStateStore, RestAPI } from "@webpack/common";
+
+const logger = new Logger("ReadAllNotificationsButton");
+
+// Discord's GuildChannelStore SELECTABLE (text, announcement, forum, media) and VOCAL (voice, stage).
+const SELECTABLE_OR_VOCAL = new Set([0, 5, 15, 16, 2, 13]);
+const THREADS = new Set([10, 11, 12]);
+const CHUNK = 100;
+
+let busy = false;
+
+function unreadChannels() {
+    const channels: { channel_id: string; message_id: string; read_state_type: number; }[] = [];
+
+    Object.values(GuildStore.getGuilds() as Record<string, any>).forEach(guild => {
+        Object.values(ChannelStore.getMutableGuildChannelsForGuild(guild.id) as Record<string, any>).forEach(c => {
+            const joinedThread = THREADS.has(c.type) && (c.member != null || ReadStateStore.ackMessageId(c.id) != null);
+            if (!SELECTABLE_OR_VOCAL.has(c.type) && !joinedThread) return;
+            if (!ReadStateStore.hasUnread(c.id)) return;
+            if (!PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c)) return;
+
+            channels.push({
+                channel_id: c.id,
+                message_id: ReadStateStore.lastMessageId(c.id),
+                read_state_type: 0
+            });
+        });
+    });
+
+    return channels;
+}
+
+async function onClick() {
+    if (busy) return;
+    busy = true;
+    try {
+        const channels = unreadChannels();
+        if (!channels.length) {
+            showNotification({ title: "Read All", body: "No unread server channels" });
+            return;
+        }
+
+        let done = 0;
+        for (let i = 0; i < channels.length; i += CHUNK) {
+            const read_states = channels.slice(i, i + CHUNK);
+            try {
+                await RestAPI.post({ url: "/read-states/ack-bulk", body: { read_states } });
+                done += read_states.length;
+                // Cinder's read states, as if Discord had sent the MESSAGE_ACKs (it may not echo them).
+                for (const { channel_id, message_id } of read_states)
+                    (globalThis as any).__cinder.storeFeed?.("MESSAGE_ACK", { channel_id, message_id });
+            } catch (e: any) {
+                logger.error("ack-bulk failed:", e?.message ?? e);
+                break;
+            }
+        }
+
+        showNotification({
+            title: "Read All",
+            body: done === channels.length
+                ? `Marked ${done} channel${done === 1 ? "" : "s"} as read`
+                : `Marked ${done} of ${channels.length} channels as read; the rest failed`,
+        });
+    } finally {
+        busy = false;
+    }
+}
+
+export default definePlugin({
+    name: "ReadAllNotificationsButton",
+    description: "Read all server notifications with a single button click!",
+    tags: ["Notifications", "Shortcuts"],
+    authors: [Devs.kemo],
+
+    contextMenus: {
+        message(children) {
+            children.push(<Menu.MenuItem id="vc-ranb" label="Read All Notifications" icon="DoubleCheckmark" action={onClick} />);
+        },
+    },
+});
