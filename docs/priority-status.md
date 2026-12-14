@@ -1,0 +1,116 @@
+# Priority plugins: status
+
+Every plugin from `priority-plugins.txt` (Inimi's enabled Vencord plugins). Status: **done** (a
+Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder), **stock** (Discord
+does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
+`vencord-triage.md`, with what it needs), **unknown** (source not found).
+
+Counts: core 8, done 35, n/a 12, stock 3, todo 44, unknown 3
+
+| Plugin | Status | Notes |
+|---|---|---|
+| AccountPanelServerProfile | todo D | needs UI_INJECT |
+| AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
+| AlwaysExpandRoles | todo D | needs UI_INJECT |
+| BadgeAPI | todo D | needs - |
+| BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| BetterRoleContext | todo C | needs MENU_EXT, NATIVE |
+| BetterSessions | done | `runtime/plugins/betterSessions` |
+| BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| BetterUploadButton | todo D | needs UI_INJECT |
+| BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
+| CallTimer | todo D | needs UI_INJECT |
+| CharacterCounter | todo D | needs UI_INJECT |
+| ChatInputButtonAPI | n/a | no chat bar buttons in Phoenix; plugins use menus/settings instead |
+| ClearURLs | done | `runtime/plugins/clearURLs` |
+| CommandsAPI | core | text triggers via `onBeforeMessageSend` (no slash-command UI) |
+| ConcatenatedComponentExtractor | n/a | webpack internals |
+| ContextMenuAPI | core | `contextMenus` + `@api/ContextMenu` |
+| CopyEmojiMarkdown | todo C | needs MENU_EXT, NATIVE |
+| CopyFileContents | done | `runtime/plugins/copyFileContents` |
+| CrashHandler | n/a | React crash recovery |
+| DontRoundMyTimestamps | todo D | needs UI_INJECT |
+| DynamicImageModalAPI | n/a | React modals |
+| Experiments | todo C | needs EXPERIMENTS |
+| ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
+| FakeNitro | done | `runtime/plugins/fakeNitro` |
+| FavoriteEmojiFirst | todo D | needs UI_INJECT |
+| FixCodeblockGap | todo D | needs UI_INJECT |
+| FixDiscordCss | n/a | CSS only |
+| FixSpotifyEmbeds | n/a | Electron webview audio |
+| FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
+| ForceOwnerCrown | todo D | needs UI_INJECT |
+| FriendInvites | done | `runtime/plugins/friendInvites` |
+| FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
+| FullSearchContext | todo D | needs - |
+| FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
+| GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
+| ImplicitRelationships | todo D | needs UI_INJECT |
+| MemberCount | done | `runtime/plugins/memberCount` |
+| MemberListDecoratorsAPI | todo D | needs - |
+| MessageAccessoriesAPI | todo D | needs - |
+| MessageClickActions | todo C | needs INPUT, ACTION, REST_CALL |
+| MessageDecorationsAPI | todo D | needs - |
+| MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend` |
+| MessageLatency | todo B | needs FLUX_IN, PAINT, SETTINGS |
+| MessageLogger | done | `runtime/plugins/messageLogger` |
+| MessagePopoverAPI | core | message context menu |
+| MessageUpdaterAPI | core | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
+| MutualGroupDMs | done | `runtime/plugins/mutualGroupDMs` |
+| NewGuildSettings | done | `runtime/plugins/newGuildSettings` |
+| NoDevtoolsWarning | n/a | JS devtools only |
+| NoF1 | done | `runtime/plugins/noF1` |
+| NoOnboardingDelay | todo D | needs UI_INJECT |
+| NoTrack | done | `runtime/plugins/noTrack` |
+| NoUnblockToJump | todo C | needs LOGIC_HOOK |
+| NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
+| NoticesAPI | core | `showToast` / `@api/Notifications` |
+| OpenInApp | done | `runtime/plugins/openInApp` |
+| PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
+| PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
+| PictureInPicture | todo D | needs UI_INJECT |
+| PinDMs | todo C | needs LOGIC_HOOK, MENU, STORE |
+| PlatformIndicators | todo B | needs FLUX_IN, STORE, PAINT, SETTINGS |
+| PreviewMessage | todo C | needs COMPOSER, FLUX_IN |
+| ReactErrorDecoder | n/a | React only |
+| ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
+| RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
+| ReplyTimestamp | todo D | needs UI_INJECT |
+| ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
+| RoleColorEverywhere | todo B | needs PAINT, STORE, SETTINGS |
+| SendTimestamps | done | `runtime/plugins/sendTimestamps` |
+| ServerInfo | done | `runtime/plugins/serverInfo` |
+| ServerListAPI | todo D | needs - |
+| ServerListIndicators | todo D | needs UI_INJECT |
+| Settings | core | Cinder's settings pages |
+| ShikiCodeblocks | todo B | needs PAINT, NATIVE, SETTINGS |
+| ShowAllMessageButtons | todo D | needs UI_INJECT |
+| ShowConnections | done | `runtime/plugins/showConnections` |
+| ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |
+| ShowHiddenThings | todo D | needs UI_INJECT |
+| ShowTimeoutDuration | done | `runtime/plugins/showTimeoutDuration` |
+| SilentMessageToggle | done | `runtime/plugins/silentMessageToggle` |
+| SilentTyping | done | `runtime/plugins/silentTyping` |
+| SpotifyControls | todo D | needs UI_INJECT |
+| SpotifyCrack | todo B | needs HTTP_OUT, HTTP_IN, SETTINGS |
+| SpotifyShareCommands | todo B | needs HTTP_OUT, STORE |
+| StartupTimings | n/a | Electron/React timings |
+| Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| SuperReactionTweaks | todo D | needs UI_INJECT |
+| SupportHelper | core | n/a (Vencord support server tooling) |
+| Translate | done | `runtime/plugins/translate` |
+| TypingIndicator | todo D | needs UI_INJECT |
+| TypingTweaks | todo D | needs UI_INJECT |
+| Unindent | done | `runtime/plugins/unindent` |
+| UnsuppressEmbeds | done | `runtime/plugins/unsuppressEmbeds` |
+| UserSettingsAPI | n/a | Discord's web settings proto |
+| UserVoiceShow | done | `runtime/plugins/userVoiceShow` |
+| ValidReply | done | `runtime/plugins/validReply` |
+| ValidUser | done | `runtime/plugins/validUser` |
+| ViewRaw | done | `runtime/plugins/viewRaw` |
+| VoiceDownload | done | `runtime/plugins/voiceDownload` |
+| VoiceMessages | todo C | needs REST_CALL, NATIVE, MENU |
+| VolumeBooster | todo C | needs AUDIO |
+| WhoReacted | done | `runtime/plugins/whoReacted` |
+| YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
+| petpet | todo C | needs REST_CALL, NATIVE, HTTP_OUT |

@@ -24,7 +24,7 @@
 #include "quickjs.h"
 #include <windows.h>
 #include <shellapi.h>
-#include <commdlg.h>
+#include <shobjidl.h>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -318,26 +318,63 @@ JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 
 // openFile(id, title): the Windows "Open" dialog on a worker thread, then
 // __cinder.fileDone(id, name, error, bytes) on the JS thread (name "" when cancelled).
+// Phoenix's main window: the largest visible top-level window of this process. (The foreground
+// window at click time is usually the popup menu, which closes right away.)
+HWND main_window() {
+    struct Best { HWND h = nullptr; long long area = 0; } best;
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+        RECT r;
+        GetWindowRect(h, &r);
+        long long a = (long long)(r.right - r.left) * (r.bottom - r.top);
+        Best* b = (Best*)lp;
+        if (a > b->area) { b->area = a; b->h = h; }
+        return TRUE;
+    }, (LPARAM)&best);
+    return best.h;
+}
+
 JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string id = argc > 0 ? arg_str(ctx, argv[0]) : "";
     std::wstring title = widen(argc > 1 ? arg_str(ctx, argv[1]) : std::string("Choose a file"));
     std::thread([id, title] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        wchar_t path[MAX_PATH * 4] = L"";
-        OPENFILENAMEW of{sizeof of};
-        of.hwndOwner = GetForegroundWindow();
-        of.lpstrFile = path;
-        of.nMaxFile = (DWORD)std::size(path);
-        of.lpstrTitle = title.c_str();
-        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        bool co = SUCCEEDED(hr);
         std::string name, error, bytes;
-        if (GetOpenFileNameW(&of)) {
-            std::wstring w = path;
-            std::wstring base = w.substr(w.find_last_of(L"\\/") + 1);
+        std::wstring path;
+        HWND owner = main_window();
+        IFileOpenDialog* dlg = nullptr;
+        hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
+        if (SUCCEEDED(hr)) {
+            DWORD opts = 0;
+            dlg->GetOptions(&opts);
+            dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+            dlg->SetTitle(title.c_str());
+            hr = dlg->Show(owner);
+            if (SUCCEEDED(hr)) {
+                IShellItem* item = nullptr;
+                if (SUCCEEDED(hr = dlg->GetResult(&item))) {
+                    PWSTR p = nullptr;
+                    if (SUCCEEDED(hr = item->GetDisplayName(SIGDN_FILESYSPATH, &p))) { path = p; CoTaskMemFree(p); }
+                    item->Release();
+                }
+            }
+            dlg->Release();
+        }
+        if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) hr = S_OK;   // closed without a file
+        if (FAILED(hr)) {
+            char buf[16]; snprintf(buf, sizeof buf, "%08lx", (unsigned long)hr);
+            error = std::string("the file dialog failed (0x") + buf + ")";
+            vp_log("openFile: dialog failed, hr 0x%08lx (owner %p)", (unsigned long)hr, (void*)owner);
+        }
+        if (!path.empty()) {
+            std::wstring base = path.substr(path.find_last_of(L"\\/") + 1);
             int n = WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), nullptr, 0, nullptr, nullptr);
             name.assign(n, '\0');
             WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), name.data(), n, nullptr, nullptr);
-            HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
             LARGE_INTEGER size{};
             if (f == INVALID_HANDLE_VALUE || !GetFileSizeEx(f, &size)) error = "could not open the file";
             else if (size.QuadPart > (500ll << 20)) error = "the file is larger than 500 MB";
@@ -349,7 +386,8 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
             if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
             if (!error.empty()) bytes.clear();
         }
-        CoUninitialize();
+        if (co) CoUninitialize();
+        vp_log("openFile: dialog closed (%s, %zu bytes%s%s)", name.empty() ? "no file" : "a file", bytes.size(), error.empty() ? "" : ", ", error.c_str());
         post([id, name = std::move(name), error = std::move(error), bytes = std::move(bytes)] {
             call_cinder_bin("fileDone", {id, name, error}, bytes);
         });
