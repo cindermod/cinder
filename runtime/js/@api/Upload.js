@@ -78,9 +78,20 @@ export async function sendFiles(channelId, files, content = "", extra = {}) {
     return body;
 }
 
+/**
+ * Fetches one message from Discord. User accounts may not GET /channels/:id/messages/:id (that is
+ * for bots: 403), so this asks for the message list around it and picks it out.
+ */
+export async function fetchMessage(channelId, messageId) {
+    const { body } = await RestAPI.get({ url: `/channels/${channelId}/messages?around=${messageId}&limit=1` });
+    const msg = Array.isArray(body) ? body.find(m => m?.id === messageId) : null;
+    if (!msg) throw new Error("the message was not found");
+    return msg;
+}
+
 /** Adds files to one of your own messages, keeping its current attachments. */
 export async function addFilesToMessage(channelId, messageId, files) {
-    const { body: msg } = await RestAPI.get({ url: `/channels/${channelId}/messages/${messageId}` });
+    const msg = await fetchMessage(channelId, messageId);
     const added = await uploadFiles(channelId, files);
     const offset = (msg?.attachments?.length ?? 0) + 1;
     const fresh = added.map((a, i) => ({ ...a, id: String(offset + i) }));
