@@ -281,6 +281,20 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
 - **Next idea:** follow where `0xffda330` builds the 0xa0-byte struct at `rbp+0xa0` (from `self+0x38` via
   `0x147bfe`), find the SharedString it later hands to a text element, and swap it at component entry.
 
+### 3.6 Text rows, second try (Dec 14, evening)
+
+- `0xffda330(a1, self, ...)`: `self+0x78` is the guild id. The SmolStr::new calls made while it runs
+  are, in order: the accessibility label `"general (text channel)"`, `"Text"`, `"general"`, `"gg sans"`
+  twice, `"channel-actions-<channel id>"`, `"sidebar-channel"`, `"Text icon"`. Categories:
+  `"Voice Channels (category)"`, `"gg sans"`, `"cat-add-glyph-<id>"`.
+- The channel id is not near `self` (a 3-level scan only found global/selected-channel state).
+  Learning (guild, name) -> id from `"channel-actions-<id>"` works.
+- **Swapping the `"general"` SmolStr through the SmolStr::new filter does not change the drawn name**
+  (checked: the swap ran on a redraw, the row still showed "general"). That SmolStr is used for
+  something else; the drawn text is probably the channel's own shared string, cloned, not made here.
+  Next try: the text element that `0x95d06c0` measures (SharedString at `struct+0x28`), at its
+  constructor, keyed by this learnt id.
+
 ## 4. Not followed / open
 
 - CallTimer subtitle: `0x8250eb7` is identified (1.3), but its exact output text was not checked live.
