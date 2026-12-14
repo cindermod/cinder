@@ -620,6 +620,11 @@
             return "";
         },
 
+        // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.
+        guildOwner(id) {
+            return String(globalThis.__cinder.guildOwnerId?.(id) ?? "");
+        },
+
         // CallTimer: ms since this account joined its voice channel, -1 when unknown.
         voiceElapsed() {
             return String(globalThis.__cinder.myVoiceElapsed?.() ?? -1);

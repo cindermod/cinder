@@ -15,6 +15,7 @@ const PluginDef& plugin_alwaysExpandRoles();
 const PluginDef& plugin_callTimer();
 const PluginDef& plugin_favoriteEmojiFirst();
 const PluginDef& plugin_replyTimestamp();
+const PluginDef& plugin_forceOwnerCrown();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
@@ -26,6 +27,7 @@ static std::vector<PluginDef>& registry() {
         plugin_callTimer(),
         plugin_favoriteEmojiFirst(),
         plugin_replyTimestamp(),
+        plugin_forceOwnerCrown(),
     };
     return plugins;
 }
