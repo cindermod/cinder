@@ -1040,17 +1040,20 @@ def rip_data(img, rva, n=16):
 
 def _load_patterns():
     try:
-        from native_patterns import PATTERNS
+        import native_patterns as m
     except ImportError:
-        return {}, set()
-    try:
-        from native_patterns import FAST
-    except ImportError:
-        FAST = set()
-    return PATTERNS, set(FAST)
+        return {}, set(), None
+    return m.PATTERNS, set(getattr(m, "FAST", ())), getattr(m, "GENERATED_FOR", None)
 
 
-PATTERNS, FAST_PATTERNS = _load_patterns()
+PATTERNS, FAST_PATTERNS, PATTERNS_EXE_SHA = _load_patterns()
+
+
+def image_sha256(img):
+    if "_sha256" not in img.__dict__:
+        import hashlib
+        img._sha256 = hashlib.sha256(img.data).hexdigest()
+    return img._sha256
 
 
 def pattern_copies(img, name):
@@ -1097,16 +1100,27 @@ def _native_symbols():
 
 
 def _fast(name, slow):
-    """A symbol with its own finder (a code scan, slow on a 300 MB exe) that also has a pattern:
-    the pattern is tried first and the scan runs only when it finds nothing, e.g. after an update
-    compiled the function differently."""
+    """A symbol with its own finder (a code scan, slow on a 300 MB exe) that also has a pattern.
+    On the exe the patterns were generated from (GENERATED_FOR), where pattern and scan were
+    checked to agree, the pattern alone is used. On any other build the scan decides: a short
+    pattern could fit a different function once Discord changes, and these are hook targets.
+    A disagreement is printed so the patterns get regenerated."""
     def find(img):
-        if name in FAST_PATTERNS:
+        if name not in FAST_PATTERNS:
+            return slow(img)
+        if PATTERNS_EXE_SHA and image_sha256(img) == PATTERNS_EXE_SHA:
             try:
                 return pattern_copies(img, name)[0]
             except PatchError:
                 pass
-        return slow(img)
+        found = slow(img)
+        try:
+            fast = pattern_copies(img, name)
+            if found not in fast:
+                print(f"[{name}] pattern points at {fast[0]:#x}, scan found {found:#x}: patterns are stale")
+        except PatchError:
+            pass
+        return found
     return find
 
 
