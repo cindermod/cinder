@@ -22,3 +22,5 @@ sandbox-online/
 build-sbx/
 sandbox-phx/
 .claude/
+/msglog_test.jsonl
+/settings_test.json

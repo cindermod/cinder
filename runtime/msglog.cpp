@@ -107,6 +107,38 @@ std::string one_line(std::string s, size_t max) {
     return s;
 }
 
+// Invisible line-end markers that render.cpp recolors at paint time.
+const char kMarkDeleted[] = "\xE2\x80\x8B\xE2\x80\x8C";   // U+200B U+200C
+const char kMarkOld[] = "\xE2\x80\x8C\xE2\x80\x8B";       // U+200C U+200B
+bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
+
+// Appends mark to every line of s (and suffix to the last line).
+std::string mark_lines(const std::string& s, const char* mark, const char* suffix = "") {
+    std::string out;
+    size_t a = 0;
+    while (true) {
+        size_t b = s.find('\n', a);
+        std::string line = s.substr(a, b == std::string::npos ? std::string::npos : b - a);
+        if (b == std::string::npos) { out += line + suffix + mark; break; }
+        out += line + mark + "\n";
+        a = b + 1;
+    }
+    return out;
+}
+
+// Old versions first (oldest at the top), each faded with "(edited)", then the current text.
+std::string compose(const json& hist, const std::string& current, bool deleted) {
+    std::string out;
+    if (!g_styled) {
+        out = current;
+        for (const json& h : hist) out += "\n-# (edited) " + one_line(h.get<std::string>(), 300);
+        if (deleted) out = (out.empty() ? std::string() : out + "\n") + "-# \xF0\x9F\x97\x91\xEF\xB8\x8F deleted";
+        return out;
+    }
+    for (const json& h : hist) out += mark_lines(h.get<std::string>(), kMarkOld, " (edited)") + "\n";
+    return out + (deleted ? mark_lines(current, kMarkDeleted) : current);
+}
+
 // Returns a replacement frame, or empty if the frame should pass through untouched.
 std::string on_delete(const json& frame, const std::string& id, const std::string& channel, const json& guild) {
     json rec = {{"type", "delete"}, {"at", now_iso()}, {"id", id}, {"channel_id", channel}};
@@ -127,10 +159,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     json d = c->full;
     d.erase("_cinder_deleted");
     d.erase("_cinder_history");
-    std::string text = c->original;
-    if (c->full.contains("_cinder_history"))
-        for (const json& h : c->full["_cinder_history"]) text += "\n-# (edited) " + one_line(h.get<std::string>(), 300);
-    d["content"] = (text.empty() ? std::string() : text + "\n") + "-# \xF0\x9F\x97\x91\xEF\xB8\x8F deleted";  // wastebasket emoji
+    d["content"] = compose(c->full.value("_cinder_history", json::array()), c->original, true);
     c->full["_cinder_deleted"] = true;
     json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
@@ -176,9 +205,7 @@ std::string process(const std::string& t, const json& frame) {
         c->full["_cinder_history"] = hist;
         if (!cinder_setting_bool("MessageLogger", "showEdits", true)) return {};
         json nd = d;
-        std::string shown = after;
-        for (const json& h : hist) shown += "\n-# (edited) " + one_line(h.get<std::string>(), 300);
-        nd["content"] = shown;
+        nd["content"] = compose(hist, after, false);
         json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", nd}};
         if (frame.contains("s")) out["s"] = frame["s"];
         g_stats.frames_rewritten++;
@@ -228,3 +255,5 @@ MsgLogStats msglog_stats() {
     s.in_cache = g_cache.size();
     return s;
 }
+
+void msglog_set_styled(bool on) { g_styled = on; }
