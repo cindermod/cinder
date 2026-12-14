@@ -1,6 +1,6 @@
 // Offline test: feed synthetic gateway frames to the message logger and check the rewrites.
-#include "../msglog.h"
-#include "../settings.h"
+#include "plugins/messageLogger/logger.h"
+#include "core/settings.h"
 #include "json.hpp"
 #include <cstdio>
 #include <string>

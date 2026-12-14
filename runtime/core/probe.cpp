@@ -4,8 +4,8 @@
 // four integer args (and one pointer deref of each) for the marker text "CNDRPRB".
 // The first hits per function are written to vpcore.log, so a message containing the
 // marker shows which functions handle message text on its way to the screen.
-#include "probe.h"
-#include "prehook.h"
+#include "core/probe.h"
+#include "core/prehook.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>

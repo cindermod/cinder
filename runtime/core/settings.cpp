@@ -1,5 +1,5 @@
-#include "settings.h"
-#include "plugins.h"
+#include "core/settings.h"
+#include "core/plugins.h"
 #include <windows.h>
 #include <cstdio>
 #include <mutex>

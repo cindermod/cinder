@@ -4,9 +4,9 @@
 // Everything is custom-drawn (GDI text + GDI+ shapes) in Discord's dark palette, and laid
 // out from the plugin registry: one card per plugin with an enable switch, click to expand
 // its options. Paint records clickable rects ("hits"); input just looks them up.
-#include "settings_ui.h"
-#include "plugins.h"
-#include "settings.h"
+#include "ui/settings_ui.h"
+#include "core/plugins.h"
+#include "core/settings.h"
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>

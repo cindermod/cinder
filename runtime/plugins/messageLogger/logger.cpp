@@ -4,8 +4,8 @@
 //   MESSAGE_DELETE  -> MESSAGE_UPDATE with the cached message + "deleted" marker
 //   MESSAGE_UPDATE  -> same update with the previous text appended
 // Everything happens on frames Discord already sent us; nothing is sent back.
-#include "msglog.h"
-#include "settings.h"
+#include "plugins/messageLogger/logger.h"
+#include "core/settings.h"
 #include <cstdio>
 #include <deque>
 #include <list>
