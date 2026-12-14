@@ -108,7 +108,7 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fe
   dropped.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
-  `METHOD /path` with every id written as `:id`. `body` is parsed JSON (or the raw string),
+  `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
   `req` is `{ method, path, route, status }`. Return a new body to replace it. Phoenix waits
   for the handler, so no I/O in it.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
