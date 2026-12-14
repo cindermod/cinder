@@ -114,16 +114,21 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         return 1
 
     tmp = dst + ".partial"
-    step(80, "Removing an unfinished earlier build")
-    shutil.rmtree(tmp, ignore_errors=True)
-    total = sum(len(f) for _, _, f in os.walk(src)) or 1
+    if os.path.exists(tmp):
+        step(80, "Removing an unfinished earlier build")
+        shutil.rmtree(tmp, ignore_errors=True)
+    # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
+    total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1
     copied = [0]
+    mb = lambda n: f"{n / 1048576:.0f} MB"
 
     def copy(s, d):
-        copied[0] += 1
-        if copied[0] % 20 == 0 or copied[0] == total:
-            step(80 + 15 * copied[0] // total, f"Copying Discord's files: {copied[0]} of {total}")
-        return shutil.copy2(s, d)
+        size = os.path.getsize(s)
+        step(80 + 15 * copied[0] // total,
+             f"Copying Discord's files: {mb(copied[0])} of {mb(total)}" + (f" ({os.path.basename(s)})" if size > 8 << 20 else ""))
+        r = shutil.copy2(s, d)
+        copied[0] += size
+        return r
     shutil.copytree(src, tmp, copy_function=copy)
     step(95, "Writing the patched Discord.exe")
     for rel, (img, edits) in images.items():
