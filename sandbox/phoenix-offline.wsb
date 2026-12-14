@@ -1,0 +1,14 @@
+<Configuration>
+  <Networking>Disable</Networking>
+  <vGPU>Enable</vGPU>
+  <MemoryInMB>3584</MemoryInMB>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <MappedFolders>
+    <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\build\phoenix-2.0.101321</HostFolder><SandboxFolder>C:\phx</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\sandbox</HostFolder><SandboxFolder>C:\script</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\sandbox-out</HostFolder><SandboxFolder>C:\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+  </MappedFolders>
+  <LogonCommand><Command>powershell.exe -ExecutionPolicy Bypass -File C:\script\run.ps1</Command></LogonCommand>
+</Configuration>
