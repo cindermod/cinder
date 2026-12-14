@@ -1,11 +1,22 @@
-# Online test: copy the patched build, launch it, mirror Cinder logs to C:\out every 5 s.
-$out = "C:\out"; $app = "$env:USERPROFILE\phx"
-Copy-Item C:\phx $app -Recurse
-Start-Process "$app\Discord.exe"
-"launched $(Get-Date -Format o)" | Out-File "$out\online-progress.txt"
-$cinder = "$env:LOCALAPPDATA\Cinder"
+# Online test: copy the patched build, launch it, mirror Cinder logs to C:\out every 2 s.
+# C:\script\cinder\* is copied into %LOCALAPPDATA%\Cinder (probes.txt etc.).
+# Restart without a new login: create C:\out\restart.flag on the host -> Discord is
+# stopped, the build is copied again from C:\phx and relaunched (the session survives).
+$out = "C:\out"; $app = "$env:USERPROFILE\phx"; $cinder = "$env:LOCALAPPDATA\Cinder"
+function Start-Cinder {
+  Get-Process Discord -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep 2
+  if (Test-Path $app) { Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue }
+  Copy-Item C:\phx $app -Recurse
+  New-Item -ItemType Directory -Force $cinder | Out-Null
+  if (Test-Path C:\script\cinder) { Copy-Item C:\script\cinder\* $cinder -Force }
+  Start-Process "$app\Discord.exe"
+  "launched $(Get-Date -Format o)" | Out-File "$out\online-progress.txt" -Append
+}
+Start-Cinder
 while ($true) {
-  Start-Sleep 5
+  Start-Sleep 2
+  if (Test-Path "$out\restart.flag") { Remove-Item "$out\restart.flag" -Force; Start-Cinder }
   foreach ($f in "vpcore.log", "msglog.jsonl") {
     if (Test-Path "$cinder\$f") { Copy-Item "$cinder\$f" "$out\$f" -Force -ErrorAction SilentlyContinue }
   }

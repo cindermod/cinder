@@ -17,7 +17,8 @@ namespace {
 
 constexpr int kMaxProbes = 4096;
 constexpr int kHitsPerProbe = 3;
-const char kMarker[] = "CNDRPRB";
+char kMarker[32] = "CNDRPRB";   // override with a first line "marker=XYZ" in probes.txt
+size_t kMarkerLen = 7;
 
 struct Probe {
     uintptr_t rva;
@@ -31,8 +32,8 @@ uint8_t* g_base = nullptr;
 
 // Returns offset of the marker in [p, p+n) or -1. Caller wraps in SEH.
 int find_marker(const uint8_t* p, size_t n) {
-    for (size_t i = 0; i + sizeof(kMarker) - 1 <= n; i++)
-        if (p[i] == 'C' && memcmp(p + i, kMarker, sizeof(kMarker) - 1) == 0) return (int)i;
+    for (size_t i = 0; i + kMarkerLen <= n; i++)
+        if (p[i] == (uint8_t)kMarker[0] && memcmp(p + i, kMarker, kMarkerLen) == 0) return (int)i;
     return -1;
 }
 
@@ -125,6 +126,11 @@ void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     g_base = exe_base;
     char line[128]; int ok = 0, bad = 0;
     while (fgets(line, sizeof line, f) && g_count < kMaxProbes) {
+        if (strncmp(line, "marker=", 7) == 0) {
+            size_t n = strcspn(line + 7, "\r\n");
+            if (n >= 4 && n < sizeof kMarker) { memcpy(kMarker, line + 7, n); kMarker[n] = 0; kMarkerLen = n; }
+            continue;
+        }
         uintptr_t rva = strtoull(line, nullptr, 16);
         if (!rva) continue;
         Probe& pr = g_probes[g_count];
