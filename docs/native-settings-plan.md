@@ -312,22 +312,158 @@ and a profile picker (0x15211bf). Type `leyline::hosted::select::Select`, size *
 - Which slot is on_change: +0x398 is the one whose closure consumes a value; the +0x3b8 one
   takes no value. Confirm at runtime by logging which one fires on a pick.
 
-### 2.8 Text input (search, string/number options) [G]
+### 2.8 Text input (search, string/number options) [H]/[M]
 
-- Mana TextInput needs a persistent `Entity<FieldState>` created with
-  `cx.new(FieldState::new)` and kept across frames, plus `TextInput::new(out, &Entity)` and its
-  `into_any`. The text is read via the App entity map (`text_get`).
-- None of these are pinned on this build.
-- Locator (anchors resolved on our binary):
-  - `mana_gpui::components::rich_text::state::RichTextState` at 0x1168ef4f / 0x116b5cf8 /
-    0x116be077 has 19 loader functions (0x7116a9, 0x7119c5, 0x83613a, 0x86f5f0, 0xa14f03,
-    0xa6c750, ...). `text_get` is the member of that set that the others call most.
-    `set_value` is the one calling `SharedString::from` and then `text_get`.
-  - The TextInput `into_any` carries the type-name string `text_input::TextInput` (0x14dd8a9d,
-    0x14deb911, 0x14e28e71).
-  - `cx.new(FieldState::new)`: Sunbird finds it as two thunks into one inner
-    `FieldState::new(out, multiline, a, b)`.
-- This is the riskiest widget. Defer it (section 5).
+Pinned on 2.0.101321 from our own binary (Sunbird used only as a pointer to which functions
+exist). The input is a `leyline::hosted::text_input::TextInput` (size **0x310**) that holds a
+clone of an `Entity<mana_gpui::field_state::FieldState>`. The entity owns the text; the
+TextInput element is rebuilt every frame from it.
+
+**Pieces.** All RVAs below have Win64 sret in rcx where an `out` is listed.
+
+| Function | RVA | First 16 bytes | Signature | Conf |
+|---|---|---|---|---|
+| `cx_new(FieldState::new)` (single line) | 0x5c2b8bc | `5541565657534881ecb0020000488dac` | `Entity* (Entity* out /*0x20*/, App* app, Window* window)` (14 callers) | H |
+| `FieldState::new` thunk, single line | 0x956eab0 | `564883ec204d89c14989d04889ce31d2` | `FieldState* (FieldState* out /*0xe8*/, Window*, Context<FieldState>*)` (185 callers) | H |
+| `FieldState::new` thunk, multiline | 0x956d7e0 | `564883ec204d89c14989d04889ceb201` | same, multiline = 1 (58 callers) | H |
+| `FieldState::new` inner | 0x956ead0 | `5541574156415541545657534881eca8` | `(out, u8 multiline /*dl*/, Window* /*r8*/, Context* /*r9*/)` | H |
+| `TextInput::new` | 0x8f83040 | `564883ec204889ce4881c198020000e8` | `TextInput* (TextInput* out, const Entity* field)` (190 callers). Clones the handle into +0x298 via 0x9c26b40; the caller keeps its own handle. | H |
+| `.label(s)` | 0xd16d678 | `555657534883ec48488d6c244048c745` | `TextInput* (out, TextInput* self, SharedString* s)` (98 callers; +0x160) | H |
+| `.label(&str)` | 0xd16d713 | `555657534883ec78488d6c247048c745` | `(out, self, const char* p, size_t n)` (14 callers) | M |
+| `.placeholder(s)` | 0x6679e5b | `555657534883ec48488d6c244048c745` | `(out, self, SharedString* s)` (18 callers; +0x1d8) | M |
+| `.aria_label(s)` | 0x6679dc0 | `555657534883ec48488d6c244048c745` | `(out, self, SharedString* s)` (36 callers; +0x1f0) | M |
+| `.description(s)` | 0xd16d011 | `555657534883ec48488d6c244048c745` | `(out, self, SharedString* s)` (+0x190, also resets +0x38) | M |
+| `.error(s)` | 0xd16d34c | `555657534883ec78488d6c247048c745` | `(out, self, SharedString* s)` (+0x1a8 Option; empty string = None) | M |
+| `TextInput::into_any` | 0x9309980 | `564881ec900600004889ce488d4c2430` | `AnyElement* (AnyElement* out, TextInput* self /*moved*/)`. Callers pass a Location in r8 but it is never read. | H |
+| `Div::child<TextInput>` | 0xd1bb565 | `555657534883ec78488d6c247048c745` | `Div* (Div* out, Div* parent, TextInput* ti)` (120 callers). Supplies its own Location (0x1608f418), calls 0x9309980 then push 0x9d62b30, copies 0x88. | H |
+| `EntityMap::get` | 0x9b5a4a0 | `5556574883ec30488d6c243048c745f8` | `(rax = T* data, rdx = Any vtable) (EntityMap* map = app+0x28, u32 id_lo, u32 id_hi)`. Returns 0 if the slot is gone or leased; panics if the map RefCell (map+0x48) is borrowed. Records the entity as accessed (0x9b46810). | H |
+| `FieldState::text` (live) | 0x952f3f0 | `55415741565657534881ec8800000048` | `SharedString* (SharedString* out, FieldState* field, App* app)` (9 callers). Reads the RichTextState entity at field+0xb0 through EntityMap::get, copies text (ptr +0x38, len +0x40) into a new owned SharedString. Panics if the RichTextState is missing. | H |
+| `FieldState::value` (cached) | 0x956f8c0 | `564883ec404989d04889c84881c29800` | `SharedString* (SharedString* out, FieldState* field)` (542 callers). Clones field+0x98 (Arc clone via 0x11424fa7 when tag 0x19). | H |
+| `SharedString` drop | 0x8200 | `8039197301c34883c108e951f6ffff55` | `void (SharedString*)`; Arc release only when tag >= 0x19. Do not call on an Option tag 0xff. | H |
+| `FieldState::set_value` | 0xcac3c93 | `5541574156415541545657534881eca8` | `void (FieldState* field, String* value /*moved*/, Context<FieldState>* ctx)`. Converts with 0x18425 (copy, then drops the String: frees only if cap != 0), compares with the live text, stores +0x98, clears +0x40 to 0xff, pushes into RichTextState through update_entity, notifies via 0x9b8e350. Must run inside an update of this entity. | H |
+| `FieldState::set_value(SharedString)` | 0x9405a50 | `5541574156415541545657534881eca8` | `void (FieldState*, SharedString* value /*moved*/, Context*)` (10 callers). Same idea, no String. | M |
+| `App::update_entity` (dyn) | 0x9b8cef0 | `5541574156415541545657534883ec68` | `void (App* app, const Entity* e, const char* type_name, size_t name_len, [rsp+0x20] void* env, [rsp+0x28] const FnMutVtable* vt)` (16612 callers). Leases the entity, calls `vt->call_mut(env, T* data, AnyVtable*, App*)` through CFG, then flushes (0x9b86770). | H |
+| Discord set_value closure call_mut | 0x45a7a10 | `555657534881ec88000000488dac2480` | vtable **0x11b56348** = `{drop 0, size 0x18, align 8, call_once 0x45f1de0, call_mut 0x45a7a10}`. env = `{String* value, const Entity* field, u8* done}`. Takes the String (writes cap = -1; panics if it already was), checks the FieldState TypeId, builds `ctx = {App*, downgrade(field)}`, calls 0xcac3c93, drops the Weak, sets `*done = 1`. | H |
+| `Entity::clone` | 0x9c26b40 | `5541565657534881ec80000000488dac` | `Entity* (Entity* out, const Entity* src)` (7266 callers) | H |
+| `Entity::downgrade` | 0x9b656e0 | `f20f1002488b42084883f8ff7407f048` | `WeakEntity* (WeakEntity* out, const Entity*)` (24757 callers) | H |
+| Entity strong release | 0x9c26e10 | `5541565657534881ec80000000488dac` | `void (Entity*)` (2042 callers). Discord pairs it with 0x1596910 on `entity+8` to fully drop a handle. | M |
+| Weak drop | 0x1596910 | `488b094883f9ff7417f048ff49087510` | `void (Weak** p)`: pass `&entity.weak` (offset +8), never the entity. | H |
+| `App::notify` (candidate) | 0x9b8e350 | `5541574156415541545657534881ecf8` | `void (App* app, u32 id_lo, u32 id_hi)` (1052 callers). Last call of set_value. | M |
+
+Many heads repeat (the setters and `Div::child<TextInput>` share the Rust prologue), so the
+head is not a fingerprint. Check these immediates instead:
+
+- `lea rcx,[rdx+0x160]` at 0xd16d698, `[rdx+0x1d8]` at 0x6679e7b, `[rdx+0x1f0]` at 0x6679de0;
+- `mov ecx,0x310` at 0xd16d6bf (TextInput size);
+- `add rcx,0x298` in the head of 0x8f83040 (entity slot);
+- `mov ecx,0xe8` at 0x5c2ba70 (FieldState size).
+
+**Layouts [H].**
+
+- `Entity<T>` handle, 0x20 bytes:
+  - +0: `u32 id_lo`, +4: `u32 id_hi` (passed as edx/r8d to EntityMap::get);
+  - +8: `Weak<EntityRefCounts>*` (-1 = dangling);
+  - +0x10: TypeId (16 bytes). FieldState TypeId = `32acfed4227f2306bdf52a7a328b863d` (at 0x115f9d90).
+- `Context<T>` = `{App* app, WeakEntity weak /*0x20*/}`, 0x28 bytes.
+- FieldState, 0xe8 bytes:
+  - +0x40: Option, 0xff = None (cleared by set_value);
+  - +0x98: cached value SharedString (starts as static empty);
+  - +0xb0: `Entity<RichTextState>`;
+  - +0xd0: subscription to the RichTextState events (0x968e6b0);
+  - +0xe0: multiline u8.
+- App: +0x28 = EntityMap, +0x5e8 = pending-updates counter.
+- Type name for update_entity: `"mana_gpui::field_state::FieldState"` at 0x11b48788, length 0x22.
+
+**Which `cx_new`.** 0x956eab0 has 170 generic `cx.new` copies. Use 0x5c2b8bc (or the identical
+0x2506fc2). They are the plain 0x22a-byte form:
+
+1. bump `app+0x5e8`;
+2. reserve a slot;
+3. call the thunk with `(Window*, &Context)`;
+4. insert the 0xe8 value;
+5. flush (0x9b86770);
+6. return the handle.
+
+The larger copies capture extra state from their caller and are not callable on their own.
+
+**Placeholder vs aria label [M].** The poll editor calls both on one input:
+`CREATE_POLL_ANSWER_INPUT_LABEL` goes to 0x6679dc0 (+0x1f0) and "Type your answer" goes to
+0x6679e5b (+0x1d8). So +0x1d8 is the visible placeholder and +0x1f0 the accessible label. Some
+devtools inputs put placeholder-style text into +0x1f0, so confirm by eye on the first build.
+
+**No on_change on TextInput [M].** The setter cluster (0xd16c000-0xd16e200) has no Rc-closure
+setter, and TextInput::new only zeroes two 16-byte pairs at +0x00/+0x10 plus a Vec at
++0x20 (`{0, 8, 0}`). Whether one of those pairs is a callback slot is [G]. Cinder does not need
+one: it polls the text every render.
+
+**Re-render on typing [M].** Typing updates the RichTextState entity. FieldState subscribes to its
+events (0x968e6b0, boxed handler vtable 0x1526dc48), and the handler (0x96ddcb0) updates the
+FieldState. The TextInput element redraws itself either way. Our settings view should re-render
+too, because EntityMap::get records every entity it reads. Reading the text through 0x952f3f0
+reads the RichTextState, so a notify on it invalidates our view. Verify at runtime by counting
+detour calls while typing; the fallback is the 0x405 redraw (section 3.4), sent from a timer while the page is open.
+
+**Build sequence.**
+
+Create state once (first render of the page, inside the `section` detour):
+
+1. `app = *(void**)cx`; `window` is the detour's fifth argument.
+2. `cx_new(&g_search /*static, 0x20 bytes*/, app, window)` via 0x5c2b8bc.
+3. Keep `g_search` for the life of the process. Never drop it. Dropping would need 0x9c26e10
+   plus 0x1596910 on `&g_search+8`, on the UI thread.
+4. Optional initial value: run the set sequence (step 9) once.
+
+Build the input each frame (inside the detour):
+
+5. `TextInput::new(&ti, &g_search)` (0x8f83040). This clones the handle, so `g_search` is untouched.
+6. `.placeholder(&ti2, &ti, &ss)` (0x6679e5b) and/or `.label` (0xd16d678). Each one moves `ti`
+   into `ti2`, so alternate two 0x310 buffers. Use static tag 0x18 SharedStrings (section 2.3).
+7. `Div::child<TextInput>(&row2, &row, &ti2)` (0xd1bb565), or `into_any` (0x9309980) followed by
+   `Div::child<AnyElement>` (0x9a432b0).
+
+Read the text each frame (same detour, before the filtered list is built):
+
+8. Read the text:
+   1. `field = EntityMap::get(app+0x28, g_search.id_lo, g_search.id_hi)` (0x9b5a4a0). If `rax`
+      is 0, skip filtering this frame.
+   2. `text_get(&ss, field, app)` (0x952f3f0).
+   3. Decode `ss`:
+      - tag < 0x18: inline, len = tag, bytes at +1;
+      - tag 0x18: ptr at +8, len at +16;
+      - tag 0x19: `Arc<str>`, data at `*(ptr@+8) + 0x10`, len at +16 [M].
+   4. Copy the text into Cinder memory, then `0x8200(&ss)`. Without the drop, every frame leaks
+      one Arc when the text is 24 bytes or longer.
+   5. Compare with the last seen text; refilter only on change.
+   6. `0x956f8c0(&ss, field)` (cached +0x98) is a cheaper alternative. It needs the same drop,
+      and it only works if FieldState syncs +0x98 on every keystroke. That is likely, since
+      Discord's forms read it, but it is [M]. Prefer 0x952f3f0, which reads the live text.
+
+Set the text (only on an explicit action such as "clear", never every frame, because set_value
+notifies and would loop):
+
+9. Set the text:
+   1. `String s = {cap = 0, ptr = utf8, len = n}`. cap 0 means 0x18425 copies the bytes and
+      never frees ours. cap must not be -1, which is the "taken" sentinel.
+   2. Set `u8 done = 0`.
+   3. Build `env = {&s, &g_search, &done}`.
+   4. Call `update_entity(app, &g_search, "mana_gpui::field_state::FieldState", 0x22, &env,
+      0x11b56348)` (0x9b8cef0).
+   5. Check `done == 1`.
+   6. This reuses Discord's own closure (0x45a7a10). We pass no code pointer of ours, so CFG
+      is not involved.
+   7. Discord does exactly this at 0x461be14.
+
+**Risks.**
+
+- Never call `update_entity` on `g_search` while it is already leased (from inside its own
+  update or its render). Our detour runs in the settings view's render, which is safe.
+- A `field` pointer from EntityMap::get is only valid until the next update. Fetch it again
+  after step 9.
+- Window lifetime: the RichTextState is tied to the window passed in step 2. If settings live in
+  a different `Zed::Window` later, or the window is recreated, create a new entity. Key
+  `g_search` by the window pointer and leak the old one.
+- `cx_new` flushes effects (0x9b86770) inside a render. Discord does the same lazily, but log the
+  first creation.
 
 ### 2.9 Icons, theme colors, scroll [G]
 
@@ -645,3 +781,17 @@ For each plugin, in a stable order (sorted by name):
 | Rc<dyn> drop (Option) / drop_slow | 0x64510 / 0x88905f0 | H |
 | GPUI WndProc / draw(force) | 0xd4361f0 / 0xd40c070 | H |
 | validation token | `*(u64*)(Weak ptr from GWLP_USERDATA + 0x1ac8)` | H |
+| cx_new(FieldState) (out, App*, Window*) | 0x5c2b8bc (twin 0x2506fc2) | H |
+| FieldState::new thunk single / multiline / inner | 0x956eab0 / 0x956d7e0 / 0x956ead0 | H |
+| TextInput::new(out, &Entity) / into_any / Div::child<TextInput> | 0x8f83040 / 0x9309980 / 0xd1bb565 | H |
+| TextInput label / label(&str) | 0xd16d678 (+0x160) / 0xd16d713 | H / M |
+| TextInput placeholder / aria label / description / error | 0x6679e5b (+0x1d8) / 0x6679dc0 (+0x1f0) / 0xd16d011 / 0xd16d34c | M |
+| EntityMap::get(app+0x28, id_lo, id_hi) | 0x9b5a4a0 | H |
+| FieldState text (live) / value (cached +0x98) | 0x952f3f0 / 0x956f8c0 | H |
+| SharedString drop / from(&str) / from(String) | 0x8200 / 0xaefc9a9 / 0x18425 | H |
+| FieldState::set_value(String) / (SharedString) | 0xcac3c93 / 0x9405a50 | H / M |
+| App::update_entity (dyn) | 0x9b8cef0 | H |
+| set_value closure vtable / call_mut | 0x11b56348 / 0x45a7a10 | H |
+| FieldState type name (len 0x22) / TypeId | 0x11b48788 / 0x115f9d90 | H |
+| Entity clone / downgrade / strong release / weak drop | 0x9c26b40 / 0x9b656e0 / 0x9c26e10 / 0x1596910 | H / H / M / H |
+| App::notify (app, id_lo, id_hi) | 0x9b8e350 | M |

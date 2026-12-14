@@ -7,6 +7,6 @@ bool native_page_init(uint8_t* exe_base);
 bool native_page_ready();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
-bool native_page_build(int page, void* out);
+bool native_page_build(int page, void* out, void* window, void* cx);
 // Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
 void native_page_request_redraw();

@@ -131,7 +131,7 @@ void hook_changed(uint8_t* state, void* cx) {
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
     if (ours() && native_page_ready()) {
         int i = index_of(state[g_page_off]);
-        if (i >= 0 && native_page_build(i, out)) return out;
+        if (i >= 0 && native_page_build(i, out, window, cx)) return out;
     }
     return g_dispatch(out, state, data, vt, window, cx);
 }

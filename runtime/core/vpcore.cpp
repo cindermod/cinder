@@ -282,6 +282,13 @@ uint8_t* cinder_symbol(const char* name) {
     return g_exe + s.rva;
 }
 
+// Like cinder_symbol, but silent when the name is not in the map (optional symbols).
+uint8_t* cinder_symbol_opt(const char* name) {
+    Symbol s;
+    if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
+    return cinder_symbol(name);
+}
+
 bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* target = cinder_symbol(name);
     if (!target) return false;

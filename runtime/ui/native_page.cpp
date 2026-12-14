@@ -21,6 +21,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
+#include "core/symbols.h"
 extern void vp_log(const char* fmt, ...);
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 
@@ -32,7 +33,8 @@ enum Fn {
     F_DIV, F_FLEX, F_FLEX_COL, F_GAP, F_SPACING, F_CHILD_DIV, F_CHILD_STR, F_DIV_INTO_ANY,
     F_SW_NEW, F_SW_LABEL, F_SW_DESC, F_SW_ROW, F_ALLOC, F_WNDPROC,
     F_ITEMS_CENTER, F_CHILD_ANY, F_BTN_NEW, F_CHILD_BTN,
-    F_SEL_NEW, F_SEL_LABEL, F_SEL_OPT_NEW, F_SEL_OPTIONS, F_SEL_VALUE, F_SEL_INTO_ANY, F_COUNT
+    F_SEL_NEW, F_SEL_LABEL, F_SEL_OPT_NEW, F_SEL_OPTIONS, F_SEL_VALUE, F_SEL_INTO_ANY,
+    F_FIELD_NEW, F_INPUT_NEW, F_INPUT_PLACEHOLDER, F_CHILD_INPUT, F_ENTITY_GET, F_FIELD_TEXT, F_COUNT
 };
 
 struct FnSpec { const char* name; uint32_t rva; uint8_t head[16]; };
@@ -63,6 +65,12 @@ const FnSpec kFns[F_COUNT] = {
     {"select_options", 0xd1740a3, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45}},
     {"select_value", 0xd173e4d, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45}},
     {"select_into_any", 0x937be50, {0x56,0x48,0x81,0xec,0xf0,0x07,0x00,0x00,0x48,0x89,0xce,0x48,0x8d,0x4c,0x24,0x30}},
+    {"field_state_new", 0x5c2b8bc, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0xb0,0x02,0x00,0x00,0x48,0x8d,0xac}},
+    {"text_input_new", 0x8f83040, {0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x81,0xc1,0x98,0x02,0x00,0x00,0xe8}},
+    {"text_input_placeholder", 0x6679e5b, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8d,0x6c,0x24,0x40,0x48,0xc7,0x45}},
+    {"child_text_input", 0xd1bb565, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45}},
+    {"entity_map_get", 0x9b5a4a0, {0x55,0x56,0x57,0x48,0x83,0xec,0x30,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45,0xf8}},
+    {"field_state_text", 0x952f3f0, {0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x88,0x00,0x00,0x00,0x48}},
 };
 
 void* g_fn[F_COUNT] = {};
@@ -77,6 +85,8 @@ struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
 struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
+struct alignas(16) InputBuf { uint8_t b[0x340]; };
+constexpr size_t kInput = 0x310;
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
@@ -105,6 +115,12 @@ using SelOptNew = void* (*)(void* out, const char* value, size_t value_len, SStr
 struct RVec { size_t cap; void* ptr; size_t len; };
 using SelOptions = void* (*)(void* out, void* self, RVec* v);
 using IntoAnyLoc = void* (*)(void* out, void* self, const Location*);
+using FieldNew = void* (*)(void* out, void* app, void* window);
+using InputNew = void* (*)(void* out, const void* entity);
+using InputStr = void* (*)(void* out, void* self, SStr* s);
+using EntityGet = void* (*)(void* map, uint32_t id_lo, uint32_t id_hi);
+using FieldText = SStr* (*)(SStr* out, void* field, void* app);
+
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
 
@@ -236,6 +252,13 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
 
 // ------------------------------------------------------------------ building
 
+// Phoenix's spacing scale (token -> px at the current UI scale). When it is not found on this
+// build, the base scale (4px a step) is used instead.
+float spacing(uint8_t token) {
+    if (g_fn[F_SPACING]) return fn<Spacing>(F_SPACING)(token);
+    return token * 4.0f;
+}
+
 // div() + flex + flex_col (+ gap): a vertical stack.
 void column(DivBuf& out, float gap_token) {
     DivBuf a, b;
@@ -243,7 +266,7 @@ void column(DivBuf& out, float gap_token) {
     fn<DivMap>(F_FLEX)(b.b, a.b);
     fn<DivMap>(F_FLEX_COL)(a.b, b.b);
     if (gap_token > 0) {
-        float px = fn<Spacing>(F_SPACING)((uint8_t)gap_token);
+        float px = spacing((uint8_t)gap_token);
         fn<DivGap>(F_GAP)(out.b, a.b, px);
     } else {
         memcpy(out.b, a.b, kDiv);
@@ -291,7 +314,7 @@ void row(DivBuf& out) {
     div_map(out, F_FLEX);
     div_map(out, F_ITEMS_CENTER);
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, out.b, fn<Spacing>(F_SPACING)(4));
+    fn<DivGap>(F_GAP)(t.b, out.b, spacing(4));
     memcpy(out.b, t.b, kDiv);
 }
 
@@ -397,6 +420,72 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
     }
 }
 
+// Plugin search: Phoenix's text field. Its state (an Entity<FieldState>, a 0x20-byte handle) is
+// created once and kept for the session; the text is read back every frame.
+alignas(16) uint8_t g_search[0x20];
+bool g_search_made = false;
+void* g_app = nullptr;      // App*, from the current render
+void* g_window = nullptr;   // Window*, from the current render
+
+// Copies a SharedString's text out (inline, static or Arc<str>).
+std::string sstr_text(const SStr& s) {
+    if (s.tag < 0x18) return std::string((const char*)&s + 1, s.tag);
+    if (s.tag == 0x18) return std::string(s.ptr, s.len);
+    if (s.tag == 0x19 && s.ptr) return std::string(s.ptr + 0x10, s.len);   // ArcInner {strong, weak, data}
+    return std::string();
+}
+
+// Drops our reference to an Arc-backed SharedString (tag 0x19). Phoenix's own drop is a tiny
+// leaf function with many identical copies, so it cannot be found by pattern; instead the strong
+// count is decremented here. The field keeps its own reference, so the count never reaches zero
+// through us; if it would, the string is leaked rather than freed with Phoenix's allocator.
+void sstr_release(SStr& s) {
+    if (s.tag != 0x19 || !s.ptr) return;
+    volatile LONG64* strong = (volatile LONG64*)s.ptr;
+    for (LONG64 c = *strong; c > 1;) {
+        LONG64 seen = InterlockedCompareExchange64(strong, c - 1, c);
+        if (seen == c) return;
+        c = seen;
+    }
+}
+
+std::string search_text() {
+    if (!g_search_made || !g_app) return std::string();
+    uint32_t id_lo, id_hi;
+    memcpy(&id_lo, g_search, 4);
+    memcpy(&id_hi, g_search + 4, 4);
+    void* field = fn<EntityGet>(F_ENTITY_GET)((uint8_t*)g_app + 0x28, id_lo, id_hi);
+    if (!field) return std::string();
+    SStr t{};
+    fn<FieldText>(F_FIELD_TEXT)(&t, field, g_app);
+    std::string r = sstr_text(t);
+    sstr_release(t);
+    return r;
+}
+
+void add_search(DivBuf& root) {
+    if (!g_search_made) {
+        fn<FieldNew>(F_FIELD_NEW)(g_search, g_app, g_window);
+        g_search_made = true;
+        vp_log("native page: search field created");
+    }
+    InputBuf a, b;
+    fn<InputNew>(F_INPUT_NEW)(a.b, g_search);
+    SStr ph = sstr("Search for a plugin...");
+    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
+    DivBuf t;
+    fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+    memcpy(root.b, t.b, kDiv);
+}
+
+bool contains_ci(const char* hay, const std::string& needle) {
+    if (needle.empty()) return true;
+    if (!hay) return false;
+    std::string h(hay);
+    auto lower = [](std::string x) { for (auto& c : x) c = (char)tolower((unsigned char)c); return x; };
+    return lower(h).find(lower(needle)) != std::string::npos;
+}
+
 void build_cinder(DivBuf& root) {
     add_text(root, "Cinder: plugins for Discord's new desktop app.");
     add_text(root, "Plugins and themes are in the pages below. Changes save at once.");
@@ -420,11 +509,14 @@ void build_plugins(DivBuf& root) {
     for (size_t i = 0; i < order.size(); i++) order[i] = i;
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return _stricmp(ps[a].name, ps[b].name) < 0; });
     int filter = g_filter;
+    add_search(root);
+    std::string query = search_text();
     add_select(root, "cinder-pl-filter", "Show", {kFilters[0], kFilters[1], kFilters[2], kFilters[3]}, filter, action(K_FILTER));
     for (size_t i : order) {
         const PluginDef& p = ps[i];
         bool enabled = cinder_plugin_enabled(p.name, p.enabledByDefault);
         if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty())) continue;
+        if (!contains_ci(p.name, query) && !contains_ci(p.description, query)) continue;
         const std::string& id = intern(std::string("cinder-pl-") + p.name);
         add_switch(root, id.c_str(), enabled, p.name, p.description, action(K_ENABLE, i));
         if (p.options.empty()) continue;
@@ -485,15 +577,27 @@ uint32_t find_token_offset(const uint8_t* wndproc) {
 std::atomic<int> g_builds{0};
 }  // namespace
 
+// Each function is taken from vp-symbols.json ("ui_<name>", found by pattern when the patcher
+// ran on this build), else from the fixed table for 2.0.101321 when its first bytes still match.
 bool native_page_init(uint8_t* exe) {
+    int from_map = 0;
     for (int i = 0; i < F_COUNT; i++) {
-        uint8_t* p = exe + kFns[i].rva;
-        if (memcmp(p, kFns[i].head, sizeof kFns[i].head) != 0) {
-            vp_log("native page: %s does not match this build, native pages off", kFns[i].name);
+        char sym[64];
+        snprintf(sym, sizeof sym, "ui_%s", kFns[i].name);
+        uint8_t* p = cinder_symbol_opt(sym);
+        if (p) {
+            from_map++;
+        } else if (memcmp(exe + kFns[i].rva, kFns[i].head, sizeof kFns[i].head) == 0) {
+            p = exe + kFns[i].rva;
+        } else if (i == F_SPACING) {
+            vp_log("native page: spacing not found, using 4px steps");
+        } else {
+            vp_log("native page: %s not found on this build, native pages off", kFns[i].name);
             return false;
         }
         g_fn[i] = p;
     }
+    vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_token_off = find_token_offset((const uint8_t*)g_fn[F_WNDPROC]);
     vp_log("native page: ready (redraw token at +%#x)", g_token_off);
     g_ready = true;
@@ -502,8 +606,10 @@ bool native_page_init(uint8_t* exe) {
 
 bool native_page_ready() { return g_ready; }
 
-bool native_page_build(int page, void* out) {
-    if (!g_ready) return false;
+bool native_page_build(int page, void* out, void* window, void* cx) {
+    if (!g_ready || !cx) return false;
+    g_app = *(void**)cx;
+    g_window = window;
     DWORD code = 0;
     bool ok = build_guarded(page, out, &code);
     int n = ++g_builds;
