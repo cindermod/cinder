@@ -400,6 +400,7 @@ void register_plugins() {
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
             if (o.contains("choices") && o["choices"].is_array())
                 for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
+            if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);

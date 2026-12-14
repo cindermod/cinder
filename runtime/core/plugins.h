@@ -20,6 +20,7 @@ struct PluginOption {
     const char* description;
     nlohmann::json def;                     // default value
     std::vector<SelectChoice> choices = {}; // Select only
+    bool multiline = false;                 // String only: edited in a multi-line box (Vencord's STRING multiline)
 };
 
 struct PluginDef {
