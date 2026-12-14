@@ -48,10 +48,15 @@ export {
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
 } from "cinder/stores";
 
-// UserUtils.getUser: from the store (Cinder has no authenticated REST client for plugins yet).
+// UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
 import { UserStore as _Users } from "cinder/stores";
+import { RestAPI as RestAPI_ } from "cinder/rest";
+export { RestAPI } from "cinder/rest";
 export const UserUtils = {
-    getUser: id => { const u = _Users.getUser(id); return u ? Promise.resolve(u) : Promise.reject(new Error(`user ${id} not cached`)); },
+    getUser: id => {
+        const u = _Users.getUser(id);
+        return u ? Promise.resolve(u) : RestAPI_.get({ url: `/users/${id}` }).then(r => r.body);
+    },
 };
 export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
 export const useRef = v => ({ current: v }), useCallback = f => f, useReducer = (r, s) => [s, () => { }];

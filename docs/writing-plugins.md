@@ -61,7 +61,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `React` (`createElement` only), stores: `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `React` (`createElement` only), stores: `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore` |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
@@ -71,6 +71,12 @@ Imports use Vencord's paths. What exists:
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
 | `@utils/misc` | `sleep`, `pluralise`, `openUrl`, ... |
+
+`RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
+Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
+resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
+network) rejects; the status of a failed request is not available yet. `url` is relative to the
+API root (`/users/@me`); requests are only sent once Phoenix has made one of its own.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fetch` (with
 `Headers`/`Response`), `URL`, `URLSearchParams`, `open(url)`, all of ES2023.

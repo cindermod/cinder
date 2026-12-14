@@ -455,6 +455,7 @@
 
         messageMenu, menuAction,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
+        restDone: (...a) => globalThis.__cinderRestDone?.(...a),
 
         // Runs due timers; returns ms until the next one (-1: none).
         tick() {
