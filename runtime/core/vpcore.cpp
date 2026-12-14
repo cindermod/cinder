@@ -176,6 +176,7 @@ static void drain_injected(void* transport, uint64_t a5, uint64_t a6) {
 }
 
 static std::wstring g_dir;
+std::wstring native_page_cinder_dir() { return g_dir; }
 
 // --- instant delivery. Queued frames are decoded inside gateway_on_message, which only runs when
 // the gateway task receives a websocket message. gateway_ws_next(out, stream, cx) is the task's
