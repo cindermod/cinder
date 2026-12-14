@@ -26,3 +26,5 @@ sandbox-phx/
 /settings_test.json
 runtime/plugins/*/test/*.exe
 runtime/plugins/*/test/*.jsonl
+runtime/*.jsonl
+runtime/settings_test.json
