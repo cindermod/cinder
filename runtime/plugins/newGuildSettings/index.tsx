@@ -6,7 +6,7 @@
  * accept (POST /invites/:code) or join (PUT /guilds/:id/members/@me) succeeds, or when a join
  * request is approved. The settings are saved with Discord's API through Phoenix's client
  * (PATCH /users/@me/guilds/:id/settings, what Discord's updateGuildNotificationSettings sends).
- * The "Apply NewGuildSettings" server context-menu item and "Show all channels" are not
+ * The server menu has "Apply NewGuildSettings", as on Vencord. "Show all channels" is not
  * available on Phoenix yet.
  */
 
@@ -14,7 +14,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { RestAPI, UserStore } from "@webpack/common";
+import { Menu, RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("NewGuildSettings");
 
@@ -90,6 +90,16 @@ export default definePlugin({
     authors: [Devs.Glitch, Devs.Nuckyz, Devs.carince, Devs.Mopi, Devs.GabiRP],
     settings,
     applyDefaultSettings,
+
+    contextMenus: {
+        "guild-context"(children, { guild }) {
+            if (!guild?.id) return;
+            children.push(
+                <Menu.MenuItem label="Apply NewGuildSettings" id="vc-newguildsettings-apply" icon="Settings"
+                    action={() => applyDefaultSettings(guild.id)} />
+            );
+        },
+    },
 
     httpResponse: {
         // Accepting an invite: the response is the invite, with the guild it belongs to.

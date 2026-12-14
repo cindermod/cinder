@@ -38,3 +38,9 @@ bool context_menu_install();
 
 // Phoenix icon enum value for a name, -1 if unknown.
 int phoenix_icon(const std::string& name);
+
+// Turns a freshly built stock item (Phoenix's 0x210-byte menu item, with an Rc<dyn Fn> click closure
+// at +0x10) into `item`: label, id (at most 23 bytes, inline), icon, danger, and a click that runs
+// item.action(0) instead of the stock closure. Used by ui/nav_menus.cpp, whose callers checked the
+// item layout.
+void context_menu_convert_item(uint8_t* out, const MenuItem& item);

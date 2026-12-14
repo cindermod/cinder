@@ -396,6 +396,32 @@
         return JSON.stringify({ hide, add });
     }
 
+    // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
+    // (user-context, channel-context, gdm-context, guild-context): JSON [{plugin, id, label, icon, danger}].
+    function navMenu(navId, a, b) {
+        const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
+        const out = [];
+        for (const p of plugins) {
+            if (!p.started) continue;
+            const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
+            if (p.contextMenus?.[navId]) entries.push({ plugin: p.name, fn: p.contextMenus[navId] });
+            if (!entries.length) continue;
+            const children = [];
+            const props = { ...base, navId };
+            for (const e of entries) {
+                try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }
+            }
+            const stock = new Set(), added = [];
+            collect(children, stock, added);
+            for (const it of added) {
+                actions.set(`${p.name}\0${it.id}`, it.action);
+                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger" });
+            }
+        }
+        return JSON.stringify(out);
+    }
+
     function menuAction(pluginName, id) {
         const fn = actions.get(`${pluginName}\0${id}`);
         try { fn?.(); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
@@ -611,7 +637,7 @@
             return parts.join("  ·  ");
         },
 
-        messageMenu, menuAction,
+        messageMenu, menuAction, navMenu,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),

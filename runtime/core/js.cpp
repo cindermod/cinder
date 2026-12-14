@@ -719,6 +719,19 @@ void cinder_js_start() {
     CreateThread(nullptr, 1 << 20, js_thread, nullptr, 0, nullptr);
 }
 
+// The items plugins add to a menu Phoenix builds natively (ui/nav_menus.cpp), by Vencord navId:
+// JSON [{plugin, id, label, icon, danger}]. a/b are the menu's target ids (user + guild, channel, guild).
+std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b) {
+    if (!g_ctx) return "";
+    JsScope js(250);
+    return call_cinder("navMenu", {nav, a ? std::to_string(a) : std::string(), b ? std::to_string(b) : std::string()});
+}
+
+// A click on a plugin's item in one of those menus: runs its action on the JS thread.
+void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
+    post([plugin, id] { call_cinder("menuAction", {plugin, id}); });
+}
+
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {

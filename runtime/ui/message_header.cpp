@@ -135,10 +135,9 @@ std::string author_name_for(uint64_t id, const std::string& name) {
     bool asked = cinder_js_message_author_name(id, name, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_names.size() >= kMaxCache) g_names.clear();
-    if (text == "\x01") {   // author not known yet: ask again in about a second, not on every draw
-        g_names[key] = {std::string(), now - (kTtlMs > 1000 ? kTtlMs - 1000 : 0)};
-        return std::string();
-    }
+    // Author not known yet: not cached, so the redraw that follows its loading asks again (as for
+    // decorations). Only snowflake-shaped ids get here.
+    if (text == "\x01") return std::string();
     if (!asked) {
         auto it = g_names.find(key);
         return it != g_names.end() ? it->second.text : std::string();

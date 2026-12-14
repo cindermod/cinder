@@ -595,6 +595,24 @@ export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGu
 // The server a channel belongs to (messages loaded over REST carry no guild_id).
 C.channelGuild = id => channels.get(id)?.guild_id;
 
+// Props of a Vencord context menu (by navId) for the menus Phoenix builds natively (ui/nav_menus.cpp).
+// a and b are the menu's target ids: user + guild, channel, or guild.
+C.navMenuProps = (navId, a, b) => {
+    switch (navId) {
+        case "user-context":
+            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: undefined };
+        case "channel-context":
+        case "gdm-context":
+        case "thread-context": {
+            const channel = channels.get(a) ?? { id: a };
+            return { channel, guild: channel.guild_id ? guilds.get(channel.guild_id) : undefined };
+        }
+        case "guild-context":
+            return { guild: guilds.get(a) ?? { id: a } };
+    }
+    return {};
+};
+
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
     for (const list of messages.values()) { const m = list.get(id); if (m) return m; }

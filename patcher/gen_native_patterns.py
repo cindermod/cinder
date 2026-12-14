@@ -47,6 +47,13 @@ FUNCS = {
     # role colours (runtime/ui/role_colors.cpp)
     "voice_user_row": 0x543b515,
     "voice_name_leaf": 0x512b016,
+    # message header author name (runtime/ui/message_header.cpp)
+    "header_author_name": 0x6b620b8,
+    # user, channel, group DM and server menus (runtime/ui/nav_menus.cpp)
+    "menu_user_build": 0x152e280, "menu_user_collect": 0x152dd21, "menu_channel_build": 0x40485e5,
+    "menu_gdm_build": 0x2f63540, "menu_finish": 0x71ec47d, "menu_item_new_u64": 0x4005850,
+    "menu_items_push": 0x403a8cb, "menu_guild_build": 0x740398b, "menu_guild_finish": 0x7402650,
+    "menu_guild_click": 0x740290e, "menu_guild_item_new": 0x828488b, "menu_guild_items_push": 0x73fc2d0,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
