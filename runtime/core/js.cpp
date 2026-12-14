@@ -192,6 +192,14 @@ JSValue n_setting_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     std::string s = v.dump();
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
+// The whole plugins.<name> object as JSON, or undefined (for migratePluginSettings).
+JSValue n_plugin_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    json v = cinder_plugin_settings(arg_str(ctx, argv[0]).c_str());
+    if (!v.is_object()) return JS_UNDEFINED;
+    std::string s = v.dump();
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
 JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
     json v = json::parse(arg_str(ctx, argv[2]), nullptr, false);
@@ -445,7 +453,7 @@ void install_native() {
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
-        {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
+        {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
     };

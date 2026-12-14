@@ -5,14 +5,14 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 47, partial 11, n/a 12, stock 4, todo 20, unknown 3
+Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
 | AccountPanelServerProfile | todo D | needs UI_INJECT |
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
-| BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image. Not possible: images on other hosts (so no Vencord donor/contributor badges), `component` badges, `onClick` |
+| BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image, `getBadges`. The badges are also listed in \"Your badges\" (`GET /users/@me/badges`, opened by clicking a badge on your own profile) with name and rarity, checked live. Click on other users' profiles untested. Tooltips did not show on hover for Discord's own badges either (synthetic mouse input), so they are unchecked. Not possible: images on other hosts (so no Vencord donor/contributor badges), `component` badges, `onClick` |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterRoleContext | partial | "Copy Role Color" (checked live) and "View Role Icon" (untested here: no role with an icon) in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`). Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none). Needs Developer Mode on (no role menu without it; Vencord turns it on, Cinder cannot yet) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
@@ -32,7 +32,7 @@ Counts: core 8, done 47, partial 11, n/a 12, stock 4, todo 20, unknown 3
 | DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |
 | DynamicImageModalAPI | n/a | React modals |
 | Experiments | done | staff bit on your own user flags (READY/USER_UPDATE) unlocks Phoenix's DevTools sidebar (Experiments, Stores, Triggers, Playgrounds); Ctrl+Shift+I |
-| ExpressionCloner | todo ? | now ExpressionManager in Vencord; needs emoji/sticker UI |
+| ExpressionCloner | partial | Ported as Vencord's current `ExpressionManager` (`runtime/plugins/expressionManager`; settings move over with `migratePluginSettings`, checked live). In the emoji picker's menu: "Clone Emoji to <open server>" (when you may create emojis there; uploads at once, as Phoenix has no upload dialog Cinder can open) and "Delete Emoji" (a second click confirms). Checked live in forge: clone, then delete. Not ported: Edit (Discord's emoji studio), stickers, Remove From Recents, clone from the message/image menus |
 | FakeNitro | done | `runtime/plugins/fakeNitro` |
 | FavoriteEmojiFirst | done | native: favourites first in the `:` autocomplete, kept in sync with the account's favourites (frecency settings via Phoenix's REST client and gateway updates). Vencord's maxCount lift is not ported (Phoenix's list looks capped at 50, not Discord's 10) |
 | FixCodeblockGap | stock | Phoenix leaves no gap between a code block and the text below it (checked live) |
