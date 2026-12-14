@@ -52,7 +52,7 @@ def freeze(icon):
     work = os.path.join(OUT, "pyi")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Cinder",
                     "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "build"), "--specpath", work,
-                    "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch",
+                    "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)

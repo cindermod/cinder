@@ -1,0 +1,229 @@
+"""Generates patcher/native_patterns.py: byte patterns for the Phoenix functions Cinder's native
+settings pages call (runtime/ui/native_page.cpp, kFns).
+
+Each pattern is the start of the function with every part that moves between builds masked out
+(rel32 call/jmp/jcc targets, RIP-relative displacements), made just long enough to match one
+function start only. phxpatch.py looks the patterns up on each new Discord build, so the native
+pages keep working as long as those functions are compiled the same way; when one is not found,
+the runtime falls back to its fixed table and then to the empty page.
+
+Run against the build the fixed RVAs were read from:
+    python patcher/gen_native_patterns.py sandbox-phx/Discord.exe
+"""
+import os
+import sys
+
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from capstone.x86 import X86_OP_MEM, X86_REG_RIP
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from phxpatch import Image, call_target, find_pattern, rip_data, same_code  # noqa: E402
+
+# name in vp-symbols.json -> RVA on 2.0.101321 (same list as kFns in native_page.cpp)
+FUNCS = {
+    "ui_div": 0x9df0510, "ui_flex": 0x9e16740, "ui_flex_col": 0x9e16ae0, "ui_gap": 0x94dd3f0,
+    "ui_child_div": 0x9d6a570, "ui_child_str": 0x9d6a600,
+    "ui_div_into_any": 0x9cd5020, "ui_switch_new": 0xcf20c8e, "ui_switch_label": 0x1fe1f4,
+    "ui_switch_description": 0x1fe050, "ui_switch_row": 0x227776, "ui_alloc_or_oom": 0x14f126,
+    "ui_gpui_wndproc": 0xd4361f0, "ui_items_center": 0x9a68ea0, "ui_child_any": 0x9a432b0,
+    "ui_button_new": 0x84898bf, "ui_child_button": 0x8702b00, "ui_select_new": 0xd173465,
+    "ui_select_label": 0xd173c4b, "ui_select_option_new": 0x78a57d7, "ui_select_options": 0xd1740a3,
+    "ui_select_value": 0xd173e4d, "ui_select_into_any": 0x937be50, "ui_field_state_new": 0x5c2b8bc,
+    "ui_text_input_new": 0x8f83040, "ui_text_input_placeholder": 0x6679e5b, "ui_child_text_input": 0xd1bb565,
+    "ui_style_mut": 0x9e02830, "ui_entity_map_get": 0x9b5a4a0, "ui_field_state_text": 0x952f3f0,
+}
+MIN_LEN, MAX_LEN = 24, 1024
+
+
+def masked(img, rva, length):
+    """Bytes of the function at rva with build-dependent fields masked (None)."""
+    off = img.rva_to_off(rva)
+    raw = bytes(img.data[off:off + length + 16])
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    out = list(raw[:length])
+    for ins in cs.disasm(raw, rva):
+        at = ins.address - rva
+        if at >= length:
+            break
+        for op in ins.operands:
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP and ins.disp_size:
+                for k in range(ins.disp_offset, ins.disp_offset + ins.disp_size):
+                    if at + k < length:
+                        out[at + k] = None
+        if ins.mnemonic in ("call", "jmp") or (ins.mnemonic.startswith("j") and ins.size >= 5):
+            if ins.size >= 5 and ins.bytes[0] in (0xE8, 0xE9, 0x0F):
+                for k in range(ins.size - 4, ins.size):
+                    if at + k < length:
+                        out[at + k] = None
+    return out
+
+
+def to_text(pat):
+    return " ".join("??" if b is None else f"{b:02x}" for b in pat)
+
+
+def differing_calls(img, rva, hits, length):
+    """{offset: target} of calls in our function whose target differs in some other hit."""
+    out = {}
+    for ins in img.disasm(rva, rva + length):
+        if ins.bytes[0] == 0xE8:
+            off = ins.address - rva
+            t = call_target(img, ins.address)
+            if any(call_target(img, h + off) != t for h in hits if h != rva):
+                out[off] = t
+    return out
+
+
+class Solver:
+    """Finds the shortest pattern (plus call/data pins) that picks out each function."""
+
+    def __init__(self, img):
+        self.img = img
+        self.funcs = dict(FUNCS)
+        self.done = {}        # name -> spec
+        self.failed = set()
+        self.busy = set()     # names being solved (cycle guard)
+
+    def name_for(self, rva):
+        for k, v in self.funcs.items():
+            if v == rva:
+                return k
+        name = f"ui_aux_{rva:x}"
+        self.funcs[name] = rva
+        return name
+
+    def solve(self, name):
+        if name in self.done:
+            return self.done[name]
+        if name in self.failed or name in self.busy:
+            return None
+        self.busy.add(name)
+        try:
+            spec = self._solve(name, self.funcs[name])
+        finally:
+            self.busy.discard(name)
+        if spec is None:
+            self.failed.add(name)
+        else:
+            self.done[name] = spec
+        return spec
+
+    def _solve(self, name, rva):
+        img = self.img
+        try:
+            b, e = img.func_of(rva)
+        except Exception:   # leaf function: no .pdata; its body runs to the first ret
+            e = next(i.address + i.size for i in img.disasm(rva, rva + MAX_LEN) if i.mnemonic == "ret")
+            for n in range(min(MIN_LEN, e - rva), e - rva + 1, 4):
+                pat = to_text(masked(img, rva, n))
+                if find_pattern(img, pat, limit=2, leaf=True) == [rva]:
+                    return {"pattern": pat, "leaf": True}
+            return None
+        if b != rva:
+            sys.exit(f"{name}: {rva:#x} is not a function start ({b:#x})")
+        top = min(MAX_LEN, e - b)
+        for n in sorted(set(list(range(min(MIN_LEN, top), min(top, 256), 8)) + list(range(256, top, 64)) + [top])):
+            pat = to_text(masked(img, rva, n))
+            hits = find_pattern(img, pat, limit=4096)
+            if hits == [rva] or (rva in hits and n >= top and same_code(img, hits)):
+                return pat
+            if n >= top and rva in hits:
+                return self.pin(rva, pat, hits, n)
+        return None
+
+    def unique(self, rva, left):
+        return rva in left and (left == [rva] or same_code(self.img, left))
+
+    def pin(self, rva, pat, hits, n):
+        """Twins with the same bytes: tell them apart by where their calls land (on functions
+        that can themselves be found) or by the data their RIP operands point at."""
+        img = self.img
+        diff = differing_calls(img, rva, hits, n)
+        known = sorted(diff, key=lambda o: (self.name_for(diff[o]) not in self.done and diff[o] not in FUNCS.values(), o))
+        calls, left = {}, list(hits)
+        for off in known:
+            if self.unique(rva, left):
+                break
+            t = diff[off]
+            narrowed = [h for h in left if call_target(img, h + off) == t]
+            if len(narrowed) == len(left):
+                continue
+            other = self.name_for(t)
+            if self.solve(other) is None:
+                continue
+            calls[off], left = other, narrowed
+        data = {}
+        if not self.unique(rva, left):
+            for ins in img.disasm(rva, rva + n):
+                o = ins.address - rva
+                d = rip_data(img, ins.address)
+                if d and any(rip_data(img, h + o) != d for h in left if h != rva):
+                    data[o] = d
+                    left = [h for h in left if rip_data(img, h + o) == d]
+                    if self.unique(rva, left):
+                        break
+        if not self.unique(rva, left):
+            return None
+        spec = {"pattern": pat}
+        if calls:
+            spec["calls"] = calls
+        if data:
+            spec["data"] = data
+        return spec
+
+
+def near_pin(img, solver, name):
+    """Last resort for a function whose pattern also fits copies that cannot be told apart: pin it
+    at its distance from the nearest found function (a sibling method of the same impl, emitted
+    next to it). The pattern must still match exactly there, so a moved function is refused."""
+    rva = FUNCS[name]
+    b, e = img.func_of(rva)
+    pat = to_text(masked(img, rva, min(MAX_LEN, e - b)))
+    best = None
+    for other, spec in solver.done.items():
+        if other == name or other.startswith("ui_aux_") or (isinstance(spec, dict) and "near" in spec):
+            continue
+        delta = rva - FUNCS[other]
+        if abs(delta) <= 0x4000 and (best is None or abs(delta) < abs(best[1])):
+            best = (other, delta)
+    if not best:
+        return None
+    return {"pattern": pat, "near": {"symbol": best[0], "delta": best[1]}}
+
+
+def main():
+    img = Image(sys.argv[1] if len(sys.argv) > 1 else "sandbox-phx/Discord.exe")
+    solver = Solver(img)
+    missing = []
+    for name in FUNCS:
+        spec = solver.solve(name)
+        if spec is None:
+            spec = near_pin(img, solver, name)
+            if spec:
+                solver.done[name] = spec
+        if spec is None:
+            missing.append(name)
+            print(f"{name}: NO PATTERN (the runtime uses its fixed table for it)")
+            continue
+        pat = spec["pattern"] if isinstance(spec, dict) else spec
+        print(f"{name}: {len(pat.split())} bytes" + (" (pinned)" if isinstance(spec, dict) and ("calls" in spec or "data" in spec) else ""))
+    # Only what the patterns need: requested functions plus aux functions some pin refers to.
+    used = set(FUNCS)
+    for spec in list(solver.done.values()):
+        if isinstance(spec, dict):
+            used |= set(spec.get("calls", {}).values())
+    lines = ['"""Generated by gen_native_patterns.py: do not edit by hand."""', "", "PATTERNS = {"]
+    for name, v in solver.done.items():
+        if name in used:
+            lines.append(f"    {name!r}: {v!r},")
+    lines.append("}")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native_patterns.py")
+    open(path, "w", newline="\n").write("\n".join(lines) + "\n")
+    print("wrote", path)
+    if missing:
+        print(f"{len(missing)} without a pattern:", ", ".join(missing))
+
+
+if __name__ == "__main__":
+    main()

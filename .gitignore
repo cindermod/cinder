@@ -30,3 +30,6 @@ runtime/*.jsonl
 runtime/settings_test.json
 runtime/plugins/*/test/settings_test.json
 installer/out/
+
+# imported Vencord settings (may hold private values)
+sandbox/cinder/import-vencord.json
