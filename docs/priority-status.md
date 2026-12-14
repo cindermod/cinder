@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 40, partial 1, n/a 12, stock 3, todo 38, unknown 3
+Counts: core 8, done 40, partial 2, n/a 12, stock 3, todo 37, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -109,7 +109,7 @@ Counts: core 8, done 40, partial 1, n/a 12, stock 3, todo 38, unknown 3
 | ValidUser | done | `runtime/plugins/validUser` |
 | ViewRaw | done | `runtime/plugins/viewRaw` |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
-| VoiceMessages | todo C | needs REST_CALL, NATIVE, MENU |
+| VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording not yet |
 | VolumeBooster | todo C | needs AUDIO |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
