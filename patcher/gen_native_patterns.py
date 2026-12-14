@@ -63,6 +63,7 @@ FUNCS = {
     "rtc_panel_text": 0x82506fe, "rtc_status_label": 0xc1b1b80,
     "emoji_query": 0xe4b590e,
     "reply_quote": 0xad3f4b3,
+    "member_row_a": 0xbd8f440, "member_row_b": 0xbd93a0b, "member_row_c": 0xf4dd4f9,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

@@ -788,6 +788,17 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
     return true;
 }
 
+// ForceOwnerCrown: the owner of guild `id` (0 when not known). Phoenix's UI thread: false when the
+// JS thread is busy.
+bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    std::string r = call_cinder("guildOwner", {std::to_string(id)});
+    owner = r.empty() ? 0 : std::strtoull(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // CallTimer: ms since this account joined its voice channel (-1 unknown). Phoenix's UI thread:
 // false when the JS thread is busy.
 bool cinder_js_voice_elapsed(long long& ms) {

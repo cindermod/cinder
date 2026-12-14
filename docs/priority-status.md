@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
+Counts: core 8, done 46, partial 8, n/a 12, stock 4, todo 24, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -39,7 +39,7 @@ Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
 | FixDiscordCss | n/a | CSS only |
 | FixSpotifyEmbeds | n/a | Electron webview audio |
 | FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
-| ForceOwnerCrown | todo D | needs UI_INJECT |
+| ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's |
 | FriendInvites | done | `runtime/plugins/friendInvites` |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
 | FullSearchContext | todo D | needs - |
@@ -47,7 +47,7 @@ Counts: core 8, done 45, partial 8, n/a 12, stock 4, todo 25, unknown 3
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
-| MemberListDecoratorsAPI | todo D | needs - |
+| MemberListDecoratorsAPI | todo D | row props found: member_row_a/b/c, MemberRowProps +0x08 guild, +0x240 name (SmolStr), +0x270 user, +0x29e is_owner |
 | MessageAccessoriesAPI | todo D | needs - |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
