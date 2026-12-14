@@ -272,6 +272,7 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 
 static std::string g_symbols_json;
 static uint8_t* g_exe = nullptr;
+uint8_t* cinder_exe_base() { return g_exe; }
 
 uint8_t* cinder_symbol(const char* name) {
     Symbol s;

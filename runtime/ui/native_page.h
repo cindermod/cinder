@@ -1,0 +1,12 @@
+#pragma once
+// Cinder's settings pages built from Phoenix's own GPUI widgets (ui/native_page.cpp).
+#include <cstdint>
+
+// Checks every Phoenix function the pages use against this build. False: native pages stay off.
+bool native_page_init(uint8_t* exe_base);
+bool native_page_ready();
+// On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
+// AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
+bool native_page_build(int page, void* out);
+// Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
+void native_page_request_redraw();

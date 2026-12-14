@@ -15,6 +15,7 @@
 #include <cstring>
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
+#include "ui/native_page.h"
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_symbol(const char* name);
 extern bool cinder_hook(const char* name, void* detour, void** orig);
@@ -34,6 +35,9 @@ Visible g_visible = nullptr;
 Title g_title = nullptr;
 Header g_header = nullptr;
 PageChanged g_changed = nullptr;
+// host::section: (out AnyElement*, host_state, data, vtable, window, cx) -> out
+using Dispatch = void* (*)(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx);
+Dispatch g_dispatch = nullptr;
 
 const uint8_t* g_category = nullptr;    // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
@@ -117,9 +121,19 @@ void hook_changed(uint8_t* state, void* cx) {
     if (ours()) {
         int i = index_of(state[g_page_off]);
         int was = g_shown.exchange(i);
-        if (i != was) settings_panel_show(i);   // -1 hides
+        if (i != was && !native_page_ready()) settings_panel_show(i);   // -1 hides
     }
     g_changed(state, cx);
+}
+
+// The settings body: Cinder's pages are built from Phoenix's widgets. If that is off or fails,
+// the original runs and the jump-table patch gives the borrowed page an empty body.
+void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
+    if (ours() && native_page_ready()) {
+        int i = index_of(state[g_page_off]);
+        if (i >= 0 && native_page_build(i, out)) return out;
+    }
+    return g_dispatch(out, state, data, vt, window, cx);
 }
 
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
@@ -226,5 +240,9 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
+    extern uint8_t* cinder_exe_base();
+    if (native_page_init(cinder_exe_base()) &&
+        !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, (void**)&g_dispatch))
+        vp_log("settings entry: body hook failed, Cinder pages stay empty");
     g_active = true;
 }
