@@ -153,9 +153,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
-        const char* names[3] = {"text_paint", "wrapped_line_paint", "shaped_line_paint"};
+        const char* names[5] = {"text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs",
+                                "rich_text_glyph_runs"};
         bool any = false, body = false;
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 5; k++) {
             Symbol s;
             if (!find_symbol(json, names[k], s)) { vp_log("hook %s: not in symbol map", names[k]); continue; }
             if (!head_matches(exe + s.rva, s.head)) { vp_log("hook %s: bytes do not match this build, skipped", names[k]); continue; }

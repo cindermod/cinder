@@ -109,12 +109,15 @@ std::string one_line(std::string s, size_t max) {
     return s;
 }
 
-// Invisible word markers that render.cpp recolors at paint time. Phoenix lays message text
-// out word by word, so every word of a marked line carries one. Phoenix drops U+200B and U+2060
-// from message text and collapses runs of zero-width characters to the first one, so each
-// marker is a single ZWJ / ZWNJ (both survive and never break a line).
-const char kMarkDeleted[] = "\xE2\x80\x8D";   // U+200D (ZWJ)
-const char kMarkOld[] = "\xE2\x80\x8C";       // U+200C (ZWNJ)
+// Invisible word markers that render.cpp recolors at paint time. Phoenix lays message text out
+// span by span (often word by word), so every word of a marked line carries its own marker, right
+// after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
+// are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
+//   old edit version: "word" ZWNJ (U+200C)
+//   deleted:          "word" VS15 (U+FE0E)
+const char kZwnj[] = "\xE2\x80\x8C";
+const char kVs15[] = "\xEF\xB8\x8E";
+enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
 // Bare markdown syntax at a line start (#, ##, -#, >, >>>, -, *, 1.) must stay untouched.
@@ -127,25 +130,115 @@ bool md_syntax(const std::string& w) {
     return true;
 }
 
-// Marks every word of every line of s (suffix, or prefix for URLs so links stay intact),
-// then appends suffix (already marked) to the last line.
-std::string mark_lines(const std::string& s, const char* mark, const char* suffix = "") {
-    std::string out, word;
+// Last code point of a UTF-8 word.
+uint32_t last_cp(const std::string& w) {
+    size_t i = w.size();
+    while (i > 0 && ((unsigned char)w[i - 1] & 0xC0) == 0x80) i--;
+    if (i == 0) return 0;
+    unsigned char c = w[i - 1];
+    if (c < 0x80) return c;
+    uint32_t cp = c & (c >= 0xF0 ? 0x07 : c >= 0xE0 ? 0x0F : 0x1F);
+    for (size_t k = i; k < w.size(); k++) cp = (cp << 6) | ((unsigned char)w[k] & 0x3F);
+    return cp;
+}
+
+// A marker after an emoji or symbol could change how it is drawn (VS15 asks for text
+// presentation), so those words stay unmarked.
+bool markable(const std::string& w) {
+    uint32_t cp = last_cp(w);
+    return !(cp >= 0x2000 && cp < 0x3000) && cp < 0x1F000 && cp != 0xFE0F && cp != 0x200D;
+}
+
+// Appends the marker for one word (no spaces) to out.
+void mark_word(std::string& out, const std::string& w, Mark mark) {
+    if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
+    out += w + (mark == kMarkDeleted ? kVs15 : kZwnj);
+}
+
+bool is_fence(const std::string& line) {
+    size_t i = line.find_first_not_of(' ');
+    return i != std::string::npos && line.compare(i, 3, "```") == 0;
+}
+
+// Marks one line outside code blocks: every word, an inline `code span` as one unit with the
+// marker just before its closing backticks, markdown syntax at the line start and URLs left
+// alone (a marker would end up inside the link).
+std::string mark_line(const std::string& line, Mark mark) {
+    std::string out, unit;
     bool line_start = true;
     auto flush = [&]() {
-        if (word.empty()) return;
-        if (line_start && md_syntax(word)) out += word;
-        else if (word.find("://") != std::string::npos) out += mark + word;
-        else out += word + mark;
-        word.clear();
+        if (unit.empty()) return;
+        bool code = unit.size() >= 2 && unit.front() == '`' && unit.back() == '`';
+        if (line_start && md_syntax(unit)) out += unit;
+        else if (unit.find("://") != std::string::npos) out += unit;
+        else if (code) {   // Phoenix paints the span word by word: mark each word inside it
+            size_t open = unit.find_first_not_of('`'), close = unit.find_last_not_of('`') + 1;
+            if (open == std::string::npos || open >= close) { out += unit; }
+            else {
+                out += unit.substr(0, open);
+                std::string w;
+                for (size_t k = open; k <= close; k++) {
+                    if (k == close || unit[k] == ' ') {
+                        mark_word(out, w, mark);
+                        w.clear();
+                        if (k < close) out += ' ';
+                    } else w += unit[k];
+                }
+                out += unit.substr(close);
+            }
+        } else {
+            // The marker goes before closing markdown delimiters (**bold**, ~~x~~, ||x||) so it
+            // stays inside the styled text it belongs to.
+            size_t body = unit.find_last_not_of("*_~|");
+            if (body == std::string::npos) out += unit;
+            else {
+                mark_word(out, unit.substr(0, body + 1), mark);
+                out += unit.substr(body + 1);
+            }
+        }
+        unit.clear();
         line_start = false;
     };
-    for (char c : s) {
-        if (c == ' ' || c == '\n' || c == '\t') { flush(); out += c; if (c == '\n') line_start = true; }
-        else word += c;
+    for (size_t i = 0; i < line.size(); i++) {
+        char c = line[i];
+        if (c == '`' && unit.empty()) {   // code span: take everything up to the matching backticks
+            size_t ticks = line.find_first_not_of('`', i) - i;
+            if (ticks > line.size()) ticks = line.size() - i;
+            size_t end = line.find(std::string(ticks, '`'), i + ticks);
+            if (end != std::string::npos) {
+                unit = line.substr(i, end + ticks - i);
+                i = end + ticks - 1;
+                continue;
+            }
+        }
+        if (c == ' ' || c == '\t') { flush(); out += c; }
+        else unit += c;
     }
     flush();
-    if (*suffix) { out += ' '; word = suffix; line_start = false; flush(); }
+    return out;
+}
+
+// Marks every line of s; code block lines get one marker at the end (inside the block, so the
+// highlighter still sees the same tokens) and the fences stay as they are. suffix (marked like
+// a word) goes at the end of the last line.
+std::string mark_lines(const std::string& s, Mark mark, const char* suffix = "") {
+    std::string out;
+    bool fence = false;
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        if (is_fence(line)) { out += line; fence = !fence; }
+        else if (fence) {   // the whole line as one word, so the highlighter sees the same tokens
+            if (line.empty()) out += line;
+            else mark_word(out, line, mark);
+        }
+        else out += mark_line(line, mark);
+        if (nl == std::string::npos) break;
+        out += '\n';
+        pos = nl + 1;
+    }
+    if (*suffix) out += (fence ? "\n" : " ") + mark_line(suffix, mark);
     return out;
 }
 

@@ -49,17 +49,25 @@ int main() {
     fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":true}}})", f); fclose(f);
     Sleep(1100);
     msglog_set_styled(true);
-    const std::string OLD = "\xE2\x80\x8C", DEL = "\xE2\x80\x8D";
-    const std::string HIST = "line" + OLD + " one" + OLD + "\nline" + OLD + " two" + OLD + " (edited)" + OLD + "\n";
+    const std::string M = "\xE2\x80\x8C", D = "\xEF\xB8\x8E";   // after each word: ZWNJ = old version, VS15 = deleted
+    const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"120","channel_id":"900","content":"line one\nline two","author":{"id":"45","username":"d"}}})J");
     auto se = nlohmann::json::parse(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"120","channel_id":"900","content":"new","author":{"id":"45","username":"d"}}})J"), nullptr, false);
     check(!se.is_discarded() && se["d"]["content"] == HIST + "new", "styled edit: old version above, faded markers");
     auto sd = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"120","channel_id":"900"}})J"), nullptr, false);
-    check(!sd.is_discarded() && sd["d"]["content"] == HIST + "new" + DEL, "styled delete: red marker, no badge line");
+    check(!sd.is_discarded() && sd["d"]["content"] == HIST + "new" + D, "styled delete: red marker, no badge line");
     // markdown syntax and URLs keep working
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"121","channel_id":"900","content":"# big https://x.y/z","author":{"id":"45","username":"d"}}})J");
     auto su = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"121","channel_id":"900"}})J"), nullptr, false);
-    check(!su.is_discarded() && su["d"]["content"] == "# big" + DEL + " " + DEL + "https://x.y/z", "heading kept, URL marked in front");
+    check(!su.is_discarded() && su["d"]["content"] == "# big" + D + " https://x.y/z", "heading kept, URL left alone");
+    // code blocks, inline code, emoji
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"122","channel_id":"900","content":"see `a b` now \ud83d\ude00\n```js\nlet x = 1;\n```\nend","author":{"id":"45","username":"d"}}})J");
+    auto sc = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"122","channel_id":"900"}})J"), nullptr, false);
+    check(!sc.is_discarded() && sc["d"]["content"] == "see" + D + " `a" + D + " b" + D + "` now" + D + " \xF0\x9F\x98\x80\n```js\nlet x = 1;" + D + "\n```\nend" + D,
+          "fences untouched, code lines marked at the end, code span marked inside, emoji unmarked");
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"123","channel_id":"900","content":"**bold** ~~x~~ **","author":{"id":"45","username":"d"}}})J");
+    auto sb = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"123","channel_id":"900"}})J"), nullptr, false);
+    check(!sb.is_discarded() && sb["d"]["content"] == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

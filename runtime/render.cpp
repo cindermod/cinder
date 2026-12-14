@@ -33,10 +33,11 @@ constexpr size_t kLineSize = 0x38, kRunSize = 0x5c;
 constexpr size_t kLineRuns = 0x08, kLineRunsLen = 0x10, kLineText = 0x18;
 constexpr size_t kRunColor = 0x4c;
 
-const uint8_t kDel[3] = {0xE2, 0x80, 0x8D};   // U+200D ZWJ
-const uint8_t kOld[3] = {0xE2, 0x80, 0x8C};   // U+200C ZWNJ
+// msglog.cpp marks old edit versions with "word" ZWNJ and deleted text with "word" VS15.
+const uint8_t kZwnj[3] = {0xE2, 0x80, 0x8C};   // U+200C
+const uint8_t kVs15[3] = {0xEF, 0xB8, 0x8E};   // U+FE0E
 
-volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_lines = 0, g_logged = 0;
+volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_lines = 0;
 bool g_ok = false;
 
 // Vencord's deleted-text color, #f04747, as gpui Hsla.
@@ -54,44 +55,86 @@ bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
     return false;
 }
 
+// Text of the rich_text span being painted (ctx 4) and its LineLayout, for the runs paint (ctx 3).
+thread_local const uint8_t* g_span_text = nullptr;
+thread_local const uint8_t* g_span_layout = nullptr;
+
 void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     const uint8_t* t; size_t n;
-    if (!line_text(text, &t, &n) || n < 3 || n > (1u << 20)) return;
-    size_t e = n;   // words may carry their trailing space
-    while (e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\n')) e--;
+    if (!line_text(text, &t, &n) || n < 4 || n > (1u << 20)) return;
+    // Word markers (msglog.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
+    // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
+    // a space, punctuation or the end of the text. ZWNJs that Persian and other scripts put inside
+    // words are followed by a letter; a user's own VS15 follows a symbol or emoji, not a letter.
     bool del = false, old = false;
-    if (e >= 3) {
-        del = memcmp(t + e - 3, kDel, 3) == 0 || memcmp(t, kDel, 3) == 0;   // prefix form: URLs
-        old = !del && (memcmp(t + e - 3, kOld, 3) == 0 || memcmp(t, kOld, 3) == 0);
+    for (size_t i = 1; i + 3 <= n && !del; i++) {
+        bool z = !memcmp(t + i, kZwnj, 3), v = !z && !memcmp(t + i, kVs15, 3);
+        if (!z && !v) continue;
+        uint8_t prev = t[i - 1], next = i + 3 < n ? t[i + 3] : ' ';
+        if (prev == ' ' || prev == '\n') continue;
+        if (!(next == ' ' || next == '\n' || (next < 0x80 && ispunct(next)) || next >= 0xE2)) continue;
+        if (v && prev >= 0x80 && prev < 0xC0 && ((i >= 3 && t[i - 3] == 0xE2) || (i >= 4 && t[i - 4] >= 0xF0))) continue;   // after U+2000-2FFF or an emoji
+        if (v) del = true; else old = true;
     }
-    if (!del && !old) {
-        // diagnostics: a line that contains a marker but not at the very end
-        bool has = false;
-        for (size_t i = 0; i + 3 <= n && !has; i++) has = t[i] == 0xE2 && t[i + 1] == 0x80 && (t[i + 2] == 0x8C || t[i + 2] == 0x8D);
-        static const char kEd[] = "(edited)";
-        bool ed = false;
-        for (size_t i = 0; i + 8 <= n && !ed; i++) ed = !memcmp(t + i, kEd, 8);
-        if (has && InterlockedIncrement(&g_logged) <= 12) {
-            char hex[3 * 24 + 1] = {}; size_t k = n < 24 ? n : 24;
-            for (size_t i = 0; i < k; i++) sprintf_s(hex + 3 * i, 4, "%02x ", t[n - k + i]);
-            vp_log("render: %s line, no end marker, n=%zu tail=%s", has ? "marker" : "(edited)", n, hex);
-        }
-        return;
-    }
+    if (del) old = false;
+    if (!del && !old) return;
     if (!runs || nruns > 4096) return;
     for (size_t i = 0; i < nruns; i++) {
-        float* c = (float*)(runs + i * kRunSize + kRunColor);
-        if (del) { c[0] = kRedH; c[1] = kRedS; c[2] = kRedL; }
-        else if (c[3] > 0.5f) c[3] *= 0.5f;   // runs are rebuilt on layout, but never fade twice
+        uint8_t* run = runs + i * kRunSize;
+        float orig[4];
+        memcpy(orig, run + kRunColor, sizeof orig);
+        // The underline and strikethrough styles carry their own copy of the text color: recolor
+        // every copy of it in the run so the lines match the text.
+        for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
+            float* c = (float*)(run + o);
+            if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+            if (del) { c[0] = kRedH; c[1] = kRedS; c[2] = kRedL; }
+            else if (c[3] > 0.5f) c[3] *= 0.5f;   // runs are rebuilt on layout, but never fade twice
+        }
     }
     if (InterlockedIncrement(&g_recolored) <= 4)
         vp_log("render: recolor %s line n=%zu runs=%zu first color=(%.3f %.3f %.3f %.3f)", del ? "deleted" : "old", n, nruns,
                ((float*)(runs + kRunColor))[0], ((float*)(runs + kRunColor))[1], ((float*)(runs + kRunColor))[2], ((float*)(runs + kRunColor))[3]);
 }
 
+// Vencord draws an old version's "(edited)" as a small label. The word is its own text here,
+// shaped once and cached in an Arc<LineLayout> (ArcInner, Phoenix 2.0.101321):
+//   +0x10 runs Vec<ShapedRun> {cap, ptr, len}, +0x28 len, +0x30 font_size f32, +0x34 width f32,
+//   +0x38 ascent f32, +0x3c descent f32
+//   ShapedRun (0x20): {glyphs Vec {cap, ptr, len}, font_id}
+//   ShapedGlyph (0x18): {x f32, y f32, index usize, id}
+// Scaling font_size and the glyph x positions draws it smaller on the same baseline (ascent and
+// descent are left alone). The cache keeps the Arc between frames, so scale only once: a layout
+// is scaled when its font_size is still above kBadgeMin.
+constexpr float kBadgeScale = 0.65f, kBadgeMin = 12.5f;
+volatile LONG g_badges = 0;
+
+void shrink_badge(uint8_t* ll) {
+    float* size = (float*)(ll + 0x30);
+    if (!(*size > kBadgeMin && *size < 64.0f)) return;
+    uint8_t* runs = *(uint8_t**)(ll + 0x18);
+    size_t nr = *(size_t*)(ll + 0x20);
+    if (!runs || nr > 8) return;
+    for (size_t k = 0; k < nr; k++) {
+        uint8_t* g = *(uint8_t**)(runs + 0x20 * k + 0x08);
+        size_t ng = *(size_t*)(runs + 0x20 * k + 0x10);
+        if (!g || ng > 64) return;
+        for (size_t i = 0; i < ng; i++) *(float*)(g + 0x18 * i) *= kBadgeScale;
+    }
+    *(float*)(ll + 0x34) *= kBadgeScale;
+    *size *= kBadgeScale;
+    if (InterlockedIncrement(&g_badges) <= 2) vp_log("render: small (edited) badge, size now %.1f", *size);
+}
+
 // Line entry / WrappedLine: {runs cap, runs ptr, runs len, text, layout}.
 void recolor_line(uint8_t* line) {
     recolor(line + kLineText, *(uint8_t**)(line + kLineRuns), *(size_t*)(line + kLineRunsLen));
+    const uint8_t* t = nullptr; size_t n = 0;
+    if (line_text(line + kLineText, &t, &n)) {
+        while (n > 0 && *t == ' ') { t++; n--; }
+    }
+    if (n >= 11 && !memcmp(t, "(edited)", 8) && !memcmp(t + 8, kZwnj, 3))
+        shrink_badge(*(uint8_t**)(*(uint8_t**)(line + 0x30) + 0x18));
 }
 
 // ShapedLine: {text (SmolStr), layout Arc, runs SmallVec<[DecorationRun; 32]> (data at +0x20, capacity at +0xba0)}.
@@ -101,14 +144,26 @@ void recolor_shaped(uint8_t* sl) {
     else recolor(sl, *(uint8_t**)(sl + 0x20), *(size_t*)(sl + 0x28));
 }
 
-volatile LONG g_kind_calls[3] = {};
+volatile LONG g_kind_calls[5] = {};
 
-// ctx: 0 = TextLayout paint (state), 1 = WrappedLine::paint (line), 2 = ShapedLine::paint (line)
-void __cdecl on_text_paint(uintptr_t ctx, uintptr_t state, uintptr_t, uintptr_t, uintptr_t, uintptr_t) {
+void __cdecl on_text_paint(uintptr_t ctx, uintptr_t state, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
     __try {
-        if (ctx < 3) InterlockedIncrement(&g_kind_calls[ctx]);
+        if (ctx < 5) InterlockedIncrement(&g_kind_calls[ctx]);
         if (ctx == 1) { recolor_line((uint8_t*)state); return; }
         if (ctx == 2) { recolor_shaped((uint8_t*)state); return; }
+        if (ctx == 4) {   // rich_text span painter: remember the span text for the runs paint below
+            g_span_text = (uint8_t*)state + 0x28;
+            uint8_t* arc = *(uint8_t**)((uint8_t*)state + 0x20);
+            g_span_layout = arc ? arc + 0x10 : nullptr;
+            return;
+        }
+        if (ctx == 3) {   // ShapedLine paint with caller runs: slice {ptr, len} at entry rsp+0x40
+            uint8_t* runs = *(uint8_t**)(entry_rsp + 0x40);
+            size_t nr = *(size_t*)(entry_rsp + 0x48);
+            if (runs && nr && nr < 4096 && g_span_text && g_span_layout == (uint8_t*)state)
+                recolor(g_span_text, runs, nr);
+            return;
+        }
         uint8_t* st = (uint8_t*)state;
         size_t count = *(size_t*)(st + 0x30);
         uint8_t* lines; size_t n;
@@ -125,7 +180,8 @@ void __cdecl on_text_paint(uintptr_t ctx, uintptr_t state, uintptr_t, uintptr_t,
 
 } // namespace
 
-static void* g_tramps[3];
+static void* g_tramps[5];
+
 
 bool render_install(int kind, const char* name, uint8_t* target) {
     void* stub = make_prehook_stub((void*)&on_text_paint, (uintptr_t)kind, &g_tramps[kind]);
@@ -143,9 +199,9 @@ bool render_active() { return g_ok; }
 
 void render_report() {
     static LONG last = -1;
-    LONG now = g_kind_calls[0] + g_kind_calls[1] + g_kind_calls[2];
+    LONG now = g_kind_calls[0] + g_kind_calls[1] + g_kind_calls[2] + g_kind_calls[3];
     if (now == last) return;
     last = now;
-    vp_log("render: text=%ld wrapped=%ld shaped=%ld lines=%ld recolored=%ld faults=%ld odd_tags=%ld", g_kind_calls[0],
-           g_kind_calls[1], g_kind_calls[2], g_lines, g_recolored, g_faults, g_odd_tags);
+    vp_log("render: text=%ld wrapped=%ld shaped=%ld runs=%ld lines=%ld recolored=%ld faults=%ld odd_tags=%ld", g_kind_calls[0],
+           g_kind_calls[1], g_kind_calls[2], g_kind_calls[3], g_lines, g_recolored, g_faults, g_odd_tags);
 }
