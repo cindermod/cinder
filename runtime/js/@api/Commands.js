@@ -1,0 +1,127 @@
+// Vencord's Commands API (src/api/Commands). Plugins list `commands` in definePlugin, or call
+// registerCommand(); each has a name, options and execute(args, ctx). On Phoenix the command picker
+// is not extensible, so a command runs when a message typed as "/name ..." is sent: Cinder parses
+// the options (see parseArgs), calls execute and sends what it returns ({ content }) instead.
+//
+// Typing options: a command whose only option is a string ("message", as /shrug) takes the rest of
+// the line. Otherwise options are written "name:value" (quotes allowed, `name:"two words"`); a USER
+// option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number.
+export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
+import { ApplicationCommandOptionType } from "@vencord/discord-types/enums";
+import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
+import { ChannelStore, GuildStore } from "cinder/stores";
+import { sendMessage } from "@utils/discord";
+
+const C = globalThis.__cinder;
+const commands = C.commands ??= new Map();   // name -> { command, plugin }
+
+export const OptionalMessageOption = {
+    name: "message", displayName: "message", description: "Your message",
+    displayDescription: "Your message", type: ApplicationCommandOptionType.STRING, required: false,
+};
+export const RequiredMessageOption = { ...OptionalMessageOption, required: true };
+
+export function generateId() {
+    return `-${SnowflakeUtils.fromTimestamp(Date.now())}`;
+}
+
+export function registerCommand(command, plugin) {
+    if (!command?.name || typeof command.execute !== "function") throw new Error("registerCommand: name and execute required");
+    if (commands.has(command.name)) throw new Error(`Command '${command.name}' already exists.`);
+    commands.set(command.name, { command, plugin });
+}
+
+export function unregisterCommand(name) {
+    return commands.delete(name);
+}
+
+// Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel.
+export function sendBotMessage(channelId, message) {
+    const now = Date.now();
+    const msg = {
+        id: SnowflakeUtils.fromTimestamp(now), channel_id: channelId, type: 0, flags: 64,
+        author: { id: "1", username: "Cinder", global_name: "Cinder", discriminator: "0000", avatar: null, bot: true },
+        content: "", embeds: [], attachments: [], mentions: [], mention_roles: [], pinned: false, tts: false,
+        timestamp: new Date(now).toISOString(), edited_timestamp: null,
+        ...message,
+    };
+    FluxDispatcher.dispatch({ type: "MESSAGE_CREATE", channelId, message: msg, optimistic: false });
+    return msg;
+}
+
+export function findOption(args, name, fallbackValue) {
+    return args.find(a => a.name === name)?.value ?? fallbackValue;
+}
+
+// "name:value" tokens (value may be quoted) -> { name: rawValue }.
+function tokenize(rest) {
+    const out = {};
+    const re = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
+    let m;
+    while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
+    return out;
+}
+
+function convert(opt, raw) {
+    const T = ApplicationCommandOptionType;
+    switch (opt.type) {
+        case T.INTEGER: { const n = parseInt(raw, 10); if (Number.isNaN(n)) throw `${opt.name} must be a whole number`; return n; }
+        case T.NUMBER: { const n = Number(raw); if (Number.isNaN(n)) throw `${opt.name} must be a number`; return n; }
+        case T.BOOLEAN: return /^(true|yes|1|on)$/i.test(raw);
+        case T.USER: case T.CHANNEL: case T.ROLE: case T.MENTIONABLE: {
+            const id = /(\d{15,22})/.exec(raw)?.[1];
+            if (!id) throw `${opt.name} must be a mention or an id`;
+            return id;
+        }
+        default: return raw;
+    }
+}
+
+// Options for `cmd` from the text after "/name ". Throws a message string for bad input.
+export function parseArgs(cmd, rest) {
+    const opts = cmd.options ?? [];
+    const T = ApplicationCommandOptionType;
+    if (opts.length === 1 && opts[0].type === T.STRING) {
+        const text = rest.trim();
+        if (!text && opts[0].required) throw `${opts[0].name} is required`;
+        return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
+    }
+    const raw = tokenize(rest);
+    const args = [];
+    for (const opt of opts) {
+        if (raw[opt.name] === undefined) {
+            if (opt.required) throw `${opt.name} is required`;
+            continue;
+        }
+        args.push({ name: opt.name, type: opt.type, value: convert(opt, raw[opt.name]), focused: undefined });
+    }
+    return args;
+}
+
+// Plugins' `commands`: registered while the plugin runs.
+C.pluginHooks.add({
+    start(p) { for (const c of p.commands ?? []) try { registerCommand(c, p.name); } catch (e) { console.error(`[Commands] ${p.name}:`, e); } },
+    stop(p) { for (const c of p.commands ?? []) if (commands.get(c.name)?.plugin === p.name) commands.delete(c.name); },
+});
+
+// Runs "/name ..." typed in `channelId` if it is a Cinder command: true when handled (the typed
+// message must then not be sent). execute() may be async; a returned { content } is sent as a
+// message, a thrown or returned error is shown with sendBotMessage.
+C.runCommand = (text, channelId) => {
+    const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(String(text).trim());
+    const entry = m && commands.get(m[1]);
+    if (!entry) return false;
+    const { command } = entry;
+    const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
+    const guildId = channel.guild_id ?? null;
+    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
+    Promise.resolve().then(async () => {
+        const args = parseArgs(command, m[2] ?? "");
+        const r = await command.execute(args, ctx);
+        if (r?.content) await sendMessage(channelId, { content: r.content });
+    }).catch(e => {
+        console.error(`[Commands] /${command.name} failed`, e);
+        sendBotMessage(channelId, { content: typeof e === "string" ? e : `Something went wrong running /${command.name}.` });
+    });
+    return true;
+};

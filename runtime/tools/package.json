@@ -4,5 +4,8 @@
   "description": "Build-time tools for vpcore.dll: bundles JS/TS plugins with esbuild",
   "devDependencies": {
     "esbuild": "^0.25.0"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3"
   }
 }
