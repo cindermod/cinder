@@ -121,10 +121,11 @@ static void* __fastcall parse_b_hook(void* out, const uint8_t* ptr, size_t len) 
     return g_parse_b_orig(out, ptr, len);
 }
 
-// --- frame injection. gateway_on_message(out, transport, _, nbytes, a5, a6) runs on the gateway
+// --- frame injection. gateway_on_message(out, transport, ptr, len, a5, a6) runs on the gateway
 // task for every inbound websocket message; gateway_decode_text(out, transport, ptr, len, a5, a6)
-// decodes one uncompressed text frame into the transport's event queue. Queued frames are
-// decoded right before the next real message, with that call's transport and trailing arguments.
+// decodes one uncompressed text frame into the transport's event queue. Queued frames are decoded
+// inside gateway_on_message with that call's transport and trailing arguments; ws_next_hook below
+// makes that happen right away instead of with the next real message.
 using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6);
 using decode_text_t = void*(__fastcall*)(void* out, void* transport, const uint8_t* p, size_t n, uint64_t a5, uint64_t a6);
 static on_message_t g_on_message_orig = nullptr;
@@ -174,7 +175,7 @@ static std::wstring g_dir;
 // queued and it has nothing, it returns an empty binary message instead; gateway_on_message
 // recognises it by its data pointer, decodes the queued frames and reports "no event", so the
 // task processes them exactly as if they had arrived with a real message.
-// The task is woken through the Waker of its last poll (Context's first field -> Waker).
+// The task is woken through its Waker (Context's first field -> Waker), see capture_waker.
 using ws_next_t = void*(__fastcall*)(void* out, void* stream, void* cx);
 static ws_next_t g_ws_next_orig = nullptr;
 static uint8_t* g_gw_poll = nullptr;              // gateway_poll start: ws_next's caller check
@@ -182,30 +183,57 @@ static const uint8_t kEmptyMessage[1] = {0};      // dangling-but-valid pointer 
 constexpr int64_t kWsPending = -2, kWsMessage = 26, kMsgBinary = 3;
 static std::atomic<bool> g_empty_sent{false};
 static std::atomic<ULONGLONG> g_empty_at{0};
-static std::atomic<void*> g_wake_data{nullptr};
-static std::atomic<void**> g_wake_vt{nullptr};
-static std::atomic<ULONGLONG> g_last_poll{0};
 static uint8_t* g_exe_lo = nullptr; static uint8_t* g_exe_hi = nullptr;
 
-static bool inject_pending() { std::lock_guard<std::mutex> lk(g_inject_mu); return !g_inject_queue.empty(); }
+// We keep our own reference to the task's waker (RawWakerVTable { clone, wake, wake_by_ref, drop }),
+// so waking it later from another thread can never touch a freed task. Phoenix's (tokio) waker
+// clone returns RawWaker in rax:rdx as (its own vtable, the same data pointer); any other waker is
+// not owned and not woken (the frames then wait for the next real message).
+static std::mutex g_wake_mu;
+static void* g_wake_data = nullptr;
+static void** g_wake_vt = nullptr;
 
-static void capture_waker(void* cx) {
+static bool clone_waker(void** vt, void* data) {
+    __try { return ((void**(*)(void*))vt[0])(data) == vt; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static void drop_waker(void** vt, void* data) {
+    __try { ((void(*)(void*))vt[3])(data); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static bool read_waker(void* cx, void*& data, void**& vt) {
     __try {
         void** waker = *(void***)cx;              // &Waker = RawWaker { data, vtable } in some order
         void* a = waker[0]; void* b = waker[1];
         auto in_exe = [](void* p) { return (uint8_t*)p >= g_exe_lo && (uint8_t*)p < g_exe_hi; };
-        if (in_exe(b) && !in_exe(a)) { g_wake_data = a; g_wake_vt = (void**)b; }
-        else if (in_exe(a) && !in_exe(b)) { g_wake_data = b; g_wake_vt = (void**)a; }
-        g_last_poll = GetTickCount64();
+        if (in_exe(b) && !in_exe(a)) { data = a; vt = (void**)b; return true; }
+        if (in_exe(a) && !in_exe(b)) { data = b; vt = (void**)a; return true; }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return false;
 }
 
-static void wake_gateway() {
-    void** vt = g_wake_vt; void* data = g_wake_data;
-    if (!vt || GetTickCount64() - g_last_poll > 90000) return;   // task gone or idle: next message delivers
-    __try { ((void(*)(void*))vt[2])(data); }                      // RawWakerVTable::wake_by_ref
-    __except (EXCEPTION_EXECUTE_HANDLER) { g_wake_vt = nullptr; }
+static void capture_waker(void* cx) {
+    void* data; void** vt;
+    if (!read_waker(cx, data, vt)) return;
+    std::lock_guard<std::mutex> lk(g_wake_mu);
+    if (data == g_wake_data && vt == g_wake_vt) return;
+    if (!clone_waker(vt, data)) {   // unknown waker kind: a reference may have leaked, never woken
+        static bool logged = false;
+        if (!logged) { logged = true; vp_log("inject: gateway waker not recognised, instant delivery off"); }
+        return;
+    }
+    if (g_wake_vt) drop_waker(g_wake_vt, g_wake_data);
+    g_wake_data = data; g_wake_vt = vt;
 }
+
+static void wake_by_ref(void** vt, void* data) {
+    __try { ((void(*)(void*))vt[2])(data); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static void wake_gateway() {
+    std::lock_guard<std::mutex> lk(g_wake_mu);
+    if (g_wake_vt) wake_by_ref(g_wake_vt, g_wake_data);
+}
+
+static bool inject_pending() { std::lock_guard<std::mutex> lk(g_inject_mu); return !g_inject_queue.empty(); }
 
 static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
     void* r = g_ws_next_orig(out, stream, cx);
