@@ -323,6 +323,43 @@ def sym_shaped_line_paint(img):
     return _line_paint_wrapper(img, "0x21")
 
 
+def sym_shaped_line_paint_runs(img):
+    """ShapedLine paint with caller-supplied decoration runs: the small paint_line caller that does not
+    read a SmallVec capacity. self = ShapedLine (text at +0); the runs slice {ptr, len} is a stack
+    argument at entry rsp+0x40/+0x48. mana rich_text paints plain spans of mixed-style lines here."""
+    pl = _paint_line(img)
+    hits = set()
+    for c in _call_sites(img, pl):
+        beg, end = img.func_of(c)
+        if end - beg > 0x200:
+            continue
+        body = img.disasm(beg, end)
+        if any(x.mnemonic == "cmp" and x.op_str.startswith("rcx, ") for x in body):
+            continue
+        if not any(x.mnemonic == "movups" and x.op_str == "xmm0, xmmword ptr [rsp + 0xe8]" for x in body):
+            continue
+        hits.add(beg)
+    if len(hits) != 1:
+        raise PatchError(f"shaped_line_paint_runs: expected 1, found {len(hits)}")
+    return hits.pop()
+
+
+
+def sym_rich_text_glyph_runs(img):
+    """mana rich_text span painter: the caller of shaped_line_paint_runs that reads self+0x28. self holds the span's
+    Arc<LineLayout> at +0x20 and its text (SmolStr) at +0x28; Cinder stashes the text here so the
+    runs paint hook can classify marked spans."""
+    target = sym_shaped_line_paint_runs(img)
+    funcs = set()
+    for c in _call_sites(img, target):
+        beg, end = img.func_of(c)
+        # the span painter reads the span text: add rcx, 0x28 (its SmolStr)
+        if any(x.mnemonic == "add" and x.op_str == "rcx, 0x28" for x in img.disasm(beg, end)):
+            funcs.add(beg)
+    if len(funcs) != 1:
+        raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
+    return funcs.pop()
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -330,6 +367,8 @@ SYMBOLS = [
     ("text_paint", sym_text_paint, "discord.exe"),
     ("wrapped_line_paint", sym_wrapped_line_paint, "discord.exe"),
     ("shaped_line_paint", sym_shaped_line_paint, "discord.exe"),
+    ("shaped_line_paint_runs", sym_shaped_line_paint_runs, "discord.exe"),
+    ("rich_text_glyph_runs", sym_rich_text_glyph_runs, "discord.exe"),
 ]
 
 
