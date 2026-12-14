@@ -5,6 +5,8 @@
  * settings at a role yet), "View Role Members" (a popout, not a menu item) and the role menu on the
  * member list's role headers (Phoenix has none). The menu takes additions only, so the items go after
  * "Copy Role ID".
+ * Like on Vencord, the role menu only exists with Developer Mode on (checked: no menu without it).
+ * Vencord turns it on in start(); Cinder cannot change that setting yet, so it is left to the user.
  */
 
 import { definePluginSettings } from "@api/Settings";

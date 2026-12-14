@@ -783,6 +783,7 @@ C.navMenuProps = (navId, a, b) => {
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated
             const id = a && a !== "0" ? String(a) : "";
             const e = id ? C.emojiById(id) : undefined;
+            if (id && !e) N.log("info", `stores: emoji ${id} not in any server's emoji list`);
             const animated = !!e?.animated || (b && b !== "0");
             const src = id ? `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48&animated=${animated}` : "";
             return { target: { dataset: { type: "emoji", id, name: e?.name ?? (id ? "emoji" : ""), animated: String(animated) }, firstChild: { src } } };
