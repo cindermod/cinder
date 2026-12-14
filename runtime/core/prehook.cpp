@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
-#include "prehook.h"
+#include "core/prehook.h"
 
 // Machine-code stub:
 //   push rcx/rdx/r8/r9; sub rsp,0x78 (0x30 call frame + 4 xmm saves; rsp stays 16-aligned at the call)

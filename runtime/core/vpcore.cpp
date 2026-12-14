@@ -11,11 +11,11 @@
 #include <unordered_map>
 #include "MinHook.h"
 #include <deque>
-#include "msglog.h"
-#include "render.h"
-#include "settings.h"
-#include "settings_ui.h"
-#include "probe.h"
+#include "plugins/messageLogger/logger.h"
+#include "plugins/messageLogger/render.h"
+#include "core/settings.h"
+#include "ui/settings_ui.h"
+#include "core/probe.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;

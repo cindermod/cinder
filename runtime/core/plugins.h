@@ -3,6 +3,7 @@
 //   { name, description, authors, options: { key: { type, description, default } } }
 // so a ported Vencord plugin declares its settings the same way. Values live in
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
+// Each plugin lives in plugins/<name>/ with its definition in index.cpp (Vencord: src/plugins/<name>/index.tsx).
 #include <vector>
 #include "json.hpp"
 
@@ -28,6 +29,8 @@ struct PluginDef {
     std::vector<PluginOption> options;
     bool enabledByDefault = true;
 };
+
+PluginOption plugin_bool(const char* key, const char* description, bool def);
 
 const std::vector<PluginDef>& cinder_plugins();
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }

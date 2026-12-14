@@ -1,7 +1,7 @@
 // MessageLogger look, Vencord-style: recolor deleted message lines red and fade old
 // edit versions, at paint time.
 //
-// The gateway rewrite (msglog.cpp) ends each such line with an invisible marker:
+// The gateway rewrite (logger.cpp) ends each such line with an invisible marker:
 //   deleted line:  ... U+200B U+200C
 //   old edit line: ... U+200C U+200B
 // Phoenix lays message text out with gpui's TextLayout; its paint function
@@ -20,9 +20,9 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
-#include "render.h"
-#include "prehook.h"
-#include "settings.h"
+#include "plugins/messageLogger/render.h"
+#include "core/prehook.h"
+#include "core/settings.h"
 #include "MinHook.h"
 
 void vp_log(const char* fmt, ...);
@@ -33,7 +33,7 @@ constexpr size_t kLineSize = 0x38, kRunSize = 0x5c;
 constexpr size_t kLineRuns = 0x08, kLineRunsLen = 0x10, kLineText = 0x18;
 constexpr size_t kRunColor = 0x4c;
 
-// msglog.cpp marks old edit versions with "word" ZWNJ and deleted text with "word" VS15.
+// logger.cpp marks old edit versions with "word" ZWNJ and deleted text with "word" VS15.
 const uint8_t kZwnj[3] = {0xE2, 0x80, 0x8C};   // U+200C
 const uint8_t kVs15[3] = {0xEF, 0xB8, 0x8E};   // U+FE0E
 
@@ -62,7 +62,7 @@ thread_local const uint8_t* g_span_layout = nullptr;
 void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     const uint8_t* t; size_t n;
     if (!line_text(text, &t, &n) || n < 4 || n > (1u << 20)) return;
-    // Word markers (msglog.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
+    // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
     // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
     // a space, punctuation or the end of the text. ZWNJs that Persian and other scripts put inside
     // words are followed by a letter; a user's own VS15 follows a symbol or emoji, not a letter.

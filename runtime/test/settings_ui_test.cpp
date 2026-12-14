@@ -3,8 +3,8 @@
 //   settings_ui_test.exe --expand   open it with MessageLogger expanded
 //   settings_ui_test.exe --hotkey   open it by pressing Ctrl+Shift+F10 (SendInput)
 // Uses settings_ui_test.json next to the exe and runs until the window is closed.
-#include "../settings.h"
-#include "../settings_ui.h"
+#include "core/settings.h"
+#include "ui/settings_ui.h"
 #include <windows.h>
 #include <cstdarg>
 #include <cstdio>
