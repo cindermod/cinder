@@ -285,11 +285,51 @@ def sym_text_paint(img):
     return beg
 
 
+GPUI_LINE_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+                "vendor/gpui-pre/src\\text_system\\line.rs")
+
+
+def _paint_line(img):
+    """gpui text_system/line.rs paint_line: draws one laid-out line from its decoration runs."""
+    a = _location_funcs(img, GPUI_LINE_RS, 834) & _location_funcs(img, GPUI_LINE_RS, 835)
+    if len(a) != 1:
+        raise PatchError(f"paint_line: expected 1 function at line.rs:834+835, found {len(a)}")
+    return a.pop()[0]
+
+
+def _line_paint_wrapper(img, inline_cap_cmp):
+    """Callers of paint_line that read a line's SmallVec by its capacity field (cmp rcx, N)."""
+    pl = _paint_line(img)
+    hits = set()
+    for c in _call_sites(img, pl):
+        beg, end = img.func_of(c)
+        if end - beg > 0x400:
+            continue
+        if any(x.mnemonic == "cmp" and x.op_str == f"rcx, {inline_cap_cmp}" for x in img.disasm(beg, end)):
+            hits.add(beg)
+    if len(hits) != 1:
+        raise PatchError(f"line paint wrapper (cmp rcx, {inline_cap_cmp}): expected 1, found {len(hits)}")
+    return hits.pop()
+
+
+def sym_wrapped_line_paint(img):
+    """gpui WrappedLine::paint(&self, ...): self = {runs cap, runs ptr, runs len, text, layout},
+    the same 0x38-byte shape as text_paint's line entries. Message bodies (mana rich_text) paint here."""
+    return _line_paint_wrapper(img, "2")
+
+
+def sym_shaped_line_paint(img):
+    """gpui ShapedLine::paint(&self, ...): decoration runs in a SmallVec<[_; 32]> (capacity at +0xba0)."""
+    return _line_paint_wrapper(img, "0x21")
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
     ("gateway_parse_b", lambda img: _gateway_parsers(img)[1], "discord.exe"),
     ("text_paint", sym_text_paint, "discord.exe"),
+    ("wrapped_line_paint", sym_wrapped_line_paint, "discord.exe"),
+    ("shaped_line_paint", sym_shaped_line_paint, "discord.exe"),
 ]
 
 
