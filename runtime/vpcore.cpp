@@ -10,6 +10,7 @@
 #include <mutex>
 #include <unordered_map>
 #include "MinHook.h"
+#include "msglog.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
@@ -73,6 +74,7 @@ static std::string event_name(const uint8_t* p, size_t len) {
 
 static void on_gateway_message(const uint8_t* ptr, size_t len) {
     std::string name = event_name(ptr, len);
+    msglog_on_event(name, ptr, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
@@ -103,10 +105,11 @@ static bool install(const std::string& json, uint8_t* base, const char* name, vo
 static DWORD WINAPI vp_main(LPVOID self) {
     wchar_t* local = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\VencordPhoenix";
+        std::wstring dir = std::wstring(local) + L"\\Cinder";
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
+        msglog_open(dir + L"\\msglog.jsonl");
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
