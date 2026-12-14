@@ -16,3 +16,4 @@ runtime/test/*.dll
 *.pdb
 __pycache__/
 *.pyc
+runtime/test/*.jsonl
