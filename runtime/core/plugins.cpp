@@ -11,6 +11,8 @@ const PluginDef& plugin_messageLogger();
 const PluginDef& plugin_characterCounter();
 const PluginDef& plugin_showAllMessageButtons();
 const PluginDef& plugin_dontRoundMyTimestamps();
+const PluginDef& plugin_alwaysExpandRoles();
+const PluginDef& plugin_callTimer();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
@@ -18,6 +20,8 @@ static std::vector<PluginDef>& registry() {
         plugin_characterCounter(),
         plugin_showAllMessageButtons(),
         plugin_dontRoundMyTimestamps(),
+        plugin_alwaysExpandRoles(),
+        plugin_callTimer(),
     };
     return plugins;
 }

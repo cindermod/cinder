@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 43, partial 7, n/a 12, stock 4, todo 28, unknown 3
+Counts: core 8, done 43, partial 8, n/a 12, stock 4, todo 27, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -19,7 +19,7 @@ Counts: core 8, done 43, partial 7, n/a 12, stock 4, todo 28, unknown 3
 | BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterUploadButton | todo D | needs UI_INJECT |
 | BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
-| CallTimer | todo D | needs UI_INJECT |
+| CallTimer | partial | native: "Voice Connected 00:42" in the voice panel, both of Vencord's formats, ticks every second; the voice member hover-card timer is not ported |
 | CharacterCounter | done | native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
 | ChatInputButtonAPI | n/a | no chat bar buttons in Phoenix; plugins use menus/settings instead |
 | ClearURLs | done | `runtime/plugins/clearURLs` |

@@ -60,6 +60,7 @@ FUNCS = {
     "smolstr_new": 0xaefc9a9, "char_counter_state": 0xbdc9d4d, "char_counter_render": 0x670234f,
     "hover_bar_render": 0xa11fd35, "relative_time_bucket": 0xc067227,
     "profile_roles_count": 0xcb11fce, "profile_roles_section": 0x12033fd,
+    "rtc_panel_text": 0x82506fe, "rtc_status_label": 0xc1b1b80,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
