@@ -305,7 +305,7 @@ u64 __fastcall guild_click_hook(ARGS20) {
 // `menu.item(out, menu, item)` extends with an item value (0xe0 bytes) made by `Item::new(out, _, _,
 // &label)`. An item keeps its label and click in a boxed element (slot at item+0x30: tag 0x1a, box
 // pointer); the click is an Rc<dyn Fn> at element+0x100, set by `set_click(out, slot, rc, vtable)`.
-// Ours is an RcBox {strong, weak, {magic, index, 0}} from Phoenix's allocator with our own vtable, so
+// Ours is an RcBox {strong, weak, {magic, sequence number, 0}} from Phoenix's allocator with our own vtable, so
 // Phoenix frees it like its own (drop does nothing; size 0x18, align 8).
 constexpr size_t kChainItem = 0xe0, kChainMenu = 0xb0, kChainSlot = 0x30, kElemLabel = 0x88, kElemClick = 0x100;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
@@ -315,10 +315,10 @@ using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* r
 using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
 using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
 
-struct ChainClick { std::string nav, plugin, id; std::function<void()> native; };
+struct ChainClick { u64 seq = 0; std::string nav, plugin, id; std::function<void()> native; };
 std::mutex g_chain_mu;
 ChainClick g_chain[256];
-unsigned g_chain_next = 0;
+u64 g_chain_next = 0;
 bool g_failed_chain = false;
 
 void __fastcall chain_drop(void*) {}
@@ -326,7 +326,7 @@ void* __fastcall chain_call(const u64* self, void*, void*, void*) {
     if (!self || self[0] != kChainMagic) return nullptr;
     ChainClick c;
     { std::lock_guard<std::mutex> lk(g_chain_mu); c = g_chain[self[1] % 256]; }
-    if (c.plugin.empty()) return nullptr;
+    if (c.plugin.empty() || c.seq != self[1]) return nullptr;   // its slot was reused: an old menu
     vp_log("menus: click %s (%s)", c.id.c_str(), c.plugin.c_str());
     run_item(c.nav, c.plugin, c.id, c.native);
     return nullptr;
@@ -364,14 +364,14 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             ((chain_icon_t)g_fn[CHAIN_ICON])(tmp, item, arg);
             memcpy(item, tmp, sizeof item);
         }
-        unsigned idx;
+        u64 seq;
         {
             std::lock_guard<std::mutex> lk(g_chain_mu);
-            idx = g_chain_next++ % 256;
-            g_chain[idx] = ChainClick{c.nav, it.plugin, it.id, it.native};
+            seq = ++g_chain_next;
+            g_chain[seq % 256] = ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
-        rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = idx; rc[4] = 0;
+        rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
         alignas(16) uint8_t slot[0x38];
         ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
         memcpy(item + kChainSlot, slot, sizeof slot);
@@ -382,8 +382,8 @@ void append_chain(uint8_t* menu, const Ctx& c) {
 }
 
 // (out menu, &picker, &emoji, Rc<dyn _> (2 words)): the emoji picker's right-click menu. The emoji
-// starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", .gif
-// when animated); a standard emoji has none (u64::MAX there). Checked live.
+// starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", checked
+// live for a still emoji; an animated one is expected as .gif); a standard emoji has none (u64::MAX).
 bool emoji_from_url(u64 s, u64& id, bool& animated) {
     u64 str[3] = {};
     if (!s || !read_bytes((const void*)s, str, sizeof str) || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;

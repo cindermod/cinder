@@ -269,11 +269,13 @@ closure of our own.
 
 - **Builder** `0x350bb0e(out menu, &picker, &emoji, Rc<dyn _> data, [stack] its vtable)`. It runs a few times
   while the menu is open. The emoji (`a3`) starts with its image URL as a `String` {cap, ptr, len}:
-  `https://cdn.discordapp.com/emojis/<id>.webp?size=32` (`.gif` when animated). A standard emoji has
+  `https://cdn.discordapp.com/emojis/<id>.webp?size=32` (seen for a still emoji; `.gif` is assumed for
+  an animated one, not checked). A standard emoji has
   `u64::MAX` there and an `a2` string with the character itself. The `Rc<dyn _>` is moved into the
   "Favorite Emoji" closure (no clone), so it must not be reused.
 - **Menu value** 0xb0 bytes, starting with the item `Vec` {cap, ptr, len}; items are 0xe0 bytes.
-- **`Item::new(out, _, _, &label)` `0x83e539d`**: the id arguments are ignored; the label is a SmolStr.
+- **`Item::new(out, id ptr, id len, &label)` `0x83e539d`**: the id is made into a SmolStr (`0xaefc9a9`) and
+  kept in the element; the label is a SmolStr.
   Item `+0x30` is the slot made by `0x93d00d0`: tag `0x1a` and a pointer to a boxed 0x178-byte
   element (label SmolStr at `+0x88`, click `Option<Rc<dyn Fn>>` (ptr, vtable) at `+0x100`, None at first).
 - **`.icon(out, item, &{u64 5, u16 icon})` `0x8875780`**: the icon is the same enum as the message menu's.

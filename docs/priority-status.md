@@ -14,7 +14,7 @@ Counts: core 8, done 47, partial 10, n/a 12, stock 4, todo 21, unknown 3
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | todo D | needs - |
 | BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
-| BetterRoleContext | partial | "Copy Role Color" and "View Role Icon" in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`), checked live. Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none) |
+| BetterRoleContext | partial | "Copy Role Color" (checked live) and "View Role Icon" (untested here: no role with an icon) in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`). Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none). Needs Developer Mode on (no role menu without it; Vencord turns it on, Cinder cannot yet) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
 | BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | BetterUploadButton | todo D | needs UI_INJECT |
