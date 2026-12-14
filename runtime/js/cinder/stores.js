@@ -73,7 +73,7 @@ function putGuild(g) {
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences;
     guild.ownerId = guild.owner_id;
-    guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, r]));
+    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, r]));
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
@@ -144,7 +144,8 @@ const handlers = {
         for (const p of d.merged_presences?.friends ?? []) putPresence(p);
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) putPresence(p);
     },
-    GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild,
+    // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
+    GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
     GUILD_DELETE(d) { if (!d.unavailable) guilds.delete(d.id); },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
