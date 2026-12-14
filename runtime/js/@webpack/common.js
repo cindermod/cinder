@@ -24,6 +24,11 @@ export const FluxDispatcher = {
     unsubscribe(type, fn) { C.fluxListeners.get(type)?.delete(fn); },
     dispatch(action) {
         if (!action?.type) return Promise.resolve();
+        if (action.type === "CREATE_PENDING_REPLY") {
+            // Phoenix starts replies itself: run its own Reply command (only inside a message click).
+            C.queueUiCommand?.({ cmd: "reply", id: action.message?.id, mention: action.shouldMention !== false });
+            return Promise.resolve();
+        }
         const d = action.d ?? toGateway(action);
         N.inject(JSON.stringify({ t: action.type, op: 0, d }));
         return Promise.resolve();
@@ -77,3 +82,29 @@ export const UserUtils = {
 export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
 export const useRef = v => ({ current: v }), useCallback = f => f, useReducer = (r, s) => [s, () => { }];
 export const moment = undefined;
+
+// Vencord's MessageActions (startEditMessage, deleteMessage). Editing runs Phoenix's own Edit
+// command, which only works while Phoenix handles a click on that message (a message click
+// handler such as MessageClickActions); elsewhere it is logged and ignored. Deleting goes through
+// Discord's API (Phoenix's REST client).
+export const MessageActions = {
+    startEditMessage(channelId, messageId) {
+        if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click");
+    },
+    endEditMessage() { },
+    deleteMessage(channelId, messageId) {
+        return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
+    },
+};
+
+// Whether a message is being edited. Phoenix does not expose this; Cinder's click handler only
+// runs outside the edit box, so "not editing" is what plugins see there.
+export const EditMessageStore = { isEditing: () => false, isEditingAny: () => false, getEditingMessage: () => null, getName: () => "EditMessageStore" };
+
+export const AuthenticationStore = { getId: () => _Users.getCurrentUser()?.id, getName: () => "AuthenticationStore" };
+
+export const WindowStore = { isFocused: () => true, isElementFullScreen: () => false, addChangeListener() { }, removeChangeListener() { }, getName: () => "WindowStore" };
+
+// Discord's MessageTypeSets (message types that can be replied to, deleted, ...).
+const REPLYABLE = [0, 7, 8, 9, 10, 11, 12, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 36, 37, 38, 39, 44, 45, 46];
+export const MessageTypeSets = { REPLYABLE: new Set(REPLYABLE) };

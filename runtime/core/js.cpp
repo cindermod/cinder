@@ -674,6 +674,17 @@ void cinder_js_start() {
     CreateThread(nullptr, 1 << 20, js_thread, nullptr, 0, nullptr);
 }
 
+// A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
+// answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
+std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {
+    if (!g_ctx) return {};
+    std::string id = std::to_string(message_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    JsScope js(250);
+    return call_cinder("messageClick", {message.dump(), std::to_string(clicks), keys});
+}
+
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_flux_any) return;
     {

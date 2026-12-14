@@ -61,13 +61,15 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `React` (`createElement` only), stores: `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
 | `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
+| `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
+| `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
@@ -80,7 +82,14 @@ network) rejects; the status of a failed request is not available yet. `url` is 
 API root (`/users/@me`); requests are only sent once Phoenix has made one of its own.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fetch` (with
-`Headers`/`Response`), `URL`, `URLSearchParams`, `open(url)`, all of ES2023.
+`Headers`/`Response`; bodies may be strings, `ArrayBuffer`s or typed arrays, and responses have
+`text()`, `json()`, `arrayBuffer()`, `bytes()`), `TextEncoder`/`TextDecoder` (UTF-8), `URL`,
+`URLSearchParams`, `open(url)`, all of ES2023.
+
+Messages are sent through Discord's API, so a file a plugin sends is uploaded the way Discord's
+own client does it (an attachment slot from `POST /channels/:id/attachments`, then the file is
+`PUT` to the storage URL Discord returns). `RestAPI` cannot GET a single message for user
+accounts (403, that route is for bots): use `fetchMessage`, which asks for the history around it.
 
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord.
@@ -121,6 +130,13 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fe
   paths, `file:`, other protocol handlers) is refused and the original link opens.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
   was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
+- `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
+  double-click or have Backspace held (other clicks are not reported). `event` has `detail`
+  (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
+  `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
+  `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
+  Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
+  Messages Cinder has not seen (author unknown) are not reported.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.

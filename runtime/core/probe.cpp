@@ -85,7 +85,10 @@ void dump_deep(const char* tag, uintptr_t a, int bytes, int follow) {
 
 extern "C" void __cdecl probe_on_call(uintptr_t id, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t entry_rsp) {
     Probe& pr = g_probes[id];
-    InterlockedIncrement(&pr.calls);
+    LONG n = InterlockedIncrement(&pr.calls);
+    if (n == 1 || n == 100 || n == 1000)
+        vp_log("probe call #%ld fn +%#llx tid=%lu  rcx=%p rdx=%p r8=%p r9=%p", n, (unsigned long long)pr.rva,
+               GetCurrentThreadId(), (void*)a0, (void*)a1, (void*)a2, (void*)a3);
     if (pr.hits >= kHitsPerProbe) return;
     uintptr_t args[4] = {a0, a1, a2, a3};
     for (int i = 0; i < 4; i++) {

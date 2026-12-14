@@ -33,6 +33,7 @@
 #include <set>
 
 extern void vp_log(const char* fmt, ...);
+void click_actions_note_menu(uint8_t* ctx);   // ui/click_actions.cpp
 
 namespace {
 
@@ -56,7 +57,7 @@ std::vector<Patch> g_patches;
 // kind = position in Phoenix's item-id list + 1 (kind 0 is the quick reaction row). Used for kinds whose
 // items cannot be read (submenus such as reminder/apps); trusted only while every id learned from a
 // built item agrees with it.
-const char* const kKindTable[] = {"", "add-reaction", "reactions", "reply", "forward", "thread", "copy-text", "pin",
+const char* const kKindTable[] = {"", "add-reaction", "edit", "reply", "forward", "thread", "copy-text", "pin",
     "guild-official-set", "guild-official-unset", "publish", "bookmark", "reminder", "apps", "resend", "mark-unread",
     "configure", "copy-link", "share-link", "tts", "end-poll-early", "view-interaction-info", "remove-emoji-reactions",
     "remove-reactions", "delete", "report", "staff-test-message-report", "report-to-mod", "copy-id"};
@@ -247,6 +248,7 @@ const char* kind_id(uint8_t kind) {
 thread_local uint8_t t_last_kind = 0xff;   // kind of the last item the builder produced
 
 uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* ctx, uint8_t kind, uint32_t flag) {
+    click_actions_note_menu(ctx);
     if (kind < kKinds) {
         g_kind_flag[kind] = flag;
         if (hidden(ctx, kind_id(kind))) {

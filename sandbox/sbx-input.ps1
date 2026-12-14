@@ -63,11 +63,13 @@ $prevWin = [SbxIn]::GetForegroundWindow()
 $p = New-Object SbxIn+POINT; [void][SbxIn]::GetCursorPos([ref]$p)
 [void][SbxIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 150
 if ($Actions -notcontains 'nofocus') { [SbxIn]::Button($r.L + 700, $r.T + 17, 2, 4); Start-Sleep -Milliseconds 300 }   # 'nofocus': sandbox already focused (e.g. a menu is open)
+$held = @()
+try {
 foreach ($a in $Actions) {
   $kind, $args_ = $a -split ':', 2
   # Keys go to whatever window is in front: never send them unless that is the sandbox (the
   # user may be typing on the host at the same time).
-  if ($kind -in 'type', 'key', 'chord' -and [SbxIn]::GetForegroundWindow() -ne $h) {
+  if ($kind -in 'type', 'key', 'chord', 'keydown' -and [SbxIn]::GetForegroundWindow() -ne $h) {
     [void][SbxIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 200
     if ([SbxIn]::GetForegroundWindow() -ne $h) { Write-Error "sandbox is not the foreground window: '$a' not sent"; break }
   }
@@ -83,9 +85,14 @@ foreach ($a in $Actions) {
     'nofocus' { }
     'chord'  { [SbxIn]::Chord([int[]]$n) }   # chord:17,16,121 = Ctrl+Shift+F10
     'key'    { [SbxIn]::Key($n[0], $(if ($n.Count -gt 1) { $n[1] } else { 1 })) }
+    'keydown' { [SbxIn]::keybd_event([byte]$n[0], 0, 0, [UIntPtr]::Zero); $held += $n[0] }   # keydown:8 ... keyup:8 (released at the end anyway)
+    'keyup'  { [SbxIn]::keybd_event([byte]$n[0], 0, 2, [UIntPtr]::Zero); $held = @($held | Where-Object { $_ -ne $n[0] }) }
     default  { Write-Error "unknown action $a" }
   }
   Start-Sleep -Milliseconds 250
+}
+} finally {
+  foreach ($k in $held) { [SbxIn]::keybd_event([byte]$k, 0, 2, [UIntPtr]::Zero) }   # never leave a key down
 }
 if ($Actions -notcontains 'stay') {   # 'stay': leave the sandbox focused (a popup menu closes on focus loss)
   [void][SbxIn]::SetCursorPos($p.X, $p.Y)

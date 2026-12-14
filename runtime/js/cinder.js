@@ -337,6 +337,7 @@
         ["copy-id"],
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
+    let uiQueue = null;          // commands for Phoenix while a message click is handled
 
     // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
     // "<submenu>: <item>".
@@ -498,6 +499,45 @@
                 if (typeof r === "string" && r) cur = r;
             }
             return cur === url ? "" : cur;
+        },
+
+        // A click on a message (from Phoenix's message row, see ui/click_actions.cpp). Runs every
+        // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
+        // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
+        // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
+        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        messageClick(messageJson, clicks, keys) {
+            let raw = JSON.parse(messageJson);
+            if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
+            if (!raw?.author?.id) return "";   // author unknown: never guess own vs. someone else's
+            const msg = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw, {
+                interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
+                deleted: raw.deleted === true,
+            });
+            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            const k = JSON.parse(keys || "{}");
+            let prevented = false;
+            const event = {
+                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: false,
+                cinderKeys: { backspace: !!k.backspace },
+                preventDefault() { prevented = true; }, stopPropagation() { },
+            };
+            const cmds = [];
+            uiQueue = cmds;
+            try {
+                for (const p of plugins) {
+                    if (!p.started || typeof p.onMessageClick !== "function") continue;
+                    try { p.onMessageClick(msg, channel, event); } catch (e) { report(`${p.name} onMessageClick`, e); }
+                }
+            } finally {
+                uiQueue = null;
+            }
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+        },
+        queueUiCommand(c) {
+            if (!uiQueue || !c?.id) return false;
+            uiQueue.push(c);
+            return true;
         },
 
         messageMenu, menuAction,

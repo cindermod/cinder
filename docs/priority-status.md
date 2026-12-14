@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 35, n/a 12, stock 3, todo 44, unknown 3
+Counts: core 8, done 36, n/a 12, stock 3, todo 43, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -49,7 +49,7 @@ Counts: core 8, done 35, n/a 12, stock 3, todo 44, unknown 3
 | MemberCount | done | `runtime/plugins/memberCount` |
 | MemberListDecoratorsAPI | todo D | needs - |
 | MessageAccessoriesAPI | todo D | needs - |
-| MessageClickActions | todo C | needs INPUT, ACTION, REST_CALL |
+| MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | todo D | needs - |
 | MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend` |
 | MessageLatency | todo B | needs FLUX_IN, PAINT, SETTINGS |
