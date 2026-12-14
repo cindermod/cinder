@@ -385,6 +385,21 @@ std::string dump_frame(const char* t, const json& d) {
 }
 } // namespace
 
+std::string msglog_message_json(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Cached* c = find(id);
+    if (!c) return {};
+    json d = c->full;
+    d["deleted"] = d.value("_cinder_deleted", false);
+    json hist = json::array();
+    for (const json& h : d.value("_cinder_history", json::array()))
+        hist.push_back(h.is_object() ? h : json{{"content", h}});
+    d["editHistory"] = hist;
+    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off"}) d.erase(k);
+    d["content"] = c->original;
+    return d.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 MsgLogMenuState msglog_menu_state(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     MsgLogMenuState st;

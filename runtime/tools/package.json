@@ -1,0 +1,8 @@
+{
+  "name": "cinder-runtime-tools",
+  "private": true,
+  "description": "Build-time tools for vpcore.dll: bundles JS/TS plugins with esbuild",
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

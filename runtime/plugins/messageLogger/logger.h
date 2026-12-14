@@ -20,6 +20,10 @@ void msglog_set_styled(bool on);
 // MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
 std::string msglog_update_frame(const std::string& id, const std::string& content);
 
+// The cached message as Discord sent it (content without Cinder's markers) plus Vencord's
+// MessageLogger fields: "deleted" and "editHistory" [{content, ...}]. "" if not cached.
+std::string msglog_message_json(const std::string& id);
+
 // Context menu support (Vencord: "Toggle Deleted Highlight" / "Clear Message History").
 struct MsgLogMenuState {
     bool cached = false, deleted = false, edited = false, highlight_off = false;
