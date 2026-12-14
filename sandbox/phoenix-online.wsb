@@ -6,7 +6,7 @@
   <AudioInput>Disable</AudioInput>
   <VideoInput>Disable</VideoInput>
   <MappedFolders>
-    <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\build\phoenix-2.0.101321</HostFolder><SandboxFolder>C:\phx</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\sandbox-phx</HostFolder><SandboxFolder>C:\phx</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
     <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\sandbox</HostFolder><SandboxFolder>C:\script</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
     <MappedFolder><HostFolder>C:\coding\projects\vencord-phoenix\sandbox-online</HostFolder><SandboxFolder>C:\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>

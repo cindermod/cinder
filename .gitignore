@@ -18,3 +18,5 @@ __pycache__/
 *.pyc
 runtime/test/*.jsonl
 sandbox-online/
+build-sbx/
+sandbox-phx/
