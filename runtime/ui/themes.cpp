@@ -51,6 +51,7 @@ bool g_ready = false;
 std::mutex g_mu;
 std::vector<std::string> g_tokens;                 // index -> name
 std::unordered_map<std::string, int> g_token_idx;  // name -> index
+std::vector<uint32_t> g_dark;                      // index -> default colour of the dark theme
 std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA)
 std::vector<ThemeInfo> g_themes;
 
@@ -70,6 +71,7 @@ bool read_tokens(const char* blob) {
         if (!p) return false;
         p++;
         std::vector<std::string> names;
+        std::vector<uint32_t> values;
         for (int guard = 0; guard < 4096; guard++) {
             while (*p && *p != '"' && *p != '}') p++;
             if (*p != '"') break;
@@ -77,12 +79,17 @@ bool read_tokens(const char* blob) {
             while (*p && *p != '"') p++;
             names.emplace_back(k, p - k);
             p++;
-            while (*p && *p != ',' && *p != '}') p++;   // skip the value
+            const char* v = p;
+            while (*p && *p != ',' && *p != '}') p++;   // the value: "#rrggbbaa"
+            std::string val(v, p - v);
+            size_t h = val.find('#');
+            values.push_back(h == std::string::npos ? 0 : (uint32_t)strtoul(val.substr(h + 1, 8).c_str(), nullptr, 16));
             if (*p == '}') break;
             p++;
         }
         if (names.size() < 100 || !std::is_sorted(names.begin(), names.end())) return false;
         g_tokens = std::move(names);
+        g_dark = std::move(values);
     }
     for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
     return true;
@@ -207,8 +214,6 @@ const std::unordered_map<std::string, std::vector<const char*>>& aliases() {
         {"interactive-normal", {"interactive-text-default", "interactive-icon-default"}},
         {"interactive-hover", {"interactive-text-hover", "interactive-icon-hover"}},
         {"interactive-active", {"interactive-text-active", "interactive-icon-active"}},
-        {"brand-experiment", {"background-brand", "text-brand", "icon-brand", "control-brand-foreground"}},
-        {"brand-500", {"background-brand", "text-brand", "icon-brand", "control-brand-foreground"}},
         {"input-background", {"input-background-default"}},
         {"text-positive", {"text-feedback-positive"}},
         {"text-danger", {"text-feedback-critical"}},
@@ -251,6 +256,36 @@ void add(Compiled& c, const std::vector<int>& bases, int idx, uint32_t rgba) {
     for (int b : bases) c.over[b].emplace_back(idx, rgba);
 }
 
+// Discord's brand colour ("blurple") and the shades Phoenix derives from it (hover, active,
+// lighter text/icon variants), by their dark-theme defaults.
+const uint32_t kBlurple = 0x5865f2;
+const uint32_t kBrandShades[] = {0x5865f2, 0x4452bb, 0x3a48a3, 0x4654c0, 0x6374f4, 0x8ca0fd, 0x94a8ff, 0x4752c4};
+
+bool is_brand_name(const std::string& n) { return n == "brand-experiment" || n == "brand-500" || n == "brand"; }
+
+// A theme's brand colour goes to every token whose default is blurple or one of its shades: each
+// keeps its shade (the same per-channel ratio to blurple) and its own alpha.
+int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
+    int n = 0;
+    for (size_t i = 0; i < g_dark.size(); i++) {
+        uint32_t rgb = g_dark[i] >> 8;
+        bool shade = false;
+        for (uint32_t sh : kBrandShades) shade |= rgb == sh;
+        if (!shade) continue;
+        uint32_t out = 0;
+        for (int ch = 0; ch < 3; ch++) {
+            int sh = 24 - 8 * ch;
+            double ratio = (double)(rgb >> (sh - 8) & 0xff) / (double)(kBlurple >> (sh - 8) & 0xff);
+            double v = (rgba >> sh & 0xff) * ratio;
+            out |= (uint32_t)std::lround(std::clamp(v, 0.0, 255.0)) << sh;
+        }
+        out |= g_dark[i] & 0xff;   // the token's own alpha
+        add(c, bases, (int)i, out);
+        n++;
+    }
+    return n;
+}
+
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
 void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
@@ -275,6 +310,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
         for (auto& [k, v] : t["colors"].items()) {
             uint32_t rgba;
             if (!v.is_string() || !parse_colour(v.get<std::string>(), rgba)) { bad++; continue; }
+            if (is_brand_name(k)) { add_brand(c, bases, rgba); info.colours++; continue; }
             std::vector<int> idx = targets(k);
             if (idx.empty()) { unknown++; continue; }
             for (int i : idx) add(c, bases, i, rgba);
@@ -376,9 +412,13 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
     };
     int unknown = 0;
     for (auto& d : decls) {
+        uint32_t rgba;
+        if (is_brand_name(d.name)) {
+            if (parse_colour(resolve(d.value), rgba)) { add_brand(c, d.bases, rgba); info.colours++; }
+            continue;
+        }
         std::vector<int> idx = targets(d.name);
         if (idx.empty()) { unknown++; continue; }
-        uint32_t rgba;
         if (!parse_colour(resolve(d.value), rgba)) continue;   // not a colour (sizes, fonts, ...)
         for (int t : idx) add(c, d.bases, t, rgba);
         info.colours++;

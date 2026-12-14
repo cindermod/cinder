@@ -20,9 +20,7 @@
       "text-subtle": "#bac2de",
       "text-link": "#89b4fa",
       "channels-default": "#9399b2",
-      "background-brand": "#cba6f7",
-      "text-brand": "#cba6f7",
-      "control-brand-foreground": "#cba6f7"
+      "brand": "#cba6f7"
     } }
   ]
 }
