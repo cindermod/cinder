@@ -2,8 +2,8 @@
  * Cinder port of Vencord's SpotifyShareCommands (Devs.katlyn).
  *
  * Same commands (/track, /album, /artist) and messages. The track comes from the Spotify activity
- * Discord shows on your account (SpotifyStore), so it works while Spotify is connected to Discord
- * and you are listening.
+ * on your account (SpotifyStore, from the gateway's session list), so it needs a client that
+ * publishes that activity while you listen. Untested with real playback so far.
  */
 
 import { ApplicationCommandInputType, findOption, OptionalMessageOption, sendBotMessage } from "@api/Commands";
@@ -33,6 +33,12 @@ function makeCommand(name: string, formatUrl: (track: any) => string) {
             }
 
             const data = formatUrl(track);
+            // Cinder: the activity may lack album/artist ids (its metadata is optional).
+            if (!data || data.includes("undefined")) {
+                return sendBotMessage(channel.id, {
+                    content: `Failed to find the ${name} on spotify.`
+                });
+            }
             const message = findOption(options, "message");
 
             // Note: Due to how Discord handles commands, we need to manually create and send the message
@@ -56,6 +62,6 @@ export default definePlugin({
     commands: [
         makeCommand("track", track => `https://open.spotify.com/track/${track.id}`),
         makeCommand("album", track => `https://open.spotify.com/album/${track.album.id}`),
-        makeCommand("artist", track => track.artists[0].external_urls.spotify)
+        makeCommand("artist", track => track.artists[0]?.external_urls.spotify)
     ]
 });
