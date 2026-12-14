@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 39, partial 3, n/a 12, stock 3, todo 37, unknown 3
+Counts: core 8, done 39, partial 4, n/a 12, stock 3, todo 36, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -77,7 +77,7 @@ Counts: core 8, done 39, partial 3, n/a 12, stock 3, todo 37, unknown 3
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
 | ReplyTimestamp | todo D | needs UI_INJECT |
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
-| RoleColorEverywhere | todo B | needs PAINT, STORE, SETTINGS |
+| RoleColorEverywhere | partial | voice user list coloured; Phoenix colours authors/member list itself; mentions, member list headers, reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps` |
 | ServerInfo | done | `runtime/plugins/serverInfo` |
 | ServerListAPI | todo D | needs - |

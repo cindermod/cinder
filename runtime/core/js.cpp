@@ -740,6 +740,18 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
 }
 
+// A name colour for a user (ui/role_colors.cpp), from Phoenix's UI thread while it builds a view:
+// plugins' userColor(kind, { guildId, userId }). False when JS is busy (never waits). rgb is
+// 0xRRGGBB, or -1 for "keep Phoenix's colour".
+bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(10);
+    std::string r = call_cinder("userColor", {kind, std::to_string(guild), std::to_string(user)});
+    *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {

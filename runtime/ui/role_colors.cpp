@@ -1,0 +1,123 @@
+// Plugin-chosen name colours in places Phoenix draws with its theme colour (RoleColorEverywhere).
+// See docs/role-color-research.md.
+//
+// Voice users in the channel list (2.0.101321):
+//   row builder  0x543b515 (voice/src/ui/sidebar_voice/rows.rs): a3/a4 = Option<GuildId> {tag, id},
+//                *(a5 + 0x48) = the user id (verified live)
+//   name leaf    0x512b016  Div* (Div* out, Div* in, Env* e), called only from the row builder; it
+//                styles the name with Div::text_color(u32 rgba) 0x9648280 (out, in moved, rgba),
+//                using the theme colour, or the "speaking" colour when *(*e) is set.
+// The row pre-hook records whose row is being built; the leaf post-hook applies the plugin colour
+// the way the leaf itself does (a later text_color replaces the earlier one). Speaking keeps
+// Phoenix's colour.
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include "MinHook.h"
+#include "core/symbols.h"
+
+extern void vp_log(const char* fmt, ...);
+extern uint8_t* cinder_exe_base();
+bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
+
+namespace {
+using u64 = uint64_t;
+
+constexpr uintptr_t kRowRva = 0x543b515, kLeafRva = 0x512b016, kTextColorRva = 0x9648280;
+const uint8_t kRowHead[16] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x48};
+const uint8_t kLeafHead[16] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xc7, 0x48};
+const uint8_t kTextColorHead[16] = {0x55, 0x56, 0x57, 0x48, 0x81, 0xec, 0xd0, 0x00, 0x00, 0x00, 0x48, 0x8d, 0xac, 0x24, 0x80, 0x00};
+constexpr size_t kDivSize = 0x88;   // the leaf's own temporary Div is 0x88 bytes
+
+#define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
+#define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
+using row_t = u64(__fastcall*)(ARGS12);
+using leaf_t = void* (__fastcall*)(void* out, void* in, void** env);
+using text_color_t = void* (__fastcall*)(void* out, void* in, uint32_t rgba);
+row_t g_row = nullptr;
+leaf_t g_leaf = nullptr;
+text_color_t g_text_color = nullptr;
+
+thread_local u64 t_guild = 0, t_user = 0;
+
+// Answers per (kind, guild, user), kept 3 s: the voice list is rebuilt often.
+struct Entry { int32_t rgb; ULONGLONG at; };
+std::mutex g_mu;
+std::unordered_map<std::string, Entry> g_cache;
+
+int32_t color_for(const char* kind, u64 guild, u64 user) {
+    std::string key = std::string(kind) + ":" + std::to_string(guild) + ":" + std::to_string(user);
+    ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_cache.find(key);
+        if (it != g_cache.end() && now - it->second.at < 3000) return it->second.rgb;
+    }
+    int32_t rgb = -1;
+    if (!cinder_js_user_color(kind, guild, user, &rgb)) return -1;   // JS busy: plain colour this time
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_cache.size() > 2000) g_cache.clear();
+    g_cache[key] = {rgb, now};
+    return rgb;
+}
+
+bool read_u64(u64 p, u64* out) {
+    __try { *out = *(const u64*)p; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool read_u8(u64 p, uint8_t* out) {
+    __try { *out = *(const uint8_t*)p; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+u64 __fastcall row_hook(ARGS12) {
+    u64 user = 0;
+    if (a5 < 0x10000 || !read_u64(a5 + 0x48, &user)) user = 0;
+    u64 pg = t_guild, pu = t_user;
+    t_guild = (a3 & 0xffffffff) == 1 ? a4 : 0;
+    t_user = user;
+    u64 r = g_row(PASS12);
+    t_guild = pg; t_user = pu;
+    return r;
+}
+
+void* __fastcall leaf_hook(void* out, void* in, void** env) {
+    void* r = g_leaf(out, in, env);
+    if (!t_user || !t_guild || !out) return r;
+    u64 speaking_ptr = 0;
+    uint8_t speaking = 0;
+    if (!env || !read_u64((u64)env, &speaking_ptr) || !read_u8(speaking_ptr, &speaking) || speaking) return r;
+    int32_t rgb = color_for("voice", t_guild, t_user);
+    if (rgb <= 0) return r;
+    alignas(16) uint8_t tmp[kDivSize];
+    memcpy(tmp, out, kDivSize);   // moved into text_color, which builds `out` again
+    g_text_color(out, tmp, ((uint32_t)rgb << 8) | 0xff);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("colors: voice user name coloured (%06x)", rgb);
+    return r;
+}
+
+bool hook_at(uint8_t* exe, uintptr_t rva, const uint8_t* head, const char* sym, void* detour, void** orig) {
+    uint8_t* target = cinder_symbol_opt(sym);
+    if (!target && memcmp(exe + rva, head, 16) == 0) target = exe + rva;
+    if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
+    MH_STATUS st = MH_CreateHook(target, detour, orig);
+    if (st == MH_OK) st = MH_EnableHook(target);
+    vp_log("colors: %s hook @ +%#llx: %s", sym, (unsigned long long)(target - exe), MH_StatusToString(st));
+    return st == MH_OK;
+}
+}  // namespace
+
+bool role_colors_install() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe) return false;
+    // Two identical copies of Div::text_color(u32) exist, so no pattern: the fixed address, checked.
+    uint8_t* tc = memcmp(exe + kTextColorRva, kTextColorHead, 16) == 0 ? exe + kTextColorRva : nullptr;
+    if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
+    g_text_color = (text_color_t)tc;
+    // The leaf first, so the row hook never sets state that nothing reads.
+    if (!hook_at(exe, kLeafRva, kLeafHead, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
+    return hook_at(exe, kRowRva, kRowHead, "voice_user_row", (void*)&row_hook, (void**)&g_row);
+}

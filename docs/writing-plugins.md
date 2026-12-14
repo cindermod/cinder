@@ -159,6 +159,12 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   typed in full.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
+- `userColor(kind, { guildId, userId })` (Cinder only): a name colour where Phoenix uses its theme
+  colour. Return `"#rrggbb"` or a number `0xRRGGBB`, or nothing to keep Phoenix's. Kinds so far:
+  `"voice"` (names in the voice channel user list; a speaking user keeps Phoenix's highlight).
+  Asked while Phoenix builds the view, so keep it fast; answers are kept 3 seconds.
+  `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
+  `colorString` are there as in Vencord.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
