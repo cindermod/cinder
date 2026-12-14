@@ -37,7 +37,20 @@ void message_menu(MessageMenu& m) {
                      [](uint64_t mid) { inject(msglog_clear_history(std::to_string(mid)), "clear history"); }});
 }
 
-void start() { context_menu_add_message_patch("MessageLogger", message_menu); }
+// Vencord's channel menu item: forgets the logged history of every cached message in the channel.
+void channel_menu(const std::string& nav, uint64_t channel, uint64_t, std::vector<MenuItem>& add) {
+    if ((nav != "channel-context" && nav != "gdm-context") || !gateway_can_inject()) return;
+    std::string id = std::to_string(channel);
+    if (msglog_history_ids(id).empty()) return;
+    add.push_back({"vc-ml-clear-channel", "Clear Message Log", "Clock", true, [id](uint64_t) {
+        for (const std::string& mid : msglog_history_ids(id)) inject(msglog_clear_history(mid), "clear history");
+    }});
+}
+
+void start() {
+    context_menu_add_message_patch("MessageLogger", message_menu);
+    context_menu_add_nav_patch("MessageLogger", channel_menu);
+}
 
 } // namespace
 

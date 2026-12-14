@@ -44,3 +44,10 @@ int phoenix_icon(const std::string& name);
 // item.action(0) instead of the stock closure. Used by ui/nav_menus.cpp, whose callers checked the
 // item layout.
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
+
+// Native plugins' items for the user, channel, group DM and server menus (ui/nav_menus.cpp), by
+// Vencord navId: "user-context" (a = user, b = guild or 0), "channel-context" / "gdm-context"
+// (a = channel), "guild-context" (a = guild). Additions only; item.action gets 0. The patch only
+// runs while the plugin is enabled.
+using NavMenuPatch = std::function<void(const std::string& nav, uint64_t a, uint64_t b, std::vector<MenuItem>& add)>;
+void context_menu_add_nav_patch(const char* plugin, NavMenuPatch patch);

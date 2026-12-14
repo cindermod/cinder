@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -32,6 +33,7 @@
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
+bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
 
@@ -76,7 +78,10 @@ struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
 thread_local Ctx t_ctx;
 
 // ---- the plugins' items, cached per menu target
-struct Item { std::string plugin, id, label, icon; bool danger = false; };
+struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; };
+
+std::mutex g_native_mu;
+std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins' patches
 struct Cache { std::string key; ULONGLONG at = 0; std::vector<Item> items; };
 thread_local Cache t_cache;
 
@@ -87,7 +92,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
     t_cache = Cache{key, now, {}};
     std::string res = cinder_js_nav_menu(c.nav, c.a, c.b);
     nlohmann::json j = nlohmann::json::parse(res, nullptr, false);
-    if (!j.is_array()) return t_cache.items;
+    if (!j.is_array()) j = nlohmann::json::array();
     for (const auto& it : j) {
         if (!it.is_object()) continue;
         Item item;
@@ -98,7 +103,31 @@ const std::vector<Item>& items_for(const Ctx& c) {
         item.danger = it.value("danger", false);
         if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
     }
+    std::vector<std::pair<std::string, NavMenuPatch>> native;
+    { std::lock_guard<std::mutex> lk(g_native_mu); native = g_native; }
+    for (const auto& [plugin, patch] : native) {
+        if (!cinder_plugin_enabled(plugin.c_str(), true)) continue;
+        std::vector<MenuItem> add;
+        try { patch(c.nav, c.a, c.b, add); }
+        catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }
+        for (MenuItem& m : add) {
+            Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
+            auto action = m.action;
+            item.native = [action] { if (action) action(0); };
+            t_cache.items.push_back(std::move(item));
+        }
+    }
     return t_cache.items;
+}
+
+// Runs a clicked item: a native plugin's action on this thread, a JS plugin's on the JS thread.
+void run_item(const std::string& plugin, const std::string& id, const std::function<void()>& native) {
+    if (native) {
+        try { native(); }
+        catch (...) { vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str()); }
+    } else {
+        cinder_js_menu_action(plugin, id);
+    }
 }
 
 const char* intern(const std::string& s) {   // labels must outlive every menu
@@ -143,7 +172,8 @@ void append_a(void* vec, const Ctx& c) {
         m.icon = it.icon;
         m.danger = it.danger;
         std::string plugin = it.plugin, id = it.id;
-        m.action = [plugin, id](uint64_t) { cinder_js_menu_action(plugin, id); };
+        std::function<void()> native = it.native;
+        m.action = [plugin, id, native](uint64_t) { run_item(plugin, id, native); };
         context_menu_convert_item(buf, m);
         ((push_t)g_fn[PUSH_A])(vec, buf);   // moves the item into the Vec
     }
@@ -183,7 +213,8 @@ u64 __fastcall finish_a_hook(ARGS20) {
 
 // ---- server menu (0x488-byte records, clicks by id)
 std::mutex g_guild_mu;
-std::map<std::string, std::pair<std::string, std::string>> g_guild_actions;   // our id -> plugin, plugin's id
+struct GuildAction { std::string plugin, id; std::function<void()> native; };
+std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
 
 void append_b(void* vec, const Ctx& c) {
     const std::vector<Item>& items = items_for(c);
@@ -206,7 +237,7 @@ void append_b(void* vec, const Ctx& c) {
         {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
-            g_guild_actions[id] = {it.plugin, it.id};
+            g_guild_actions[id] = {it.plugin, it.id, it.native};
         }
         ((push_t)g_fn[PUSH_B])(vec, buf);
     }
@@ -228,15 +259,15 @@ u64 __fastcall guild_click_hook(ARGS20) {
     if (a5 && len > sizeof kGuildPrefix - 1 && len < sizeof id && read_bytes((const void*)a5, id, len) &&
         memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) == 0) {
         id[len] = 0;
-        std::pair<std::string, std::string> target;
+        GuildAction target;
         {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             auto f = g_guild_actions.find(id);
             if (f != g_guild_actions.end()) target = f->second;
         }
-        if (!target.first.empty()) {
-            vp_log("menus: click %s (%s)", target.second.c_str(), target.first.c_str());
-            cinder_js_menu_action(target.first, target.second);
+        if (!target.plugin.empty()) {
+            vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
+            run_item(target.plugin, target.id, target.native);
         }
         // Let Phoenix finish the click as for an id it does not know: no action of its own, and the
         // value it returns for that (returning anything ourselves would mean one of its actions).
@@ -270,6 +301,11 @@ bool hook(Fn f, void* detour) {
 }
 
 }  // namespace
+
+void context_menu_add_nav_patch(const char* plugin, NavMenuPatch patch) {
+    std::lock_guard<std::mutex> lk(g_native_mu);
+    g_native.emplace_back(plugin, std::move(patch));
+}
 
 bool nav_menus_install() {
     uint8_t* exe = cinder_exe_base();

@@ -412,6 +412,17 @@ MsgLogMenuState msglog_menu_state(const std::string& id) {
     return st;
 }
 
+std::vector<std::string> msglog_history_ids(const std::string& channel_id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<std::string> ids;
+    for (const auto& [id, c] : g_cache) {
+        if (str(c.full, "channel_id") != channel_id) continue;
+        if (c.full.value("_cinder_deleted", false) || !c.full.value("_cinder_history", json::array()).empty())
+            ids.push_back(id);
+    }
+    return ids;
+}
+
 std::string msglog_toggle_highlight(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
