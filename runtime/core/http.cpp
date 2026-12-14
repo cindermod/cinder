@@ -17,6 +17,8 @@
 #include "core/symbols.h"
 extern void vp_log(const char* fmt, ...);
 
+void rest_capture(const uint8_t* future);   // core/rest.cpp
+
 namespace {
 using Poll = void* (__fastcall*)(int64_t* out, uint8_t* self, void* cx);
 using Drop = void (__fastcall*)(uint8_t* self);
@@ -98,6 +100,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         if (it != g_reqs.end()) req = &it->second;
     }
     if (!req && self[g_state_off] == 0) {
+        rest_capture(self);
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
@@ -169,6 +172,14 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     return r;
 }
 }  // namespace
+
+// For core/rest.cpp: polls a request future without the plugin hooks (Cinder's own requests),
+// and the pieces it needs to build and free one.
+void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx) { return g_poll(out, future, cx); }
+const void* cinder_bytes_static_vtable() { return g_static_vtable; }
+uint32_t cinder_rest_future_size() { return g_state_off ? g_state_off + 8 : 0; }
+bool cinder_rest_hooks_on() { return g_poll != nullptr && g_drop != nullptr; }
+void cinder_rest_future_drop_raw(uint8_t* future) { g_drop(future); }
 
 void http_install() {
     if (uint8_t* clone = cinder_symbol("bytes_static_clone")) {

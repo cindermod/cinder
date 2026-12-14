@@ -12,6 +12,7 @@
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
 #include "core/js.h"
+#include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/context_menu.h"
 #include "core/gateway.h"
@@ -247,6 +248,23 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
+// rest(id, method, path, body): a Discord API request through Phoenix's own client (core/rest.cpp),
+// then __cinder.restDone(id, status, body, error) on the JS thread.
+JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 4) return JS_FALSE;
+    std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]);
+    static const std::pair<const char*, int> kTags[] = {{"GET", 1}, {"POST", 2}, {"PUT", 3}, {"DELETE", 4}, {"PATCH", 8}};
+    int tag = 0;
+    for (auto& [name, t] : kTags) if (method == name) tag = t;
+    if (!tag) return JS_FALSE;
+    cinder_rest(tag, arg_str(ctx, argv[2]), arg_str(ctx, argv[3]), [id](int status, std::string body, std::string error) {
+        post([id, status, body = std::move(body), error = std::move(error)] {
+            call_cinder("restDone", {id, std::to_string(status), body, error});
+        });
+    });
+    return JS_TRUE;
+}
+
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
@@ -272,7 +290,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);

@@ -1,0 +1,310 @@
+// Cinder's own REST requests (Vencord's RestAPI), sent through Phoenix's own HTTP client so they
+// carry Phoenix's headers, TLS, rate-limit gate, captcha handling and retries. No token is read.
+// See docs/rest-client-research.md.
+//
+//   - rest_capture (from http.cpp's poll hook, on a Phoenix tokio worker): keeps a reference to
+//     the account's REST client (future+0x18 points at an Arc<ClientInner> slot) and to the tokio
+//     runtime handle (Handle::try_current).
+//   - A Cinder worker thread enters that runtime once (Handle::enter), then for each request calls
+//     rest_request(&client, &method, path, opts) and polls the future with its own waker until it
+//     is ready. Polls go through the unhooked poll, so plugin HTTP handlers never see these.
+//   - Nothing here runs on a Phoenix thread except the capture, and nothing blocks one.
+#include <windows.h>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include "core/rest.h"
+#include "core/symbols.h"
+extern void vp_log(const char* fmt, ...);
+void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);
+const void* cinder_bytes_static_vtable();
+uint32_t cinder_rest_future_size();
+bool cinder_rest_hooks_on();
+void cinder_rest_future_drop_raw(uint8_t* future);   // rest_future_drop is hooked by http.cpp
+
+namespace {
+struct Handle { uint64_t tag; void* arc; };   // tokio runtime::Handle (tag 0/1 = flavour, 2 = none)
+
+using TryCurrent = Handle* (*)(Handle* out);
+using Enter = void* (*)(void* guard /*24 bytes*/, const Handle* h);
+using RestRequest = uint8_t* (*)(void* client, void* method, const char* path, size_t len, void* json, void* opts);
+using FutureDrop = void (*)(uint8_t* future);
+using Dealloc = void (*)(void* ptr, size_t size, size_t align);
+using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
+
+TryCurrent g_try_current = nullptr;
+Enter g_enter = nullptr;
+RestRequest g_request = nullptr;
+FutureDrop g_future_drop = nullptr;
+Dealloc g_dealloc = nullptr;
+uint32_t g_future_size = 0;
+
+std::atomic<bool> g_ready{false};         // symbols found
+std::atomic<bool> g_broken{false};        // a request faulted: no more requests this session
+Handle g_handle = {2, nullptr};           // captured once, one strong ref kept forever
+std::atomic<void*> g_client{nullptr};     // ArcInner<ClientInner>*, one strong ref kept forever
+void* g_client_slot = nullptr;            // what rest_request reads through &Client
+std::mutex g_capture_mu;
+
+struct Job {
+    int method;
+    std::string path, body;
+    RestDone done;
+};
+std::mutex g_mu;
+std::condition_variable g_cv;
+std::deque<Job> g_jobs;
+bool g_worker = false;
+HANDLE g_wake = nullptr;   // set by the waker
+
+// ---- Waker. Rust's RawWaker is {data, vtable} returned in rax:rdx by clone; using the vtable
+// address as the data pointer makes both orders read the same. The waker lives forever, so
+// clones tokio keeps only cause spurious wake-ups.
+void wake(void*) { SetEvent(g_wake); }
+void drop_waker(void*) {}
+void* g_vtable[4] = {};
+uint8_t* g_clone = nullptr;   // mov rax, rcx; mov rdx, rcx; ret
+void* g_waker[2] = {};
+void* g_cx[3] = {};
+
+bool make_waker() {
+    g_clone = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!g_clone) return false;
+    static const uint8_t code[] = {0x48, 0x89, 0xC8, 0x48, 0x89, 0xCA, 0xC3};
+    memcpy(g_clone, code, sizeof code);
+    DWORD old;
+    VirtualProtect(g_clone, 64, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), g_clone, 64);
+    g_vtable[0] = g_clone;
+    g_vtable[1] = (void*)&wake;
+    g_vtable[2] = (void*)&wake;
+    g_vtable[3] = (void*)&drop_waker;
+    g_waker[0] = g_vtable;   // {vtable, data} (rustc's field order; data == vtable anyway)
+    g_waker[1] = g_vtable;
+    g_cx[0] = g_waker;       // Context {waker, local_waker, ext}
+    g_cx[1] = g_waker;
+    g_cx[2] = nullptr;
+    return true;
+}
+
+// ---- RequestOpts (0x2a0 bytes), defaults as Phoenix's own routes write them inline.
+constexpr size_t kOptsSize = 0x2a0;
+const char kJson[] = "application/json";
+
+void default_opts(uint8_t* o) {
+    memset(o, 0, kOptsSize);
+    auto q = [o](size_t off, int64_t v) { memcpy(o + off, &v, 8); };
+    auto d = [o](size_t off, int32_t v) { memcpy(o + off, &v, 4); };
+    q(0x000, 2);
+    q(0x0b0, -1);
+    q(0x0d0, 0); q(0x0d8, 8); q(0x0e0, 0);   // empty Vec {cap, dangling ptr, len}
+    q(0x0e8, 0); q(0x0f0, 8); q(0x0f8, 0);
+    q(0x100, -1);
+    q(0x148, -1);
+    q(0x160, -1);
+    q(0x178, -1);   // no raw body
+    q(0x1b0, -1);   // no multipart
+    q(0x1e0, -1);
+    q(0x1f8, -1);
+    d(0x218, -1); d(0x228, -1); d(0x238, -1);
+}
+
+// Raw JSON body: the branch encode_body takes for Phoenix's raw-JSON routes. String {cap 0
+// (never freed), "application/json"} at +0x178, Bytes at +0x190 over our buffer with bytes'
+// STATIC_VTABLE (its clone and drop do nothing).
+bool set_body(uint8_t* o, const std::string& body) {
+    const void* vt = cinder_bytes_static_vtable();
+    if (!vt) return false;
+    auto q = [o](size_t off, uint64_t v) { memcpy(o + off, &v, 8); };
+    q(0x178, 0);
+    q(0x180, (uint64_t)kJson);
+    q(0x188, sizeof kJson - 1);
+    q(0x190, (uint64_t)vt);
+    q(0x198, (uint64_t)body.data());
+    q(0x1a0, body.size());
+    q(0x1a8, 0);
+    return true;
+}
+
+// ---- Calls into Phoenix, each guarded: a Rust panic or fault must not take Discord down.
+uint8_t* safe_request(void* method, const std::string& path, uint8_t* opts) {
+    __try {
+        return g_request(&g_client_slot, method, path.data(), path.size(), nullptr, opts);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+bool safe_poll(int64_t* out, uint8_t* fut) {
+    __try {
+        cinder_rest_poll_raw(out, fut, g_cx);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool safe_free(uint8_t* fut) {
+    __try {
+        g_future_drop(fut);
+        g_dealloc(fut, g_future_size, 8);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool safe_enter(void* guard) {
+    __try {
+        g_enter(guard, &g_handle);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool take_body(int64_t* out, std::string* body) {
+    __try {
+        uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
+        body->assign((const char*)b[1], (size_t)b[2]);
+        ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void finish(Job& j, int status, std::string body, std::string error) {
+    if (j.done) j.done(status, std::move(body), std::move(error));
+}
+
+void run(Job& j) {
+    if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
+    if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
+    uint8_t method[24] = {};
+    method[0] = (uint8_t)j.method;
+    uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, kOptsSize);
+    if (!opts) return finish(j, 0, {}, "out of memory");
+    default_opts(opts);
+    if (!j.body.empty() && !set_body(opts, j.body)) {
+        HeapFree(GetProcessHeap(), 0, opts);
+        return finish(j, 0, {}, "no body support");
+    }
+    uint8_t* fut = safe_request(method, j.path, opts);
+    if (!fut) {
+        g_broken = true;
+        vp_log("rest: rest_request faulted, REST off");
+        return finish(j, 0, {}, "request failed");
+    }
+    int64_t out[0x12] = {};
+    ULONGLONG deadline = GetTickCount64() + 30000;
+    bool ok = true;
+    for (;;) {
+        ResetEvent(g_wake);
+        if (!safe_poll(out, fut)) { ok = false; break; }
+        if (out[0] != -2) break;
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) break;
+        WaitForSingleObject(g_wake, (DWORD)(deadline - now));
+    }
+    int status = 0;
+    std::string body, error;
+    if (!ok) {
+        g_broken = true;
+        error = "request faulted";
+        vp_log("rest: poll faulted, REST off");
+    } else if (out[0] == -2) {
+        error = "timed out";
+    } else if (out[0] == -1) {
+        error = "request failed";   // non-2xx or network error; details not read yet
+    } else {
+        status = *(uint16_t*)((uint8_t*)out + 0x60);
+        if (!take_body(out, &body)) error = "unreadable response";
+        // The response's HeaderMap (out+0x00..0x60) is not freed yet: a small leak per request.
+    }
+    if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
+    HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
+    finish(j, status, std::move(body), std::move(error));
+}
+
+DWORD WINAPI worker(LPVOID) {
+    // Wait for the runtime handle (captured on Phoenix's first REST poll), then enter it for good.
+    while (!g_client.load()) Sleep(200);
+    uint8_t guard[24] = {};
+    if (!safe_enter(guard)) {
+        g_broken = true;
+        vp_log("rest: entering Phoenix's runtime faulted, REST off");
+    } else {
+        vp_log("rest: ready");
+    }
+    for (;;) {
+        Job j;
+        {
+            std::unique_lock<std::mutex> lk(g_mu);
+            g_cv.wait(lk, [] { return !g_jobs.empty(); });
+            j = std::move(g_jobs.front());
+            g_jobs.pop_front();
+        }
+        run(j);
+    }
+}
+
+void* read_client(const uint8_t* future) {
+    __try {
+        void* const* slot = *(void* const* const*)(future + 0x18);
+        return slot ? *slot : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+void safe_try_current(Handle* h) {
+    __try { g_try_current(h); } __except (EXCEPTION_EXECUTE_HANDLER) { h->tag = 2; }
+}
+}  // namespace
+
+void rest_capture(const uint8_t* future) {
+    if (!g_ready) return;
+    void* inner = read_client(future);
+    if (!inner || inner == g_client.load()) return;
+    std::lock_guard<std::mutex> lk(g_capture_mu);
+    if (inner == g_client.load()) return;
+    if (g_handle.tag == 2) {
+        Handle h = {2, nullptr};
+        safe_try_current(&h);
+        if (h.tag > 1) { vp_log("rest: no tokio runtime on Phoenix's REST thread (tag %llu)", h.tag); return; }
+        g_handle = h;   // try_current returned a clone: that reference is ours to keep
+    }
+    _InterlockedIncrement64((volatile LONG64*)inner);   // ArcInner strong count; never released
+    g_client_slot = inner;
+    void* was = g_client.exchange(inner);
+    vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
+}
+
+void rest_install() {
+    g_try_current = (TryCurrent)cinder_symbol("tokio_try_current");
+    g_enter = (Enter)cinder_symbol("tokio_enter");
+    g_request = (RestRequest)cinder_symbol("rest_request");
+    g_future_drop = &cinder_rest_future_drop_raw;
+    g_dealloc = (Dealloc)cinder_symbol("rust_dealloc");
+    g_future_size = cinder_rest_future_size();
+    if (!g_try_current || !g_enter || !g_request || !g_future_drop || !g_dealloc || !g_future_size ||
+        !cinder_rest_hooks_on() || !cinder_bytes_static_vtable()) {
+        vp_log("rest: symbols missing, RestAPI off");
+        return;
+    }
+    g_wake = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_wake || !make_waker()) return;
+    g_ready = true;
+}
+
+void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done) {
+    if (!g_ready || path.empty() || path[0] != '/') {
+        if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
+        return;
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_worker) {
+        g_worker = true;
+        if (HANDLE t = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) CloseHandle(t);
+    }
+    if (g_jobs.size() >= 64) {
+        if (done) done(0, {}, "too many requests queued");
+        return;
+    }
+    g_jobs.push_back({method, path, body, std::move(done)});
+    g_cv.notify_one();
+}

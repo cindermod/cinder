@@ -784,6 +784,69 @@ def sym_settings_page_dispatch(img):
     return _one(hits, "settings body dispatcher")
 
 
+# ---------------------------------------------------------------- REST requests of our own
+# Cinder sends REST requests through Phoenix's own client (rest_request), polled on a Cinder
+# thread that has entered Phoenix's tokio runtime. See docs/rest-client-research.md.
+
+def _tokio(img):
+    """tokio's set_current ("reached max `enter` depth"), try_set_current (its only caller under
+    0x60 bytes, whose first call is the CONTEXT TLS getter) and Handle::enter (the caller of
+    try_set_current under 0x40 bytes)."""
+    sc = _one((f for f, _ in funcs_referencing(img, "reached max `enter` depth")), "tokio set_current")
+    small = []
+    for c in _callers(img, sc):
+        b, e = img.func_of(c)
+        if e - b < 0x60:
+            small.append(b)
+    tsc = _one(small, "tokio try_set_current")
+    getter = next(int(x.op_str, 16) for x in img.disasm(*img.func_of(tsc))
+                  if x.mnemonic == "call" and x.op_str.startswith("0x"))
+    enter = []
+    for c in _callers(img, tsc):
+        b, e = img.func_of(c)
+        if e - b < 0x40:
+            enter.append(b)
+    return {"getter": getter, "try_set_current": tsc, "enter": _one(enter, "tokio Handle::enter")}
+
+
+def sym_tokio_try_current(img):
+    """Handle::try_current(out): a caller of the CONTEXT getter that writes Err as tag 2
+    (`mov qword ptr [rsi], 2`) after `cmp dword ptr [rax], 2`."""
+    hits = set()
+    for c in _call_sites(img, _tokio(img)["getter"]):
+        try:
+            b, e = img.func_of(c)
+        except PatchError:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        if ("mov", "qword ptr [rsi], 2") in ops and ("cmp", "dword ptr [rax], 2") in ops \
+                and ("mov", "byte ptr [rsi + 8], 1") in ops:
+            hits.add(b)
+    return _one(hits, "tokio Handle::try_current")
+
+
+def sym_rust_dealloc(img):
+    """__rust_dealloc(ptr, size, align): the callee of the Box<dyn> drop idiom
+    `mov rdx, [r+8]; test rdx, rdx; je; mov r8, [r+0x10]; call X` in rest_request's callers."""
+    from collections import Counter
+    seen = Counter()
+    for f in _callers(img, sym_rest_request(img)):
+        ins = img.disasm(*img.func_of(f))
+        for k in range(len(ins) - 4):
+            a = ins[k:k + 5]
+            if a[0].mnemonic == "mov" and a[0].op_str.startswith("rdx, qword ptr [r") and a[0].op_str.endswith("+ 8]") \
+                    and a[1].op_str == "rdx, rdx" and a[2].mnemonic == "je" \
+                    and a[3].op_str.startswith("r8, qword ptr [r") and a[3].op_str.endswith("+ 0x10]") \
+                    and a[4].mnemonic == "call" and a[4].op_str.startswith("0x"):
+                seen[int(a[4].op_str, 16)] += 1
+    if not seen:
+        raise PatchError("__rust_dealloc: drop idiom not found")
+    (top, n), *rest = seen.most_common(2) + [(None, 0)]
+    if n < 3 or (rest and rest[0][1] * 2 >= n):
+        raise PatchError(f"__rust_dealloc: no clear winner {seen.most_common(3)}")
+    return top
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -817,6 +880,9 @@ SYMBOLS = [
     ("settings_page_visible", sym_settings_page_visible, "discord.exe"),
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
+    ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
+    ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
+    ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
 ]
 
 
@@ -824,7 +890,8 @@ SYMBOLS = [
 # warning) and the runtime leaves that feature off.
 OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icons", "settings_page_title",
                     "settings_set_page", "settings_page_changed", "settings_page_visible",
-                    "settings_category_header", "settings_page_dispatch"}
+                    "settings_category_header", "settings_page_dispatch",
+                    "tokio_try_current", "tokio_enter", "rust_dealloc"}
 
 
 def symbols(img):
