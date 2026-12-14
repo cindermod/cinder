@@ -17,3 +17,16 @@ MsgLogStats msglog_stats();
 // True once the paint hook is live: rewrite with invisible line markers (Vencord look)
 // instead of the text-only "-# (edited)" / "deleted" lines.
 void msglog_set_styled(bool on);
+// MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
+std::string msglog_update_frame(const std::string& id, const std::string& content);
+
+// Context menu support (Vencord: "Toggle Deleted Highlight" / "Clear Message History").
+struct MsgLogMenuState {
+    bool cached = false, deleted = false, edited = false, highlight_off = false;
+};
+MsgLogMenuState msglog_menu_state(const std::string& id);
+// Flips the deleted highlight of a deleted message; returns the MESSAGE_UPDATE to inject ("" if none).
+std::string msglog_toggle_highlight(const std::string& id);
+// Forgets the logged history: a deleted message really goes away (MESSAGE_DELETE), an edited one
+// shows only its current text (MESSAGE_UPDATE). Returns the frame to inject ("" if none).
+std::string msglog_clear_history(const std::string& id);

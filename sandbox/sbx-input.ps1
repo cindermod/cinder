@@ -1,0 +1,66 @@
+# Mouse input into the online sandbox window, for repeatable UI tests.
+#   sbx-input.ps1 click:700,17 rclick:900,650 scroll:950,500,-20 key:34,5 wait:500
+# key:<virtual-key code>,<times> (34 = PageDown, 27 = Esc). move:x,y hovers (menus want a hover before a click).
+# Coordinates are relative to the Windows Sandbox window (as in screenshots taken with
+# PrintWindow); scroll counts are wheel notches (negative = down). The title bar is clicked
+# first to give the sandbox focus; the real cursor and foreground window are restored after.
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Actions)
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class SbxIn {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
+  public static void Key(int vk, int times) {
+    for (int i = 0; i < times; i++) {
+      keybd_event((byte)vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30);
+      keybd_event((byte)vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(60);
+    }
+  }
+  public static void Button(int x, int y, uint down, uint up) {
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(60);
+    mouse_event(down, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    mouse_event(up, 0, 0, 0, UIntPtr.Zero);
+  }
+  public static void Wheel(int x, int y, int notches) {
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(60);
+    int step = notches < 0 ? -120 : 120;
+    for (int i = 0; i < Math.Abs(notches); i++) { mouse_event(0x800, 0, 0, step, UIntPtr.Zero); System.Threading.Thread.Sleep(15); }
+  }
+}
+"@
+$proc = Get-Process WindowsSandboxRemoteSession -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $proc) { Write-Error "Windows Sandbox window not found"; exit 1 }
+$h = $proc.MainWindowHandle
+$r = New-Object SbxIn+RECT; [void][SbxIn]::GetWindowRect($h, [ref]$r)
+$prevWin = [SbxIn]::GetForegroundWindow()
+$p = New-Object SbxIn+POINT; [void][SbxIn]::GetCursorPos([ref]$p)
+[void][SbxIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 150
+if ($Actions -notcontains 'nofocus') { [SbxIn]::Button($r.L + 700, $r.T + 17, 2, 4); Start-Sleep -Milliseconds 300 }   # 'nofocus': sandbox already focused (e.g. a menu is open)
+foreach ($a in $Actions) {
+  $kind, $args_ = $a -split ':', 2
+  $n = @(); if ($args_) { $n = $args_ -split ',' | ForEach-Object { [int]$_ } }
+  switch ($kind) {
+    'click'  { [SbxIn]::Button($r.L + $n[0], $r.T + $n[1], 2, 4) }
+    'rclick' { [SbxIn]::Button($r.L + $n[0], $r.T + $n[1], 8, 16) }
+    'scroll' { [SbxIn]::Wheel($r.L + $n[0], $r.T + $n[1], $n[2]) }
+    'wait'   { Start-Sleep -Milliseconds $n[0] }
+    'move'   { [void][SbxIn]::SetCursorPos($r.L + $n[0], $r.T + $n[1]); Start-Sleep -Milliseconds 30; [void][SbxIn]::SetCursorPos($r.L + $n[0] + 1, $r.T + $n[1]) }
+    'stay'   { }
+    'nofocus' { }
+    'key'    { [SbxIn]::Key($n[0], $(if ($n.Count -gt 1) { $n[1] } else { 1 })) }
+    default  { Write-Error "unknown action $a" }
+  }
+  Start-Sleep -Milliseconds 250
+}
+if ($Actions -notcontains 'stay') {   # 'stay': leave the sandbox focused (a popup menu closes on focus loss)
+  [void][SbxIn]::SetCursorPos($p.X, $p.Y)
+  [void][SbxIn]::SetForegroundWindow($prevWin)
+}
