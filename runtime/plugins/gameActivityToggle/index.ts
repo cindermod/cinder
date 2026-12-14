@@ -1,0 +1,42 @@
+/*
+ * Cinder port of Vencord's GameActivityToggle (Devs.Nuckyz, Devs.RuukuLada).
+ * Vencord adds a button by the mic/deafen buttons that flips Discord's "Share your detected
+ * activities" setting. Phoenix has no spot for that button, so the toggle is the
+ * "showCurrentGame" switch below (in Cinder Settings): when off, game activities are left out of
+ * the presence Phoenix sends. Spotify / listening activities are hidden with showSpotify.
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import { Devs } from "@utils/constants";
+import definePlugin, { OptionType } from "@utils/types";
+
+const settings = definePluginSettings({
+    showCurrentGame: {
+        type: OptionType.BOOLEAN,
+        description: "Show the game you are playing on your status (turn off to hide game activity)",
+        default: true,
+    },
+    showSpotify: {
+        type: OptionType.BOOLEAN,
+        description: "Show Spotify / listening activity on your status",
+        default: true,
+    },
+});
+
+export default definePlugin({
+    name: "GameActivityToggle",
+    description: "Toggle your game activity (and Spotify activity) from Cinder Settings",
+    tags: ["Activity", "Privacy"],
+    authors: [Devs.Nuckyz, Devs.RuukuLada],
+    settings,
+
+    gatewaySend: {
+        PRESENCE_UPDATE(d) {
+            if (!Array.isArray(d?.activities)) return;
+            const kept = d.activities.filter(a =>
+                !(a?.type === 0 && !settings.store.showCurrentGame) &&
+                !(a?.type === 2 && !settings.store.showSpotify));
+            if (kept.length !== d.activities.length) return { ...d, activities: kept };
+        },
+    },
+});

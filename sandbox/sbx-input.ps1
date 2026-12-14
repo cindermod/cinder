@@ -1,6 +1,7 @@
 # Mouse input into the online sandbox window, for repeatable UI tests.
 #   sbx-input.ps1 click:700,17 rclick:900,650 scroll:950,500,-20 key:34,5 wait:500
-# key:<virtual-key code>,<times> (34 = PageDown, 27 = Esc). move:x,y hovers (menus want a hover before a click).
+# type:<ascii text> types text into the focused field.
+# key:<virtual-key code>,<times> (34 = PageDown, 27 = Esc). chord:<vk>,<vk>,... presses keys together. move:x,y hovers (menus want a hover before a click).
 # Coordinates are relative to the Windows Sandbox window (as in screenshots taken with
 # PrintWindow); scroll counts are wheel notches (negative = down). The title bar is clicked
 # first to give the sandbox focus; the real cursor and foreground window are restored after.
@@ -22,6 +23,24 @@ public static class SbxIn {
     for (int i = 0; i < times; i++) {
       keybd_event((byte)vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30);
       keybd_event((byte)vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(60);
+    }
+  }
+  public static void Chord(int[] vks) {   // press all, release in reverse
+    foreach (int vk in vks) { keybd_event((byte)vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); }
+    System.Threading.Thread.Sleep(60);
+    for (int i = vks.Length - 1; i >= 0; i--) { keybd_event((byte)vks[i], 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(30); }
+  }
+  [DllImport("user32.dll")] public static extern short VkKeyScan(char c);
+  public static void Type(string text) {   // ASCII only: VkKeyScan + Shift
+    foreach (char c in text) {
+      short k = VkKeyScan(c);
+      if (k == -1) continue;
+      bool shift = (k & 0x100) != 0;
+      if (shift) { keybd_event(0x10, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(10); }
+      keybd_event((byte)(k & 0xFF), 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(15);
+      keybd_event((byte)(k & 0xFF), 0, 2, UIntPtr.Zero);
+      if (shift) { System.Threading.Thread.Sleep(10); keybd_event(0x10, 0, 2, UIntPtr.Zero); }
+      System.Threading.Thread.Sleep(25);
     }
   }
   public static void Button(int x, int y, uint down, uint up) {
@@ -46,6 +65,7 @@ $p = New-Object SbxIn+POINT; [void][SbxIn]::GetCursorPos([ref]$p)
 if ($Actions -notcontains 'nofocus') { [SbxIn]::Button($r.L + 700, $r.T + 17, 2, 4); Start-Sleep -Milliseconds 300 }   # 'nofocus': sandbox already focused (e.g. a menu is open)
 foreach ($a in $Actions) {
   $kind, $args_ = $a -split ':', 2
+  if ($kind -eq 'type') { [SbxIn]::Type($args_); Start-Sleep -Milliseconds 250; continue }   # type:<ascii text>
   $n = @(); if ($args_) { $n = $args_ -split ',' | ForEach-Object { [int]$_ } }
   switch ($kind) {
     'click'  { [SbxIn]::Button($r.L + $n[0], $r.T + $n[1], 2, 4) }
@@ -55,6 +75,7 @@ foreach ($a in $Actions) {
     'move'   { [void][SbxIn]::SetCursorPos($r.L + $n[0], $r.T + $n[1]); Start-Sleep -Milliseconds 30; [void][SbxIn]::SetCursorPos($r.L + $n[0] + 1, $r.T + $n[1]) }
     'stay'   { }
     'nofocus' { }
+    'chord'  { [SbxIn]::Chord([int[]]$n) }   # chord:17,16,121 = Ctrl+Shift+F10
     'key'    { [SbxIn]::Key($n[0], $(if ($n.Count -gt 1) { $n[1] } else { 1 })) }
     default  { Write-Error "unknown action $a" }
   }

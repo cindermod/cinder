@@ -18,6 +18,8 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "plugins/messageLogger/logger.h"   // message cache (until core has a message store)
+#include "core/notify.h"
+#include "core/fetch.h"
 #include "quickjs.h"
 #include <windows.h>
 #include <shellapi.h>
@@ -155,6 +157,8 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     vp_log("js %s: %s", level.c_str(), text.c_str());
     return JS_UNDEFINED;
 }
+// Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
+JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(); return JS_UNDEFINED; }
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)GetTickCount64()); }
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
     { std::lock_guard<std::mutex> lk(g_q_mu); g_wake = true; }
@@ -199,6 +203,50 @@ JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }
     return JS_NewBool(ctx, ok);
 }
+// DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
+JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    std::string s;
+    if (!read_file(g_user_dir + L"\\..\\datastore.json", s)) return JS_NULL;
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_FALSE;
+    std::string s = arg_str(ctx, argv[0]);
+    std::wstring path = g_user_dir + L"\\..\\datastore.json", tmp = path + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return JS_FALSE;
+    DWORD n = 0;
+    bool ok = WriteFile(f, s.data(), (DWORD)s.size(), &n, nullptr) && n == s.size();
+    CloseHandle(f);
+    ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    return JS_NewBool(ctx, ok);
+}
+// notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
+JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 3) return JS_FALSE;
+    std::wstring title = widen(arg_str(ctx, argv[0])), body = widen(arg_str(ctx, argv[1]));
+    std::string id = arg_str(ctx, argv[2]);
+    cinder_notify(title, body, [id] { post([id] { call_cinder("notificationClick", {id}); }); });
+    return JS_TRUE;
+}
+
+// fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
+// __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
+JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 5) return JS_FALSE;
+    std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
+    std::vector<std::pair<std::string, std::string>> headers;
+    json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
+    if (h.is_object())
+        for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
+    cinder_fetch(method, url, std::move(headers), arg_str(ctx, argv[4]), [id](FetchResult r) {
+        post([id, r = std::move(r)] {
+            call_cinder("fetchDone", {id, std::to_string(r.status), r.error, r.headers, r.body});
+        });
+    });
+    return JS_TRUE;
+}
+
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
@@ -208,6 +256,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
@@ -215,7 +264,8 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"runJobs", n_run_jobs, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -297,7 +347,7 @@ bool eval_entry(const std::string& name, const std::string& src) {
 std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
 const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
 
-struct JsPlugin { std::string name; std::vector<std::string> menus, flux; };
+struct JsPlugin { std::string name; std::vector<std::string> menus, flux, gateway; };
 std::vector<JsPlugin> g_js_plugins;
 
 std::atomic<bool> g_flux_any{false};
@@ -305,6 +355,19 @@ std::mutex g_flux_mu;
 std::vector<std::string> g_flux_names;   // event types any JS plugin handles (flux key)
 
 // FluxDispatcher.subscribe(type): forward that event type to JS from now on.
+std::atomic<bool> g_icpt_any{false};
+std::vector<std::string> g_icpt_names;   // event types any JS plugin intercepts (gateway key); under g_flux_mu
+
+JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    for (const std::string& f : g_icpt_names) if (f == t) return JS_UNDEFINED;
+    g_icpt_names.push_back(t);
+    g_icpt_any = true;
+    return JS_UNDEFINED;
+}
+
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
@@ -343,6 +406,7 @@ void register_plugins() {
         JsPlugin jp{p.value("name", "?")};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
+        for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
         g_js_plugins.push_back(std::move(jp));
     }
 }
@@ -391,6 +455,10 @@ bool cinder_js_init(const std::wstring& user_dir) {
     if (JS_IsException(r)) { log_exception("js/cinder.js"); return false; }
     JS_FreeValue(g_ctx, r);
 
+    // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
+    const char* boot = "import \"cinder/url\"; import \"cinder/stores\"; import \"@api/MessageEvents\";";
+    if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
+
     int loaded = 0, failed = 0;
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
         std::string p = e->path;
@@ -423,6 +491,9 @@ bool cinder_js_init(const std::wstring& user_dir) {
         for (const JsPlugin& p : g_js_plugins)
             for (const std::string& f : p.flux) g_flux_names.push_back(f);
         g_flux_any = !g_flux_names.empty();
+        for (const JsPlugin& p : g_js_plugins)
+            for (const std::string& f : p.gateway) g_icpt_names.push_back(f);
+        g_icpt_any = !g_icpt_names.empty();
     }
     vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s)", loaded, failed, JS_GetVersion());
     return true;
@@ -475,4 +546,60 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     std::string text((const char*)frame, len);
     post([type, text] { call_cinder("flux", {type, text}); });
+}
+
+bool cinder_js_wants(const std::string& key) {
+    if (!g_icpt_any || !g_ctx) return false;
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    for (const std::string& f : g_icpt_names) if (f == key) return true;
+    return false;
+}
+
+// A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
+// httpRequest / httpResponse handlers. Returns the replacement body, or "" to keep it.
+std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body) {
+    if (!cinder_js_wants(key)) return {};
+    JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
+    return call_cinder("http", {key, path, std::to_string(status), body});
+}
+
+// Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
+std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
+    if (!g_icpt_any || !g_ctx) return {};
+    std::string type = "send:" + std::to_string(op);
+    {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        bool wanted = false;
+        for (const std::string& f : g_icpt_names) if (f == type) { wanted = true; break; }
+        if (!wanted) return {};
+    }
+    std::string res;
+    {
+        JsScope js(100);
+        res = call_cinder("intercept", {type, std::string((const char*)frame, len)});
+    }
+    return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
+}
+
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
+    if (!g_icpt_any || !g_ctx) return {};
+    {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        bool wanted = false;
+        for (const std::string& f : g_icpt_names) if (f == type) { wanted = true; break; }
+        if (!wanted) return {};
+    }
+    std::string text((const char*)frame, len), res;
+    {
+        JsScope js(type == "READY" ? 2000 : 100);   // runs on Phoenix's gateway task: keep it short
+        res = call_cinder("intercept", {type, text});
+    }
+    if (res != "DROP") return res;
+    // Phoenix still gets a dispatch with the same sequence number (resume depends on it), under a
+    // type it does not know.
+    json f = json::parse(text, nullptr, false);
+    if (!f.is_object()) return {};
+    f["t"] = "CINDER_DROPPED";
+    f["d"] = json::object();
+    return f.dump();
 }

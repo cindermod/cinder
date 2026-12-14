@@ -497,6 +497,91 @@ def sym_icon_names(img):
     return hits[0] + 2
 
 
+def _ws_buffer_frames(img):
+    """tungstenite WebSocketContext::buffer_frame(out, &mut self, stream, Frame), both copies.
+    FrameCodec::buffer_frame is the only function that references "Bug: can't write to vector";
+    each copy has exactly one caller, the WebSocketContext method (the frame is still unmasked there)."""
+    codecs = sorted(funcs_referencing(img, "Bug: can't write to vector"))
+    if len(codecs) != 2:
+        raise PatchError(f"ws_buffer_frame: expected 2 FrameCodec::buffer_frame copies, found {len(codecs)}")
+    out = []
+    for beg, _ in codecs:
+        callers = {img.func_of(x)[0] for x in _call_sites(img, beg) + _jmp_sites(img, beg)}
+        if len(callers) != 1:
+            raise PatchError(f"ws_buffer_frame: expected 1 caller of {beg:#x}, found {len(callers)}")
+        out.append(callers.pop())
+    return sorted(out)
+
+
+def sym_bytes_static_clone(img):
+    """bytes::Bytes STATIC_VTABLE.clone (static_clone). The runtime reads STATIC_VTABLE from its
+    `lea rcx, [rip+STATIC_VTABLE]` at +16 (a data symbol would not survive relocation checks)."""
+    pat = bytes.fromhex("4889c84c8941084c89491048836118004" "88d0d")
+    t = bytes(img.text)
+    hits, i = [], -1
+    while (i := t.find(pat, i + 1)) >= 0:
+        hits.append(img.text_rva + i)
+    if len(hits) != 1:
+        raise PatchError(f"bytes_static_clone: expected 1 static_clone, found {len(hits)}")
+    return hits[0]
+
+
+def _one(hits, what):
+    hits = set(hits)
+    if len(hits) != 1:
+        raise PatchError(f"{what}: expected 1, found {len(hits)}")
+    return hits.pop()
+
+
+def _callers(img, target):
+    out = set()
+    for x in _call_sites(img, target):
+        try:
+            out.add(img.func_of(x)[0])
+        except PatchError:
+            pass
+    return out
+
+
+def _rest_future(img):
+    """libdiscord http client.rs: the boxed request future's vtable {drop, size, align, poll}.
+    exec (the REST executor, "rest gate: waiting out the route's pause") has one caller, the tracing
+    Instrumented poll; of that poll's callers the request future's poll handles "captcha: retry answered"."""
+    exe = _one((f for f, _ in funcs_referencing(img, "rest gate: waiting out the route's pause")), "rest executor")
+    inst = _one(_callers(img, exe), "rest instrumented poll")
+    captcha = {f for f, _ in funcs_referencing(img, "captcha: retry answered")}
+    poll = _one(_callers(img, inst) & captcha, "rest future poll")
+    want = np.uint64(img.base + poll)
+    hits = []
+    for sec_rva, q in _qwords(img):
+        for i in np.nonzero(q == want)[0]:
+            if i >= 3 and 0x1000 <= int(q[i - 2]) <= 0x10000 and int(q[i - 1]) in (8, 16):
+                hits.append((sec_rva + (int(i) - 3) * 8, int(q[i - 3]) - img.base, int(q[i - 2])))
+    vt, drop, size = _one(hits, "rest future vtable")
+    return {"poll": poll, "drop": drop, "vtable": vt, "size": size}
+
+
+def sym_rest_request(img):
+    """rest_request(&Client, *Method, path ptr, path len, Option<&Value>, &RequestOpts) -> Pin<Box<dyn Future>>:
+    the one caller of the function that boxes the future (the only code referencing its vtable)."""
+    fut = _rest_future(img)
+    state = (fut["size"] - 8).to_bytes(4, "little")   # generator state byte: last field of the future
+    hits = set()
+    for boxer in {img.func_of(x)[0] for x in img.refs(fut["vtable"])}:
+        for req in _callers(img, boxer):
+            beg, end = img.func_of(req)
+            code = bytes(img.data[img.rva_to_off(beg):img.rva_to_off(end)])
+            # mov eax, imm32; call __chkstk ... mov byte [rax+state], 0 ... (a tiny stack-pinning shim)
+            if code[0] == 0xB8 and code[5] == 0xE8 and end - beg < 0x80 and b"\xC6\x80" + state + b"\x00" in code:
+                hits.add(req)
+    return _one(hits, "rest_request")
+
+
+def sym_rest_encode_body(img):
+    """encode_body(out, Option<&Value>, &RequestOpts): the function with both "invalid Content-Type" refs."""
+    return _one((f for f, _ in funcs_referencing(img, "invalid Content-Type")), "encode_body")
+
+
 SYMBOLS = [
     ("gateway_peek", sym_gateway_peek, "discord.exe"),
     ("gateway_parse_a", lambda img: _gateway_parsers(img)[0], "discord.exe"),
@@ -514,6 +599,13 @@ SYMBOLS = [
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("icon_names", sym_icon_names, "discord.exe"),
+    ("ws_buffer_frame_a", lambda img: _ws_buffer_frames(img)[0], "discord.exe"),
+    ("ws_buffer_frame_b", lambda img: _ws_buffer_frames(img)[1], "discord.exe"),
+    ("bytes_static_clone", sym_bytes_static_clone, "discord.exe"),
+    ("rest_request", sym_rest_request, "discord.exe"),
+    ("rest_encode_body", sym_rest_encode_body, "discord.exe"),
+    ("rest_future_poll", lambda img: _rest_future(img)["poll"], "discord.exe"),
+    ("rest_future_drop", lambda img: _rest_future(img)["drop"], "discord.exe"),
 ]
 
 

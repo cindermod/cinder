@@ -1,0 +1,83 @@
+// Outgoing gateway frames: tungstenite's WebSocketContext::buffer_frame(out, &mut self, stream, Frame)
+// sees every frame a websocket sends, before masking. For JSON text frames to the main gateway the
+// JS plugins' `gatewaySend` handlers may replace the payload.
+//
+// Frame layout (rustc reordered): payload bytes::Bytes {vtable, ptr, len, data} at +0, header after.
+// A replaced payload is a Bytes over our own buffer with bytes' STATIC_VTABLE (drop is a no-op);
+// FrameCodec::buffer_frame copies the payload into its out buffer before it returns, so the buffer
+// is freed right after the original call.
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include "core/js.h"
+#include "core/symbols.h"
+extern void vp_log(const char* fmt, ...);
+
+namespace {
+using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uint64_t* frame);
+using BytesDrop = void (*)(void** data, const uint8_t* ptr, size_t len);
+BufferFrame g_orig_a = nullptr, g_orig_b = nullptr;
+const void* g_static_vtable = nullptr;
+std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+
+// "{"op":N," -> N, or -1.
+int op_of(const uint8_t* p, size_t n) {
+    if (n < 8 || memcmp(p, "{\"op\":", 6) != 0) return -1;
+    int op = 0;
+    size_t i = 6;
+    for (; i < n && i < 10 && p[i] >= '0' && p[i] <= '9'; i++) op = op * 10 + (p[i] - '0');
+    return (i > 6 && i < n && p[i] == ',') ? op : -1;
+}
+
+bool read_payload(const uint64_t* frame, const uint8_t** ptr, size_t* len, int* op) {
+    __try {
+        *ptr = (const uint8_t*)frame[1];
+        *len = (size_t)frame[2];
+        *op = op_of(*ptr, *len);
+        return *op >= 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* frame) {
+    const uint8_t* ptr = nullptr;
+    size_t len = 0;
+    int op = -1;
+    if (!read_payload(frame, &ptr, &len, &op)) return orig(out, self, stream, frame);
+    if (op == 2) g_main_ctx = self;
+    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+
+    std::string res = cinder_js_gateway_send(op, ptr, len);
+    if (res.empty()) return orig(out, self, stream, frame);
+
+    uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
+    if (!buf) return orig(out, self, stream, frame);
+    memcpy(buf, res.data(), res.size());
+    ((BytesDrop)((void**)frame[0])[4])((void**)&frame[3], ptr, len);   // drop the old payload
+    frame[0] = (uint64_t)g_static_vtable;
+    frame[1] = (uint64_t)buf;
+    frame[2] = res.size();
+    frame[3] = 0;
+    void* r = orig(out, self, stream, frame);
+    HeapFree(GetProcessHeap(), 0, buf);
+    return r;
+}
+
+void* __fastcall hook_a(void* out, void* self, void* stream, uint64_t* frame) { return call(g_orig_a, out, self, stream, frame); }
+void* __fastcall hook_b(void* out, void* self, void* stream, uint64_t* frame) { return call(g_orig_b, out, self, stream, frame); }
+}  // namespace
+
+void gateway_out_install() {
+    // static_clone: mov rax,rcx; mov [rcx+8],r8; mov [rcx+16],r9; and qword [rcx+24],0; lea rcx,[rip+STATIC_VTABLE]
+    if (uint8_t* clone = cinder_symbol("bytes_static_clone")) {
+        if (clone[16] == 0x48 && clone[17] == 0x8D && clone[18] == 0x0D) {
+            int32_t disp;
+            memcpy(&disp, clone + 19, 4);
+            g_static_vtable = clone + 23 + disp;
+        }
+    }
+    if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
+    cinder_hook("ws_buffer_frame_a", (void*)&hook_a, (void**)&g_orig_a);
+    cinder_hook("ws_buffer_frame_b", (void*)&hook_b, (void**)&g_orig_b);
+}
