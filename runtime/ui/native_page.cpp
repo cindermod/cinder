@@ -22,7 +22,7 @@
 #include "core/settings.h"
 #include "ui/native_page.h"
 extern void vp_log(const char* fmt, ...);
-extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\\Cinder (core/vpcore.cpp)
+extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 
 namespace {
 

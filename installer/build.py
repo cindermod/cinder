@@ -74,6 +74,25 @@ def pack(folder, path):
     return n
 
 
+def lzms(raw):
+    """Compresses with Windows' own LZMS (cabinet.dll), which the installer undoes with the same API."""
+    import ctypes
+    from ctypes import wintypes
+    cab = ctypes.WinDLL("cabinet")
+    h = ctypes.c_void_p()
+    if not cab.CreateCompressor(5, None, ctypes.byref(h)):   # COMPRESS_ALGORITHM_LZMS
+        raise OSError("CreateCompressor failed")
+    try:
+        need = ctypes.c_size_t()
+        cab.Compress(h, raw, ctypes.c_size_t(len(raw)), None, ctypes.c_size_t(0), ctypes.byref(need))
+        out = ctypes.create_string_buffer(need.value)
+        if not cab.Compress(h, raw, ctypes.c_size_t(len(raw)), out, need, ctypes.byref(need)):
+            raise OSError("Compress failed")
+        return out.raw[:need.value]
+    finally:
+        cab.CloseCompressor(h)
+
+
 def main():
     dll = os.path.join(REPO, "runtime", "out", "vpcore.dll")
     if not os.path.isfile(dll):
@@ -84,10 +103,13 @@ def main():
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
     n = pack(app, os.path.join(OUT, "payload.bin"))
+    raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
+    with open(os.path.join(OUT, "payload.lz"), "wb") as f:
+        f.write(b"CNDRLZMS" + struct.pack("<Q", len(raw)) + lzms(raw))
     ver = version()
     open(os.path.join(OUT, "version.txt"), "w").write(ver)
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
-        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.bin"\n2 RCDATA "version.txt"\n')
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n')
         f.write('1 24 "../manifest.xml"\n')
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:
