@@ -20,3 +20,4 @@ runtime/test/*.jsonl
 sandbox-online/
 build-sbx/
 sandbox-phx/
+.claude/
