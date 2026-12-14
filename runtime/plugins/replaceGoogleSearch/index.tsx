@@ -1,0 +1,86 @@
+/*
+ * Cinder port of Vencord's ReplaceGoogleSearch (Devs.Moxxie, Devs.Ethan).
+ * Phoenix gives plugins no text selection, so the items search the whole message text.
+ */
+
+import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { definePluginSettings } from "@api/Settings";
+import { Devs } from "@utils/constants";
+import definePlugin, { OptionType } from "@utils/types";
+import { Menu } from "@webpack/common";
+
+const DefaultEngines = {
+    Google: "https://www.google.com/search?q=",
+    DuckDuckGo: "https://duckduckgo.com/?q=",
+    Brave: "https://search.brave.com/search?q=",
+    Bing: "https://www.bing.com/search?q=",
+    Yahoo: "https://search.yahoo.com/search?p=",
+    Yandex: "https://yandex.com/search/?text=",
+    GitHub: "https://github.com/search?q=",
+    Reddit: "https://www.reddit.com/search?q=",
+    Wikipedia: "https://wikipedia.org/w/index.php?search=",
+    Startpage: "https://www.startpage.com/sp/search?query=",
+    Kagi: "https://kagi.com/search?q="
+} as const;
+
+const settings = definePluginSettings({
+    customEngineName: {
+        description: "Name of the custom search engine",
+        type: OptionType.STRING,
+        placeholder: "Google"
+    },
+    customEngineURL: {
+        description: "The URL of your Engine",
+        type: OptionType.STRING,
+        placeholder: "https://google.com/search?q="
+    },
+    replacementEngine: {
+        description: "Replace with a specific search engine instead of adding a menu",
+        type: OptionType.SELECT,
+        options: [
+            { label: "Off", value: "off", default: true },
+            { label: "Custom Engine", value: "custom" },
+            ...Object.keys(DefaultEngines).map(engine => ({ label: engine, value: engine }))
+        ]
+    }
+});
+
+function search(src: string, engine: string) {
+    open(engine + encodeURIComponent(src.trim()), "_blank");
+}
+
+function makeSearchItem(src: string) {
+    const { customEngineName, customEngineURL, replacementEngine } = settings.store;
+    const hasCustomEngine = Boolean(customEngineName && customEngineURL);
+    const hasValidReplacementEngine = replacementEngine !== "off" && !(replacementEngine === "custom" && !hasCustomEngine);
+    const Engines: Record<string, string> = { ...DefaultEngines };
+    if (hasCustomEngine) Engines[customEngineName!] = customEngineURL!;
+
+    if (hasValidReplacementEngine) {
+        const name = replacementEngine === "custom" ? customEngineName! : replacementEngine;
+        return <Menu.MenuItem label={`Search with ${name}`} id="vc-search-custom-engine" icon="MagnifyingGlass" action={() => search(src, Engines[name])} />;
+    }
+    return (
+        <Menu.MenuItem label="Search Text" id="vc-search-text">
+            {Object.keys(Engines).map(engine => (
+                <Menu.MenuItem key={engine} id={"vc-search-" + engine} label={engine} icon="MagnifyingGlass" action={() => search(src, Engines[engine])} />
+            ))}
+        </Menu.MenuItem>
+    );
+}
+
+export default definePlugin({
+    name: "ReplaceGoogleSearch",
+    description: "Replaces the Google search with different Engines",
+    authors: [Devs.Moxxie, Devs.Ethan],
+    settings,
+
+    contextMenus: {
+        message(children, { message }) {
+            const text = message?.content?.trim();
+            if (!text) return;
+            const group = findGroupChildrenByChildId("copy-text", children) ?? children;
+            group.push(makeSearchItem(text));
+        },
+    },
+});

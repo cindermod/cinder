@@ -61,13 +61,19 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `React` (`createElement` only) |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast`, `Clipboard`, `React` (`createElement` only), stores: `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore` |
+| `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
+| `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
+| `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
+| `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
+| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
 | `@utils/misc` | `sleep`, `pluralise`, `openUrl`, ... |
 
-Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, all of ES2023.
+Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fetch` (with
+`Headers`/`Response`), `URL`, `URLSearchParams`, `open(url)`, all of ES2023.
 
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord.
@@ -86,6 +92,27 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, all
   `icon` is a Phoenix icon name (`"Eye"`, `"Trash"`, `"Copy"`, `"Clock"`, ...). `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
+  before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
+  sends it). Return a changed object to change what Phoenix sees, `null` to drop the event, or
+  nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
+- `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
+  gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
+  `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
+  dropped.
+- `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
+  only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
+  `METHOD /path` with every id written as `:id`. `body` is parsed JSON (or the raw string),
+  `req` is `{ method, path, route, status }`. Return a new body to replace it. Phoenix waits
+  for the handler, so no I/O in it.
+- `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
+  `true` to stop a request before it is sent. It never completes (as if the network hung), so
+  block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
+- `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
+  as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
+  `{ cancel: true }` is not supported yet.
+- Stores are rebuilt from the gateway (Cinder asks Discord for a full READY, as a client
+  without a cache would) and from the message history Phoenix loads over REST.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally).
 

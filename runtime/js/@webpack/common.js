@@ -43,8 +43,16 @@ export function showToast(message, type) { Toasts.show({ message, type }); }
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
 
-export const UserStore = { getCurrentUser: () => undefined, getUser: () => undefined };
-export const ChannelStore = { getChannel: () => undefined };
-export const GuildStore = { getGuild: () => undefined };
-export const MessageStore = { getMessage: () => undefined, getMessages: () => undefined };
-export const SelectedChannelStore = { getChannelId: () => undefined };
+export {
+    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore,
+    MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore,
+} from "cinder/stores";
+
+// UserUtils.getUser: from the store (Cinder has no authenticated REST client for plugins yet).
+import { UserStore as _Users } from "cinder/stores";
+export const UserUtils = {
+    getUser: id => { const u = _Users.getUser(id); return u ? Promise.resolve(u) : Promise.reject(new Error(`user ${id} not cached`)); },
+};
+export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
+export const useRef = v => ({ current: v }), useCallback = f => f, useReducer = (r, s) => [s, () => { }];
+export const moment = undefined;

@@ -1,0 +1,99 @@
+// Vencord's MessageEvents API on Phoenix: pre-send / pre-edit listeners run on the REST request
+// that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
+// Listeners may change messageObj.content / tts and options.allowedMentions; async listeners work
+// as long as they do not wait on I/O (the request cannot wait). { cancel: true } is not supported
+// yet (the message is sent unchanged by that listener; logged).
+// Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
+import { addHttpInterceptor } from "@api/Http";
+import { ChannelStore } from "cinder/stores";
+
+const N = globalThis.__native;
+const sendListeners = new Set();
+const editListeners = new Set();
+
+function settle(v) {
+    if (!v || typeof v.then !== "function") return v;
+    let out, done = false;
+    v.then(r => { out = r; done = true; }, e => { done = true; console.error("[MessageEvents] listener failed", e); });
+    N.runJobs();
+    if (!done) console.warn("[MessageEvents] async listener did not finish in time (it may wait on I/O)");
+    return out;
+}
+
+const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
+
+function run(listeners, args, what) {
+    for (const l of listeners) {
+        try {
+            const r = settle(l(...args));
+            if (r?.cancel) console.warn(`[MessageEvents] ${what}: cancel is not supported on Cinder yet`);
+        } catch (e) {
+            console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
+        }
+    }
+}
+
+function onSend(body, { path }) {
+    if (!sendListeners.size || typeof body !== "object" || !body) return;
+    const channelId = path.split("/")[2];
+    const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
+    const options = {
+        messageReference: toCamelRef(body.message_reference),
+        // Discord's default when a client sends none: everything pings, replies ping the author.
+        allowedMentions: body.allowed_mentions
+            ? { parse: body.allowed_mentions.parse ?? [], repliedUser: body.allowed_mentions.replied_user ?? true }
+            : { parse: ["users", "roles", "everyone"], repliedUser: true },
+        stickerIds: body.sticker_ids,
+        location: "chat_input",
+        flags: body.flags ?? 0,
+    };
+    const props = {
+        content: messageObj.content, channel: ChannelStore.getChannel(channelId),
+        hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
+        openWarningPopout() { },
+    };
+    run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler");
+    const out = { ...body, content: messageObj.content, tts: messageObj.tts };
+    if (options.flags) out.flags = options.flags; else delete out.flags;
+    const am = options.allowedMentions;
+    const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
+    if (am && (am.repliedUser !== (before.replied_user ?? true) || JSON.stringify(am.parse) !== JSON.stringify(before.parse ?? []))) {
+        out.allowed_mentions = { ...before, parse: am.parse, replied_user: am.repliedUser };
+    }
+    return out;
+}
+
+function onEdit(body, { path }) {
+    if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
+    const [, , channelId, , messageId] = path.split("/");
+    const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
+    run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler");
+    return { ...body, content: messageObj.content };
+}
+
+addHttpInterceptor("request", "POST /channels/:id/messages", onSend);
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit);
+
+export function addMessagePreSendListener(listener) { sendListeners.add(listener); return listener; }
+export function addMessagePreEditListener(listener) { editListeners.add(listener); return listener; }
+export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
+export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
+
+// Message clicks need UI hooks Phoenix does not have yet: accepted, never called.
+const clickListeners = new Set();
+export function addMessageClickListener(listener) { clickListeners.add(listener); return listener; }
+export function removeMessageClickListener(listener) { return clickListeners.delete(listener); }
+
+// definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs.
+globalThis.__cinder.pluginHooks.add({
+    start(p) {
+        if (p.onBeforeMessageSend) addMessagePreSendListener(p.__preSend = p.onBeforeMessageSend.bind(p));
+        if (p.onBeforeMessageEdit) addMessagePreEditListener(p.__preEdit = p.onBeforeMessageEdit.bind(p));
+        if (p.onMessageClick) addMessageClickListener(p.__click = p.onMessageClick.bind(p));
+    },
+    stop(p) {
+        if (p.__preSend) removeMessagePreSendListener(p.__preSend);
+        if (p.__preEdit) removeMessagePreEditListener(p.__preEdit);
+        if (p.__click) removeMessageClickListener(p.__click);
+    },
+});

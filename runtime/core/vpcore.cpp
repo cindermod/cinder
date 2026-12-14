@@ -99,8 +99,14 @@ static const std::string* on_gateway_message(const uint8_t* ptr, size_t len) {
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
         vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
+    std::string js = cinder_js_gateway_rewrite(name, ptr, len);
+    if (!js.empty()) {
+        ptr = (const uint8_t*)js.data(); len = js.size();
+        name = event_name(ptr, len);
+    }
     cinder_js_gateway_event(name, ptr, len);
     std::string repl = msglog_on_event(name, ptr, len);
+    if (repl.empty()) repl = std::move(js);
     if (repl.empty()) return nullptr;
     vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
     std::lock_guard<std::mutex> lk(g_kept_mu);
@@ -315,7 +321,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_settings_init(g_dir + L"\\settings.json");
         msglog_open(g_dir + L"\\msglog.jsonl");
         if (!cinder_js_init(g_dir + L"\\userplugins")) vp_log("js: runtime failed to start, JS plugins off");
+        { extern void cinder_import_vencord_file(const std::wstring&); cinder_import_vencord_file(g_dir); }
     }
+    { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
 
@@ -364,6 +372,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
         (void)any;
     }
     context_menu_install();
+    gateway_out_install();
+    http_install();
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_js_start();

@@ -22,6 +22,72 @@
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
     const timers = new Map();
+    // fetch(): a small WHATWG-style fetch over WinHTTP (no Discord auth, no streaming).
+    const fetches = new Map();
+    let fetchId = 0;
+    class Headers {
+        constructor(init) {
+            this.map = new Map();
+            if (init instanceof Headers) init.forEach((v, k) => this.set(k, v));
+            else if (Array.isArray(init)) for (const [k, v] of init) this.set(k, v);
+            else if (init) for (const k of Object.keys(init)) this.set(k, init[k]);
+        }
+        get(k) { return this.map.get(String(k).toLowerCase()) ?? null; }
+        set(k, v) { this.map.set(String(k).toLowerCase(), String(v)); }
+        append(k, v) { const o = this.get(k); this.set(k, o == null ? v : `${o}, ${v}`); }
+        has(k) { return this.map.has(String(k).toLowerCase()); }
+        delete(k) { this.map.delete(String(k).toLowerCase()); }
+        forEach(fn) { for (const [k, v] of this.map) fn(v, k, this); }
+        entries() { return this.map.entries(); }
+        [Symbol.iterator]() { return this.map.entries(); }
+    }
+    class Response {
+        constructor(body, init = {}) {
+            this._body = body ?? "";
+            this.status = init.status ?? 200;
+            this.ok = this.status >= 200 && this.status < 300;
+            this.statusText = init.statusText ?? "";
+            this.headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
+            this.url = init.url ?? "";
+        }
+        async text() { return this._body; }
+        async json() { return JSON.parse(this._body); }
+        async arrayBuffer() { const b = new Uint8Array(this._body.length); for (let i = 0; i < b.length; i++) b[i] = this._body.charCodeAt(i) & 255; return b.buffer; }
+    }
+    globalThis.Headers = Headers;
+    globalThis.Response = Response;
+    globalThis.fetch = (input, init = {}) => new Promise((resolve, reject) => {
+        const url = String(input?.url ?? input);
+        const headers = {};
+        new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+        let body = init.body ?? "";
+        if (typeof body !== "string") {
+            if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
+            else body = JSON.stringify(body);
+        }
+        const id = String(++fetchId);
+        fetches.set(id, { resolve, reject, url });
+        if (!N.fetch(id, (init.method ?? "GET").toUpperCase(), url, JSON.stringify(headers), body)) {
+            fetches.delete(id);
+            reject(new TypeError("fetch failed"));
+        }
+    });
+    // Called by core/js.cpp when a request finishes.
+    globalThis.__cinderFetchDone = (id, status, error, rawHeaders, body) => {
+        const f = fetches.get(id);
+        if (!f) return;
+        fetches.delete(id);
+        if (status === "0") return f.reject(new TypeError(`fetch ${f.url}: ${error || "failed"}`));
+        const headers = new Headers();
+        for (const line of rawHeaders.split("\r\n").slice(1)) {
+            const i = line.indexOf(":");
+            if (i > 0) headers.append(line.slice(0, i).trim(), line.slice(i + 1).trim());
+        }
+        f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
+    };
+
+    // window.open: links open in the default browser (http/https only)
+    globalThis.open = (url) => { N.openUrl(String(url)); return null; };
     globalThis.setTimeout = (fn, ms = 0, ...args) => {
         const id = ++timerSeq;
         timers.set(id, { at: N.now() + Math.max(0, +ms || 0), fn, args, every: 0 });
@@ -88,6 +154,38 @@
         return p;
     }
 
+    // Plugin `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` and
+    // addHttpInterceptor("block", ...): a true result stops the request before it is sent.
+    function blocked(key, path) {
+        const route = key.slice(6);
+        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
+        const fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn.bind(p)]); }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
+        for (const [who, fn] of fns) {
+            try { if (fn(info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
+        }
+        return false;
+    }
+
+    function runFlux(type, makeAction) {
+        const handlers = [];
+        for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
+        const subs = fluxListeners.get(type);
+        if (!handlers.length && !subs?.size) return;
+        const action = makeAction();
+        for (const [p, fn] of handlers) {
+            try {
+                const r = fn.call(p, action);
+                if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
+            } catch (e) { report(`${p.name} flux ${type}`, e); }
+        }
+        for (const fn of subs ?? []) { try { fn(action); } catch (e) { report(`flux listener ${type}`, e); } }
+    }
+
+    // APIs that act on plugin fields when a plugin starts/stops (like Vencord's PluginManager does
+    // for onBeforeMessageSend etc.): { start(p), stop(p) }.
+    const pluginHooks = new Set();
     const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
 
     function startPlugin(p) {
@@ -96,12 +194,14 @@
         try { p.start?.(); } catch (e) { report(`${p.name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
         p.started = true;
+        for (const h of pluginHooks) try { h.start?.(p); } catch (e) { report(`${p.name} start hook`, e); }
         console.info(`plugin ${p.name} started`);
     }
     function stopPlugin(p) {
         if (!p.started) return;
         p.started = false;
         try { p.stop?.(); } catch (e) { report(`${p.name} stop`, e); }
+        for (const h of pluginHooks) try { h.stop?.(p); } catch (e) { report(`${p.name} stop hook`, e); }
         console.info(`plugin ${p.name} stopped`);
     }
 
@@ -131,6 +231,25 @@
         }
     }
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
+    const httpInterceptors = new Map();      // addHttpInterceptor("req:POST /route" | "res:GET /route", fn)
+    const gatewayInterceptors = new Map();   // addGatewayInterceptor(type, fn); "send:<op>" for outgoing
+    // Gateway opcodes the client sends (plugin `gatewaySend` keys may use these names or numbers).
+    const GatewayOpcodes = {
+        HEARTBEAT: 1, IDENTIFY: 2, PRESENCE_UPDATE: 3, VOICE_STATE_UPDATE: 4, VOICE_SERVER_PING: 5, RESUME: 6,
+        REQUEST_GUILD_MEMBERS: 8, CALL_CONNECT: 13, GUILD_SUBSCRIPTIONS: 14, LOBBY_CONNECT: 15, LOBBY_DISCONNECT: 16,
+        LOBBY_VOICE_STATES_UPDATE: 17, STREAM_CREATE: 18, STREAM_DELETE: 19, STREAM_WATCH: 20, STREAM_PING: 21,
+        STREAM_SET_PAUSED: 22, REQUEST_GUILD_APPLICATION_COMMANDS: 24, EMBEDDED_ACTIVITY_LAUNCH: 25,
+        EMBEDDED_ACTIVITY_CLOSE: 26, EMBEDDED_ACTIVITY_UPDATE: 27, REQUEST_FORUM_UNREADS: 28, REMOTE_COMMAND: 29,
+        GET_DELETED_ENTITY_IDS_NOT_MATCHING_HASH: 30, REQUEST_SOUNDBOARD_SOUNDS: 31, SPEED_TEST_CREATE: 32,
+        SPEED_TEST_DELETE: 33, REQUEST_LAST_MESSAGES: 34, SEARCH_RECENT_MEMBERS: 35, REQUEST_CHANNEL_STATUSES: 36,
+        GUILD_SUBSCRIPTIONS_BULK: 37, GUILD_CHANNELS_RESYNC: 38, REQUEST_CHANNEL_MEMBER_COUNT: 39,
+        QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
+    };
+    const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
+    const sendHandler = (p, type) => {
+        if (!p.gatewaySend) return undefined;
+        for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
+    };
 
     // ---- context menus ----------------------------------------------------------------------------
     const MENU_ITEM = Symbol("MenuItem");
@@ -172,25 +291,28 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
 
-    function collect(children, stock, out) {
+    // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
+    // "<submenu>: <item>".
+    function collect(children, stock, out, prefix = "") {
         for (const c of [].concat(children ?? [])) {
             if (c == null || c === false) continue;
-            if (Array.isArray(c)) { collect(c, stock, out); continue; }
+            if (Array.isArray(c)) { collect(c, stock, out, prefix); continue; }
             const p = c.props ?? {};
             if (c.$stock) { stock.add(p.id); continue; }
-            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out); continue; }
+            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix); continue; }
             if (c.type === "MenuSeparator" || !p.id) continue;
-            if (p.children) {   // submenus are flattened into their items
-                collect(p.children, stock, out);
+            if (p.children) {
+                collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `);
                 if (!p.action) continue;
             }
-            out.push(p);
+            out.push(prefix ? { ...p, label: prefix + (p.label ?? p.id) } : p);
         }
     }
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
-        const message = JSON.parse(messageJson);
+        let message = JSON.parse(messageJson);
+        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
         const p = byName.get(pluginName);
         if (!p?.started) return null;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
@@ -220,7 +342,7 @@
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment,
-        addContextMenuPatch, removeContextMenuPatch, fluxListeners, report, isEnabled,
+        addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
 
         // Metadata for the native plugin registry and settings page.
         describe() {
@@ -233,6 +355,10 @@
                 hidden: !!p.hidden,
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
+                gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
+                    ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
+                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k)]
+                    .filter(k => k !== "send:undefined"),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
                     .map(([key, d]) => ({
@@ -248,23 +374,72 @@
         },
 
         flux(type, frameText) {
-            const handlers = [];
-            for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
-            const subs = fluxListeners.get(type);
-            if (!handlers.length && !subs?.size) return;
             let d;
             try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
-            const action = fluxAction(type, d);
-            for (const [p, fn] of handlers) {
-                try {
-                    const r = fn.call(p, action);
-                    if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
-                } catch (e) { report(`${p.name} flux ${type}`, e); }
+            globalThis.__cinder.storeFeed?.(type, d);
+            runFlux(type, () => fluxAction(type, d));
+            // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
+            if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+        },
+
+        // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
+        // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an
+        // object replaces it, returning null drops the event, returning undefined keeps it.
+        // Returns the new frame text, "DROP", or "" when nothing changed.
+        // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
+        // those can be changed but not dropped.
+        intercept(type, frameText) {
+            const fns = [];
+            const outgoing = type.startsWith("send:");
+            for (const p of plugins) {
+                if (!p.started) continue;
+                const fn = outgoing ? sendHandler(p, type) : p.gateway?.[type];
+                if (fn) fns.push([p.name, fn.bind(p)]);
             }
-            for (const fn of subs ?? []) { try { fn(action); } catch (e) { report(`flux listener ${type}`, e); } }
+            for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn]);
+            if (!fns.length) return "";
+            let frame;
+            try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            let changed = false;
+            for (const [who, fn] of fns) {
+                let r;
+                try { r = fn(frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
+                if (r !== undefined) { frame.d = r; changed = true; }
+            }
+            return changed ? JSON.stringify(frame) : "";
+        },
+
+        // REST bodies. key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
+        // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
+        // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
+        // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
+        http(key, path, status, text) {
+            if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
+            const res = key.startsWith("res:");
+            const route = key.slice(4);
+            const fns = [];
+            for (const p of plugins) {
+                const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
+                if (fn) fns.push([p.name, fn.bind(p)]);
+            }
+            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
+            if (!fns.length) return "";
+            let body = text, json = false;
+            try { body = JSON.parse(text); json = true; } catch { }
+            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
+            let changed = false;
+            for (const [who, fn] of fns) {
+                let r;
+                try { r = fn(body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+                if (r !== undefined) { body = r; changed = true; }
+            }
+            if (!changed) return "";
+            return typeof body === "string" && !json ? body : JSON.stringify(body);
         },
 
         messageMenu, menuAction,
+        fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
 
         // Runs due timers; returns ms until the next one (-1: none).
         tick() {

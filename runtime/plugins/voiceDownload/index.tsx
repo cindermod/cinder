@@ -1,0 +1,26 @@
+/*
+ * Cinder port of Vencord's VoiceDownload (Devs.puv). The download button on the voice player
+ * becomes a message menu item that opens the file in the browser, as Vencord does on desktop.
+ */
+
+import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+import { Menu } from "@webpack/common";
+
+const IS_VOICE_MESSAGE = 1 << 13;
+
+export default definePlugin({
+    name: "VoiceDownload",
+    description: "Adds a download to voice messages. (Opens a new browser tab)",
+    authors: [Devs.puv],
+
+    contextMenus: {
+        message(children, { message }) {
+            const voice = (message?.attachments ?? []).find(a => a.waveform || (message.flags & IS_VOICE_MESSAGE));
+            if (!voice?.url) return;
+            const group = findGroupChildrenByChildId("copy-link", children) ?? children;
+            group.push(<Menu.MenuItem id="vc-voice-download" label="Download Voice Message" icon="Download" action={() => open(voice.url, "_blank")} />);
+        },
+    },
+});
