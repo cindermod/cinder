@@ -76,6 +76,7 @@ FUNCS = {
     "shown_notice_set": 0x72e0ee1, "shown_notice_clear": 0x72e10c0, "message_notice_new": 0x64b5ede,
     # plugin element sites (runtime/ui/ui_inject.cpp)
     "ui_site_rail_item": 0x2a4ce1b, "ui_site_account_panel": 0x663d229, "ui_site_typing": 0x6e6d3e8,
+    "composer_plus_clicked": 0x6e2a6a5, "composer_render": 0x6e371d5,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
