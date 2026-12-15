@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 16, n/a 12, stock 4, todo 10, unknown 3
+Counts: core 10, done 50, partial 16, n/a 13, stock 4, todo 10, unknown 2
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -95,7 +95,7 @@ Counts: core 10, done 50, partial 16, n/a 12, stock 4, todo 10, unknown 3
 | SpotifyCrack | todo B | untestable here (Develini has no Spotify connected). Spotify calls don't go through Discord's REST client (Cinder's HTTP hooks): `/me/player/pause` is used by the pause future poll `0xf8c0c20` (logs "spotify: auto pause" on failure) and by `0xf8c64d3` (callers `0xf8b1ac2`, `0xf8b1f2c`); the auto-pause trigger is upstream of those |
 | SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
-| Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| Summaries | n/a | was a Vencord plugin (4f2c2b8e), removed in 452241cf: "Discord killed this feature". Phoenix still has the SUMMARIES_* strings, but no summaries arrive |
 | SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
