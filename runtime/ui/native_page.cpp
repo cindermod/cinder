@@ -143,7 +143,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -156,7 +156,16 @@ void __fastcall on_select(Capture* self, SStr* value, void* window, void* app);
 const void* const kSwitchVtable[6] = VTABLE(on_switch);
 const void* const kClickVtable[6] = VTABLE(on_click);
 const void* const kSelectVtable[6] = VTABLE(on_select);
-bool g_test_flag = false;
+// Vencord's "Notification Style" (Settings.notifications.useNative), saved as Cinder.notifications.
+const char* const kNotifStyles[3] = {"not-focused", "always", "never"};
+const char* const kNotifLabels[3] = {"Only use Desktop notifications when Discord is not focused",
+                                     "Always use Desktop notifications", "Always use Cinder notifications (Discord's toasts)"};
+int notif_style() {
+    nlohmann::json n = cinder_setting("Cinder", "notifications");
+    std::string v = n.is_object() && n.contains("useNative") && n["useNative"].is_string() ? n["useNative"].get<std::string>() : "";
+    for (int i = 0; i < 3; i++) if (v == kNotifStyles[i]) return i;
+    return 0;
+}
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
@@ -196,10 +205,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_TEST) {
-        g_test_flag = checked != 0;
-        vp_log("native page: test switch -> %d", (int)checked);
-    } else if (kind_of(a) == K_ENABLE && p) {
+    if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
@@ -257,6 +263,16 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
     size_t i = (size_t)atoi(v.c_str());
     if (kind_of(a) == K_FILTER) {
         if (!v.empty() && i < 4) g_filter = (int)i;
+        native_page_request_redraw();
+        return;
+    }
+    if (kind_of(a) == K_NOTIF_STYLE) {
+        if (v.empty() || i >= 3) return;
+        nlohmann::json n = cinder_setting("Cinder", "notifications");
+        if (!n.is_object()) n = nlohmann::json::object();
+        n["useNative"] = kNotifStyles[i];
+        cinder_setting_set("Cinder", "notifications", n);
+        vp_log("native page: notifications.useNative -> %s", kNotifStyles[i]);
         native_page_request_redraw();
         return;
     }
@@ -519,7 +535,9 @@ void build_cinder(DivBuf& root) {
     add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
     add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
     add_div(root, r);
-    add_switch(root, "cinder-native-test", g_test_flag, "Test switch", "Proves Cinder's native settings work.", action(K_TEST));
+    add_text(root, "Notifications");
+    add_select(root, "cinder-notif-style", "Notification Style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
+               action(K_NOTIF_STYLE));
 }
 
 void build_plugins(DivBuf& root) {

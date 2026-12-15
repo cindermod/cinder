@@ -20,6 +20,24 @@ export const Settings = {
         }),
     }),
 };
+// Vencord's Settings.notifications (the "Notification Style" select on Cinder's settings page).
+const NOTIFICATION_DEFAULTS = { timeout: 5000, position: "bottom-right", useNative: "not-focused", logLimit: 50 };
+Object.defineProperty(Settings, "notifications", {
+    enumerable: true,
+    get() {
+        const raw = N.settingGet("Cinder", "notifications");
+        let saved = {};
+        try { saved = raw === undefined ? {} : JSON.parse(raw) ?? {}; } catch { }
+        return new Proxy({ ...NOTIFICATION_DEFAULTS, ...saved }, {
+            set(t, k, v) {
+                t[k] = v;
+                const { ...all } = t;
+                N.settingSet("Cinder", "notifications", JSON.stringify(all));
+                return true;
+            },
+        });
+    },
+});
 export function useSettings() { return Settings; }
 
 // Vencord: migratePluginSettings(name, ...oldNames). For a renamed plugin: when there are no

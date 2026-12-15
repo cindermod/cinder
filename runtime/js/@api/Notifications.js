@@ -1,4 +1,10 @@
-// Vencord's showNotification, shown as a Windows notification. onClick runs when it is clicked.
+// Vencord's showNotification. Like Vencord, Settings.notifications.useNative picks where it shows:
+// "not-focused" (default) a Windows notification when Discord isn't the foreground window and an
+// in-app one when it is, "always" Windows only, "never" in-app only. In-app notifications are
+// Phoenix's own toasts ("title: body"); unlike Vencord's cards they can't be clicked, so onClick
+// only runs for Windows notifications.
+import { Settings } from "@api/Settings";
+
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
@@ -10,7 +16,31 @@ C.notificationClick = id => {
     try { fn?.(); } catch (e) { C.report("notification click", e); }
 };
 
-export function showNotification({ title, body, onClick, permanent, noPersist, icon, image, color, richBody, dismissOnClick, onClose } = {}) {
+const log = [];
+function persistNotification(data) {
+    if (data.noPersist) return;
+    log.unshift({ title: data.title, body: data.body, icon: data.icon, image: data.image, color: data.color, timestamp: Date.now(), id: String(Date.now()) });
+    const limit = Settings.notifications.logLimit;
+    if (log.length > limit) log.length = Math.max(0, limit);
+}
+
+function shouldBeNative() {
+    const { useNative } = Settings.notifications;
+    if (useNative === "always") return true;
+    if (useNative === "not-focused") return !N.appFocused?.();
+    return false;
+}
+
+export function showNotification(data = {}) {
+    const { title, body, onClick } = data;
+    persistNotification(data);
+    if (!shouldBeNative()) {
+        const text = [title, body].filter(Boolean).map(String).join(": ");
+        if (N.toast?.(text, 0)) {
+            if (data.onClose) setTimeout(() => data.onClose(), Settings.notifications.timeout);
+            return;
+        }
+    }
     const id = String(nextId++);
     if (onClick) {
         clicks.set(id, onClick);
@@ -20,5 +50,5 @@ export function showNotification({ title, body, onClick, permanent, noPersist, i
 }
 
 export async function requestPermission() { return true; }
-export function getNotificationLog() { return []; }
-export function useLogs() { return []; }
+export function getNotificationLog() { return log.slice(); }
+export function useLogs() { return [log.slice(), false]; }
