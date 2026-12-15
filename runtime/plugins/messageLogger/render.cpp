@@ -22,6 +22,7 @@
 #include <cstdio>
 #include "plugins/messageLogger/render.h"
 #include "core/prehook.h"
+#include "core/inline_icons.h"
 #include "core/settings.h"
 #include "MinHook.h"
 
@@ -150,7 +151,16 @@ void recolor_shaped(uint8_t* sl) {
 
 volatile LONG g_kind_calls[5] = {};
 
-void __cdecl on_text_paint(uintptr_t ctx, uintptr_t state, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
+void on_text_paint_inner(uintptr_t ctx, uintptr_t state, uintptr_t entry_rsp);
+
+// TextLayout::paint(state, pass, window, app) is ctx 0: also draws the icons in its text
+// (core/inline_icons.cpp), outside the __try so a Rust panic in gpui isn't swallowed halfway.
+void __cdecl on_text_paint(uintptr_t ctx, uintptr_t state, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t entry_rsp) {
+    on_text_paint_inner(ctx, state, entry_rsp);
+    if (ctx == 0) inline_icons_paint((uint8_t*)state, (uint8_t)a1, (void*)a2, (void*)a3);
+}
+
+void on_text_paint_inner(uintptr_t ctx, uintptr_t state, uintptr_t entry_rsp) {
     __try {
         if (ctx < 5) InterlockedIncrement(&g_kind_calls[ctx]);
         if (ctx == 1) { recolor_line((uint8_t*)state); return; }

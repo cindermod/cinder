@@ -47,7 +47,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
-| MemberListDecoratorsAPI | partial | text after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`); no icons/tooltips, takes the name's colour; DM list not yet
+| MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour; DM list not yet |
 | MessageAccessoriesAPI | todo D | needs - |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
@@ -70,7 +70,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | todo C | the Pin DM item is now possible (user-context / gdm-context); reordering the DM list needs a hook on its sort |
-| PlatformIndicators | partial | as text: after the header time in messages and after the name in the server member list; profile badges not on Phoenix yet
+| PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages and after the name in the server member list; tooltips and profile badges not on Phoenix yet |
 | PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |

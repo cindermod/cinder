@@ -94,6 +94,16 @@ export const UserUtils = {
 export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
 export const useRef = v => ({ current: v }), useCallback = f => f, useReducer = (r, s) => [s, () => { }];
 export const moment = undefined;
+// No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
+export const useStateFromStores = (stores, getState) => getState();
+// Phoenix draws no tooltip for plugin output yet: only the children are shown. A render-function
+// child gets empty tooltip props, as Discord's Tooltip passes them.
+export function Tooltip({ children }) { return typeof children === "function" ? children({}) : children ?? null; }
+Tooltip.Colors = {}; Tooltip.Positions = {};
+export const TooltipContainer = ({ children }) => children ?? null;
+// Discord's status colours (its useStatusFillColor hook, found by Vencord with mapMangledModule).
+const STATUS_COLORS = { online: "#23a55a", idle: "#f0b232", dnd: "#f23f43", streaming: "#593695", offline: "#80848e", invisible: "#80848e" };
+export const useStatusFillColor = status => STATUS_COLORS[status] ?? STATUS_COLORS.offline;
 
 // Vencord's MessageActions (startEditMessage, deleteMessage). Editing runs Phoenix's own Edit
 // command, which only works while Phoenix handles a click on that message (a message click

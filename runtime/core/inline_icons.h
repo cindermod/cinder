@@ -1,0 +1,13 @@
+#pragma once
+// Icons inside text (Vencord <svg> elements and Phoenix's own icons). See core/inline_icons.cpp.
+#include <cstdint>
+#include <string>
+
+bool inline_icons_init(uint8_t* exe);
+bool inline_icons_available();
+// The marker text for an icon: `path` is one of Phoenix's assets ("icons/Screen.svg") when `svg` is
+// empty, else `svg` is SVG markup. rgba 0xRRGGBBAA (alpha 0: the text's colour); size in px (0: fit
+// the line). "" if icons can't be drawn.
+std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size);
+// From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
+void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);

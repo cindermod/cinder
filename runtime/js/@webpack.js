@@ -39,7 +39,8 @@ export const findExportedComponentLazy = () => () => null;
 export const findLazy = () => stub("findLazy");
 export const findCssClasses = (...classes) => Object.fromEntries(classes.map(c => [c, c]));
 export const findCssClassesLazy = findCssClasses;
-export const mapMangledModule = (code, mappers) => Object.fromEntries(Object.keys(mappers).map(k => [k, stub(`mapMangledModule.${k}`)]));
+// Keys Cinder provides itself (in @webpack/common, e.g. useStatusFillColor) resolve to those.
+export const mapMangledModule = (code, mappers) => Object.fromEntries(Object.keys(mappers).map(k => [k, lookup(k) ?? stub(`mapMangledModule.${k}`)]));
 export const mapMangledModuleLazy = mapMangledModule;
 export const proxyLazyWebpack = factory => { try { return factory(); } catch { return stub("proxyLazyWebpack"); } };
 export const extractAndLoadChunksLazy = () => () => Promise.resolve();
