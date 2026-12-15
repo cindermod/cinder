@@ -441,24 +441,26 @@
     const SVG_CAMEL = new Set(["viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransform", "patternUnits",
         "patternContentUnits", "patternTransform", "clipPathUnits", "maskUnits", "maskContentUnits", "spreadMethod"]);
     const escAttr = v => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-    function svgMarkup(node, root) {
+    // inMask: inside a <mask>, whose colours (white shows, black hides) must stay as they are.
+    function svgMarkup(node, root, inMask = false) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return escAttr(node);
-        if (Array.isArray(node)) return node.map(n => svgMarkup(n, false)).join("");
+        if (Array.isArray(node)) return node.map(n => svgMarkup(n, false, inMask)).join("");
         if (typeof node !== "object") return "";
         const p = node.props ?? {};
-        if (typeof node.type === "function") { try { return svgMarkup(node.type(p), root); } catch { return ""; } }
-        if (typeof node.type !== "string") return svgMarkup(p.children, false);
+        if (typeof node.type === "function") { try { return svgMarkup(node.type(p), root, inMask); } catch { return ""; } }
+        if (typeof node.type !== "string") return svgMarkup(p.children, false, inMask);
+        const mask = inMask || node.type === "mask";
         let attrs = root ? ' xmlns="http://www.w3.org/2000/svg"' : "";
         for (const [k, v] of Object.entries(p)) {
             if (k === "children" || k === "key" || k === "ref" || k === "className" || k === "style" || k === "xmlns"
                 || k.startsWith("on") || k.startsWith("aria") || v == null || v === false || typeof v === "function" || typeof v === "object") continue;
             const name = SVG_CAMEL.has(k) ? k : k.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
             // Icons are drawn as one-colour masks: any paint but "none" just marks the shape.
-            const val = (name === "fill" || name === "stroke") && v !== "none" && v !== "transparent" ? "#000" : v;
+            const val = !mask && (name === "fill" || name === "stroke") && v !== "none" && v !== "transparent" ? "#000" : v;
             attrs += ` ${name}="${escAttr(val)}"`;
         }
-        return `<${node.type}${attrs}>${svgMarkup(p.children, false)}</${node.type}>`;
+        return `<${node.type}${attrs}>${svgMarkup(p.children, false, mask)}</${node.type}>`;
     }
     // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)" -> 0xRRGGBBAA; anything else (currentColor,
     // var(--...)) -> 0, the text's own colour.
@@ -497,7 +499,8 @@
             const name = String(p.name ?? "");
             return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0) ?? "" : "";
         }
-        const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0);
+        const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
+        const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
         return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size) ?? "";
     }
 

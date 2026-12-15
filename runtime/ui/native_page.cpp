@@ -1148,10 +1148,17 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
 }
 
 // any = column [any, node] (after) or [node, any].
-bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id)) {
+bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
+                      bool horizontal) {
     if (!g_ready || !any || !node.is_object()) return false;
     DivBuf d, t, ours;
-    column(d, 0);
+    if (horizontal) {
+        fn<DivNew>(F_DIV)(d.b, &kLoc);
+        div_map(d, F_FLEX);
+        div_map(d, F_ITEMS_CENTER);
+    } else {
+        column(d, 0);
+    }
     build_tree(ours, node, 0, click);
     static const nlohmann::json kNone = nlohmann::json::object();
     const nlohmann::json& st = node.contains("st") && node["st"].is_object() ? node["st"] : kNone;

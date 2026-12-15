@@ -18,4 +18,6 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
 // click(div, id) is called for every box with an onClick, to add its listener.
 #include "json.hpp"
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
-bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id));
+// horizontal: [node any] side by side (items centred) instead of stacked.
+bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
+                      bool horizontal = false);

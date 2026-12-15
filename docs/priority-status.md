@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
+Counts: core 10, done 52, partial 18, n/a 13, stock 4, todo 8
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -21,7 +21,7 @@ Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
 | BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
 | CallTimer | partial | native: "Voice Connected 00:42" in the voice panel, both of Vencord's formats, ticks every second; the voice member hover-card timer is not ported |
 | CharacterCounter | done | native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
-| ChatInputButtonAPI | n/a | no chat bar buttons in Phoenix; plugins use menus/settings instead |
+| ChatInputButtonAPI | done | `@api/ChatButtons` (`addChatBarButton`, `chatBarButton` in definePlugin, `ChatBarButton`): buttons left of Phoenix's gift button, as Vencord unshifts them. Phoenix builds the chat bar from six builders registered per kind (gift, GIF, sticker, emoji, apps, send; `ui/ui_inject.cpp`); the slot goes before the first one that draws. Main message box only (not the edit box), none where you can't send. Checked live: click, redraw after a click, placement. No tooltips; icons are one colour |
 | ClearURLs | done | `runtime/plugins/clearURLs` |
 | CommandsAPI | core | text triggers via `onBeforeMessageSend` (no slash-command UI) |
 | ConcatenatedComponentExtractor | n/a | webpack internals |
@@ -89,7 +89,7 @@ Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
 | ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |
 | ShowHiddenThings | partial | `runtime/plugins/showHiddenThings`: showTimeouts. Phoenix draws Discord's timeout icon before the name only when you can moderate the author; for other timed-out authors (yourself included) Cinder adds a red clock after the message time, so every timeout shows. Both cases checked live in forge with local fixtures. Invites-paused tooltip and mod view not yet |
 | ShowTimeoutDuration | done | `runtime/plugins/showTimeoutDuration` |
-| SilentMessageToggle | done | `runtime/plugins/silentMessageToggle` |
+| SilentMessageToggle | done | `runtime/plugins/silentMessageToggle`: Vencord's chat bar button (bell, crossed out while off; checked live in forge), flag `SUPPRESS_NOTIFICATIONS` on send. The slash is not red (icons are one colour) |
 | SilentTyping | done | `runtime/plugins/silentTyping` |
 | SpotifyControls | partial | `runtime/plugins/spotifyControls` (Vencord's player above the account panel: song/artist/album links, seek bar, shuffle/prev/play/next/repeat via Spotify's Web API with your Spotify connection's token; drawn on a zIndex layer over the channel list; checked with real playback: state, progress, pause/resume (seek only on a fake track; next/previous/shuffle/repeat untested); no album cover, no hover-only mode, no volume menu, no copy-link menus) |
 | SpotifyCrack | todo B | untestable here (Develini has no Spotify connected). Spotify calls don't go through Discord's REST client (Cinder's HTTP hooks): `/me/player/pause` is used by the pause future poll `0xf8c0c20` (logs "spotify: auto pause" on failure) and by `0xf8c64d3` (callers `0xf8b1ac2`, `0xf8b1f2c`); the auto-pause trigger is upstream of those |
