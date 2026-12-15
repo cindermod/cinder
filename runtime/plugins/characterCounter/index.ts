@@ -1,0 +1,17 @@
+/*
+ * Cinder port of Equicord's CharacterCounter (Devs.thororen, Devs.creations).
+ *
+ * What it does on Phoenix: "123/2000" in the chat input while the draft is not empty; native
+ * because it runs on every keystroke.
+ * The drawing happens in Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
+ * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled.
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    name: "CharacterCounter",
+    description: "Adds a character counter to the chat input",
+    authors: [Devs.thororen, Devs.creations],
+});
