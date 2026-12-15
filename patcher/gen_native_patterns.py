@@ -37,6 +37,7 @@ FUNCS = {
     # themes (runtime/ui/themes.cpp)
     "theme_current": 0x9570d30, "theme_resolve": 0x9570220, "theme_rebuild_derived": 0x95b9940,
     "app_refresh_windows": 0x9b8b9f0, "theme_builtin": 0xc0555f3, "ui_entity_map_get": 0x9b5a4a0, "ui_field_state_text": 0x952f3f0, "ui_deferred_into_any": 0x9e47dc0,
+    "ui_update_entity": 0x9b8cef0, "ui_field_set_value_call": 0x45a7a10,
     # message clicks (runtime/ui/click_actions.cpp)
     # (the edit/reply handlers are 2 of 52 identical-looking command handlers and the listener push has
     # 2 copies: a pattern cannot tell them apart, so those stay on the fixed addresses in click_actions.cpp)
