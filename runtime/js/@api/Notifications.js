@@ -1,8 +1,8 @@
 // Vencord's showNotification. Like Vencord, Settings.notifications.useNative picks where it shows:
 // "not-focused" (default) a Windows notification when Discord isn't the foreground window and an
 // in-app one when it is, "always" Windows only, "never" in-app only. In-app notifications are
-// Phoenix's own toasts ("title: body"); unlike Vencord's cards they can't be clicked, so onClick
-// only runs for Windows notifications.
+// Phoenix's own toasts ("title: body"), which can't be clicked and go away on their own, so a
+// notification with onClick or permanent stays a Windows notification unless the style is "never".
 import { Settings } from "@api/Settings";
 
 const C = globalThis.__cinder;
@@ -24,9 +24,10 @@ function persistNotification(data) {
     if (log.length > limit) log.length = Math.max(0, limit);
 }
 
-function shouldBeNative() {
+function shouldBeNative(data) {
     const { useNative } = Settings.notifications;
     if (useNative === "always") return true;
+    if (useNative !== "never" && (data.onClick || data.permanent)) return true;
     if (useNative === "not-focused") return !N.appFocused?.();
     return false;
 }
@@ -34,7 +35,7 @@ function shouldBeNative() {
 export function showNotification(data = {}) {
     const { title, body, onClick } = data;
     persistNotification(data);
-    if (!shouldBeNative()) {
+    if (!shouldBeNative(data)) {
         const text = [title, body].filter(Boolean).map(String).join(": ");
         if (N.toast?.(text, 0)) {
             if (data.onClose) setTimeout(() => data.onClose(), Settings.notifications.timeout);

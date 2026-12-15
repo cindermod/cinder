@@ -96,6 +96,14 @@ PATTERNS = {
     'member_row_a': '55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 98 08 00 00 48 8d ac 24 80 00 00 00 48 c7 85 10 08 00 00 fe ff ff ff 4c 89 8d 60 03 00 00 4c 89 c3',
     'member_row_b': '55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 98 08 00 00 48 8d ac 24 80 00 00 00 48 c7 85 10 08 00 00 fe ff ff ff 4c 89 8d a0 03 00 00 4c 89 c3',
     'member_row_c': '55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec 78 08 00 00 48 8d ac 24 80 00 00 00 48 c7 85 f0 07 00 00 fe ff ff ff 4c 89 8d f8 06 00 00 4c 89 85',
+    'toast_show': '41 56 56 57 53 48 81 ec b8 00 00 00 44 89 cb 48 89 d6 48 89 cf 49 8b 40',
+    'paint_svg': '55 41 57 41 56 41 54 56 57 53 48 81 ec d0 01 00 00 48 8d ac 24 80 00 00 00 44 0f 29 bd 40 01 00',
+    'shown_notice_get': '56 48 83 ec 20 48 89 ce 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 85 c0 74 14 31 d2 48 83 38 ff 48',
+    'shown_notice_dismiss_click': {'pattern': '4d 89 c8 48 8b 01 48 8b 51 08 48 89 c1 e9 ?? ?? ?? ?? 55 41 56 56 57 53', 'leaf': True},
+    'string_clone': '55 41 56 56 57 53 48 83 ec 20 48 8d 6c 24 20 48 89 cf 48 8b 72 10 48 85',
+    'shown_notice_set': '55 56 57 53 48 83 ec 38 48 8d 6c 24 30 48 c7 45 00 fe ff ff ff 4c 89 ce 4c 89 45 f0 48 89 d7 48',
+    'shown_notice_clear': '55 41 57 41 56 41 54 56 57 53 48 83 ec 70 48 8d 6c 24 70 0f 29 75 f0 48 c7 45 e8 fe ff ff ff 4c 89 c6 89 d3 83 39 01 75',
+    'message_notice_new': '55 56 53 48 81 ec 80 00 00 00 48 8d ac 24 80 00 00 00 48 c7 45 f8 fe ff ff ff 44 88 cb 48 89 ce 48 8b 45 40 c6 45 d8 18',
     'gateway_peek': '41 57 41 56 41 55 41 54 56 57 55 53 48 81 ec c8 00 00 00 4d 89 c7 49 89 d6 48 89 ce c7 44 24 60',
     'gateway_parse_a': '41 57 41 56 56 57 53 48 83 ec 60 48 89 ce 48 8d 4c 24 48 e8 ?? ?? ?? ??',
     'gateway_parse_b': '55 41 57 41 56 41 55 41 54 56 57 53 48 81 ec b8 00 00 00 48 8d ac 24 80 00 00 00 48 c7 45 30 fe ff ff ff 48 89 ce 48 8d 4d f0 e8 ?? ?? ?? ?? 83',
@@ -138,4 +146,4 @@ PATTERNS = {
 # Symbols phxpatch also finds by scanning: their patterns only speed the lookup up,
 # and only on the exe they were generated from (on other builds the scan decides).
 FAST = {'bytes_static_clone', 'gateway_decode', 'gateway_decode_text', 'gateway_on_message', 'gateway_parse_a', 'gateway_parse_b', 'gateway_peek', 'gateway_poll', 'gateway_ws_next', 'message_menu_item', 'message_menu_next', 'rest_encode_body', 'rest_future_drop', 'rest_future_poll', 'rest_request', 'rich_text_glyph_runs', 'rust_dealloc', 'settings_category_header', 'settings_page_changed', 'settings_page_dispatch', 'settings_page_title', 'settings_page_vec', 'settings_page_visible', 'settings_set_page', 'settings_sidebar', 'shaped_line_paint', 'shaped_line_paint_runs', 'text_paint', 'tokio_enter', 'tokio_try_current', 'wrapped_line_paint', 'ws_buffer_frame_a', 'ws_buffer_frame_b'}
-GENERATED_FOR = 'fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc'   # sha256 of Discord.exe
+GENERATED_FOR = 'a26cda2cdc252a89a8f2c7c6a34b2a8be320878e4eb5ef4baf45cdba29b28d68'   # sha256 of Discord.exe

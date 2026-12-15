@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "json.hpp"
 
 struct MsgLogStats {
     size_t cached = 0, in_cache = 0, deletes_logged = 0, deletes_uncached = 0, edits_logged = 0, parse_errors = 0,
@@ -43,3 +44,6 @@ std::vector<std::string> msglog_history_ids(const std::string& channel_id);
 // that adds the message back, marked deleted, instead of a MESSAGE_UPDATE of a message it no
 // longer has.
 void msglog_mark_own_delete(const std::string& id);
+// Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
+// deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
+void msglog_remember(const nlohmann::json& messages);

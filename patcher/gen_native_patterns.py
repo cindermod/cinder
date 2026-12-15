@@ -73,6 +73,7 @@ FUNCS = {
     "toast_show": 0x82c6dc7, "paint_svg": 0x9bd7970,
     # notices (runtime/core/notice.cpp)
     "shown_notice_get": 0x72e0f72, "shown_notice_dismiss_click": 0x65d4660, "string_clone": 0x9cafef0,
+    "shown_notice_set": 0x72e0ee1, "shown_notice_clear": 0x72e10c0, "message_notice_new": 0x64b5ede,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
