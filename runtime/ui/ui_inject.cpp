@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include "MinHook.h"
 #include "json.hpp"
@@ -186,6 +187,60 @@ bool copy_guarded(char* dst, const char* src, size_t n) {
     __try { if (n) memcpy(dst, src, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Writing the message box (Vencord's insertTextIntoChatInputBox): the JS thread queues the text,
+// and the next chat bar build (UI thread, the pane at hand) sets the composer's text through
+// App::update_entity with a closure of ours that does what Phoenix's own clear closure (0x6c2c380,
+// reset_composer) does: Context<RichTextState> = {App*, weak clone of the handle}, then
+// RichTextState::set_text(state, ptr, len, &ctx), then drop the clone.
+using UpdateEntityFn = void (*)(void* app, const void* entity, const char* type, size_t type_len, void* env, const void* vtable);
+using SetTextFn = void (*)(void* state, const char* ptr, size_t len, void* ctx);
+using HandleCloneFn = void* (*)(void* out, const void* handle);
+using WeakDropFn = void (*)(void* weak_ptr_field);
+UpdateEntityFn g_update_entity = nullptr;
+SetTextFn g_set_text = nullptr;
+HandleCloneFn g_handle_clone = nullptr;
+WeakDropFn g_weak_drop = nullptr;
+const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
+std::optional<std::string> g_pending_text;   // under g_draft_mu
+
+struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
+void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
+    struct alignas(8) { void* app; uint8_t handle[0x20]; } ctx;
+    ctx.app = app;
+    g_handle_clone(ctx.handle, env->handle);
+    const std::string& t = *env->text;
+    g_set_text(state, t.empty() ? (const char*)1 : t.data(), t.size(), &ctx);
+    g_weak_drop(ctx.handle + 8);
+    *env->done = 1;
+}
+// FnMut vtable {drop, size, align, call_once, call_mut}; the env is plain data, nothing to drop.
+const void* const kSetTextVtable[5] = {nullptr, (void*)sizeof(SetTextEnv), (void*)alignof(SetTextEnv), (void*)&set_text_call, (void*)&set_text_call};
+
+bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
+    __try {
+        g_update_entity(app, handle, kRichTextStateType, sizeof kRichTextStateType - 1, env, kSetTextVtable);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void write_pending(void* pane, uint64_t cx) {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (!g_pending_text) return;
+        text = std::move(*g_pending_text);
+        g_pending_text.reset();
+    }
+    if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !pane || !cx) return;
+    uint8_t done = 0;
+    SetTextEnv env{&text, (uint8_t*)pane + kPaneComposer, &done};
+    void* app = *(void**)cx;
+    if (!set_text_guarded(app, env.handle, &env) || !done) {
+        g_set_text = nullptr;
+        vp_log("ui: writing the message box failed, insertTextIntoChatInputBox falls back to the clipboard");
+    }
+}
+
 void read_draft(void* pane, uint64_t cx) {
     if (!g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
@@ -209,7 +264,7 @@ void read_draft(void* pane, uint64_t cx) {
 
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
-    if (K == 0) { t_chat_placed = false; read_draft(a1, s0); }
+    if (K == 0) { t_chat_placed = false; write_pending(a1, s0); read_draft(a1, s0); }
 
     void* r = g_chat_orig[K](sret, a1, a2, a3, s0);
     bool some = sret && *(void**)sret != nullptr;
@@ -253,6 +308,16 @@ void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 
+bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
+
+void ui_inject_write_draft(const std::string& text) {
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        g_pending_text = text;
+    }
+    native_page_request_redraw();
+}
+
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
     return g_draft;
@@ -293,6 +358,21 @@ bool ui_inject_install(uint8_t* exe) {
         if (!p && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
         g_entity_read = (EntityReadFn)p;
         if (!p) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
+    }
+    {
+        struct Fn { const char* sym; uint32_t rva; uint8_t head[16]; void** out; };
+        Fn fns[] = {
+            {"ui_update_entity", 0x9b8cef0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x68}, (void**)&g_update_entity},
+            {"rich_text_set_text", 0x6690f59, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0xc8,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}, (void**)&g_set_text},
+            {"entity_handle_clone", 0x9b656e0, {0xf2,0x0f,0x10,0x02,0x48,0x8b,0x42,0x08,0x48,0x83,0xf8,0xff,0x74,0x07,0xf0,0x48}, (void**)&g_handle_clone},
+            {"entity_weak_drop", 0x1596910, {0x48,0x8b,0x09,0x48,0x83,0xf9,0xff,0x74,0x17,0xf0,0x48,0xff,0x49,0x08,0x75,0x10}, (void**)&g_weak_drop},
+        };
+        for (Fn& f : fns) {
+            uint8_t* p = cinder_symbol_opt(f.sym);
+            if (!p && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
+            *f.out = p;
+            if (!p) vp_log("ui: %s not found on this build, insertTextIntoChatInputBox uses the clipboard", f.sym);
+        }
     }
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     return on > 0;

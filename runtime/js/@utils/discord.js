@@ -18,7 +18,14 @@ export async function copyWithToast(text, toastMessage = "Copied to clipboard!")
 export const openPrivateChannel = userId => open(`https://discord.com/users/${userId}`);
 export const openUserProfile = async id => open(`https://discord.com/users/${id}`);
 export const openInviteModal = async code => open(`https://discord.gg/${code}`);
-export const insertTextIntoChatInputBox = text => { Clipboard.copy(text); showToast("Copied to clipboard (paste it into the message box)"); };
+// Vencord inserts at the cursor; Cinder adds the text at the end of the open message box (the
+// clipboard where this Phoenix build can't be written).
+export const insertTextIntoChatInputBox = text => {
+    const N = globalThis.__native;
+    if (N.setDraftText?.((N.draftText?.() ?? "") + text)) return;
+    Clipboard.copy(text);
+    showToast("Copied to clipboard (paste it into the message box)");
+};
 export const fetchUserProfile = async () => undefined;
 export const confirmAction = async ({ onConfirm }) => onConfirm?.();
 export const openImageModal = item => item?.url && open(item.url);
