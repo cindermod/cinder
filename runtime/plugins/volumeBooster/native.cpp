@@ -9,6 +9,9 @@
 // +6 dB) and back (0x8380ecd). This raises the max only for that one call (checked by return
 // address), and lifts the curve's cap of 200 to the same max, so a stored volume above 200% shows
 // at its true position. The new volume goes to the same setter (0x530112e), which does not clamp.
+// Not yet handled: after a restart a boosted volume comes back as 200%. The MediaEngineStore
+// localVolumes loader (0x7ff3710) clamps to [0, 200], but lifting that clamp did not change it, so
+// the saved value is capped on another path (save, or another loader) still to be found.
 #include <windows.h>
 #include <intrin.h>
 #include <cmath>
