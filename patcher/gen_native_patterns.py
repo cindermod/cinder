@@ -69,6 +69,8 @@ FUNCS = {
     "emoji_query": 0xe4b590e,
     "reply_quote": 0xad3f4b3,
     "member_row_a": 0xbd8f440, "member_row_b": 0xbd93a0b, "member_row_c": 0xf4dd4f9,
+    # toasts (runtime/core/toast.cpp)
+    "toast_show": 0x82c6dc7,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

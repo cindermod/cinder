@@ -40,11 +40,22 @@ export const Toasts = {
     Type: { MESSAGE: "message", SUCCESS: "success", FAILURE: "failure", CUSTOM: "custom", CLIP: "clip", LINK: "link", FORWARD: "forward", BOOKMARK: "bookmark", CLOCK: "clock" },
     Position: { TOP: 0, BOTTOM: 1 },
     genId: () => String(Math.random()).slice(2),
-    show(data) { console.info(`toast: ${data?.message ?? data}`); },   // TODO: native toast
+    // Phoenix's own toast: message (neutral), success (check icon) and failure (error icon); the
+    // other Vencord types show as a message.
+    show(data) {
+        const message = String(data?.message ?? data?.text ?? data ?? "");
+        const type = data?.type ?? data?.variant;
+        const kind = type === "success" ? 1 : type === "failure" || type === "critical" || type === "error" ? 2 : 0;
+        if (!N.toast?.(message, kind)) console.info(`toast: ${message}`);
+    },
     pop() {},
     create: (message, type, options) => ({ message, type, id: Toasts.genId(), options }),
 };
-export function showToast(message, type) { Toasts.show({ message, type }); }
+// Both of Vencord's forms: showToast(message, Toasts.Type.SUCCESS) and the current
+// showToast({ text, variant: "success" | "critical" | ... }).
+export function showToast(message, type) {
+    Toasts.show(message && typeof message === "object" ? message : { message, type });
+}
 
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
