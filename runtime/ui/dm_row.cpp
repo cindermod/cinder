@@ -26,6 +26,8 @@ extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
 
+void modal_capture(void* window, void* app);   // ui/modal.cpp
+
 namespace {
 using u64 = uint64_t;
 #define ARGS8 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8
@@ -94,6 +96,9 @@ void release_arc(u64 arc, u64 len) {
 }
 
 u64 __fastcall row_hook(ARGS8) {
+    // a4: the Window, a5: the Context (App* first). DM rows draw on the home screen, where the
+    // chat bar (the other capture point) may not have been drawn yet this session.
+    if (a4 >= 0x10000 && a5 >= 0x10000) modal_capture((void*)a4, *(void**)a5);
     u64 channel = 0, user = 0;
     if (g_failed || a2 < 0x10000 || a3 < 0x10000 || !read_ids((const uint8_t*)a2, &channel, &user) || channel < (1ull << 32))
         return g_row_orig(PASS8);

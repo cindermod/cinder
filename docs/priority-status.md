@@ -69,7 +69,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
-| PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers, "Add Category" names it Pinned) |
+| PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers yet; "Add Category" opens Vencord's category modal, swatches and a hex field for the colour) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows; tooltips and profile badges not on Phoenix yet |
 | PreviewMessage | partial | `runtime/plugins/previewMessage`: Vencord's chat bar button (shown while the message box has text, reads it through `DraftStore`) shows the message as you, only to you (checked live); also /preview <message>. Missing: attachments are not previewed (Phoenix's pending uploads are not readable) |
 | ReactErrorDecoder | n/a | React only |
