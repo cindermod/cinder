@@ -1,0 +1,143 @@
+/*
+ * Cinder port of BetterFormattingRedux by Zerebos (BetterDiscord), version 2.3.15:
+ * https://github.com/zerebos/BetterDiscordAddons/tree/master/Plugins/BetterFormattingRedux
+ *
+ * Copyright 2017-2024 Zerebos www.zerebos.com. MIT licensed: the formatting below (wrappers,
+ * character tables, chaining) follows the original; its copyright and permission notice is in
+ * THIRD_PARTY_NOTICES.md.
+ *
+ * What it does on Cinder: text between wrappers is transformed when the message is sent, e.g.
+ * ^^text^^ superscript, %%text%% smallcaps, ##text## fullwidth, &&text&& upside down, ==text==
+ * varied caps. The original's formatting toolbar above the chat box is not on Cinder (Phoenix's
+ * composer is native); the wrappers work the same.
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import definePlugin, { OptionType } from "@utils/types";
+
+const FORMATS = [
+    ["superscript", "Superscript", "^^", true],
+    ["smallcaps", "Smallcaps", "%%", true],
+    ["fullwidth", "Full Width", "##", true],
+    ["upsidedown", "Upsidedown", "&&", true],
+    ["varied", "Varied Caps", "==", true],
+    ["leet", "Leet (1337)", "++", false],
+    ["thicc", "Extra Thicc", "$$", false],
+    ["firstcaps", "First Caps", "--", false],
+    ["uppercase", "Uppercase", ">>", false],
+    ["lowercase", "Lowercase", "<<", false],
+] as const;
+
+const options: Record<string, any> = {};
+for (const [id, name, wrapper, on] of FORMATS) {
+    options[id + "Format"] = { type: OptionType.BOOLEAN, description: `Active: ${name}`, default: on };
+    options[id + "Wrapper"] = { type: OptionType.STRING, description: `Wrapper: ${name}`, default: wrapper };
+}
+options.fullWidthMap = {
+    type: OptionType.SELECT, description: "Fullwidth style",
+    options: [{ label: "T H I S", value: false }, { label: "\uFF54\uFF48\uFF49\uFF53", value: true, default: true }],
+};
+options.reorderUpsidedown = { type: OptionType.BOOLEAN, description: "Reorder upside down text so it reads in order", default: true };
+options.startCaps = { type: OptionType.BOOLEAN, description: "Start VaRiEd caps with a capital", default: true };
+options.chainFormats = {
+    type: OptionType.SELECT, description: "Format chaining: which wrapper applies first when they are nested",
+    options: [{ label: "Inner", value: false }, { label: "Outer", value: true, default: true }],
+};
+const settings = definePluginSettings(options);
+
+const replaceList = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}";
+const smallCapsList = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`\u1D00\u0299\u1D04\u1D05\u1D07\uA730\u0262\u029C\u026A\u1D0A\u1D0B\u029F\u1D0D\u0274\u1D0F\u1D18\u01EB\u0280\uA731\u1D1B\u1D1C\u1D20\u1D21x\u028F\u1D22{|}";
+const superscriptList = " !\"#$%&'\u207D\u207E*\u207A,\u207B./\u2070\xB9\xB2\xB3\u2074\u2075\u2076\u2077\u2078\u2079:;<\u207C>?@\u1D2C\u1D2E\u1D9C\u1D30\u1D31\u1DA0\u1D33\u1D34\u1D35\u1D36\u1D37\u1D38\u1D39\u1D3A\u1D3C\u1D3EQ\u1D3F\u02E2\u1D40\u1D41\u03BD\u1D42\u02E3\u02B8\u1DBB[\\]^_`\u1D43\u1D47\u1D9C\u1D48\u1D49\u1DA0\u1D4D\u02B0\u1DA6\u02B2\u1D4F\u02E1\u1D50\u207F\u1D52\u1D56\u146B\u02B3\u02E2\u1D57\u1D58\u1D5B\u02B7\u02E3\u02B8\u1DBB{|}";
+const upsideDownList = ` \xA1"#$%\u2118,)(*+'-\u02D9/0\u0196\u218A\u0190\u07C8\u03DB9\u312586:;>=<\xBF@\u2200\u15FA\u0186\u15E1\u018E\u2132\uA4E8HI\u0550\uA4D8\uA4F6WNO\u0500\uA779\uA4E4S\uA4D5\uA4F5\u039BMX\u2144Z]\\[^\u203E,\u0250q\u0254p\u01DD\u025F\u1D77\u0265\u1D09\u027E\u029E\uA781\u026Fuodb\u0279s\u0287n\u028C\u028Dx\u028Ez}|{`;
+const fullwidthList = "\u3000\uFF01\uFF02\uFF03\uFF04\uFF05\uFF06\uFF07\uFF08\uFF09\uFF0A\uFF0B\uFF0C\uFF0D\uFF0E\uFF0F\uFF10\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF1A\uFF1B\uFF1C\uFF1D\uFF1E\uFF1F\uFF20\uFF21\uFF22\uFF23\uFF24\uFF25\uFF26\uFF27\uFF28\uFF29\uFF2A\uFF2B\uFF2C\uFF2D\uFF2E\uFF2F\uFF30\uFF31\uFF32\uFF33\uFF34\uFF35\uFF36\uFF37\uFF38\uFF39\uFF3A\uFF3B\uFF3C\uFF3D\uFF3E\uFF3F\uFF40\uFF41\uFF42\uFF43\uFF44\uFF45\uFF46\uFF47\uFF48\uFF49\uFF4A\uFF4B\uFF4C\uFF4D\uFF4E\uFF4F\uFF50\uFF51\uFF52\uFF53\uFF54\uFF55\uFF56\uFF57\uFF58\uFF59\uFF5A\uFF5B\uFF5C\uFF5D";
+const leetList = " !\"#$%&'()*+,-./0123456789:;<=>?@48CD3FG#IJK1MN0PQ\u042F57UVWXY2[\\]^_`48cd3fg#ijk1mn0pq\u042F57uvwxy2{|}";
+const thiccList = "\u3000!\"#$%&'()*+,-./0123456789:;<=>?@\u5342\u4E43\u531A\u5200\u4E47\u4E0B\u53B6\u5344\u5DE5\u4E01\u957F\u4E5A\u4ECE\u3093\u53E3\u5C38\u353F\u5C3A\u4E02\u4E05\u51F5\u30EA\u5C71\u4E42\u4E2B\u4E59[\\]^_`\u5342\u4E43\u531A\u5200\u4E47\u4E0B\u53B6\u5344\u5DE5\u4E01\u957F\u4E5A\u4ECE\u3093\u53E3\u5C38\u353F\u5C3A\u4E02\u4E05\u51F5\u30EA\u5C71\u4E42\u4E2B\u4E59{|}";
+
+const wrapperIds = FORMATS.map(f => f[0] + "Wrapper");
+const escape = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+
+function doFormat(s: Record<string, any>, text: string, wrapper: string, offset: number): string {
+    if (!wrapper || text.substring(offset, offset + wrapper.length) !== wrapper) return text;
+    let returnText = text;
+    const len = text.length;
+    const begin = text.indexOf(wrapper, offset);
+    if (text[begin - 1] === "\\") return text;
+    let end = text.indexOf(wrapper, begin + wrapper.length);
+    if (end !== -1) end += wrapper.length - 1;
+    if (s.chainFormats) {
+        for (const w of wrapperIds) {
+            const newText = doFormat(s, returnText, s[w], begin + wrapper.length);
+            if (returnText !== newText) {
+                returnText = newText;
+                end = end - s[w].length * 2;
+            }
+        }
+    }
+    returnText = returnText.replace(new RegExp(`([^]{${begin}})${escape(wrapper)}([^]*)${escape(wrapper)}([^]{${len - end - 1}})`), (_match, before, middle, after) => {
+        let letterNum = 0;
+        middle = middle.replace(/./g, (letter: string) => {
+            const index = replaceList.indexOf(letter);
+            letterNum += 1;
+            if (wrapper === s.fullwidthWrapper) {
+                if (s.fullWidthMap) return index !== -1 ? fullwidthList[index] : letter;
+                return index !== -1 ? letterNum === middle.length ? letter.toUpperCase() : letter.toUpperCase() + " " : letter;
+            } else if (wrapper === s.superscriptWrapper) {
+                return index !== -1 ? superscriptList[index] : letter;
+            } else if (wrapper === s.smallcapsWrapper) {
+                return index !== -1 ? smallCapsList[index] : letter;
+            } else if (wrapper === s.upsidedownWrapper) {
+                return index !== -1 ? upsideDownList[index] : letter;
+            } else if (wrapper === s.leetWrapper) {
+                return index !== -1 ? leetList[index] : letter;
+            } else if (wrapper === s.thiccWrapper) {
+                return index !== -1 ? thiccList[index] : letter;
+            } else if (wrapper === s.variedWrapper) {
+                const compare = s.startCaps ? 1 : 0;
+                if (letter.toLowerCase() === letter.toUpperCase()) letterNum = letterNum - 1;
+                return index !== -1 ? letterNum % 2 === compare ? letter.toUpperCase() : letter.toLowerCase() : letter;
+            } else if (wrapper === s.firstcapsWrapper) {
+                if (letterNum === 1 || middle[letterNum - 2] === " ") return letter.toUpperCase();
+            } else if (wrapper === s.uppercaseWrapper) {
+                return letter.toUpperCase();
+            } else if (wrapper === s.lowercaseWrapper) {
+                return letter.toLowerCase();
+            }
+            return letter;
+        });
+        if (wrapper === s.upsidedownWrapper && s.reorderUpsidedown) return before + middle.split("").reverse().join("") + after;
+        return before + middle + after;
+    });
+    return returnText;
+}
+
+export function format(text: string, s: Record<string, any> = settings.store): string {
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === "`") {
+            const next = text.indexOf("`", i + 1);
+            if (next !== -1) i = next;
+        } else if (text[i] === "@") {
+            const match = /@.*#[0-9]*/.exec(text.substring(i));
+            if (match && match.index === 0) i += match[0].length - 1;
+        } else {
+            for (const w of wrapperIds) {
+                if (!s[w.replace("Wrapper", "Format")]) continue;
+                const newText = doFormat(s, text, s[w], i);
+                if (text !== newText) {
+                    text = newText;
+                    i = i - s[w].length * 2;
+                }
+            }
+        }
+    }
+    return text;
+}
+
+export default definePlugin({
+    name: "BetterFormatting",
+    description: "Text formats by wrappers when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&&, ==varied caps== and more",
+    authors: [{ name: "Zerebos", id: 249746236008169473n }],
+    settings,
+    onBeforeMessageSend(_channelId: string, msg: { content: string; }) {
+        msg.content = format(msg.content);
+    },
+});
