@@ -80,6 +80,8 @@ Imports use Vencord's paths. What exists:
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks a Windows notification or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for Windows notifications |
 | `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. The message is shown as plain text |
+| `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
+| `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
 | `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord |
@@ -112,6 +114,20 @@ Messages are sent through Discord's API, so a file a plugin sends is uploaded th
 own client does it (an attachment slot from `POST /channels/:id/attachments`, then the file is
 `PUT` to the storage URL Discord returns). `RestAPI` cannot GET a single message for user
 accounts (403, that route is for bots): use `fetchMessage`, which asks for the history around it.
+
+### Elements in Phoenix's UI
+
+Some APIs draw a plugin's elements inside Phoenix's own UI (server list, ...). Phoenix has no DOM,
+so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cinder/ui.js`,
+`ui/ui_inject.cpp`): text and icons (`<svg>`, `PhoenixIcon`) become text, elements become boxes, a
+row when their children flow inline and a column when they stack (`display: flex` with
+`flexDirection` picks it explicitly). Supported style: `color`, `background(Color)`, `fontSize`,
+`fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
+`height`, `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`. Colours must
+be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`); `var(--...)` keeps Phoenix's text colour.
+`onClick` works on any element (left and right button, `event.button` 0 or 2). Hooks are not real
+React: components are rendered again whenever a Flux event arrives (at most every 250 ms) and once
+a second, and `useStateFromStores` reads the stores at that moment.
 
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord.

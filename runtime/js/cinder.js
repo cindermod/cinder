@@ -535,7 +535,7 @@
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
-        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment,
+        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
 
         // Metadata for the native plugin registry and settings page.
@@ -573,6 +573,7 @@
             try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
             globalThis.__cinder.storeFeed?.(type, d);
             runFlux(type, () => fluxAction(type, d));
+            globalThis.__cinder.uiSchedule?.();
             // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
             if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
         },

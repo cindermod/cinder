@@ -202,6 +202,17 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
 void __fastcall noop_drop(void*) {}
 const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&row_press, (void*)&row_press, (void*)&row_press};
 
+// Plugin elements with onClick (ui/ui_inject.cpp): the closure data is the click id.
+void (*g_ui_press)(uint64_t id, int button, uint64_t clicks) = nullptr;
+void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_ui_press || phase != kPhaseBubble) return;
+    Press p = read_press(ev, hitbox, window);
+    if (!p.ok || !p.hovered) return;
+    g_ui_press((uint64_t)(uintptr_t)data, p.button == kButtonLeft ? 0 : 2, p.clicks);
+    stop_guarded(app);
+}
+const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_press, (void*)&ui_press, (void*)&ui_press};
+
 struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
@@ -279,4 +290,17 @@ bool click_actions_install() {
            MH_StatusToString(st), g_shift_off);
     g_on = st == MH_OK;
     return g_on;
+}
+
+// A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
+bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
+    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    g_ui_press = handler;
+    __try {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }

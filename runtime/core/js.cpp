@@ -23,6 +23,7 @@
 #include "core/toast.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
+#include "ui/ui_inject.h"
 #include "core/fetch.h"
 #include "quickjs.h"
 #include <windows.h>
@@ -263,6 +264,19 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     JS_ToInt32(ctx, &colour, argv[3]);
     notice_show((uint64_t)id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
     return JS_TRUE;
+}
+JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_UNDEFINED;
+    static bool listening = false;
+    if (!listening) {
+        listening = true;
+        ui_inject_set_click_listener([](uint64_t id, int button) {
+            std::string i = std::to_string(id), b = std::to_string(button);
+            post([i, b] { call_cinder("uiClick", {i, b}); });
+        });
+    }
+    ui_inject_set(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
+    return JS_UNDEFINED;
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
@@ -531,7 +545,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -723,7 +737,7 @@ bool cinder_js_init(const std::wstring& user_dir) {
     JS_FreeValue(g_ctx, r);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/url\"; import \"cinder/stores\"; import \"@api/MessageEvents\";";
+    const char* boot = "import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;

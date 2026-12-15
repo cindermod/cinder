@@ -80,8 +80,8 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | RoleColorEverywhere | partial | voice user list coloured; Phoenix colours authors/member list itself; mentions, member list headers, reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps` |
 | ServerInfo | done | `runtime/plugins/serverInfo` |
-| ServerListAPI | todo D | needs - |
-| ServerListIndicators | todo D | needs UI_INJECT |
+| ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
+| ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
 | ShikiCodeblocks | todo B | needs PAINT, NATIVE, SETTINGS |
 | ShowAllMessageButtons | partial | native: the hover bar always gets Copy ID, Copy Link, Mark Unread and Reply; Pin, Thread and Bookmark still need Shift (Phoenix checks their permissions where it builds the list, which is not mapped) |
