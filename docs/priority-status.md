@@ -5,11 +5,11 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 18, n/a 14, stock 4, todo 9
+Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
 
 | Plugin | Status | Notes |
 |---|---|---|
-| AccountPanelServerProfile | todo D | needs UI_INJECT |
+| AccountPanelServerProfile | partial | Phoenix's account panel has no right-click menu, so "View Server Profile" is in the account popout's "..." menu (navId `user-profile-actions`, shown on your own profile while a server channel is open); it opens Phoenix's own profile of you in that server through the user menu's Profile request (`phoenixAction`). No "Prioritize Server Profile" (would mean replacing the panel's left click). |
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image, `getBadges`. The badges are also listed in \"Your badges\" (`GET /users/@me/badges`, opened by clicking a badge on your own profile) with name and rarity, checked live. The badge editor on your profile ("Customize your badges") lists them too; Cinder strips its ids from what that saves (`/users/@me/badges/settings`: `display_order`, `hidden_badges`), untested because the editor does not react to synthetic clicks. Click on other users' profiles untested. Tooltips did not show on hover for Discord's own badges either (synthetic mouse input), so they are unchecked. Not possible: images on other hosts (so no Vencord donor badges, which are hosted on badges.vencord.dev; the contributor badge's icon is on the CDN), `component` badges, `onClick` |

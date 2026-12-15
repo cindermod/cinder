@@ -298,3 +298,23 @@ role id in `role_item` and pushes its items (the same converted 0x210 items as t
 that Vec in `role_open`; the hook declares arguments 3 and 4 as floats so xmm2/xmm3 pass through.
 Other "Copy Role ID" sites (`0x27404dc`, `0x27f56ca`, `0x6535a2d`, `0x73e8aa0`) did not run for this
 menu; they are probably the server settings role list and mention menus.
+
+## 10. The profile "..." menu and the Profile request (implemented, checked live)
+
+- **Builder `0x151bde0`** `(out Vec<MenuItem>, user rdx, Option<GuildId> r8/r9, ...)` builds the
+  "..." menu of a profile (own: Share Profile, Copy User Info; others: View Full Profile, Report).
+  `rdx` is compared with the current user (`[app_state+0x3778]`) for "is self". It returns the
+  finished Vec in `out`, so Cinder appends its items after the original returns
+  (navId `user-profile-actions`). Items are the usual 0x210-byte type A.
+- **The user menu's "Profile" item** has two variants in `0x152e280`: `user-profile` (closure
+  `0x145b580` -> `0x822e10a`, built only when the ctx `Option` at +0x80 is set) and
+  `user-profile-overlay` (item ctor `0x13d5110`, closure vtable `0x117796b0`, call `0x145bae0`),
+  the one used in a server's member list. The overlay closure builds a tagged request and calls
+  **`0x8355bfe(a1, &request, a2, a3)`** with the closure's three arguments.
+- **Request (kind 2, 0x48 bytes)**, seen live: `{2, Option<GuildId> (tag, id), Option<ChannelId>
+  (tag, id), &'static [&str] location (ptr, len), user, u8 0}`. The location is analytics only;
+  the member list's is `["member list", "guild channel user menu", "context menu"]` (from
+  `0xd8729cc`). Cinder passes `["user profile overflow menu"]`.
+- **Click arguments**: Cinder's click thunk keeps the three arguments of the click closure in a
+  thread-local for the action (`context_menu_click_args`), which is how `phoenixAction` calls
+  `0x8355bfe`.

@@ -154,9 +154,10 @@ a second, and `useStateFromStores` reads the stores at that moment.
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
-  `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"` (also through `addContextMenuPatch`):
-  the user menu (members, avatars, DM list), a server channel's menu, a group DM's menu, the
-  server icon's menu and the emoji picker's menu. Props as Vencord's: `{ user, guildId }` (no
+  `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
+  (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
+  channel's menu, a group DM's menu, the server icon's menu, the emoji picker's menu, and a
+  profile's "..." menu (Share Profile, Copy User Info; `{ user, guildId }`). Props as Vencord's: `{ user, guildId }` (no
   guild outside servers), `{ channel, guild }`, `{ channel }`, `{ guild }`, from Cinder's stores
   (`{ id }` alone when it has not seen them). For the emoji picker there is no DOM element:
   `{ target: { dataset: { type: "emoji", id, name, animated }, firstChild: { src } } }`, where `src`
@@ -166,6 +167,10 @@ a second, and `useStateFromStores` reads the stores at that moment.
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu
   items show no icon. Submenus are flattened as in the message menu. Item ids are at most 23 bytes
   (Phoenix keeps them inline); longer ids are cut.
+  In these menus an item may carry `phoenixAction` (Cinder only) instead of doing the work in
+  `action`: Cinder runs it inside the click, where Phoenix's own functions can be called. So far:
+  `{ type: "openUserProfile", userId, guildId?, channelId? }` opens Phoenix's full profile of that
+  user, in that server when `guildId` is given (as the user menu's "Profile" item does).
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` to drop the event, or
