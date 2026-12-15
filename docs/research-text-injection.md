@@ -337,3 +337,6 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   drops its own Arc reference (the row keeps a clone). Checked live: `#general` shows the plugin's
   name, cut with "..." at the row's width, and inline `<svg>` icons (TypingIndicator's dots) draw
   there; voice rows still go through `label_new`.
+- Animating an inline icon in a channel row does not work: `requestRedraw()` (a window refresh)
+  neither rebuilds the rows nor repaints them (the sidebar's view is cached until Phoenix notifies
+  it, e.g. on hover or a typing event), so a per-frame SVG stays on its first frame.
