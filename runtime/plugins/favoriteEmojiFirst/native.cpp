@@ -126,14 +126,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_favoriteEmojiFirst() {
-    static const PluginDef def = {
-        .name = "FavoriteEmojiFirst",
-        .description = "Puts your favorite emoji first in the emoji autocomplete.",
-        .authors = {"Aria", "Ven"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"FavoriteEmojiFirst", start};
