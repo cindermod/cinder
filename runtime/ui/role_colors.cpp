@@ -23,6 +23,7 @@
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
+bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -109,6 +110,24 @@ bool hook_at(uint8_t* exe, uintptr_t rva, const uint8_t* head, const char* sym, 
     return st == MH_OK;
 }
 }  // namespace
+
+// The colour for a "@Name" mention (plugins' userColor("mention", { name })), 0xRRGGBB or -1.
+// Called from the text paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s.
+int32_t role_colors_mention(const char* name, size_t n) {
+    std::string key = "mention:" + std::string(name, n);
+    ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_cache.find(key);
+        if (it != g_cache.end() && now - it->second.at < 3000) return it->second.rgb;
+    }
+    int32_t rgb = -1;
+    if (!cinder_js_name_color("mention", std::string(name, n), &rgb)) return -1;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_cache.size() > 2000) g_cache.clear();
+    g_cache[key] = {rgb, now};
+    return rgb;
+}
 
 bool role_colors_install() {
     uint8_t* exe = cinder_exe_base();

@@ -706,13 +706,14 @@
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
         // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
-        // started plugin's userColor(kind, { guildId, userId }) answer, "#rrggbb" or a number.
+        // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
+        // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // Returns the colour as a decimal 0xRRGGBB, or "" to keep Phoenix's.
-        userColor(kind, guildId, userId) {
+        userColor(kind, guildId, userId, name) {
             for (const p of plugins) {
                 if (!p.started || typeof p.userColor !== "function") continue;
                 try {
-                    const c = p.userColor(kind, { guildId, userId });
+                    const c = p.userColor(kind, { guildId: guildId || undefined, userId: userId || undefined, name });
                     const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
                     if (n > 0 && n <= 0xffffff) return String(n);
                 } catch (e) { report(`${p.name} userColor`, e); }

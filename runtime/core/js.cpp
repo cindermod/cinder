@@ -863,6 +863,17 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
     return true;
 }
 
+// A colour for a name Phoenix draws as text (ui/role_colors.cpp: "@Name" mentions), from the
+// paint thread: plugins' userColor(kind, { name }). Never waits for JS (false when busy).
+bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(10);
+    std::string r = call_cinder("userColor", {kind, "", "", name});
+    *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // The author name of a message header, from Phoenix's UI thread (ui/message_header.cpp). Like
 // cinder_js_message_decoration: never waits for JS; false when it is busy.
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {

@@ -27,6 +27,7 @@
 #include "MinHook.h"
 
 void vp_log(const char* fmt, ...);
+int32_t role_colors_mention(const char* name, size_t n);   // ui/role_colors.cpp
 
 namespace {
 
@@ -61,9 +62,52 @@ bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
 thread_local const uint8_t* g_span_text = nullptr;
 thread_local const uint8_t* g_span_layout = nullptr;
 
+// RoleColorEverywhere's chat mentions: Phoenix paints a user mention's "@Name" as its own text in
+// the mention colour (hsl 0.632, 1.0, 0.831 in the dark theme, read live from the runs). Text that
+// starts with "@" and still has that colour gets the colour plugins give the name.
+bool is_mention_color(const float* c) {
+    return c[0] > 0.62f && c[0] < 0.645f && c[1] > 0.95f && c[2] > 0.80f && c[2] < 0.86f;
+}
+void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
+    float r = ((rgb >> 16) & 255) / 255.0f, g = ((rgb >> 8) & 255) / 255.0f, b = (rgb & 255) / 255.0f;
+    float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    *l = (mx + mn) / 2; *h = 0; *s = 0;
+    float d = mx - mn;
+    if (d <= 0) return;
+    *s = *l > 0.5f ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx == r) *h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx == g) *h = (b - r) / d + 2;
+    else *h = (r - g) / d + 4;
+    *h /= 6;
+}
+volatile LONG g_mentions = 0;
+void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns == 0 || nruns > 4) return;
+    float* first = (float*)(runs + kRunColor);
+    if (!is_mention_color(first)) return;
+    int32_t rgb = role_colors_mention((const char*)t + 1, n - 1);
+    if (rgb <= 0) return;
+    float h, sat, l;
+    rgb_to_hsl(rgb, &h, &sat, &l);
+    for (size_t i = 0; i < nruns; i++) {
+        uint8_t* run = runs + i * kRunSize;
+        float orig[4];
+        memcpy(orig, run + kRunColor, sizeof orig);
+        if (!is_mention_color(orig)) continue;
+        for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // every copy of the colour (underline etc.)
+            float* c = (float*)(run + o);
+            if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+            c[0] = h; c[1] = sat; c[2] = l;
+        }
+    }
+    if (InterlockedIncrement(&g_mentions) <= 2) vp_log("render: mention coloured (%06x)", rgb);
+}
+
 void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     const uint8_t* t; size_t n;
-    if (!line_text(text, &t, &n) || n < 4 || n > (1u << 20)) return;
+    if (!line_text(text, &t, &n) || n > (1u << 20)) return;
+    if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
+    if (n < 4) return;
     // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
     // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
     // a space, punctuation or the end of the text. ZWNJs that Persian and other scripts put inside
