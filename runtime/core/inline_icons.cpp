@@ -23,7 +23,10 @@
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
 #include "core/inline_icons.h"
 #include "core/symbols.h"
+#include "core/fetch.h"
+#include "ui/native_page.h"
 #include <windows.h>
+#include <wincodec.h>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -31,6 +34,8 @@
 #include <string>
 
 extern void vp_log(const char* fmt, ...);
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
 
 namespace {
 
@@ -51,7 +56,7 @@ struct Slot {
 Slot* g_slots[kSlots];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
-volatile LONG g_errors = 0, g_faults = 0, g_painted = 0;
+volatile LONG g_errors = 0, g_faults = 0, g_painted = 0, g_img_painted = 0;
 
 void rgb_to_hsla(uint32_t rgba, float out[4]) {
     float r = ((rgba >> 24) & 0xff) / 255.f, g = ((rgba >> 16) & 0xff) / 255.f, b = ((rgba >> 8) & 0xff) / 255.f;
@@ -78,9 +83,11 @@ bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
     return false;
 }
 
-// Marker at t[i]: EM SPACE + U+E0100..U+E01EF (+ optional THIN SPACE). Returns the slot or -1.
-int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len) {
-    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || t[i + 2] != 0x83) return -1;
+// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ optional
+// THIN SPACE). Returns the slot or -1; *img says which kind.
+int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img) {
+    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
+    *img = t[i + 2] == 0x87;
     const uint8_t* v = t + i + 3;
     if (v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
     uint32_t cp = ((v[0] & 0x07u) << 18) | ((v[1] & 0x3Fu) << 12) | ((v[2] & 0x3Fu) << 6) | (v[3] & 0x3Fu);
@@ -90,7 +97,33 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len) {
     return (int)(cp - 0xE0100);
 }
 
-struct Draw { float b[4]; int slot; float hsla[4]; };
+struct Draw { float b[4]; int slot; float hsla[4]; bool img; };
+
+// Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
+// Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
+//
+// Phoenix 2.0.101321:
+//   paint_image (0x9bbbfd0): anyhow::Error* (Window*, const Bounds<f32>*, const Bounds<f32>* (the
+//     same bounds again), const Corners<f32>* radii, ArcInner<RenderImage>* (moved), usize frame,
+//     bool grayscale). Checked from Phoenix's own avatar paints.
+//   ArcInner: +0 strong, +8 weak, +0x10 RenderImage (0x138 bytes): +0x00 0 and +0x08 0 on the
+//     normal path, +0xf0 ImageId (the sprite atlas key), +0xf8 frame count (SmallVec, inline when 1),
+//     +0x100 Frame (0x38): Vec<u8> {cap, ptr, len} of BGRA pixels (straight alpha), u32 width,
+//     u32 height, then 0x10d01 and Ratio {0, 1} as Phoenix's decoder leaves them.
+constexpr uint32_t kPaintImageRva = 0x9bbbfd0;
+const uint8_t kPaintImageHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x18};
+using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
+                             size_t frame, uint8_t grayscale);
+PaintImage g_paint_image = nullptr;
+
+struct ImgSlot {
+    std::string key, url;
+    float w, h, radius;
+    std::atomic<uint8_t*> arc{nullptr};   // published once decoded
+    std::atomic<int> state{0};            // 0 loading, 1 ready, 2 failed
+};
+ImgSlot* g_imgs[kSlots];
+std::atomic<int> g_img_count{0};
 
 // Colour of the decoration run covering byte `at` of a line.
 bool run_color(uint8_t* line, size_t at, float out[4]) {
@@ -127,8 +160,11 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < cap; i++) {
         size_t mlen;
-        int slot = marker_at(t, n, i, &mlen);
-        if (slot < 0 || slot >= g_count.load(std::memory_order_acquire)) continue;
+        bool img = false;
+        int slot = marker_at(t, n, i, &mlen, &img);
+        if (slot < 0) continue;
+        if (img ? slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
+                : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
         // The marker's first glyph, the glyph after it, and the row it is on.
         float x0 = -1, x1 = -1, row_x = 0;
         size_t row = 0;
@@ -153,6 +189,21 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         if (x0 < 0) { i += mlen - 1; continue; }
         if (x1 < 0 || x1 < x0) x1 = width;
         float adv = x1 - x0;
+        if (img) {
+            // Images draw from the marker's top-left at their own size; the element around the
+            // marker reserves the room (see the <img> conversion in js/cinder/ui.js).
+            ImgSlot* m = g_imgs[slot];
+            Draw& d = out[got];
+            d.b[0] = x + (x0 - row_x);
+            d.b[1] = y + row * lh;
+            d.b[2] = m->w;
+            d.b[3] = m->h;
+            d.slot = slot;
+            d.img = true;
+            got++;
+            i += mlen - 1;
+            continue;
+        }
         Slot* s = g_slots[slot];
         float size = min(adv * 0.9f, lh * 0.95f);
         if (s->size > 0) size = min(size, s->size);
@@ -162,6 +213,7 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         d.b[1] = y + row * lh + (lh - size) / 2;
         d.b[2] = d.b[3] = size;
         d.slot = slot;
+        d.img = false;
         memcpy(d.hsla, s->hsla, 16);
         if (d.hsla[3] == 0 && !run_color(line, i, d.hsla)) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         got++;
@@ -203,6 +255,10 @@ bool inline_icons_init(uint8_t* exe) {
     if (!p && memcmp(exe + kPaintSvgRva, kPaintSvgHead, sizeof kPaintSvgHead) == 0) p = exe + kPaintSvgRva;
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
+    uint8_t* pi = cinder_symbol_opt("paint_image");
+    if (!pi && memcmp(exe + kPaintImageRva, kPaintImageHead, sizeof kPaintImageHead) == 0) pi = exe + kPaintImageRva;
+    g_paint_image = (PaintImage)pi;
+    vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
     return p != nullptr;
 }
 
@@ -243,11 +299,28 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
 }
 
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
-    if (!g_paint || pass == 1 || !window || !app || g_count.load(std::memory_order_relaxed) == 0) return;
+    if (pass == 1 || !window || !app) return;
+    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
     Draw draws[32];
     int n = collect(state, draws, 32);
     static const float kIdentity[6] = {1, 0, 0, 1, 0, 0};
     for (int i = 0; i < n; i++) {
+        if (draws[i].img) {
+            ImgSlot* m = g_imgs[draws[i].slot];
+            uint8_t* arc = m->arc.load(std::memory_order_acquire);
+            if (!g_paint_image || !arc) continue;
+            InterlockedIncrement64((volatile LONG64*)arc);   // paint_image takes (and drops) one reference
+            float radii[4] = {m->radius, m->radius, m->radius, m->radius};
+            void* err = g_paint_image(window, draws[i].b, draws[i].b, radii, arc, 0, 0);
+            if (err) {
+                if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image %s", m->url.c_str());
+                (*(void (**)(void*))*(void**)err)(err);
+            } else if (InterlockedIncrement(&g_img_painted) == 1) {
+                vp_log("inline icons: first image drawn (%.0fx%.0f)", draws[i].b[2], draws[i].b[3]);
+            }
+            continue;
+        }
+        if (!g_paint) continue;
         Slot* s = g_slots[draws[i].slot];
         uint8_t path[24] = {};
         path[0] = 0x18;   // &'static str: Phoenix keeps the pointer, so the slot's string is never freed
@@ -262,4 +335,128 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
             vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
         }
     }
+}
+
+namespace {
+
+// Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
+// and builds the RenderImage. Worker thread.
+uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id) {
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    uint8_t* arc = nullptr;
+    IWICImagingFactory* f = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    do {
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) break;
+        if (FAILED(f->CreateStream(&st)) ||
+            FAILED(st->InitializeFromMemory((BYTE*)bytes.data(), (DWORD)bytes.size()))) break;
+        if (FAILED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec))) break;
+        if (FAILED(dec->GetFrame(0, &fr))) break;
+        UINT w = 0, h = 0;
+        fr->GetSize(&w, &h);
+        if (!w || !h || w > 8192 || h > 8192) break;
+        IWICBitmapSource* src = fr;
+        double k = min(1.0, min((double)max_w / w, (double)max_h / h));
+        UINT tw = max(1u, (UINT)(w * k + 0.5)), th = max(1u, (UINT)(h * k + 0.5));
+        if (tw != w || th != h) {
+            if (FAILED(f->CreateBitmapScaler(&sc)) || FAILED(sc->Initialize(fr, tw, th, WICBitmapInterpolationModeFant))) break;
+            src = sc;
+        }
+        if (FAILED(f->CreateFormatConverter(&cv)) ||
+            FAILED(cv->Initialize(src, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                  WICBitmapPaletteTypeCustom))) break;
+        size_t len = (size_t)tw * th * 4;
+        uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
+        if (!px) break;
+        if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
+        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150);
+        if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
+        *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
+        *(uint64_t*)(a + 0x08) = 1;            // weak
+        uint8_t* d = a + 0x10;
+        *(uint64_t*)(d + 0xf0) = id;
+        *(uint64_t*)(d + 0xf8) = 1;
+        uint8_t* fm = d + 0x100;
+        *(uint64_t*)(fm + 0x00) = len;
+        *(uint8_t**)(fm + 0x08) = px;
+        *(uint64_t*)(fm + 0x10) = len;
+        *(uint32_t*)(fm + 0x18) = tw;
+        *(uint32_t*)(fm + 0x1c) = th;
+        *(uint64_t*)(fm + 0x20) = 0x10d01;
+        *(uint64_t*)(fm + 0x28) = 1ull << 32;
+        arc = a;
+    } while (false);
+    if (cv) cv->Release();
+    if (sc) sc->Release();
+    if (fr) fr->Release();
+    if (dec) dec->Release();
+    if (st) st->Release();
+    if (f) f->Release();
+    if (SUCCEEDED(co)) CoUninitialize();
+    return arc;
+}
+
+// Discord's CDN serves .webp by default, which WIC may lack: ask for PNG instead.
+std::string fetchable(std::string url) {
+    if (url.find("cdn.discordapp.com/") == std::string::npos && url.find("media.discordapp.net/") == std::string::npos) return url;
+    size_t q = url.find('?');
+    std::string path = url.substr(0, q), query = q == std::string::npos ? "" : url.substr(q);
+    if (path.size() > 5 && path.compare(path.size() - 5, 5, ".webp") == 0) path.replace(path.size() - 5, 5, ".png");
+    return path + query;
+}
+
+}  // namespace
+
+std::string inline_image_marker(const std::string& url, float w, float h, float radius) {
+    if (!g_paint_image || url.empty() || url.size() > 4096 || !(w >= 1 && h >= 1 && w <= 4096 && h <= 4096)) return "";
+    if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) return "";
+    std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+    int slot = -1;
+    ImgSlot* fresh = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        int n = g_img_count.load();
+        for (int i = 0; i < n; i++) if (g_imgs[i]->key == key) { slot = i; break; }
+        if (slot < 0) {
+            if (n >= kSlots) {
+                static bool warned = false;
+                if (!warned) { warned = true; vp_log("inline icons: all %d image slots used, further images are not drawn", kSlots); }
+                return "";
+            }
+            fresh = new ImgSlot();
+            fresh->key = key;
+            fresh->url = url;
+            fresh->w = w;
+            fresh->h = h;
+            fresh->radius = radius;
+            g_imgs[n] = fresh;
+            g_img_count.store(n + 1, std::memory_order_release);
+            slot = n;
+        }
+    }
+    if (fresh) {
+        // Decoded at up to 2x the drawn size, for high-DPI screens. Public URLs only: no token is sent.
+        int mw = (int)(w * 2), mh = (int)(h * 2);
+        uint64_t id = (1ull << 40) + (uint64_t)slot;   // far above the ids gpui hands out
+        cinder_fetch("GET", fetchable(url), {}, "", [fresh, mw, mh, id](FetchResult r) {
+            uint8_t* arc = r.status >= 200 && r.status < 300 && !r.body.empty() ? decode_image(r.body, mw, mh, id) : nullptr;
+            if (!arc) {
+                fresh->state.store(2);
+                vp_log("inline icons: image failed (HTTP %d%s%s): %s", r.status, r.error.empty() ? "" : ", ",
+                       r.error.c_str(), fresh->url.c_str());
+                return;
+            }
+            fresh->arc.store(arc, std::memory_order_release);
+            fresh->state.store(1);
+            native_page_request_redraw();
+        });
+    }
+    uint32_t cp = 0xE0100 + slot;
+    char m[7] = {'\xE2', '\x80', '\x87',
+                 (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F))};
+    return std::string(m, sizeof m);
 }

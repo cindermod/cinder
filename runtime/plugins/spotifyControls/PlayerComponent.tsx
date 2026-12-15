@@ -4,9 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Cinder: Vencord's player, drawn by Cinder's UI slots (no DOM): song, artists and album (click
-// opens them in Spotify), a seek bar made of clickable segments, and the five buttons. Phoenix's
-// slots draw text and icons only, so there is no album cover.
+// Cinder: Vencord's player, drawn by Cinder's UI slots (no DOM): the album cover, song, artists and
+// album (click opens them in Spotify), a seek bar made of clickable segments, and the five buttons.
 
 import { settings } from ".";
 import { SpotifyStore } from "./SpotifyStore";
@@ -94,7 +93,7 @@ function Info() {
     const track = SpotifyStore.track!;
     const artists = track.artists.filter(a => a.name);
     const parts = [] as any[];
-    let room = 44;
+    let room = 34;
     artists.forEach((a, i) => {
         if (room <= 0) return;
         const name = clip(a.name, room);
@@ -104,12 +103,12 @@ function Info() {
     });
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={{ color: WHITE, fontWeight: 600 }} onClick={track.id ? () => SpotifyStore.openExternal(`/track/${track.id}`) : undefined}>{clip(track.name, 38)}</span>
+            <span style={{ color: WHITE, fontWeight: 600 }} onClick={track.id ? () => SpotifyStore.openExternal(`/track/${track.id}`) : undefined}>{clip(track.name, 30)}</span>
             {artists.length > 0 && <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>{"by "}{parts}</div>}
             {track.album.name && (
                 <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>
                     {"on "}
-                    <span style={{ color: WHITE }} onClick={track.album.id ? () => SpotifyStore.openExternal(`/album/${track.album.id}`) : undefined}>{clip(track.album.name, 44)}</span>
+                    <span style={{ color: WHITE }} onClick={track.album.id ? () => SpotifyStore.openExternal(`/album/${track.album.id}`) : undefined}>{clip(track.album.name, 34)}</span>
                 </div>
             )}
         </div>
@@ -133,7 +132,10 @@ export function Player() {
             zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
-            <Info />
+            <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} />}
+                <Info />
+            </div>
             <SeekBar />
             <Controls />
         </div>

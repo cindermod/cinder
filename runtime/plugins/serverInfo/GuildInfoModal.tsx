@@ -36,15 +36,23 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
 
     const [currentTab, setCurrentTab] = useState(Tabs.ServerInfo);
 
+    const icon = field(guild, "icon", "icon");
+    const iconUrl = icon
+        ? `https://cdn.discordapp.com/icons/${guild.id}/${icon}.${String(icon).startsWith("a_") ? "gif" : "png"}?size=128`
+        : null;
+
     return (
         <Modal
             {...modalProps}
             size="lg"
             title={
                 <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 16 }}>
-                    <div style={{ width: 48, height: 48, borderRadius: 24, background: "#1e1f22", color: "#f2f3f5", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
-                        {getGuildAcronym(guild)}
-                    </div>
+                    {iconUrl
+                        ? <img src={iconUrl} alt="" style={{ width: 48, height: 48, borderRadius: "50%" }} />
+                        : <div style={{ width: 48, height: 48, borderRadius: 24, background: "#1e1f22", color: "#f2f3f5", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                            {getGuildAcronym(guild)}
+                        </div>
+                    }
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Heading>{guild.name}</Heading>
                         {guild.description && <Paragraph>{guild.description}</Paragraph>}

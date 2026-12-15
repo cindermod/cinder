@@ -110,6 +110,7 @@ function convert(node, out, clicks) {
         return;
     }
     const type = String(node.type ?? "");
+    if (type === "img") { convertImg(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
@@ -140,6 +141,29 @@ function convert(node, out, clicks) {
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids ? "row" : "col";
     out.push({ t: "div", dir, st, click, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+}
+
+// <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
+// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
+function convertImg(p, out, clicks) {
+    const s = p.style ?? {};
+    const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
+    const w = num(s.width) ?? num(p.width) ?? num(s.height) ?? num(p.height) ?? 32;
+    const h = num(s.height) ?? num(p.height) ?? w;
+    const br = s.borderRadius;
+    const radius = typeof br === "string" && br.trim().endsWith("%") ? Math.min(w, h) * Math.min(parseFloat(br), 50) / 100 : num(br) ?? 0;
+    const src = typeof p.src === "string" ? p.src : "";
+    const m = src ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
+    const st = { ...styleOf("img", p), w, h };
+    delete st.fullWidth;
+    let click = 0;
+    if (typeof p.onClick === "function") {
+        click = nextClick++;
+        clickFns.set(click, p.onClick);
+        clicks.push(click);
+        st.pointer = 1;
+    }
+    out.push({ t: "div", dir: "col", st, click, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.

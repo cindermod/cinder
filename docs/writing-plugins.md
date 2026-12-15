@@ -134,6 +134,11 @@ Phoenix's own elements, e.g. with a negative margin; it keeps its place in the l
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables
 (`var(--text-muted)`, `var(--text-link)`, `var(--status-danger)`, ...; an unknown one uses its
 fallback, else keeps Phoenix's text colour).
+`<img src width height>` draws a picture of that size (`width`/`height` as props or style, px; 32 x
+32 without them; `borderRadius` in px or `"50%"` rounds it). The URL is fetched over plain HTTPS
+with no token, so only public images work (Discord's CDN, Spotify covers, ...); PNG, JPEG, GIF (first
+frame) and BMP decode, and Discord CDN `.webp` links are asked for as PNG. Until it loads the box is
+empty. `onClick` works on it.
 `onClick` works on any element (left and right button, `event.button` 0 or 2). `<input>` (text
 types) and `<textarea>` are Phoenix's own text fields: `value`, `defaultValue`, `placeholder`,
 `onChange`/`onInput` (the event's `currentTarget.value`), and `width` in `style`; `TextInput` and
