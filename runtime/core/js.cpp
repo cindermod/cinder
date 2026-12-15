@@ -47,6 +47,7 @@ void vp_log(const char* fmt, ...);
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 
 namespace {
 
@@ -297,6 +298,9 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         ui_inject_set_click_listener([](uint64_t id, int button) {
             std::string i = std::to_string(id), b = std::to_string(button);
             post([i, b] { call_cinder("uiClick", {i, b}); });
+        });
+        native_tree_set_input_listener([](const std::string& id, const std::string& text) {
+            post([id, text] { call_cinder("uiInput", {id, text}); });
         });
     }
     ui_inject_set(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));

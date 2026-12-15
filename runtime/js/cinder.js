@@ -392,11 +392,96 @@
         MenuGroup: p => el("MenuGroup", p),
         MenuSeparator: p => el("MenuSeparator", p),
     };
+    // React hooks for components drawn in Phoenix's UI (cinder/ui.js). A component's hook state is
+    // kept by its slot and by how many components of its name came before it in that render (React
+    // keys by tree position; Cinder calls components while the element tree is built, so the call
+    // order stands in for the position). A state change renders the slots again. Outside a slot
+    // render (no scope) the hooks hold no state, as before.
+    const hookStore = new Map();   // key -> { scope, hooks: [] }
+    let hookScope = null;          // { prefix, counts: Map<name, n>, seen: Set<key>, effects: [] }
+    let hookCur = null;            // { rec, i } of the component being called
+    const noop = () => { };
+    function callComponent(type, props) {
+        if (!hookScope) return type(props);
+        const name = type.displayName || type.name || "c";
+        const n = hookScope.counts.get(name) ?? 0;
+        hookScope.counts.set(name, n + 1);
+        const key = hookScope.prefix + name + "#" + n;
+        let rec = hookStore.get(key);
+        if (!rec) hookStore.set(key, rec = { scope: hookScope.prefix, hooks: [] });
+        hookScope.seen.add(key);
+        const prev = hookCur;
+        hookCur = { rec, i: 0 };
+        try { return type(props); } finally { hookCur = prev; }
+    }
+    function dropHooks(rec) {
+        for (const hk of rec.hooks) if (typeof hk?.cleanup === "function") try { hk.cleanup(); } catch (e) { report("hooks", e); }
+    }
+    // Runs fn (a slot render) with hooks scoped to prefix; components of the slot not drawn this
+    // time are unmounted (their effects cleaned up).
+    function withHooks(prefix, fn) {
+        const prev = hookScope;
+        const scope = hookScope = { prefix, counts: new Map(), seen: new Set(), effects: [] };
+        try { return fn(); } finally {
+            hookScope = prev;
+            for (const [key, rec] of hookStore) {
+                if (rec.scope !== prefix || scope.seen.has(key)) continue;
+                dropHooks(rec);
+                hookStore.delete(key);
+            }
+            for (const [hk, effect] of scope.effects) {
+                if (typeof hk.cleanup === "function") try { hk.cleanup(); } catch (e) { report("hooks", e); }
+                try { hk.cleanup = effect(); } catch (e) { report("hooks", e); hk.cleanup = undefined; }
+            }
+        }
+    }
+    function dropHookScope(prefix) {
+        for (const [key, rec] of hookStore) if (rec.scope.startsWith(prefix)) { dropHooks(rec); hookStore.delete(key); }
+    }
+    const hookSlot = init => {
+        if (!hookCur) return null;
+        const { rec } = hookCur, i = hookCur.i++;
+        if (!(i in rec.hooks)) rec.hooks[i] = init();
+        return rec.hooks[i];
+    };
+    const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]));
+    function useState(init) {
+        const hk = hookSlot(() => ({ v: typeof init === "function" ? init() : init }));
+        if (!hk) return [typeof init === "function" ? init() : init, noop];
+        hk.set ??= v => {
+            const nv = typeof v === "function" ? v(hk.v) : v;
+            if (Object.is(nv, hk.v)) return;
+            hk.v = nv;
+            globalThis.__cinder.uiSchedule?.(true);
+        };
+        return [hk.v, hk.set];
+    }
+    function useReducer(reducer, arg, init) {
+        const [s, set] = useState(() => init ? init(arg) : arg);
+        return [s, a => set(prev => reducer(prev, a))];
+    }
+    function useRef(init) { return hookSlot(() => ({ current: init })) ?? { current: init }; }
+    function useMemo(f, deps) {
+        const hk = hookSlot(() => ({}));
+        if (!hk) return f();
+        if (!("v" in hk) || depsChanged(hk.deps, deps)) { hk.v = f(); hk.deps = deps; }
+        return hk.v;
+    }
+    const useCallback = (f, deps) => useMemo(() => f, deps);
+    function useEffect(effect, deps) {
+        const hk = hookSlot(() => ({}));
+        if (!hk || !hookScope) return;
+        if (hk.ran && !depsChanged(hk.deps, deps)) return;
+        hk.ran = true;
+        hk.deps = deps;
+        hookScope.effects.push([hk, effect]);
+    }
+
     // JSX factory (esbuild --jsx-factory=Cinder.h): components are plain functions of props.
     function h(type, props, ...children) {
         props = { ...(props ?? {}) };
         if (children.length) props.children = children.length === 1 ? children[0] : children;
-        return typeof type === "function" ? type(props) : el(String(type), props);
+        return typeof type === "function" ? callComponent(type, props) : el(String(type), props);
     }
     const Fragment = p => p?.children ?? null;
 
@@ -604,6 +689,7 @@
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
+        withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
 
         // Metadata for the native plugin registry and settings page.

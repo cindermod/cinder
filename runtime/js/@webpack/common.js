@@ -3,7 +3,10 @@ const C = globalThis.__cinder;
 const N = globalThis.__native;
 
 export const Menu = C.Menu;
-export const React = { createElement: C.h, Fragment: C.Fragment, useState: v => [v, () => {}], useEffect() {}, useMemo: f => f() };
+export const React = {
+    createElement: C.h, Fragment: C.Fragment, useState: C.useState, useEffect: C.useEffect, useLayoutEffect: C.useEffect,
+    useMemo: C.useMemo, useCallback: C.useCallback, useRef: C.useRef, useReducer: C.useReducer,
+};
 
 // FluxDispatcher: subscribe to gateway dispatches; dispatch() hands Phoenix a synthetic gateway
 // event (only gateway-shaped actions exist on Phoenix).
@@ -96,8 +99,14 @@ export const UserUtils = {
         return u ? Promise.resolve(u) : fetchUser(String(id));
     },
 };
-export const useState = React.useState, useEffect = React.useEffect, useMemo = React.useMemo;
-export const useRef = v => ({ current: v }), useCallback = f => f, useReducer = (r, s) => [s, () => { }];
+export const useState = C.useState, useEffect = C.useEffect, useLayoutEffect = C.useEffect, useMemo = C.useMemo;
+export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useReducer;
+
+// Discord's TextInput / TextArea: onChange gets the text (and the name). Drawn as Phoenix text fields.
+export function TextInput({ value, defaultValue, onChange, placeholder, name, id, type, style }) {
+    return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, style, onChange: e => onChange?.(e.currentTarget.value, name) });
+}
+export function TextArea(props) { return TextInput({ ...props, type: "text" }); }
 export const moment = undefined;
 // No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
 export const useStateFromStores = (stores, getState) => getState();

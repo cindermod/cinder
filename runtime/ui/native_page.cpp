@@ -680,25 +680,32 @@ const void* g_set_value_vtable = nullptr;
 struct RustString { size_t cap; const char* ptr; size_t len; };
 const char kFieldStateType[] = "mana_gpui::field_state::FieldState";
 
-bool field_set(StringField& f, const std::string& text) {
+bool entity_field_set(void* app, const uint8_t* entity, const std::string& text) {
+    if (!g_set_value_vtable) return false;
     RustString s{0, text.data(), text.size()};   // cap 0: Phoenix copies the bytes, never frees ours
     uint8_t done = 0;
-    struct { RustString* value; const void* field; uint8_t* done; } env{&s, f.entity, &done};
-    fn<UpdateEntity>(F_UPDATE_ENTITY)(g_app, f.entity, kFieldStateType, sizeof kFieldStateType - 1, &env, g_set_value_vtable);
+    struct { RustString* value; const void* field; uint8_t* done; } env{&s, entity, &done};
+    fn<UpdateEntity>(F_UPDATE_ENTITY)(app, entity, kFieldStateType, sizeof kFieldStateType - 1, &env, g_set_value_vtable);
     return done == 1;
 }
+bool field_set(StringField& f, const std::string& text) { return entity_field_set(g_app, f.entity, text); }
 
-std::string field_text(const StringField& f) {
+// The text of a FieldState entity; false when the entity is gone.
+bool entity_field_text(void* app, const uint8_t* entity, std::string& out) {
     uint32_t id_lo, id_hi;
-    memcpy(&id_lo, f.entity, 4);
-    memcpy(&id_hi, f.entity + 4, 4);
-    void* field = fn<EntityGet>(F_ENTITY_GET)((uint8_t*)g_app + 0x28, id_lo, id_hi);
-    if (!field) return f.synced;
+    memcpy(&id_lo, entity, 4);
+    memcpy(&id_hi, entity + 4, 4);
+    void* field = fn<EntityGet>(F_ENTITY_GET)((uint8_t*)app + 0x28, id_lo, id_hi);
+    if (!field) return false;
     SStr t{};
-    fn<FieldText>(F_FIELD_TEXT)(&t, field, g_app);
-    std::string r = sstr_text(t);
+    fn<FieldText>(F_FIELD_TEXT)(&t, field, app);
+    out = sstr_text(t);
     sstr_release(t);
-    return r;
+    return true;
+}
+std::string field_text(const StringField& f) {
+    std::string r;
+    return entity_field_text(g_app, f.entity, r) ? r : f.synced;
 }
 
 // Adds the option's text field; false when this build has no way to set a field's text.
@@ -1043,6 +1050,63 @@ void set_gap(DivBuf& d, float px) {
 
 void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 
+// Text inputs in element trees ({"t":"input","id":..,"ph":..,"v":..}): one Phoenix text field per
+// id, made the first time the id is drawn and kept (like the settings fields). Every build compares
+// the field's text with the last text reported: a change is typing and goes to the listener (JS
+// onChange); a "v" from JS that differs from both is pushed into the field (a controlled value).
+// Needs the App and Window of the render (native_tree_set_context); without them the placeholder
+// is drawn as text.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; };
+std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
+void* g_tree_app = nullptr;
+void* g_tree_window = nullptr;
+void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
+
+void tree_input(DivBuf& out, const nlohmann::json& n) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    std::string id = n.value("id", std::string());
+    std::string ph = n.value("ph", std::string());
+    bool has_v = n.contains("v") && n["v"].is_string();
+    std::string v = has_v ? n["v"].get<std::string>() : std::string();
+    void* app = g_tree_app;
+    if (id.empty() || !app || !g_tree_window || !g_fn[F_FIELD_NEW] || !g_fn[F_INPUT_NEW]) {
+        if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
+        return;
+    }
+    TreeInput*& f = g_tree_inputs[id];
+    if (!f) {
+        f = new TreeInput{};
+        fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
+        if (!v.empty()) entity_field_set(app, f->entity, v);
+        f->synced = f->pushed = v;
+    } else {
+        std::string cur;
+        if (entity_field_text(app, f->entity, cur)) {
+            if (cur != f->synced) {
+                f->synced = cur;
+                if (g_tree_input_cb) g_tree_input_cb(id, cur);
+                if (has_v) f->pushed = v;
+            } else if (has_v && v != f->pushed && v != cur) {
+                entity_field_set(app, f->entity, v);
+                f->synced = f->pushed = v;
+            } else if (has_v) {
+                f->pushed = v;
+            }
+        }
+    }
+    InputBuf a, b;
+    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+    SStr phs = sstr(tree_text(ph));
+    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
+    DivBuf box, t;
+    column(box, 0);
+    fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+    memcpy(box.b, t.b, kDiv);
+    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+    tree_style(box, st);
+    add_div(out, box);
+}
+
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
@@ -1062,6 +1126,8 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 add_text(span, tree_text(s));
                 tree_style(span, cst);
                 add_div(out, span);
+            } else if (c.value("t", std::string()) == "input") {
+                tree_input(out, c);
             } else {
                 DivBuf cd;
                 build_tree(cd, c, depth + 1, click);
@@ -1145,6 +1211,9 @@ bool native_page_new_entity(void* out, void* app, void* window) {
     fn<FieldNew>(F_FIELD_NEW)(out, app, window);
     return true;
 }
+
+void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
+void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {
     if (!g_ready || !any_out || !node.is_object()) return false;

@@ -2,9 +2,8 @@
 // sticker, emoji, apps), where Vencord unshifts them.
 // On Phoenix they are drawn by Cinder's UI slot "chatbar-buttons" (cinder/ui.js,
 // ui/ui_inject.cpp), which only the main message box has (not the edit box), so isMainChat and
-// isAnyChat are always true. Not on Cinder: tooltips (ChatBarButton's tooltip is not shown) and
-// hooks that keep state (React's useState does not re-render); keep a button's state in the
-// plugin, the bar is drawn again after a click and on any change.
+// isAnyChat are always true. Not on Cinder: tooltips (ChatBarButton's tooltip is not shown).
+// The bar is drawn again after a click, a state change (useState) and on any change.
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
 import { ChannelStore, DraftStore, DraftType, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
 import { Settings } from "@api/Settings";
