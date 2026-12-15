@@ -164,13 +164,20 @@ class CinderSpotifyStore {
     }
 
     private polling = false;
+    private pausedUntil = 0;
     async poll() {
-        if (this.polling) return;
+        if (this.polling || Date.now() < this.pausedUntil) return;
         this.polling = true;
         try {
             const res = await this.spotify("get", API_BASE);
             if (!res) return;
-            if (res.status === 204 || !res.ok) {
+            if (res.status === 429) {   // rate limited: keep what is shown, wait as asked
+                const after = Number(res.headers.get("retry-after")) || 10;
+                this.pausedUntil = Date.now() + after * 1000;
+                return;
+            }
+            if (!res.ok) return;   // a failed poll keeps the last state
+            if (res.status === 204) {
                 if (this.track || this.device) { this.track = null; this.device = null; this.isPlaying = false; this.emitChange(); }
                 return;
             }
