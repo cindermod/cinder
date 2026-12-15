@@ -1,0 +1,14 @@
+// Vencord: src/components/FormSwitch.tsx. The title and the switch share a row; the description
+// goes under them (Phoenix's text does not shrink beside a fixed-size box, so a long description
+// next to the switch would push it out).
+import { Span } from "@components/Span";
+import { Switch } from "@components/Switch";
+const C = globalThis.__cinder;
+export function FormSwitch({ onChange, title, value, description, disabled, hideBorder }) {
+    return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
+        C.h("div", { style: { display: "flex", flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" } },
+            Span({ size: "md", weight: "medium", children: title }),
+            Switch({ checked: value, onChange, disabled })),
+        description ? Span({ size: "sm", weight: "normal", style: { color: "var(--text-muted)" }, children: description }) : null,
+        hideBorder ? null : C.h("div", { style: { height: 1, width: "100%", marginTop: 8, background: "var(--background-modifier-accent, #3f4147)" } }));
+}

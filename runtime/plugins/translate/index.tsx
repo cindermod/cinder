@@ -2,9 +2,10 @@
  * Cinder port of Vencord's Translate (Devs.Ven, Devs.AshtonMemer).
  * "Translate" in the message menu shows the translation under the message (Vencord's
  * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it.
- * The chat bar button toggles Auto Translate (your messages are translated before they are sent).
- * Vencord's button opens a language modal (click) and toggles on Shift+click / right-click; Cinder
- * has no modals, so a click toggles too and the sent-message languages are plain settings.
+ * The chat bar button opens Vencord's Translate modal (the four languages and Auto Translate); a
+ * right-click toggles Auto Translate, and the first time it is turned on Vencord's notice explains
+ * it. Not on Cinder: Shift+click (Phoenix does not pass modifier keys to plugin elements) and the
+ * "Auto Translate Enabled" tooltip.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
@@ -12,7 +13,12 @@ import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu, MessageStore, showToast } from "@webpack/common";
+import { ConfirmModal } from "@components/ConfirmModal";
+import { Divider } from "@components/Divider";
+import { FormSwitch } from "@components/FormSwitch";
+import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
+import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useMemo } from "@webpack/common";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages } from "./languages";
 
@@ -28,28 +34,47 @@ const settings = definePluginSettings({
     },
     receivedInput: {
         type: OptionType.STRING,
-        description: "Language incoming messages are translated from (code, e.g. auto, de, ja)",
+        description: "Language incoming messages are translated from",
         default: "auto",
+        hidden: true,
     },
     receivedOutput: {
         type: OptionType.STRING,
-        description: "Language incoming messages are translated to (code, e.g. en, de)",
+        description: "Language incoming messages are translated to",
         default: "en",
+        hidden: true,
     },
     sentInput: {
         type: OptionType.STRING,
-        description: "Language your messages are translated from (code, e.g. auto, en)",
+        description: "Language your messages are translated from",
         default: "auto",
+        hidden: true,
     },
     sentOutput: {
         type: OptionType.STRING,
-        description: "Language your messages are translated to (code, e.g. en, de)",
+        description: "Language your messages are translated to",
         default: "en",
+        hidden: true,
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. You can also click or right-click the translate button to toggle this",
+        description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
         default: false,
+    },
+    dismissedAutoTranslateAlert: {
+        type: OptionType.BOOLEAN,
+        description: "Hide the notice shown when Auto Translate is turned on",
+        default: false,
+        hidden: true,
+    },
+    manageTranslateSettings: {
+        type: OptionType.COMPONENT,
+        description: "",
+        component: () => (
+            <Button onClick={openTranslateModal}>
+                Customize translation languages & Auto-Translate
+            </Button>
+        ),
     },
     deeplApiKey: {
         type: OptionType.STRING,
@@ -106,15 +131,90 @@ export const TranslateIcon = ({ height = 20, width = 20, color }: { height?: num
     </svg>
 );
 
+const getLanguages = (): Record<string, string> => settings.store.service === "google" ? GoogleLanguages : DeeplLanguages;
+
+// Vencord's TranslateModal
+const LanguageSettingKeys = ["receivedInput", "receivedOutput", "sentInput", "sentOutput"] as const;
+
+function LanguageSelect({ settingsKey, includeAuto }: { settingsKey: typeof LanguageSettingKeys[number]; includeAuto: boolean; }) {
+    const currentValue = settings.use([settingsKey])[settingsKey];
+    const options = useMemo(() => {
+        const options = Object.entries(getLanguages()).map(([value, label]) => ({ value, label }));
+        if (!includeAuto) options.shift();
+        return options;
+    }, []);
+    return (
+        <section className={Margins.bottom16}>
+            <Heading className={Margins.bottom8}>{settings.def[settingsKey].description}</Heading>
+            <SearchableSelect
+                options={options}
+                value={options.find(o => o.value === currentValue)?.value}
+                placeholder="Select a language"
+                maxVisibleItems={5}
+                closeOnSelect={true}
+                onChange={v => settings.store[settingsKey] = v}
+            />
+        </section>
+    );
+}
+
+function AutoTranslateToggle() {
+    const value = settings.use(["autoTranslate"]).autoTranslate;
+    return (
+        <FormSwitch
+            title="Auto Translate"
+            description={settings.def.autoTranslate.description}
+            value={value}
+            onChange={v => settings.store.autoTranslate = v}
+            hideBorder
+        />
+    );
+}
+
+function TranslateModal({ rootProps }: { rootProps: any; }) {
+    return (
+        <Modal {...rootProps} title="Translate">
+            {LanguageSettingKeys.map(s => <LanguageSelect key={s} settingsKey={s} includeAuto={s.endsWith("Input")} />)}
+            <Divider className={Margins.bottom16} />
+            <AutoTranslateToggle />
+        </Modal>
+    );
+}
+
+export function openTranslateModal() {
+    openModal(props => <TranslateModal rootProps={props} />);
+}
+
+function AutoTranslateConfirmModal(props: any) {
+    const s = settings.use(["dismissedAutoTranslateAlert"]);
+    return (
+        <ConfirmModal
+            {...props}
+            title="Cinder Auto-Translate Enabled"
+            subtitle="You just enabled Auto Translate! Any message will automatically be translated before being sent."
+            confirmText="Disable Auto-Translate"
+            onConfirm={() => settings.store.autoTranslate = false}
+            cancelText="Got it"
+            variant="primary"
+            checkboxProps={{
+                checked: s.dismissedAutoTranslateAlert === true,
+                onChange: checked => s.dismissedAutoTranslateAlert = checked,
+            }}
+        />
+    );
+}
+
 const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     const { autoTranslate } = settings.use(["autoTranslate"]);
     if (!isMainChat) return null;
     const toggle = () => {
-        settings.store.autoTranslate = !autoTranslate;
-        showToast(settings.store.autoTranslate ? "Auto Translate enabled" : "Auto Translate disabled");
+        const newState = !autoTranslate;
+        settings.store.autoTranslate = newState;
+        if (newState && !settings.store.dismissedAutoTranslateAlert)
+            openModal(props => <AutoTranslateConfirmModal {...props} />);
     };
     return (
-        <ChatBarButton tooltip="Toggle Auto Translate" onClick={toggle} onContextMenu={toggle}>
+        <ChatBarButton tooltip="Open Translate Modal" onClick={openTranslateModal} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
             {/* Vencord colours the icon green while Auto Translate is on */}
             <TranslateIcon color={autoTranslate ? "#23a55a" : "#b5bac1"} />
         </ChatBarButton>
