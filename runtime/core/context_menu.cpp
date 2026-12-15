@@ -50,7 +50,7 @@ const uint8_t kDonors[] = {3, 6, 17, 19, 28, 25};   // reply, copy-text, copy-li
 build_t g_build_orig = nullptr;
 next_t g_next_orig = nullptr;
 
-struct Patch { std::string plugin; MessageMenuPatch fn; };
+struct Patch { std::string plugin; std::string source; MessageMenuPatch fn; };
 std::mutex g_patches_mu;
 std::vector<Patch> g_patches;
 
@@ -370,12 +370,13 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
     convert(out, item, 0, true);
 }
 
-void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch) {
+void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source) {
     std::lock_guard<std::mutex> lk(g_patches_mu);
-    // A plugin registers from start(), which runs again each time it is re-enabled: keep one.
+    // A plugin registers from start(), which runs again each time it is re-enabled: keep one per
+    // plugin and source (its JS side and its native.cpp are separate patches).
     for (auto& e : g_patches)
-        if (e.plugin == plugin) { e.fn = std::move(patch); return; }
-    g_patches.push_back({plugin, std::move(patch)});
+        if (e.plugin == plugin && e.source == source) { e.fn = std::move(patch); return; }
+    g_patches.push_back({plugin, source, std::move(patch)});
 }
 
 bool context_menu_install() {

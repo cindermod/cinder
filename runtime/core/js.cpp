@@ -718,7 +718,7 @@ void cinder_js_start() {
                 item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
                 m.add.push_back(std::move(item));
             }
-        });
+        }, "js");
     }
     {
         JsScope js(10000);
