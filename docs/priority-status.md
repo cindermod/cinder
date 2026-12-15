@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
+Counts: core 10, done 50, partial 16, n/a 12, stock 4, todo 10, unknown 3
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -83,7 +83,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
-| ShikiCodeblocks | todo B | needs PAINT, NATIVE, SETTINGS |
+| ShikiCodeblocks | partial | `runtime/plugins/shikiCodeblocks`: Phoenix highlights code blocks itself (Discord's highlight.js classes); the chosen theme (Vencord's list and URLs, or customTheme) is fetched, its TextMate scopes resolved to those classes, and the runs recoloured at paint time (checked live in forge with Dark+ and Monokai, switching live; un-highlighted blocks take the theme's foreground, no other UI text uses that colour). Tokens stay Discord's, not Shiki's grammars; the background stays Phoenix's, so light themes are left out; language icons and bgOpacity not ported |
 | ShowAllMessageButtons | partial | native: the hover bar always gets Copy ID, Copy Link, Mark Unread and Reply; Pin, Thread and Bookmark still need Shift (Phoenix checks their permissions where it builds the list, which is not mapped) |
 | ShowConnections | done | `runtime/plugins/showConnections` |
 | ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |

@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include <cstdio>
 #include "plugins/messageLogger/render.h"
 #include "core/prehook.h"
@@ -28,6 +29,8 @@
 
 void vp_log(const char* fmt, ...);
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
+bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
+bool shiki_code_color(const float* c, float* out);
 
 namespace {
 
@@ -173,6 +176,19 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     if (n >= 12 && n <= 400 && !memcmp(t + n - 9, "typing...", 9)) recolor_typing(t, n, runs, nruns);
     else if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
     else if (n >= 1 && n <= 100) recolor_header(t, n, runs, nruns);
+    // ShikiCodeblocks: code block tokens in the theme's colours (plugins/shikiCodeblocks/native.cpp).
+    if (runs && nruns <= 4096 && shiki_active()) {
+        for (size_t i = 0; i < nruns; i++) {
+            uint8_t* run = runs + i * kRunSize;
+            float orig[4], to[4];
+            memcpy(orig, run + kRunColor, sizeof orig);
+            if (!shiki_code_color(orig, to)) continue;
+            for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // the colour and its underline/strikethrough copies
+                float* c = (float*)(run + o);
+                if (o == kRunColor || !memcmp(c, orig, sizeof orig)) memcpy(c, to, sizeof to);
+            }
+        }
+    }
     if (n < 4) return;
     // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
     // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
