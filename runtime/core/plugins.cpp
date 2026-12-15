@@ -6,13 +6,11 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
     return {key, OptionType::Boolean, description, def};
 }
 
-// Plugins still defined in C++ (being moved to index.ts + native.cpp).
-const PluginDef& plugin_messageLogger();
+// Plugins defined natively (none left: plugins are index.ts/tsx, with native code in native.cpp
+// registered as a NativePatch). JS plugins are added by cinder_register_plugin.
 
 static std::vector<PluginDef>& registry() {
-    static std::vector<PluginDef> plugins = {
-        plugin_messageLogger(),
-    };
+    static std::vector<PluginDef> plugins;
     return plugins;
 }
 
