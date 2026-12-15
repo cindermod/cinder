@@ -423,6 +423,18 @@
     let uiQueue = null;          // commands for Phoenix while a message click is handled
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
+    // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
+    function decorate(props) {
+        if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
+        const parts = [];
+        const add = (who, fn) => {
+            try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
+        };
+        const skip = props.type === "dm" ? "guilds" : "dms";
+        for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== skip) add(key, render);
+        for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q));
+        return parts.join("  ·  ");
+    }
 
     // Icons in text: an <svg> element (or Cinder's PhoenixIcon) becomes a marker that the native
     // side draws as that icon where the text is painted (core/inline_icons.cpp).
@@ -768,16 +780,8 @@
         // Text after the name in a server member list row: every member list decorator, joined.
         // "" = none. Called while Phoenix draws the row (ui/member_row.cpp).
         memberDecoration(guildId, userId, isOwner) {
-            if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
             const user = globalThis.__cinder.userById?.(userId) ?? { id: userId };
-            const props = { type: "guild", user, guildId, isOwner: isOwner === "1" };
-            const parts = [];
-            const add = (who, fn) => {
-                try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
-            };
-            for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== "dms") add(key, render);
-            for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q));
-            return parts.join("  ·  ");
+            return decorate({ type: "guild", user, guildId, isOwner: isOwner === "1" });
         },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
@@ -814,18 +818,19 @@
             return (globalThis.__cinder.favoriteEmojiList?.() ?? []).join("\n");
         },
 
-        // channelListName(channel, name) answer for a server channel list row. "" keeps Phoenix's name.
+        // The name of a server channel list row (ui/channel_list.cpp): plugins' channelListName(channel,
+        // name). "" keeps Phoenix's name.
         channelListName(channelId, name) {
             if (!plugins.some(p => p.started && typeof p.channelListName === "function")) return "";
-            // Server channels only, as Vencord's channel list: the sidebar builder Cinder hooks also
-            // makes Home's rows and the DM list.
             const channel = globalThis.__cinder.channelById?.(channelId);
             if (!channel?.guild_id) return "";
             for (const p of plugins) {
                 if (!p.started || typeof p.channelListName !== "function") continue;
                 try {
+                    // A string, or elements: their text, with <svg> drawn inline as in decorators.
                     const r = p.channelListName(channel, name);
-                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                    const t = typeof r === "string" ? r : r == null ? "" : textOf(r);
+                    if (t && t !== name) return t.slice(0, 400);
                 } catch (e) { report(`${p.name} channelListName`, e); }
             }
             return "";

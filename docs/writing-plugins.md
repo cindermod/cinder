@@ -222,7 +222,8 @@ a second, and `useStateFromStores` reads the stores at that moment.
   while Phoenix draws and cached for 3 seconds per message, as decorations are.
 - `channelListName(channel, name)` (Cinder only): the name a server's channel list shows for a
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
-  Return a string to show instead, or nothing. Asked when Phoenix draws the row (answers are cached
+  Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
+  inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
   for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
   list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
