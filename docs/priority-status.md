@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 17, n/a 13, stock 4, todo 9, unknown 2
+Counts: core 10, done 50, partial 18, n/a 14, stock 5, todo 8
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -13,10 +13,10 @@ Counts: core 10, done 50, partial 17, n/a 13, stock 4, todo 9, unknown 2
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image, `getBadges`. The badges are also listed in \"Your badges\" (`GET /users/@me/badges`, opened by clicking a badge on your own profile) with name and rarity, checked live. The badge editor on your profile ("Customize your badges") lists them too; Cinder strips its ids from what that saves (`/users/@me/badges/settings`: `display_order`, `hidden_badges`), untested because the editor does not react to synthetic clicks. Click on other users' profiles untested. Tooltips did not show on hover for Discord's own badges either (synthetic mouse input), so they are unchecked. Not possible: images on other hosts (so no Vencord donor badges, which are hosted on badges.vencord.dev; the contributor badge's icon is on the CDN), `component` badges, `onClick` |
-| BetterFormatting | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| BetterFormatting | partial | not a Vencord plugin: BetterDiscord's BetterFormattingRedux (Zerebos, MIT), ported in `runtime/plugins/betterFormatting`: all ten wrapper formats, chaining and options, applied on send (same output as the original on a test set; checked live). The formatting toolbar above the chat box is not ported (Phoenix's composer is native) |
 | BetterRoleContext | partial | "Copy Role Color" (checked live) and "View Role Icon" (untested here: no role with an icon) in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`). Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none). Needs Developer Mode on (no role menu without it; Vencord turns it on, Cinder cannot yet) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
-| BetterSubstitutions | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
+| BetterSubstitutions | n/a | not in Vencord, Equicord (current or history) or BetterDiscord; skipped (Inimi) |
 | BetterUploadButton | done | `runtime/plugins/betterUploadButton` (native: a click passes Phoenix's own double-click-to-upload, a right press on the "+" opens the menu) |
 | BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
 | CallTimer | partial | native: "Voice Connected 00:42" in the voice panel, both of Vencord's formats, ticks every second; the voice member hover-card timer is not ported |
@@ -60,7 +60,7 @@ Counts: core 10, done 50, partial 17, n/a 13, stock 4, todo 9, unknown 2
 | NewGuildSettings | done | `runtime/plugins/newGuildSettings` |
 | NoDevtoolsWarning | n/a | JS devtools only |
 | NoF1 | done | `runtime/plugins/noF1` |
-| NoOnboardingDelay | todo D | needs UI_INJECT |
+| NoOnboardingDelay | stock | Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover. Phoenix's native cover (ONBOARDING_COVER_WELCOME_SUBTITLE, fn 0x2192597; built from 0x217967a) has no 3 s timer: no 3000 ms / 3e9 ns / 3.0 / secs=3 Duration in it, its callers or 354 callees two deep. Not seen live (forge has no onboarding) |
 | NoTrack | done | `runtime/plugins/noTrack` |
 | NoUnblockToJump | todo C | untestable here (needs a blocked user's message): the "unblock to jump" dialog is built by `0xaac2d00`, opened from `0x835ce82` (6 callers); the jump-vs-dialog decision is upstream of that |
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
