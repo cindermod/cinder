@@ -3,7 +3,7 @@
  * Devs.Kyuuhachi, Devs.jamesbt365).
  *
  * Same settings. On Phoenix so far: names in the voice channel user list and user mentions in chat
- * and the message box take the member's top role colour (Cinder's userColor hook; speaking keeps
+ * and the message box take the member's top role colour, member list role headers their role's (Cinder's userColor hook; speaking keeps
  * Phoenix's highlight; the mention background stays Phoenix's). Phoenix already
  * colours message authors, the reply bar and member list names itself. The other places are
  * marked "(not on Cinder yet)". Gradient role colours show their primary colour.
@@ -35,6 +35,15 @@ function mentionColor(name: string) {
     return mentionNames.get(name);
 }
 
+// Member list group headers ("Name — N"): a hoisted role of the open server with that name.
+function roleHeaderColor(name: string) {
+    const guildId = SelectedGuildStore.getGuildId();
+    if (!guildId) return undefined;
+    const roles = GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {};
+    for (const role of Object.values<any>(roles))
+        if (role.hoist && role.name === name && role.color) return role.color;
+}
+
 const settings = definePluginSettings({
     chatMentions: {
         type: OptionType.BOOLEAN,
@@ -44,8 +53,7 @@ const settings = definePluginSettings({
     memberList: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in member list role headers (not on Cinder yet)",
-        restartNeeded: true
+        description: "Show role colors in member list role headers",
     },
     voiceUsers: {
         type: OptionType.BOOLEAN,
@@ -100,5 +108,6 @@ export default definePlugin({
     userColor(kind: string, { guildId, userId, name }: { guildId: string, userId: string, name?: string; }) {
         if (kind === "voice" && settings.store.voiceUsers) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return mentionColor(name);
+        if (kind === "roleHeader" && settings.store.memberList && name) return roleHeaderColor(name);
     },
 });

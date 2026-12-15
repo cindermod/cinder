@@ -27,7 +27,7 @@
 #include "MinHook.h"
 
 void vp_log(const char* fmt, ...);
-int32_t role_colors_mention(const char* name, size_t n);   // ui/role_colors.cpp
+int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 
 namespace {
 
@@ -85,7 +85,7 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns == 0 || nruns > 4) return;
     float* first = (float*)(runs + kRunColor);
     if (!is_mention_color(first)) return;
-    int32_t rgb = role_colors_mention((const char*)t + 1, n - 1);
+    int32_t rgb = role_colors_name("mention", (const char*)t + 1, n - 1);
     if (rgb <= 0) return;
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
@@ -103,10 +103,42 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (InterlockedIncrement(&g_mentions) <= 2) vp_log("render: mention coloured (%06x)", rgb);
 }
 
+// RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
+// Grey text that names a hoisted role gets the colour plugins give it.
+volatile LONG g_headers = 0;
+void recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns == 0 || nruns > 4) return;
+    // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
+    // matched too. JS only answers for names of the open server's hoisted roles.
+    size_t dash = n;
+    for (size_t i = 1; i + 5 <= n; i++)
+        if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
+    if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return;   // "Name — 12"
+    if (t[0] == ' ' || memchr(t, '\n', dash)) return;
+    float* first = (float*)(runs + kRunColor);
+    if (first[1] > 0.15f) return;   // Phoenix's header grey only
+    int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
+    if (rgb <= 0) return;
+    float h, sat, l;
+    rgb_to_hsl(rgb, &h, &sat, &l);
+    for (size_t i = 0; i < nruns; i++) {
+        uint8_t* run = runs + i * kRunSize;
+        float orig[4];
+        memcpy(orig, run + kRunColor, sizeof orig);
+        for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
+            float* c = (float*)(run + o);
+            if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+            c[0] = h; c[1] = sat; c[2] = l;
+        }
+    }
+    if (InterlockedIncrement(&g_headers) <= 2) vp_log("render: role header coloured (%06x)", rgb);
+}
+
 void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     const uint8_t* t; size_t n;
     if (!line_text(text, &t, &n) || n > (1u << 20)) return;
     if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
+    else if (n >= 1 && n <= 100) recolor_header(t, n, runs, nruns);
     if (n < 4) return;
     // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
     // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
