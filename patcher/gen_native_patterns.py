@@ -74,6 +74,8 @@ FUNCS = {
     # notices (runtime/core/notice.cpp)
     "shown_notice_get": 0x72e0f72, "shown_notice_dismiss_click": 0x65d4660, "string_clone": 0x9cafef0,
     "shown_notice_set": 0x72e0ee1, "shown_notice_clear": 0x72e10c0, "message_notice_new": 0x64b5ede,
+    # plugin element sites (runtime/ui/ui_inject.cpp)
+    "ui_site_rail_item": 0x2a4ce1b, "ui_site_account_panel": 0x663d229, "ui_site_typing": 0x6e6d3e8,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

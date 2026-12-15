@@ -721,3 +721,152 @@ void native_page_request_redraw() {
     if (!g_token_off) return;
     EnumWindows(redraw_one, 0);
 }
+
+// ------------------------------------------------------------------ element trees
+// Plugin elements in Phoenix's UI (ui/ui_inject.cpp): a description made by js/cinder/ui.js,
+//   {"t":"div","dir":"row"|"col","st":{...},"click":id,"c":[...]} or {"t":"text","s":"...","st":{...}}
+// built from the same Div functions as the pages.
+namespace {
+
+size_t g_tree_strings = 0;
+const char* tree_text(const std::string& s) {
+    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
+    // renders ever-changing text stops getting new text past the cap instead of growing forever.
+    if (g_tree_strings > 20000) return "";
+    size_t before = g_pool_keys.size();
+    const char* p = pooled(s);
+    if (g_pool_keys.size() != before) g_tree_strings++;
+    return p;
+}
+
+void bare_row(DivBuf& out) {
+    fn<DivNew>(F_DIV)(out.b, &kLoc);
+    div_map(out, F_FLEX);
+    div_map(out, F_ITEMS_CENTER);
+}
+
+void set_gap(DivBuf& d, float px) {
+    DivBuf t;
+    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    memcpy(d.b, t.b, kDiv);
+}
+
+void tree_style(DivBuf& d, const nlohmann::json& st);   // below
+
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+    if (n.value("dir", std::string("col")) == "row") bare_row(out); else column(out, 0);
+    if (st.contains("gap") && st["gap"].is_number()) set_gap(out, st["gap"].get<float>());
+    if (n.contains("c") && n["c"].is_array() && depth < 24) {
+        for (const auto& c : n["c"]) {
+            if (!c.is_object()) continue;
+            if (c.value("t", std::string()) == "text") {
+                std::string s = c.value("s", std::string());
+                if (s.empty()) continue;
+                const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
+                if (cst.value("upper", 0)) for (auto& ch : s) ch = (char)toupper((unsigned char)ch);
+                if (cst.empty()) { add_text(out, tree_text(s)); continue; }
+                DivBuf span;   // styled text: its own box carrying the text style
+                bare_row(span);
+                add_text(span, tree_text(s));
+                tree_style(span, cst);
+                add_div(out, span);
+            } else {
+                DivBuf cd;
+                build_tree(cd, c, depth + 1, click);
+                add_div(out, cd);
+            }
+        }
+    }
+    uint64_t id = n.value("click", (uint64_t)0);
+    tree_style(out, st);
+    if (id && click) {
+        click(out.b, id);
+        uint8_t* inter = *(uint8_t**)(out.b + 8);
+        uint8_t* S = inter ? *(uint8_t**)(inter + 0x410) : nullptr;   // kStyleBox
+        if (S) S[0x27d] = 5;   // kCursor: pointer
+    }
+}
+
+// CSS-like style on a box, written straight into the Div's StyleRefinement (gpui's Styled setters
+// are inlined in Phoenix). Layout on 2.0.101321: Interactivity at *(div+8), its boxed base style at
+// *(interactivity+0x410). Lengths are {u32 tag, f32}: tag 0 = px (2 = fraction); colours Hsla.
+constexpr size_t kStyleBox = 0x410;
+constexpr size_t kTextColor = 0x88, kFontWeight = 0x30, kFontSize = 0x38, kPadding = 0x198, kMargin = 0x218,
+                 kWidth = 0x1e8, kHeight = 0x1f0, kBackground = 0x150, kRadius = 0x130, kJustify = 0x27c,
+                 kAlignItems = 0x279, kCursor = 0x27d;
+
+void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
+// 0xRRGGBBAA -> gpui Hsla (h, s, l, a in 0..1).
+void put_hsla(uint8_t* p, uint32_t rgba) {
+    float r = (rgba >> 24 & 255) / 255.f, g = (rgba >> 16 & 255) / 255.f, b = (rgba >> 8 & 255) / 255.f, a = (rgba & 255) / 255.f;
+    float mx = (std::max)({r, g, b}), mn = (std::min)({r, g, b}), l = (mx + mn) / 2, h = 0, s = 0;
+    if (mx != mn) {
+        float d = mx - mn;
+        s = l > 0.5f ? d / (2 - mx - mn) : d / (mx + mn);
+        if (mx == r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (mx == g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h /= 6;
+    }
+    float v[4] = {h, s, l, a};
+    memcpy(p, v, 16);
+}
+bool num(const nlohmann::json& st, const char* k, float& out) {
+    auto it = st.find(k);
+    if (it == st.end() || !it->is_number()) return false;
+    out = it->get<float>();
+    return true;
+}
+void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
+    auto it = st.find(k);
+    if (it == st.end() || !it->is_array() || it->size() != 4) return;
+    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + off + i * 8, 0, (*it)[i].get<float>());
+}
+
+void tree_style(DivBuf& d, const nlohmann::json& st) {
+    uint8_t* inter = *(uint8_t**)(d.b + 8);
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    if (!S) return;
+    float v;
+    if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
+    if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
+    if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
+    edges(S, kPadding, st, "p");
+    edges(S, kMargin, st, "m");
+    if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
+    else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
+    if (num(st, "h", v)) put_len(S + kHeight, 0, v);
+    if (num(st, "bg", v)) {
+        memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
+    }
+    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
+    if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
+    if (st.value("pointer", 0)) S[kCursor] = 5;
+}
+
+}  // namespace
+
+bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {
+    if (!g_ready || !any_out || !node.is_object()) return false;
+    DivBuf d;
+    build_tree(d, node, 0, click);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
+    return true;
+}
+
+// any = column [any, node] (after) or [node, any].
+bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id)) {
+    if (!g_ready || !any || !node.is_object()) return false;
+    DivBuf d, t, ours;
+    column(d, 0);
+    build_tree(ours, node, 0, click);
+    if (!after) add_div(d, ours);
+    fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
+    memcpy(d.b, t.b, kDiv);
+    if (after) add_div(d, ours);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any, d.b);
+    return true;
+}

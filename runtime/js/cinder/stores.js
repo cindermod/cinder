@@ -681,6 +681,9 @@ export const RelationshipStore = {
     getMutableRelationships: () => new Map(relationships),
 };
 
+// Pending server join requests (applications to join). Phoenix keeps none Cinder can see.
+export const UserGuildJoinRequestStore = { ...listeners(), computeGuildIds: () => [], getRequest: () => undefined };
+
 export const PresenceStore = {
     ...listeners(),
     getStatus: uid => presences.get(uid)?.status ?? "offline",

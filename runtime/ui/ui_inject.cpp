@@ -1,0 +1,159 @@
+// Plugin elements in Phoenix's own UI (Vencord's ServerListAPI and the like).
+//
+// js/cinder/ui.js renders each slot's elements into a JSON description and sends it here when it
+// changes. A slot is a place in Phoenix's UI: a Phoenix function that builds that part of the
+// window and returns it by value (through its sret pointer). Cinder hooks the function and, after
+// it returns, wraps the result in a column with the slot's elements before or after it
+// (native_tree_wrap). Nothing is changed while a slot is empty.
+//
+// Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
+// 16 bytes must match this build. A site that is not found leaves its slot empty.
+#include <windows.h>
+#include <atomic>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include "MinHook.h"
+#include "json.hpp"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+#include "ui/ui_inject.h"
+extern void vp_log(const char* fmt, ...);
+bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
+
+namespace {
+
+std::mutex g_mu;
+std::map<std::string, std::shared_ptr<const nlohmann::json>> g_slots;
+void (*g_click)(uint64_t, int) = nullptr;
+std::atomic<bool> g_failed{false};
+
+std::shared_ptr<const nlohmann::json> slot(const char* name) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_slots.find(name);
+    return it == g_slots.end() ? nullptr : it->second;
+}
+
+void on_press(uint64_t id, int button, uint64_t) {
+    if (g_click) g_click(id, button);
+}
+void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+
+bool wrap_guarded(void* any, const nlohmann::json* node, bool after) {
+    __try {
+        return native_tree_wrap(any, *node, after, &add_press);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// sret result -> [before slot] result [after slot]
+void decorate(void* sret, const char* before, const char* after) {
+    if (g_failed || !sret || !native_page_ready()) return;
+    for (int i = 0; i < 2; i++) {
+        const char* name = i == 0 ? before : after;
+        if (!name) continue;
+        auto node = slot(name);
+        if (!node || !node->is_object()) continue;
+        if (!wrap_guarded(sret, node.get(), i == 1)) {
+            g_failed = true;
+            vp_log("ui: building slot %s faulted, plugin elements off", name);
+            return;
+        }
+    }
+}
+
+// Sites: a Phoenix function returning an element through sret (rcx). The detour forwards rdx, r8,
+// r9 and eight stack arguments unchanged.
+struct Site {
+    const char* name;      // symbol name in vp-symbols.json: "ui_site_<name>"
+    uint32_t rva;
+    uint8_t head[16];
+    const char* before;    // slot drawn above the element, or nullptr
+    const char* after;     // slot drawn below it
+    bool (*only)(void* a1, void* a2);   // nullptr: always; else only when it returns true
+};
+using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+
+// Server list (rail.rs): one item per call, (out, RailView*, index, ...). Items are a slice at
+// rail+0x348 (ptr) / +0x350 (len) of {u32 kind, u32, u64}; kind 0 is the Home button.
+bool rail_home(void* rail, void* ix) {
+    __try {
+        uint8_t* r = (uint8_t*)rail;
+        uint8_t* items = *(uint8_t**)(r + 0x348);
+        size_t n = *(size_t*)(r + 0x350), i = (size_t)ix;
+        return items && i < n && *(uint32_t*)(items + i * 16) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Discord Phoenix 2.0.101321.
+const Site kSites[] = {
+    // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
+    {"rail_item", 0x2a4ce1b, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x11,0x00},
+     nullptr, "serverlist-above", &rail_home},
+    // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
+    {"account_panel", 0x663d229, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x19,0x00},
+     "accountpanel-above", nullptr, nullptr},
+    // The typing indicator row under the composer (chat/typing.rs).
+    {"typing", 0x6e6d3e8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8},
+     "typing-above", "typing-below", nullptr},
+};
+constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
+SiteFn g_orig[kSiteCount] = {};
+
+template <int I>
+void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
+                uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
+    void* r = g_orig[I](sret, a1, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
+    if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
+    return r;
+}
+
+template <int... I> struct Seq {};
+template <int N, int... I> struct MakeSeq : MakeSeq<N - 1, N - 1, I...> {};
+template <int... I> struct MakeSeq<0, I...> { using type = Seq<I...>; };
+template <int... I> constexpr void* hooks_of(int i, Seq<I...>) {
+    void* table[] = {(void*)&site_hook<I>...};
+    return table[i];
+}
+void* hook_for(int i) { return hooks_of(i, typename MakeSeq<kSiteCount>::type{}); }
+
+}  // namespace
+
+void ui_inject_set(const std::string& name, const std::string& json) {
+    std::shared_ptr<const nlohmann::json> node;
+    if (!json.empty()) {
+        nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
+        if (j.is_object()) node = std::make_shared<const nlohmann::json>(std::move(j));
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (node) g_slots[name] = node; else g_slots.erase(name);
+    }
+    native_page_request_redraw();
+}
+
+void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+
+bool ui_inject_install(uint8_t* exe) {
+    int on = 0;
+    for (int i = 0; i < kSiteCount; i++) {
+        const Site& s = kSites[i];
+        if (!s.name) continue;
+        char sym[64];
+        snprintf(sym, sizeof sym, "ui_site_%s", s.name);
+        uint8_t* p = cinder_symbol_opt(sym);
+        if (!p && memcmp(exe + s.rva, s.head, 16) == 0) p = exe + s.rva;
+        if (!p) { vp_log("ui: site %s not found on this build", s.name); continue; }
+        MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
+        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) on++;
+        else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
+    }
+    vp_log("ui: %d plugin element sites", on);
+    return on > 0;
+}
