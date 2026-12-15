@@ -14,7 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
+#include <vector>
 #include <string>
 #include "MinHook.h"
 #include "json.hpp"
@@ -170,10 +170,15 @@ EntityReadFn g_entity_read = nullptr;
 std::mutex g_draft_mu;
 std::string g_draft;
 void (*g_draft_listener)(bool empty) = nullptr;
-constexpr size_t kPaneComposer = 0x1830, kStateText = 0x30;
+constexpr size_t kPaneComposer = 0x1830, kStateText = 0x30, kHandleTypeId = 0x10;
+// The RichTextState TypeId Entity::read checks against (its pcmpeqb operand). The handle at
+// pane+0x1830 carries its type's TypeId at +0x10, so a different pane layout is caught here and
+// Cinder stays off, instead of Entity::read panicking on a wrong handle.
+const uint8_t* g_composer_type = nullptr;
 
 bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
     __try {
+        if (!g_composer_type || memcmp((uint8_t*)pane + kPaneComposer + kHandleTypeId, g_composer_type, 16) != 0) return false;
         void* app = *(void**)cx;
         uint8_t* st = g_entity_read((uint8_t*)pane + kPaneComposer, app);
         if (!st) return false;
@@ -201,7 +206,9 @@ SetTextFn g_set_text = nullptr;
 HandleCloneFn g_handle_clone = nullptr;
 WeakDropFn g_weak_drop = nullptr;
 const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
-std::optional<std::string> g_pending_text;   // under g_draft_mu
+struct PendingText { std::string text; ULONGLONG at; };
+std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
+constexpr ULONGLONG kPendingTtlMs = 2000;
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
 void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
@@ -223,15 +230,23 @@ bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Appends the queued texts to the live text of the pane being built.
 void write_pending(void* pane, uint64_t cx) {
-    std::string text;
+    std::string add;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        if (!g_pending_text) return;
-        text = std::move(*g_pending_text);
-        g_pending_text.reset();
+        if (g_pending.empty()) return;
+        ULONGLONG now = GetTickCount64();
+        for (auto& p : g_pending) if (now - p.at <= kPendingTtlMs) add += p.text;
+        g_pending.clear();
     }
-    if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !pane || !cx) return;
+    if (add.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!read_draft_raw(pane, cx, &p, &n)) return;
+    std::string text(n, '\0');
+    if (!copy_guarded(text.data(), p, n)) return;
+    text += add;
     uint8_t done = 0;
     SetTextEnv env{&text, (uint8_t*)pane + kPaneComposer, &done};
     void* app = *(void**)cx;
@@ -247,16 +262,18 @@ void read_draft(void* pane, uint64_t cx) {
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) {
         g_entity_read = nullptr;
-        vp_log("ui: reading the message box text faulted, DraftStore off");
+        vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
         return;
     }
     std::string text(n, '\0');
     if (!copy_guarded(text.data(), p, n)) return;
-    bool was_empty, empty = text.empty();
+    // Empty as the chat bar props mean it: nothing but whitespace.
+    auto blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; };
+    bool was_empty, empty = blank(text);
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_draft == text) return;
-        was_empty = g_draft.empty();
+        was_empty = blank(g_draft);
         g_draft.swap(text);
     }
     if (was_empty != empty && g_draft_listener) g_draft_listener(empty);
@@ -310,10 +327,10 @@ void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = f
 
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
-void ui_inject_write_draft(const std::string& text) {
+void ui_inject_append_draft(const std::string& text) {
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending_text = text;
+        g_pending.push_back({text, GetTickCount64()});
     }
     native_page_request_redraw();
 }
@@ -356,8 +373,10 @@ bool ui_inject_install(uint8_t* exe) {
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
         if (!p && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
-        g_entity_read = (EntityReadFn)p;
-        if (!p) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
+        // its TypeId check: pcmpeqb xmm0, [rip+disp32] at +0x39 (66 0f 74 05 disp32)
+        if (p && memcmp(p + 0x39, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + 0x39 + 8 + *(int32_t*)(p + 0x3d);
+        g_entity_read = g_composer_type ? (EntityReadFn)p : nullptr;
+        if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
     }
     {
         struct Fn { const char* sym; uint32_t rva; uint8_t head[16]; void** out; };

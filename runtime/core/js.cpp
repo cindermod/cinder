@@ -309,10 +309,10 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string t = ui_inject_draft();
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
-// setDraftText(text): replaces the open message box's text; false when this build can't.
-JSValue n_set_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+// appendDraftText(text): adds text at the end of the open message box; false when this build can't.
+JSValue n_append_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !ui_inject_can_write_draft()) return JS_FALSE;
-    ui_inject_write_draft(arg_str(ctx, argv[0]));
+    ui_inject_append_draft(arg_str(ctx, argv[0]));
     return JS_TRUE;
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -582,7 +582,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"draftText", n_draft_text, 0}, {"setDraftText", n_set_draft_text, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);

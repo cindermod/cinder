@@ -13,8 +13,9 @@ void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 void ui_inject_message(void* sret, uint64_t message_id);
 // The open message box's text, as of the last time the chat bar was built ("" before that).
 std::string ui_inject_draft();
-// Sets the open message box's text (applied on the UI thread at the next chat bar build).
+// Adds text at the end of the open message box (applied on the UI thread at the next chat bar
+// build, within 2 s or not at all).
 bool ui_inject_can_write_draft();
-void ui_inject_write_draft(const std::string& text);
+void ui_inject_append_draft(const std::string& text);
 // Called (from the UI thread) when the message box becomes empty or stops being empty.
 void ui_inject_set_draft_listener(void (*fn)(bool empty));

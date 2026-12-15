@@ -21,8 +21,7 @@ export const openInviteModal = async code => open(`https://discord.gg/${code}`);
 // Vencord inserts at the cursor; Cinder adds the text at the end of the open message box (the
 // clipboard where this Phoenix build can't be written).
 export const insertTextIntoChatInputBox = text => {
-    const N = globalThis.__native;
-    if (N.setDraftText?.((N.draftText?.() ?? "") + text)) return;
+    if (globalThis.__native.appendDraftText?.(String(text))) return;
     Clipboard.copy(text);
     showToast("Copied to clipboard (paste it into the message box)");
 };

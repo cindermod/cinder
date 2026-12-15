@@ -252,6 +252,14 @@ pane is the same pointer `pane_send` gets as `self` (checked live), and `*(App**
   Phoenix's clear closure `0x6c2c380` (vtable `0x142f3718`, from `reset_composer`) does: build
   `Context<RichTextState>` = `{App*, weak clone of the handle}` (clone `0x9b656e0(out, &handle)`, 0x20 bytes),
   call `RichTextState::set_text(state, ptr, len, &ctx)` `0x6690f59` (an empty text is `ptr = 1, len = 0`),
-  then drop the clone (`0x1596910(&clone+8)`). Checked live: the text appears, the cursor is at its end,
-  typing continues after it.
+  then drop the clone (`0x1596910(&clone+8)`). Inserts are queued as appends (dropped after 2 s) and joined
+  to the live text of the pane being built. Checked live: two inserts in one click both land, the cursor
+  is at the end, typing continues after it, the text survives a channel switch, and Enter sends it (a
+  `<t:...>` token included, which Phoenix shows as a date chip in the box).
+- **Guard:** the handle at `pane+0x1830` carries its TypeId at `+0x10`. Before every read and write Cinder
+  compares it with the RichTextState TypeId that `Entity::read` itself checks (the `pcmpeqb` operand at
+  `+0x39` of `0x6d5b72a`, RVA `0x11688040` here, taken from the matched function so it follows updates).
+  A mismatch turns DraftStore off instead of reaching `Entity::read`'s panic path.
+- Not checked: whether Phoenix ever shows two ChatPaneViews at once (a thread beside its channel); Cinder
+  keeps one draft.
 
