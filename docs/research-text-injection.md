@@ -330,8 +330,10 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
 - The generic sidebar item builder `0xffb964e(&item, ...)` takes the row's data by reference:
   `item+0x28` is the name as a SmolStr (inline for short names: tag = length, bytes after it),
   `item+0x40` the accessibility label (`"general (text channel)"`), `item+0x58` the kind (`"Text"`),
-  `item+0x70` the channel id. Home's rows and the DM list come through it too.
+  `item+0x70` the channel id. Home's DM list does not come through it (a log of every call shows
+  none on Home), so DM list decorators still need another path.
 - Cinder (`ui/channel_list.cpp`) writes a SmolStr of the plugin's name (inline up to 23 bytes, else
   tag 25 with a new `Arc<str>`) into `item+0x28` for the call, puts Phoenix's back afterwards and
   drops its own Arc reference (the row keeps a clone). Checked live: `#general` shows the plugin's
-  name, cut with "..." at the row's width; voice rows still go through `label_new`.
+  name, cut with "..." at the row's width, and inline `<svg>` icons (TypingIndicator's dots) draw
+  there; voice rows still go through `label_new`.

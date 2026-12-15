@@ -8,8 +8,8 @@
 // from Phoenix's allocator and the caller's reference is released here.
 // See docs/research-text-injection.md (section 3).
 //
-// Only voice channel rows build their name this way. Text channel rows (and the other sidebar rows)
-// come from a generic sidebar item builder (0xffb964e) that takes &item: the item holds the name
+// Only voice channel rows build their name this way. Text channel rows come from a sidebar item
+// builder (0xffb964e) that takes &item: the item holds the name
 // as a SmolStr at +0x28 and the channel id at +0x70. For those Cinder puts a SmolStr of the plugin's
 // name there for the call and puts Phoenix's back afterwards.
 //

@@ -99,7 +99,7 @@ Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
 | SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
-| TypingIndicator | done | "general ••• Name is typing..." after the channel name in the server channel list (text and voice rows; Vencord draws dots with a tooltip, Phoenix's rows take text, so the names go after the dots and a long row is cut at its width), all of Vencord's settings |
+| TypingIndicator | done | Discord's three typing dots after the channel name in the server channel list (text and voice rows), as an inline icon; all of Vencord's settings. Phoenix's rows take text and SVG icons only, so the dots don't animate and there are no avatars or tooltip ("Avatars" shows the dots) |
 | TypingTweaks | partial | `runtime/plugins/typingTweaks`: role colours on the names in Phoenix's "X is typing..." bar (each name is its own text run, recoloured at paint time; checked live in forge with a faked TYPING_START). Avatars and the "A, B and N others" wording not yet |
 | Unindent | done | `runtime/plugins/unindent` |
 | UnsuppressEmbeds | done | `runtime/plugins/unsuppressEmbeds` |
