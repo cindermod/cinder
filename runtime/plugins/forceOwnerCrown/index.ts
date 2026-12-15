@@ -1,0 +1,17 @@
+/*
+ * Cinder port of Vencord's ForceOwnerCrown (Devs.D3SOX, Devs.Nickyux).
+ *
+ * Like Vencord's, this plugin is only a switch for a patch: the owner crown next to the server
+ * owner in the member list even when Phoenix hides it (checked live: a hoisted Administrator role
+ * hides it). Cinder's native member list row hook (ui/member_row.cpp, shared with the
+ * MemberListDecorators API) applies it while the plugin is enabled.
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    name: "ForceOwnerCrown",
+    description: "Force the owner crown next to usernames even if the server is large.",
+    authors: [Devs.D3SOX, Devs.Nickyux],
+});

@@ -396,6 +396,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
+    cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
     cinder_js_start();
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
     return 0;

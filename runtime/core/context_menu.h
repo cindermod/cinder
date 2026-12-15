@@ -28,8 +28,10 @@ struct MessageMenu {
 
 using MessageMenuPatch = std::function<void(MessageMenu&)>;
 
-// The patch only runs while the plugin is enabled.
-void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch);
+// The patch only runs while the plugin is enabled. Registering again with the same plugin and
+// source replaces the earlier patch (start() runs on every re-enable); a plugin's JS side and its
+// native.cpp register under different sources, so both run.
+void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source = "native");
 
 // Hooks message_menu_item / message_menu_next. Returns false (menus stay stock) when this build's
 // symbols are missing; item layout is checked against the first built menu and patches turn off

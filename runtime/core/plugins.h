@@ -3,7 +3,8 @@
 //   { name, description, authors, options: { key: { type, description, default } } }
 // so a ported Vencord plugin declares its settings the same way. Values live in
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
-// Each plugin lives in plugins/<name>/ with its definition in index.cpp (Vencord: src/plugins/<name>/index.tsx).
+// Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
+// hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
 #include <vector>
 #include "json.hpp"
 
@@ -35,6 +36,20 @@ struct PluginDef {
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
+
+// A plugin's native side (Vencord: a plugin's native.ts). plugins/<name>/native.cpp holds the
+// hooks a TSX plugin cannot do from JS (per-frame drawing, per-keystroke work) and registers them:
+//     static NativePatch reg{"CharacterCounter", install};
+// install() runs once at load, before JS starts; the hooks must check the plugin's enabled flag
+// (cinder_plugin_enabled) and settings (cinder_setting) themselves. The plugin's definition and
+// settings stay in its index.tsx.
+struct NativePatch {
+    const char* plugin;
+    void (*install)();
+    NativePatch(const char* plugin, void (*install)());
+};
+// Runs every registered NativePatch's install().
+void cinder_install_native_patches();
 
 const std::vector<PluginDef>& cinder_plugins();
 // Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
