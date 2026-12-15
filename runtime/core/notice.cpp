@@ -1,0 +1,229 @@
+// Vencord's notices (@api/Notices showNotice): Discord's bar across the top of the window, with a
+// text, a button and a close button, shown in Phoenix's own notice bar.
+//
+// Phoenix 2.0.101321 keeps one free-text notice, the "shown notice" (shown_notice.rs; Phoenix only
+// uses it for "Failed to launch game", in red with a Dismiss button), in an App-global slot per
+// account scope (a, b):
+//   shown_notice_get (0x72e0f72): (Option<ShownNotice>* out, a, b, App*), a clone of the slot. The
+//     window's notice list calls it every frame, so a detour learns (a, b) and whether ours is up.
+//   shown_notice_set (0x72e0ee1): (a, b, ShownNotice* moved, App*), stores it and refreshes windows.
+//   shown_notice_clear (0x72e10c0): ({u32 1, pad, a, b}*, u8, App*), empties that scope's slot.
+//   ShownNotice (0x30): String text {cap, ptr, len}; Option<String> key (unused by Phoenix: Cinder
+//     puts "cinder:<id>" there to recognise its notice). Strings are made with Phoenix's own
+//     String::clone (0x9cafef0, (out, &String)) so Phoenix's allocator can free them.
+//   Its renderer (0x641b65a, the get call returns to 0x641b6ab) builds a MessageNotice with
+//   message_notice_new (0x64b5ede): (out 0x98, id, id_len, u8 colour, String* text, SmolStr* label).
+//   MessageNotice +0x58: optional second button label (SmolStr, tag 0xff = None), +0x70/+0x78 its
+//   click handler (Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>: data, vtable).
+//   The Dismiss button's click closure is 0x65d4660 (self {a, b}, event, window, App*).
+// For Cinder's notice the colour argument is replaced (Vencord's NoticeColors map to the same enum)
+// and the second button is added; Dismiss is the close button. Dismissing Cinder's notice clears
+// it without Phoenix's own dismiss (which reports a game-launch failure event).
+#include "core/notice.h"
+#include "core/smolstr.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+#include "MinHook.h"
+#include <windows.h>
+#include <intrin.h>
+#include <atomic>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+
+extern void vp_log(const char* fmt, ...);
+
+namespace {
+
+struct Fn { const char* name; uint32_t rva; uint8_t head[16]; };
+const Fn kGet = {"shown_notice_get", 0x72e0f72, {0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x8d,0x0d,0x77,0xeb,0x3e,0x15,0xe8}};
+const Fn kSet = {"shown_notice_set", 0x72e0ee1, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45}};
+const Fn kClear = {"shown_notice_clear", 0x72e10c0, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x70,0x48,0x8d}};
+const Fn kClone = {"string_clone", 0x9cafef0, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x48,0x8d,0x6c,0x24,0x20,0x48}};
+const Fn kNew = {"message_notice_new", 0x64b5ede, {0x55,0x56,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00}};
+const Fn kDismiss = {"shown_notice_dismiss_click", 0x65d4660, {0x4d,0x89,0xc8,0x48,0x8b,0x01,0x48,0x8b,0x51,0x08,0x48,0x89,0xc1,0xe9,0x3a,0xc9}};
+constexpr uint32_t kRenderRet = 0x641b6ab;   // return address of the renderer's get call
+
+struct RString { uint64_t cap; const uint8_t* ptr; uint64_t len; };
+struct ShownNotice { RString text; RString key; };
+
+using Get = uint64_t (*)(void* out, uint64_t a, uint64_t b, void* app);
+using Set = void (*)(uint64_t a, uint64_t b, ShownNotice* v, void* app);
+using Clear = void (*)(const uint64_t* sel, uint8_t flag, void* app);
+using Clone = void (*)(RString* out, const RString* src);
+using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label);
+using Click = void (*)(void* self, void* event, void* window, void* app);
+
+Get g_get_orig = nullptr;
+Set g_set = nullptr;
+Clear g_clear = nullptr;
+Clone g_clone = nullptr;
+New g_new_orig = nullptr;
+Click g_dismiss_orig = nullptr;
+uint8_t* g_exe = nullptr;
+bool g_ok = false;
+
+struct Op { bool show; uint64_t id; std::string text, button; int colour; };
+std::mutex g_mu;
+std::deque<Op> g_ops;
+std::atomic<bool> g_pending{false};
+
+// UI thread only:
+uint64_t g_cur = 0;            // id of Cinder's notice in the slot (0: none / not ours)
+uint64_t g_cur_a = 0, g_cur_b = 0;   // the scope it was set in
+std::string g_cur_button;      // its second button's label ("" = none)
+int g_cur_colour = 4;
+thread_local bool t_busy = false;
+thread_local uint64_t t_rendering = 0;
+NoticeListener g_listener;
+
+bool is_some(uint64_t cap) { return cap <= 0x7fffffffffffffffull; }
+
+// The id in a slot value, 0 if empty or not Cinder's.
+uint64_t ours(const uint8_t* opt) {
+    const ShownNotice* n = (const ShownNotice*)opt;
+    if (!is_some(n->text.cap) || !is_some(n->key.cap) || !n->key.ptr || n->key.len < 8 || n->key.len > 40) return 0;
+    if (memcmp(n->key.ptr, "cinder:", 7) != 0) return 0;
+    return strtoull(std::string((const char*)n->key.ptr + 7, n->key.len - 7).c_str(), nullptr, 10);
+}
+
+RString phoenix_string(const std::string& s) {
+    RString fake{s.size(), (const uint8_t*)s.data(), s.size()}, out{};
+    g_clone(&out, &fake);
+    return out;
+}
+
+void run_ops(uint64_t a, uint64_t b, void* app) {
+    std::deque<Op> ops;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        ops.swap(g_ops);
+        g_pending = false;
+    }
+    for (Op& op : ops) {
+        if (op.show) {
+            ShownNotice v{phoenix_string(op.text), phoenix_string("cinder:" + std::to_string(op.id))};
+            g_set(a, b, &v, app);
+            g_cur = op.id;
+            g_cur_a = a;
+            g_cur_b = b;
+            g_cur_button = op.button;
+            g_cur_colour = op.colour;
+            vp_log("notice: shown #%llu", (unsigned long long)op.id);
+        } else if (g_cur && (op.id == 0 || op.id == g_cur)) {
+            uint64_t sel[3] = {1, a, b};
+            g_clear(sel, 0, app);
+            vp_log("notice: cleared #%llu", (unsigned long long)g_cur);
+            g_cur = 0;
+        }
+    }
+}
+
+uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
+    if (g_pending.load(std::memory_order_relaxed) && !t_busy && app) {
+        t_busy = true;
+        run_ops(a, b, app);
+        t_busy = false;
+    }
+    uint64_t r = g_get_orig(out, a, b, app);
+    uint64_t id = 0;
+    __try { id = ours((const uint8_t*)out); } __except (EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+    if (g_cur && a == g_cur_a && b == g_cur_b && id != g_cur && !t_busy) {
+        // Our notice is gone (an account switch, a game-launch failure took the slot...).
+        uint64_t gone = g_cur;
+        g_cur = 0;
+        if (g_listener) g_listener(gone, "gone");
+    }
+    if ((uint8_t*)_ReturnAddress() == g_exe + kRenderRet) t_rendering = id;
+    return r;
+}
+
+// The second button's click: a zero-size closure (data pointer 1); fires the notice's callback.
+void __fastcall on_button(void*, void*, void*, void*) {
+    if (g_cur && g_listener) g_listener(g_cur, "button");
+}
+const void* const kButtonVtable[6] = {nullptr, (void*)0, (void*)1, (void*)&on_button, (void*)&on_button, (void*)&on_button};
+
+void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label) {
+    uint64_t mine = t_rendering;
+    t_rendering = 0;
+    if (!mine || mine != g_cur) return g_new_orig(out, id, id_len, colour, text, label);
+    void* r = g_new_orig(out, id, id_len, (uint8_t)g_cur_colour, text, label);
+    uint8_t* n = (uint8_t*)out;
+    if (!g_cur_button.empty() && n[0x58] == 0xff) {
+        uint8_t s[24];
+        if (cinder_smolstr_make(s, g_cur_button.data(), g_cur_button.size())) {
+            memcpy(n + 0x58, s, 24);
+            *(void**)(n + 0x70) = (void*)1;
+            *(const void**)(n + 0x78) = kButtonVtable;
+        }
+    }
+    return r;
+}
+
+void hook_dismiss(void* self, void* event, void* window, void* app) {
+    if (!g_cur) return g_dismiss_orig(self, event, window, app);
+    uint64_t id = g_cur;
+    uint64_t sel[3] = {1, ((uint64_t*)self)[0], ((uint64_t*)self)[1]};
+    g_cur = 0;
+    g_clear(sel, 0, app);
+    vp_log("notice: #%llu closed", (unsigned long long)id);
+    if (g_listener) g_listener(id, "close");
+}
+
+uint8_t* resolve(const Fn& f) {
+    uint8_t* p = cinder_symbol_opt(f.name);
+    if (!p && memcmp(g_exe + f.rva, f.head, sizeof f.head) == 0) p = g_exe + f.rva;
+    return p;
+}
+
+bool hook(uint8_t* target, void* detour, void** orig) {
+    MH_STATUS st = MH_CreateHook(target, detour, orig);
+    if (st == MH_OK) st = MH_EnableHook(target);
+    return st == MH_OK;
+}
+
+}  // namespace
+
+bool notice_install(uint8_t* exe) {
+    g_exe = exe;
+    uint8_t* get = resolve(kGet);
+    g_set = (Set)resolve(kSet);
+    g_clear = (Clear)resolve(kClear);
+    g_clone = (Clone)resolve(kClone);
+    uint8_t* mnew = resolve(kNew);
+    uint8_t* dismiss = resolve(kDismiss);
+    if (!get || !g_set || !g_clear || !g_clone || !dismiss) {
+        vp_log("notice: Phoenix's notice bar not found on this build, notices fall back to notifications");
+        return false;
+    }
+    if (!hook(get, (void*)&hook_get, (void**)&g_get_orig) || !hook(dismiss, (void*)&hook_dismiss, (void**)&g_dismiss_orig)) {
+        vp_log("notice: hooks failed, notices fall back to notifications");
+        return false;
+    }
+    bool styled = mnew && hook(mnew, (void*)&hook_new, (void**)&g_new_orig);
+    g_ok = true;
+    vp_log("notice: ready%s", styled ? "" : " (red, no action button: message_notice_new not found)");
+    return true;
+}
+
+bool notice_available() { return g_ok; }
+
+void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
+
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour) {
+    if (!g_ok || !id) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ops.push_back({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour});
+    g_pending = true;
+    native_page_request_redraw();   // the next frame's notice lookup shows it
+}
+
+void notice_clear(uint64_t id) {
+    if (!g_ok) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ops.push_back({false, id, "", "", 0});
+    g_pending = true;
+    native_page_request_redraw();
+}

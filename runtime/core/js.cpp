@@ -22,6 +22,7 @@
 #include "core/notify.h"
 #include "core/toast.h"
 #include "core/inline_icons.h"
+#include "core/notice.h"
 #include "core/fetch.h"
 #include "quickjs.h"
 #include <windows.h>
@@ -244,6 +245,31 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 // iconMarker(path, svg, rgba, size): marker text that draws an icon inside text ("" if unavailable).
 // appFocused(): whether one of this process's windows is the foreground window.
+// noticeShow(id, text, button, colour) / noticeClear(id): Phoenix's notice bar (core/notice.cpp).
+// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
+JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 4 || !notice_available()) return JS_FALSE;
+    static bool listening = false;
+    if (!listening) {
+        listening = true;
+        notice_set_listener([](uint64_t id, const char* what) {
+            std::string i = std::to_string(id), w = what;
+            post([i, w] { call_cinder("noticeEvent", {i, w}); });
+        });
+    }
+    double id = 0;
+    int32_t colour = 0;
+    JS_ToFloat64(ctx, &id, argv[0]);
+    JS_ToInt32(ctx, &colour, argv[3]);
+    notice_show((uint64_t)id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
+    return JS_TRUE;
+}
+JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    double id = 0;
+    if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
+    notice_clear((uint64_t)id);
+    return JS_UNDEFINED;
+}
 JSValue n_app_focused(JSContext*, JSValueConst, int, JSValueConst*) {
     HWND w = GetForegroundWindow();
     DWORD pid = 0;
@@ -505,7 +531,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
