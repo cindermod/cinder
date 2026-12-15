@@ -97,7 +97,7 @@ const settings = definePluginSettings({
     ),
     colorMobileIndicator: {
         type: OptionType.BOOLEAN,
-        description: "Whether to make the mobile indicator match the color of the user status.",
+        description: "Whether to make the mobile indicator match the color of the user status. (not on Phoenix yet)",
         default: true,
         restartNeeded: true
     }

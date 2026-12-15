@@ -45,6 +45,11 @@ json history_ids(const json& args) {
 }
 
 // ownDelete(messageId): the user is deleting the message (see index.tsx's httpRequest).
+json remember(const json& args) {
+    if (args.is_array() && !args.empty()) msglog_remember(args[0]);
+    return nullptr;
+}
+
 json own_delete(const json& args) {
     msglog_mark_own_delete(arg_id(args));
     return nullptr;
@@ -56,3 +61,4 @@ static NativeHelper h1{"MessageLogger", "toggleHighlight", toggle_highlight};
 static NativeHelper h2{"MessageLogger", "clearHistory", clear_history};
 static NativeHelper h3{"MessageLogger", "historyIds", history_ids};
 static NativeHelper h4{"MessageLogger", "ownDelete", own_delete};
+static NativeHelper h5{"MessageLogger", "remember", remember};

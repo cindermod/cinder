@@ -465,6 +465,18 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
     return json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+void msglog_remember(const json& messages) {
+    if (!messages.is_array()) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const json& m : messages) {
+        if (!m.is_object()) continue;
+        std::string id = str(m, "id");
+        if (id.empty() || find(id)) continue;   // the gateway's copy (with its edit history) wins
+        put(id, m);
+        g_stats.cached++;
+    }
+}
+
 void msglog_mark_own_delete(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_own_deletes.size() > 500) g_own_deletes.clear();
