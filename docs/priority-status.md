@@ -47,7 +47,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
-| MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour. DM list (`ui/dm_row.cpp`, `props.type` "dm" with `channel`): every DM row (checked live on a styled name, a bot and Discord's system DM) |
+| MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour. DM list (`ui/dm_row.cpp`, `props.type` "dm" with `channel`): every DM row (checked live on a styled name, a bot and Discord's system DM; group DMs untested) |
 | MessageAccessoriesAPI | core | `runtime/js/@api/MessageAccessories.js` (a slot per message row, `ui/ui_inject.cpp`) |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
