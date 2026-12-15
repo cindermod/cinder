@@ -51,7 +51,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | MessageAccessoriesAPI | core | `runtime/js/@api/MessageAccessories.js` (a slot per message row, `ui/ui_inject.cpp`) |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
-| MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend` |
+| MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend`; async listeners are awaited, network included, for up to 5 s (`__native.waitIO`) |
 | MessageLatency | done | delay shown as text after the header time (message decorations); no icon/tooltip |
 | MessageLogger | done | `runtime/plugins/messageLogger` |
 | MessagePopoverAPI | core | message context menu |
@@ -98,7 +98,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | Summaries | n/a | was a Vencord plugin (4f2c2b8e), removed in 452241cf: "Discord killed this feature". Phoenix still has the SUMMARIES_* strings, but no summaries arrive |
 | SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
-| Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
+| Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss); the chat bar button toggles Auto Translate (checked live: "good morning" was sent as "Guten Morgen"). No language modal: a click toggles too, and the sent languages are settings |
 | TypingIndicator | partial | Discord's three typing dots after the channel name in the server channel list (text and voice rows), as an inline icon. But Phoenix keeps the rows it built: they are rebuilt on hover, channel switch and Phoenix's own updates, not when someone starts typing (a local TYPING_START reached TypingStore and Phoenix's typing bar, but the row stayed as it was for the whole 10 s; `requestRedraw()` and even `App::refresh_windows` pushed inside a frame did not rebuild it). Needs a notify on the channel list's own entity. No animation, avatars or tooltip; `indicatorMode` has no effect |
 | TypingTweaks | partial | `runtime/plugins/typingTweaks`: role colours on the names in Phoenix's "X is typing..." bar (each name is its own text run, recoloured at paint time; checked live in forge with a faked TYPING_START). alternativeFormatting: with more than three people typing, Phoenix's "**Several people** are typing..." becomes Vencord's "A, B, and N others are typing..." (SmolStr filter on Phoenix's text; checked live with four faked typers). The names in that text are plain (no role colours). Avatars not yet |
 | Unindent | done | `runtime/plugins/unindent` |

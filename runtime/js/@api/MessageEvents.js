@@ -1,8 +1,9 @@
 // Vencord's MessageEvents API on Phoenix: pre-send / pre-edit listeners run on the REST request
 // that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
-// Listeners may change messageObj.content / tts and options.allowedMentions; async listeners work
-// as long as they do not wait on I/O (the request cannot wait). { cancel: true } is not supported
-// yet (the message is sent unchanged by that listener; logged).
+// Listeners may change messageObj.content / tts and options.allowedMentions. Async listeners are
+// awaited, network included (fetch: Translate's auto-translate), for up to 5 seconds: the request
+// waits for them (__native.waitIO). { cancel: true } is not supported yet (the message is sent
+// unchanged by that listener; logged).
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
@@ -16,7 +17,9 @@ function settle(v) {
     let out, done = false;
     v.then(r => { out = r; done = true; }, e => { done = true; console.error("[MessageEvents] listener failed", e); });
     N.runJobs();
-    if (!done) console.warn("[MessageEvents] async listener did not finish in time (it may wait on I/O)");
+    const until = Date.now() + 5000;
+    while (!done && Date.now() < until) N.waitIO(50);
+    if (!done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
     return out;
 }
 
