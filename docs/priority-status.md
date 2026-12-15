@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 54, partial 18, n/a 13, stock 4, todo 6
+Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -42,7 +42,7 @@ Counts: core 10, done 54, partial 18, n/a 13, stock 4, todo 6
 | ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
 | FriendInvites | done | `runtime/plugins/friendInvites` |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
-| FullSearchContext | done | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Phoenix's stock message-menu items (Reply, Copy Text, ...) cannot be moved over |
+| FullSearchContext | partial | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Missing: Phoenix's stock message-menu items (Reply, Copy Text, reactions, ...), not attempted yet |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
