@@ -7,6 +7,8 @@
 // Cinder: Vencord's player, drawn by Cinder's UI slots (no DOM): the album cover, song, artists and
 // album (click opens them in Spotify), a seek bar made of clickable segments, and the five buttons.
 
+import { openImageModal } from "@utils/discord";
+
 import { settings } from ".";
 import { SpotifyStore } from "./SpotifyStore";
 
@@ -133,7 +135,7 @@ export function Player() {
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} />}
+                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)} />}
                 <Info />
             </div>
             <SeekBar />
