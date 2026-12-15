@@ -19,6 +19,9 @@ const PANEL_SPACE = 76;   // the account panel card's height and margins
 const PANEL_WIDTH = 358;  // the account panel card's width
 const INNER = PANEL_WIDTH - 24;
 
+// Phoenix's slots cannot ellipsize: long names are cut by length instead.
+const clip = (s: string, max: number) => s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+
 const formatDuration = (ms: number) => {
     const s = Math.max(0, Math.floor(ms / 1000));
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
@@ -91,18 +94,22 @@ function Info() {
     const track = SpotifyStore.track!;
     const artists = track.artists.filter(a => a.name);
     const parts = [] as any[];
+    let room = 44;
     artists.forEach((a, i) => {
-        parts.push(<span style={{ color: WHITE }} onClick={a.id ? () => SpotifyStore.openExternal(`/artist/${a.id}`) : undefined}>{a.name}</span>);
-        if (i !== artists.length - 1) parts.push(", ");
+        if (room <= 0) return;
+        const name = clip(a.name, room);
+        room -= name.length + 2;
+        parts.push(<span style={{ color: WHITE }} onClick={a.id ? () => SpotifyStore.openExternal(`/artist/${a.id}`) : undefined}>{name}</span>);
+        if (i !== artists.length - 1 && room > 0) parts.push(", ");
     });
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={{ color: WHITE, fontWeight: 600 }} onClick={track.id ? () => SpotifyStore.openExternal(`/track/${track.id}`) : undefined}>{track.name}</span>
+            <span style={{ color: WHITE, fontWeight: 600 }} onClick={track.id ? () => SpotifyStore.openExternal(`/track/${track.id}`) : undefined}>{clip(track.name, 38)}</span>
             {artists.length > 0 && <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>{"by "}{parts}</div>}
             {track.album.name && (
                 <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>
                     {"on "}
-                    <span style={{ color: WHITE }} onClick={track.album.id ? () => SpotifyStore.openExternal(`/album/${track.album.id}`) : undefined}>{track.album.name}</span>
+                    <span style={{ color: WHITE }} onClick={track.album.id ? () => SpotifyStore.openExternal(`/album/${track.album.id}`) : undefined}>{clip(track.album.name, 44)}</span>
                 </div>
             )}
         </div>
@@ -123,6 +130,7 @@ export function Player() {
     return (
         <div style={{
             display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", background: "#24273a", borderRadius: 8,
+            zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
             <Info />

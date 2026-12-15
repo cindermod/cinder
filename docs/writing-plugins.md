@@ -124,7 +124,9 @@ so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cind
 row when their children flow inline and a column when they stack (`display: flex` with
 `flexDirection` picks it explicitly). Supported style: `color`, `background(Color)`, `fontSize`,
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
-`height`, `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`. Colours must
+`height`, `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
+(any positive value: the element is painted after the rest of the window, so it can overlap
+Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables
 (`var(--text-muted)`, `var(--text-link)`, `var(--status-danger)`, ...; an unknown one uses its
 fallback, else keeps Phoenix's text colour).

@@ -35,7 +35,7 @@ enum Fn {
     F_SW_NEW, F_SW_LABEL, F_SW_DESC, F_SW_ROW, F_ALLOC, F_WNDPROC,
     F_ITEMS_CENTER, F_CHILD_ANY, F_BTN_NEW, F_CHILD_BTN,
     F_SEL_NEW, F_SEL_LABEL, F_SEL_OPT_NEW, F_SEL_OPTIONS, F_SEL_VALUE, F_SEL_INTO_ANY,
-    F_FIELD_NEW, F_INPUT_NEW, F_INPUT_PLACEHOLDER, F_CHILD_INPUT, F_ENTITY_GET, F_FIELD_TEXT, F_COUNT
+    F_FIELD_NEW, F_INPUT_NEW, F_INPUT_PLACEHOLDER, F_CHILD_INPUT, F_ENTITY_GET, F_FIELD_TEXT, F_DEFERRED_ANY, F_COUNT
 };
 
 struct FnSpec { const char* name; uint32_t rva; uint8_t head[16]; };
@@ -72,6 +72,8 @@ const FnSpec kFns[F_COUNT] = {
     {"child_text_input", 0xd1bb565, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45}},
     {"entity_map_get", 0x9b5a4a0, {0x55,0x56,0x57,0x48,0x83,0xec,0x30,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45,0xf8}},
     {"field_state_text", 0x952f3f0, {0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x88,0x00,0x00,0x00,0x48}},
+    // AnyElement::new::<gpui::Deferred>(out, Deferred{child: AnyElement (0x20), priority: usize})
+    {"deferred_into_any", 0x9e47dc0, {0x55,0x56,0x53,0x48,0x81,0xec,0xc0,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00}},
 };
 
 void* g_fn[F_COUNT] = {};
@@ -318,6 +320,24 @@ void add_text(DivBuf& parent, const char* s) {
 void add_div(DivBuf& parent, DivBuf& child) {
     DivBuf t;
     fn<DivChild>(F_CHILD_DIV)(t.b, parent.b, child.b);
+    memcpy(parent.b, t.b, kDiv);
+}
+
+// A child with "layer" (CSS zIndex) goes in as gpui's deferred(child).with_priority(layer): laid
+// out in place, painted after everything else (over Phoenix's own elements drawn later).
+void add_layered(DivBuf& parent, DivBuf& child, const nlohmann::json& st) {
+    auto it = st.find("layer");
+    if (it == st.end() || !it->is_number() || !g_fn[F_DEFERRED_ANY]) { add_div(parent, child); return; }
+    AnyBuf any;
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any.b, child.b);
+    alignas(16) uint8_t deferred[0x28];
+    memcpy(deferred, any.b, 0x20);
+    double layer = it->get<double>();
+    uint64_t priority = layer > 0 ? (uint64_t)layer : 0;
+    memcpy(deferred + 0x20, &priority, 8);
+    fn<DivIntoAny>(F_DEFERRED_ANY)(any.b, deferred);
+    DivBuf t;
+    fn<DivChild>(F_CHILD_ANY)(t.b, parent.b, any.b);
     memcpy(parent.b, t.b, kDiv);
 }
 
@@ -651,6 +671,8 @@ bool native_page_init(uint8_t* exe) {
             p = exe + kFns[i].rva;
         } else if (i == F_SPACING) {
             vp_log("native page: spacing not found, using 4px steps");
+        } else if (i == F_DEFERRED_ANY) {
+            vp_log("native page: deferred not found, zIndex ignored");
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i].name);
             return false;
@@ -775,7 +797,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             } else {
                 DivBuf cd;
                 build_tree(cd, c, depth + 1, click);
-                add_div(out, cd);
+                add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
             }
         }
     }
@@ -863,10 +885,12 @@ bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*
     DivBuf d, t, ours;
     column(d, 0);
     build_tree(ours, node, 0, click);
-    if (!after) add_div(d, ours);
+    static const nlohmann::json kNone = nlohmann::json::object();
+    const nlohmann::json& st = node.contains("st") && node["st"].is_object() ? node["st"] : kNone;
+    if (!after) add_layered(d, ours, st);
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     memcpy(d.b, t.b, kDiv);
-    if (after) add_div(d, ours);
+    if (after) add_layered(d, ours, st);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any, d.b);
     return true;
 }

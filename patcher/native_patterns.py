@@ -44,6 +44,7 @@ PATTERNS = {
     'theme_builtin': '53 48 83 ec 20 89 cb 8b 05 ?? ?? ?? ?? 85 c0 75 1a 0f b6 c3 48 69 c8 28',
     'ui_entity_map_get': '55 56 57 48 83 ec 30 48 8d 6c 24 30 48 c7 45 f8 fe ff ff ff 48 83 79 48',
     'ui_field_state_text': '55 41 57 41 56 56 57 53 48 81 ec 88 00 00 00 48 8d ac 24 80 00 00 00 48 c7 45 00 fe ff ff ff 48 89 ce 49 8d 48 28 8b 82',
+    'ui_deferred_into_any': '55 56 53 48 81 ec c0 00 00 00 48 8d ac 24 80 00 00 00 48 c7 45 38 fe ff ff ff 48 89 55 28 48 89 ce c6 45 37 01 e8 ?? ?? ?? ?? 90 84 c0 0f 84 ?? ?? ?? ?? 48 8b 4d 28 48 8b 41 20 48 89 45 d0 0f',
     'click_row_render': '55 41 57 41 56 41 55 41 54 56 57 53 b8 e8 48 00 00 e8 ?? ?? ?? ?? 48 29',
     'click_hitbox_is_hovered': '56 48 83 ec 30 48 8b 09 83 ba 00 1c 00 00 01 75 0b b0 01 48 39 8a 08 1c',
     'click_msg_command_mods': '48 83 ec 38 4c 8b 54 24 60 41 8b 81 3e 41 00 00 c1 e8 10 83 e0 01 4c 89',
