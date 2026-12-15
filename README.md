@@ -10,7 +10,7 @@ Private, work in progress.
 - `runtime/` – `vpcore.dll` (C++/MSVC + MinHook). Loaded at startup, reads the symbol map, verifies function bytes against the build and installs hooks. Build with `runtime\build.cmd`. The "Cinder" row in Phoenix's User Settings (or Ctrl+Shift+F10) opens the Cinder Settings window (saved to `%LOCALAPPDATA%\Cinder\settings.json`).
   - `core/` – loader and hook setup (`vpcore.cpp`), settings, plugin registry (`plugins.cpp`), probes
   - `ui/` – the Cinder Settings window
-  - `plugins/<name>/` – one folder per plugin, like Vencord's `src/plugins/<name>/`: `index.cpp` holds the definition (name, description, options), the rest is the plugin's code and its `test/`. New folders are picked up by `build.cmd`; add the plugin to the list in `core/plugins.cpp`.
+  - `plugins/<name>/` – one folder per plugin, like Vencord's `src/plugins/<name>/`: `index.ts(x)` holds the plugin (definition, settings, logic), `native.cpp` its native hooks when it needs any, plus its `test/`. New folders are picked up by `build.cmd` (see `docs/writing-plugins.md`).
 - `sandbox/` – Windows Sandbox configs for fully offline test runs.
 - `tools/` – reverse-engineering helpers (`xref.py` + query scripts).
 - `docs/` – binary analysis, detection notes, design.
