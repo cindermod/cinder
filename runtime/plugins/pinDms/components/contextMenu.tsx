@@ -4,28 +4,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Vencord's menu items. Cinder has no modals yet, so "Add Category" makes a category named
-// "Pinned" (or "Pinned 2", ...) and pins the DM there; categories made on Vencord come along with
-// the settings.
-
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Menu } from "@webpack/common";
 
 import { PinOrder, settings, syncPins } from "..";
-import { addChannelToCategory, canMoveChannelInDirection, createCategory, currentUserCategories, isPinned, moveChannel, removeChannelFromCategory } from "../data";
-import { DEFAULT_COLOR } from "../constants";
+import { addChannelToCategory, canMoveChannelInDirection, currentUserCategories, isPinned, moveChannel, removeChannelFromCategory } from "../data";
+import { openCategoryModal } from "./CreateCategoryModal";
 
 function then(fn: () => void) {
     return () => { fn(); syncPins(); };
-}
-
-function newCategory(channelId: string) {
-    const taken = new Set(currentUserCategories.map(c => c.name));
-    let name = "Pinned";
-    for (let i = 2; taken.has(name); i++) name = `Pinned ${i}`;
-    const id = String(Date.now());
-    createCategory({ id, name, color: DEFAULT_COLOR, channels: [] });
-    addChannelToCategory(channelId, id);
 }
 
 function createPinMenuItem(channelId: string) {
@@ -43,7 +30,7 @@ function createPinMenuItem(channelId: string) {
                         id="vc-add-category"
                         label="Add Category"
                         color="brand"
-                        action={then(() => newCategory(channelId))}
+                        action={() => openCategoryModal(null, channelId)}
                     />
                     {showSeparator && <Menu.MenuSeparator />}
                     {
