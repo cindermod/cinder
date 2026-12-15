@@ -52,6 +52,7 @@ function styleOf(type, p) {
         }
         if (any) st[short] = b;
     }
+    if (typeof s.zIndex === "number" && s.zIndex > 0) st.layer = s.zIndex;   // painted over later elements
     if (s.width === "100%") st.fullWidth = 1;
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);

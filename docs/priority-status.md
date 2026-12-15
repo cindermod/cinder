@@ -91,7 +91,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | ShowTimeoutDuration | done | `runtime/plugins/showTimeoutDuration` |
 | SilentMessageToggle | done | `runtime/plugins/silentMessageToggle` |
 | SilentTyping | done | `runtime/plugins/silentTyping` |
-| SpotifyControls | partial | `runtime/plugins/spotifyControls` (Vencord's player above the account panel: song/artist/album links, seek bar, shuffle/prev/play/next/repeat via Spotify's Web API with your Spotify connection's token; no album cover, no hover-only mode, no volume menu; UI checked with a fake track, not yet with real playback) |
+| SpotifyControls | partial | `runtime/plugins/spotifyControls` (Vencord's player above the account panel: song/artist/album links, seek bar, shuffle/prev/play/next/repeat via Spotify's Web API with your Spotify connection's token; drawn on a zIndex layer over the channel list; checked with real playback: pause/resume, seek; no album cover, no hover-only mode, no volume menu, no copy-link menus) |
 | SpotifyCrack | todo B | untestable here (Develini has no Spotify connected). Spotify calls don't go through Discord's REST client (Cinder's HTTP hooks): `/me/player/pause` is used by the pause future poll `0xf8c0c20` (logs "spotify: auto pause" on failure) and by `0xf8c64d3` (callers `0xf8b1ac2`, `0xf8b1f2c`); the auto-pause trigger is upstream of those |
 | SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
