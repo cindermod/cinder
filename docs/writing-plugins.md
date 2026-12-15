@@ -95,6 +95,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/react` | `areStatesTheSame`, `useForceUpdater` |
 | `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
+| `@utils/modal` | `openModal(props => <ModalRoot {...props}>...</ModalRoot>, { modalKey, onCloseCallback })` returns a key, `closeModal(key)`, `closeAllModals()`, `openModalLazy`, `ModalRoot` (`size`: `ModalSize.SMALL/MEDIUM/LARGE`), `ModalHeader`, `ModalContent`, `ModalFooter`, `ModalCloseButton`. The modal opens in Phoenix's own modal layer and closes on `closeModal` or a click on the backdrop. Not yet: Escape, animations, `openMediaModal`. Also exported from `@webpack/common`. |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `insertTextIntoChatInputBox(text)` (adds the text at the end of the open message box; Vencord inserts at the cursor), `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
@@ -264,5 +265,5 @@ a second, and `useStateFromStores` reads the stores at that moment.
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
 
 ### Not available (Phoenix is not a web app)
-`patches` (webpack find/replace), React components, `managedStyle`/CSS, modals, chat bar
-buttons, message accessories. See `docs/vencord-triage.md` for which Vencord plugins port.
+`patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
+`managedStyle`/CSS. See `docs/vencord-triage.md` for which Vencord plugins port.

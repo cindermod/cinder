@@ -89,6 +89,7 @@ function fetchUser(id) {
     return promise;
 }
 export { RestAPI } from "cinder/rest";
+export { openModal, openModalLazy, closeModal, closeAllModals, openMediaModal } from "@utils/modal";
 export const UserUtils = {
     getUser: id => {
         const u = _Users.getUser(id);

@@ -1,0 +1,209 @@
+# Modals on Phoenix (research for a Cinder `openModal`)
+
+## 0. Built and tested (runtime/ui/modal.cpp, js/@utils/modal.js)
+
+Live on 2.0.101321 in the forge: `openModal` opens a Cinder tree in Phoenix's modal layer (backdrop,
+centring), `closeModal` closes it, a click on the backdrop closes it and is noticed, `onCloseCallback`
+runs, and 10 open/close cycles ran without a crash. What the static notes below got wrong or left open:
+
+- **open's first argument is not `Window*`.** It is a borrowed `&WeakEntity<Workspace>`
+  `{u32 generation, u32 index, Weak<entity map>*, TypeId}`; `0x697fcd6` upgrades it (`0x9b93e00`) and
+  checks the TypeId against `0x115f7300`. Phoenix's callers keep that handle in closures; it is in
+  neither the Window (scanned 0x20000 bytes) nor the chat pane. Cinder hooks `0x697fcd6`, which every
+  workspace action runs, and keeps the last handle it resolved.
+- **The key is not a `String`.** It is Phoenix's 0x18-byte small string (tag byte: below 0x18 inline,
+  0x19 an `Arc<str>`), built by `0xaefc9a9(out, ptr, len)` and read by `0x2eed70`. A hand-built
+  `{cap, ptr, len}` opens fine (open never compares keys) but close-by-key then never matches.
+- **Close by key (`+0x698`) works** once the key is right, also for modals the Workspace puts in a pane's
+  layer (`open_modal` took the `0x6f87d9a` path here; close finds it through `0x727ca85`/`0x959e4d0`).
+- **Dismissal:** the backing `FieldState` entity is released when the layer drops the modal. Cinder
+  polls its entity-map slot (`map+0x20` slots, `+0x28` len, 16-byte entries `{count, generation}`, as
+  `0x9b93e00` reads them) every 250 ms while a modal is open.
+- **Where to call from:** a message-only window created on the UI thread from the first chat bar render;
+  `PostMessage` to it runs open/close between frames, outside any entity lease. No window subclassing.
+- **Not working yet:** Escape (the modal's content holds no focus), enter/exit animation, and the
+  meaning of `opts` (passed as Phoenix's own phone-verification modal does: `1, 0x11624c60`).
+- Build constants that are not yet found by pattern: the hook table `0x1c6d73d8`, its slots `+0x658` /
+  `+0x698` (checked against `0x649d330` / `0x649b6e0` before use) and `opts_vt 0x11624c60`.
+  `workspace_lookup` and `smol_str_new` are in `gen_native_patterns.py`.
+
+## Static notes (before the build)
+
+Static RE on 2.0.101321 (`sandbox-phx/Discord.exe`). Goal: let a plugin open a
+modal (Vencord's `openModal` / `ModalRoot` / `ModalHeader` / `ModalContent` / `ModalFooter`) whose body
+is a Cinder element tree, built per frame by `native_tree_build` (`runtime/ui/native_page.cpp`) like the
+chat bar slot.
+
+## 1. Summary
+
+- Phoenix's modals are a **workspace modal layer** (`discord-desktop-workspace/src\modal.rs`), opened
+  through a **global hook table** of function pointers. The layer is handed a **keyed, type-erased view
+  handle** `{Entity, render fn, type name}`. It never sees the view's type otherwise (high for the
+  shape, medium for "nothing else").
+- Because the handle carries its own **render fn pointer**, Cinder can supply a C++ render function. That
+  function builds the JS tree into the `AnyElement` out-param each frame. No Rust monomorph of our own is
+  needed (medium).
+- The handle still needs **a live entity**. Cinder already creates `FieldState` entities for settings
+  fields (`F_FIELD_NEW`), so one private, otherwise unused entity per modal can back it (medium).
+- Closing is **by key** through another hook (`+0x698`, medium). Escape and backdrop handling were not
+  traced (low).
+- Opening runs `update_entity` on the **Workspace**. So it must not run inside a render. The chat bar hook
+  is inside the Workspace render, so open from outside a frame. See section 5 (high for the constraint).
+
+## 2. The hook table and "open modal"
+
+- **Hook table:** a static struct of function pointers at **`0x1c6d73d8`**, returned by **`0x8353a74(any)`**
+  (null when not initialised: `[0x1c6d84a8] != 0` or the gate `0x8292337` fails). It is filled by
+  **`0x640a3cc`**: `lea r11, fn; mov [rcx+off], r11`, 357 slots. (high)
+- Slots near the modal ones:
+
+  | off | fn | what |
+  |---|---|---|
+  | `+0x650` | `0x649d2e0` → `0x631452e` | open variant: key + handle, no options (medium) |
+  | **`+0x658`** | **`0x649d330` → `0x63146a8`** | **open modal: key + handle + options** (high) |
+  | `+0x660` / `+0x668` | `0x649d3a0` / `0x649d3f0` | take a 0xf0-byte struct plus 2 args → `0x6314825` / `0x63149e4` (workspace). Popover openers? (low) |
+  | **`+0x698`** | **`0x649b6e0` → `0x6313377`** | **close modal by key** (medium) |
+
+- **`+0x658` signature:**
+  ```
+  void open(Window* w,              // rcx
+            RustString* key,        // rdx  {cap, ptr, len}, moved
+            ModalHandle* h,         // r8   0x38 bytes, moved
+            u64 has_opts,           // r9   1 in every caller seen
+            const void* opts_vt,    // [rsp+0x20]
+            App* app)               // [rsp+0x28]
+  ```
+  `0x63146a8` gets the window's `Entity<Workspace>` through `0x697fcd6(out, w)`. It runs
+  `update_entity(app, ws, "discord_desktop_workspace::workspace::Workspace", 0x2f, env, vt 0x11e13f08)`,
+  whose `call_mut` `0x6358a40` calls **`Workspace::open_modal` `0x62ddec3`**. If there is no workspace, it
+  drops the args (`0x62f9bdd`). (high)
+- **`ModalHandle` (0x38 bytes)**, as built by the monomorph `0x1cb074` (`open_modal::<V>`):
+  ```
+  +0x00  Entity<V> handle (0x20: id, Weak<EntityRefCounts>*, TypeId)   strong, moved in
+  +0x20  render fn                                                    0x869f3d0 for that V
+  +0x28  &str type name ptr  -> "leyline::modal::ModalView"            (0x1164e610 there)
+  +0x30  len 0x19
+  ```
+  (high)
+- **Options:** `opts_vt` = `0x11624c60`. It is a ZST `dyn FnOnce` vtable `{drop 0, size 0, align 1, call 0x2b37e0}`.
+  `0x2b37e0` copies a 0x157-byte struct and sets its byte `+0x157 = 1`: an options modifier (something
+  like "dismissable"). Pass the same vtable with `has_opts = 1`, or try `has_opts = 0`. (medium)
+- **Callers:** `0x22c8a8(w, key_ptr, key_len, &Entity<V>, App*)` makes the key `String`
+  (`0xaefc9a9(out, ptr, len)`) and calls `0x1cb074(w, &key, &entity, &cx)`. Example: the phone
+  verification modal, key `"PHONE_VERIFICATION_MODAL_KEY"`, from `0x12bb10`. A second wrapper,
+  `0x22c9ac`, is used with the same key on another branch. (high)
+- Modal keys are plain strings (`*_MODAL_KEY`, `account-modal`, ...). Use a key like `cinder:<id>`.
+
+## 3. The render fn (where Cinder plugs in)
+
+`0x869f3d0` (one V's render fn) is called by the layer as:
+
+```
+AnyElement* render(AnyElement* out,        // rcx, 0x20 bytes written
+                   const ModalHandle* h,   // rdx
+                   Window* w,              // r8
+                   App* app)               // r9
+```
+
+For a real V it does this: strong-clones the entity (`0x9c26b40`, `AnyEntity::clone`, anchored by
+"detected over-release of a entity"), checks V's TypeId (`0x11654160`), then runs
+`update_entity(app, &e, "leyline::modal::ModalView", 0x19, env, vt 0x14dc2180)`. Its `call_mut`
+`0x8770c30` calls `V::render` and converts the result into `AnyElement`. Then it drops the clone
+(`0x9c26e10` / `0x1596910`). (medium-high)
+
+**Cinder:** its own `render(out, h, w, app)` ignores `h->entity` and builds the plugin's tree with
+`native_tree_build(node, out, click)`. That writes the same 0x20-byte `AnyElement`, from `Div::into_any`.
+Our render never leases the entity, so the entity's type does not matter.
+
+The modal frame (backdrop, card, header, close button) is then Cinder's to draw in the tree. Optionally it
+can use leyline's `hosted::modal::Modal` component (a 0x4b0-byte builder: `on_close` at `+0x3c0/+0x3c8`
+sets a `Box<dyn Fn>` with vtable `0x11625030`, see `0x1ccfb6`). Its constructor was not found. (low)
+
+## 4. The backing entity
+
+The layer owns the handle's `Entity` and drops it when the modal closes. Choices:
+
+- **Preferred:** a fresh `FieldState` entity made the way `native_page.cpp` makes settings fields
+  (`F_FIELD_NEW` → `StringField::entity[0x20]`). Move it into the handle and let the layer drop it.
+  Nothing else references it. (medium)
+- **Fallback:** a strong clone of an existing long-lived entity (`0x9c26b40(out, &handle)`), e.g. the
+  composer's `pane+0x1830`. Its drop only decrements the count. The risk is any layer code that reads or
+  updates the modal entity while that entity is leased. (medium-low)
+- Do not use the Workspace entity: it is leased while the layer renders.
+- Making a new entity type from scratch (`cx.new::<V>`) is monomorphised (`0x75d2b8a` is the inlined
+  `cx.new(|cx| V::new(..))` for the phone verification modal). No non-generic insert entry was found. (low)
+
+## 5. Threads and when to call
+
+- Everything is UI-thread only. `open` and `close` both `update_entity` the **Workspace**. During any
+  render under the Workspace that panics ("already being updated"). That includes the chat bar builders
+  `ui_inject.cpp` hooks. (high)
+- Safe points are where no entity is leased:
+  1. **Window message, recommended.** JS queues the request. Cinder posts a private `WM_APP+n` to the
+     `Zed::Window` HWND (the same enumeration as `native_page_request_redraw`, `redraw_one`). Subclass
+     the window proc and handle the message before gpui's: that is between frames, from the message pump.
+     The `Window*` and `App*` to use are captured from the chat bar hook (`a3` = `&Window`,
+     `*(App**)s0` = `App*`); both live for the session. (medium)
+  2. **gpui `App::defer` / `push_effect`** called from the chat bar hook. The callback then runs after the
+     current update in `flush_effects`. Not located: `defer` is generic and inlined. (low)
+  3. **Inside a Cinder mouse-down listener** (event dispatch, nothing leased). This only works when the
+     open is decided natively at click time; JS clicks are posted asynchronously. (medium)
+- Re-render: the layer calls our render fn on each Workspace render. After JS state changes, call
+  `native_page_request_redraw()` as the slots do. (medium)
+
+## 6. Closing
+
+- **By key:** `0x8352a51(arg, key_ptr, key_len, App*)` resolves `0x822be05(out, arg, App*)`, a 0x20-byte
+  workspace handle dropped with `0x1596910`, so probably weak. It then calls **`hooks+0x698`**
+  `(&ws_handle, key_ptr, key_len, App*)` → `0x6313377`, which runs `update_entity(Workspace, vt
+  0x11e13c60)` → `call_mut 0x6357460` → **`0x72cfd09`** (probably `Workspace::close_modal(key)`).
+  The tiny wrapper `0x100d30` does this for `PHONE_VERIFICATION_MODAL_KEY`. (medium: the void return and
+  key-only args suggest close, but it was not checked against open/close behaviour.) The same lease rule
+  applies.
+- **Escape / backdrop:** not traced. The layer probably handles them itself, because the handle has no
+  other hook. Cinder must notice a modal that went away to run `onClose`: its render fn stops being called,
+  or the backing entity is released. (low)
+- `leyline::modal::ModalEvent` (`0x14dff374`, used by `0x8e9b330`) is the view-side dismiss event (cf.
+  Zed's `DismissEvent`). Emitting it is generic. Close by key instead. (low)
+
+## 7. Alternatives
+
+- **Popovers:** `leyline::hosted::popover::{PopoverLayer, Popover, MultiStepPopover}`,
+  `..._overlays::popover_layer::{PopoverLayerView, PopoverLayerMsg}` (`leyline/src\hosted\popover.rs`, refs
+  `0x84c9530`, `0x84c9670`). Hook slots `+0x660` / `+0x668` (0xf0-byte arg struct) are the likely openers.
+  A popover anchored to the chat bar button would suit SendTimestamps' picker. Not traced. (low)
+- **Cinder-only overlay:** a slot node with `zIndex` is already `deferred(child).with_priority(n)`
+  (`add_layered`). A full-window backdrop also needs absolute position and insets in `tree_style`. Their
+  `StyleRefinement` offsets are not mapped; `kWidth` etc. are. Or it needs `gpui::elements::anchored::Anchored`
+  (type name `0x15281a69`, used by `0x113cf6f0`), whose `into_any` monomorph was not found. This avoids
+  Phoenix's layer but only draws while the hosting slot renders (the chat pane), and focus and Escape
+  are Cinder's own work. (medium for "possible", low for the effort estimate)
+
+## 8. Plan
+
+1. Native `cinder_modal_open(key, json)` and `cinder_modal_close(key)`. Queue from JS; apply on a
+   `WM_APP` message in a subclassed `Zed::Window` proc.
+2. Open: make a `FieldState` entity (or a strong clone, see section 4), then
+   `ModalHandle{entity, &cinder_modal_render, "leyline::modal::ModalView", 0x19}`, a key `String` allocated
+   with Rust's allocator (`0x14f126(align, size)`, as Phoenix's own code does) or with cap 0 if the layer
+   only borrows it (unknown, so allocate). Call `hooks+0x658(w, &key, &h, 1, 0x11624c60, app)`.
+3. `cinder_modal_render(out, h, w, app)`: look the key up through a side map
+   (`h->entity` id → modal), then `native_tree_build(tree, out, click)`. Draw `ModalRoot` / `Header` /
+   `Content` / `Footer` as Cinder divs.
+4. Close: `hooks+0x698` with the key. Run JS `onClose` when Cinder closes it, and when its render fn has
+   not run for N frames while the window renders (dismissed by Escape or backdrop).
+5. Patterns: `hooks_get 0x8353a74`, `hooks_fill 0x640a3cc` (slot offsets read from its `mov [rcx+off]`
+   list, for update resilience), `entity_clone 0x9c26b40`, `entity_drop 0x9c26e10`.
+
+## 9. Open questions and risks
+
+- Whether the layer does anything with the entity besides dropping it: focus, subscribe, or
+  `update_entity` from generic code. Many functions reference the type name `0x14daa380`
+  (`0x84ccbe0`, `0x8536220`, `0x8540e30`, ...) and were not read. A live test with a private entity
+  answers it.
+- Who owns `key` and `h` after `+0x658`. Both are treated as moved: the no-workspace path drops them.
+- `has_opts` / `opts_vt` meaning (byte `+0x157` of a 0x157-byte options struct).
+- Whether `Window*` from the chat bar hook is the same pointer `0x697fcd6` expects. The phone modal path
+  passes its own `rcx` through unchanged.
+- Rust panics inside hook-table calls are not stopped by `__try`. Guard every precondition first
+  (workspace present, entity alive).

@@ -78,7 +78,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | ReplyTimestamp | done | native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet |
-| SendTimestamps | partial | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut works as in Vencord. Missing: the chat bar button and its date picker (Cinder has no modals yet) |
+| SendTimestamps | partial | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut works as in Vencord. Missing: the chat bar button and its date picker (modals exist now; a date input in a modal does not yet) |
 | ServerInfo | done | `runtime/plugins/serverInfo` |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
