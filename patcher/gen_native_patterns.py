@@ -83,6 +83,8 @@ FUNCS = {
     "ui_site_rail_item": 0x2a4ce1b, "ui_site_account_panel": 0x663d229, "ui_site_typing": 0x6e6d3e8,
     "ui_site_chatbar_gift": 0x1d26520, "ui_site_chatbar_gif": 0x3507e60, "ui_site_chatbar_sticker": 0x3509810,
     "ui_site_chatbar_emoji": 0x3508a20, "ui_site_chatbar_apps": 0x495bd40, "ui_site_chatbar_send": 0x6984930,
+    # Entity<RichTextState>::read, the message box text for DraftStore (runtime/ui/ui_inject.cpp)
+    "entity_read_rich_text": 0x6d5b72a,
     "composer_plus_clicked": 0x6e2a6a5, "composer_render": 0x6e371d5,
     "dm_sort_key": 0xc604810, "dm_order_update": 0xaac8790, "dm_order_rebuild": 0xaac9bb0,
 }

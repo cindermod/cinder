@@ -6,7 +6,7 @@
 // hooks that keep state (React's useState does not re-render); keep a button's state in the
 // plugin, the bar is drawn again after a click and on any change.
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
-import { ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
+import { ChannelStore, DraftStore, DraftType, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
 import { Settings } from "@api/Settings";
 
 const C = globalThis.__cinder;
@@ -45,7 +45,8 @@ function chatProps() {
         stickers: { button: true, allowSending: true, autoSuggest: true },
         submit: { button: false },
     };
-    return { channel, disabled, isEmpty: true, type, isMainChat: true, isAnyChat: true };
+    const isEmpty = !DraftStore.getDraft(channel.id, DraftType.ChannelMessage).trim();
+    return { channel, disabled, isEmpty, type, isMainChat: true, isAnyChat: true };
 }
 
 function enabled(id) {

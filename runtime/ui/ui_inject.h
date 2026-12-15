@@ -11,3 +11,7 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
+// The open message box's text, as of the last time the chat bar was built ("" before that).
+std::string ui_inject_draft();
+// Called (from the UI thread) when the message box becomes empty or stops being empty.
+void ui_inject_set_draft_listener(void (*fn)(bool empty));
