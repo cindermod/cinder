@@ -135,17 +135,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_callTimer() {
-    static const PluginDef def = {
-        .name = "CallTimer",
-        .description = "Adds a timer to vcs",
-        .authors = {"Ven"},
-        .options = {
-            {"format", OptionType::Select, "The timer format", "stopwatch",
-             {{"30d 23:00:42", "stopwatch"}, {"30d 23h 00m 42s", "human"}}},
-        },
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"CallTimer", start};
