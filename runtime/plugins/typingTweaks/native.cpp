@@ -1,8 +1,13 @@
-// TypingTweaks' alternativeFormatting: with more than three people typing, Phoenix's typing bar says
-// "**Several people** are typing...". Vencord shows "A, B, and N others are typing..." instead;
-// Cinder swaps the text through a SmolStr filter (core/smolstr.h), the plugin's typingSeveralText()
-// giving the replacement (JS: the selected channel's typing users). The names and "and N others"
-// stay in Phoenix's bold run, without role colours or avatars.
+// TypingTweaks, through a SmolStr filter (core/smolstr.h) on the strings Phoenix makes for its
+// typing bar:
+// - alternativeFormatting: with more than three people typing, Phoenix's bar says "**Several
+//   people** are typing...". Vencord shows "A, B, and N others are typing..." instead; the plugin's
+//   typingSeveralText() gives the replacement (JS: the selected channel's typing users). The names
+//   and "and N others" stay in Phoenix's bold run, without role colours or avatars.
+// - showAvatars: while Phoenix builds the typing bar (ui_inject's "typing" site is running on this
+//   thread), each name's own string gets an avatar marker before it (typingDecorate in JS;
+//   core/inline_icons.cpp draws it, fitted into the line). Phoenix builds the bar's whole text from
+//   those strings, so the marker reaches it once (decorating the whole text too drew two avatars).
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -12,6 +17,8 @@
 
 extern void vp_log(const char* fmt, ...);
 bool cinder_js_typing_several(std::string& out);   // core/js.cpp
+bool cinder_js_typing_decorate(const std::string& text, std::string& out);   // core/js.cpp
+const char* ui_inject_current_site();               // ui/ui_inject.cpp
 
 namespace {
 
@@ -24,9 +31,23 @@ const char kTail[] = " are typing...";
 
 template <size_t N> bool is(const char* p, size_t len, const char (&s)[N]) { return len == N - 1 && memcmp(p, s, len) == 0; }
 
+// Avatars: only inside the typing bar's build, for short strings.
+bool avatars(const char* ptr, size_t len, std::string& out) {
+    if (len == 0 || len > 400) return false;
+    const char* site = ui_inject_current_site();
+    if (!site || strcmp(site, "typing") != 0) return false;
+    if (!cinder_plugin_enabled("TypingTweaks", false) || !cinder_setting_bool("TypingTweaks", "showAvatars", true)) return false;
+    std::string d;
+    if (!cinder_js_typing_decorate(std::string(ptr, len), d) || d.empty()) return false;
+    static int logged = 0;
+    if (logged++ < 3) vp_log("TypingTweaks: avatars in the typing bar (%zu -> %zu bytes)", len, d.size());
+    out = std::move(d);
+    return true;
+}
+
 bool filter(const char* ptr, size_t len, std::string& out) {
     bool run = is(ptr, len, kRun), whole = !run && is(ptr, len, kWhole);
-    if (!run && !whole) return false;
+    if (!run && !whole) return avatars(ptr, len, out);
     if (!cinder_plugin_enabled("TypingTweaks", false) || !cinder_setting_bool("TypingTweaks", "alternativeFormatting", true)) return false;
     std::string text;   // "A, B, and N others are typing..."
     if (!cinder_js_typing_several(text) || text.empty()) return false;

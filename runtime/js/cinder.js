@@ -924,6 +924,19 @@
             return "";
         },
 
+        // A string of the typing bar with avatars before the names (plugins/typingTweaks/native.cpp):
+        // the first started plugin's typingDecorate(text) answer; "" keeps Phoenix's.
+        typingDecorate(text) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.typingDecorate !== "function") continue;
+                try {
+                    const t = p.typingDecorate(text);
+                    if (typeof t === "string" && t) return t.slice(0, 1000);
+                } catch (e) { report(`${p.name} typingDecorate`, e); }
+            }
+            return "";
+        },
+
         // ShowAllMessageButtons: the hover bar's extra button kinds for the selected channel ("0,1,3,...").
         messageExtraKinds() {
             return globalThis.__cinder.messageExtraKinds?.() ?? "";

@@ -23,7 +23,8 @@ export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAux
             ...buttonProps,
             "aria-label": tooltip,
             style: { padding: 4, borderRadius: 4, color: "#b5bac1", ...buttonProps?.style },
-            onClick: e => (e.button === 2 ? onContextMenu ?? onAuxClick : onClick)?.(e),
+            onClick,
+            onContextMenu: onContextMenu ?? onAuxClick,
             children,
         },
     };

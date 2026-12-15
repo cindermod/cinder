@@ -107,11 +107,15 @@ const Site kSites[] = {
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 SiteFn g_orig[kSiteCount] = {};
+thread_local const char* t_site = nullptr;   // the site whose original is running on this thread
 
 template <int I>
 void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
                 uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
+    const char* outer = t_site;
+    t_site = kSites[I].name;
     void* r = g_orig[I](sret, a1, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
+    t_site = outer;
     if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }
@@ -346,6 +350,10 @@ void ui_inject_append_draft(const std::string& text) {
     }
     native_page_request_redraw();
 }
+
+// The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right
+// now, or nullptr: lets a SmolStr filter act only inside one view (TypingTweaks' avatars).
+const char* ui_inject_current_site() { return t_site; }
 
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);

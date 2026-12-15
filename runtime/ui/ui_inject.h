@@ -11,6 +11,9 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
+// The plugin element site Phoenix is building on this thread ("typing", "account_panel", ...), or
+// nullptr outside them.
+const char* ui_inject_current_site();
 // The open message box's text, as of the last time the chat bar was built ("" before that).
 std::string ui_inject_draft();
 // Adds text at the end of the open message box (applied on the UI thread at the next chat bar

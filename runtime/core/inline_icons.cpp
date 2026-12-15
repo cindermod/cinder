@@ -84,8 +84,10 @@ bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
 }
 
 // Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ optional
-// THIN SPACE). Returns the slot or -1; *img says which kind.
-int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img) {
+// THIN SPACE). Returns the slot or -1; *img says which kind. An image marker followed by an EM SPACE
+// is an image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as
+// icons are, instead of drawing at its own size.
+int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit) {
     if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
     *img = t[i + 2] == 0x87;
     const uint8_t* v = t + i + 3;
@@ -93,7 +95,9 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img) {
     uint32_t cp = ((v[0] & 0x07u) << 18) | ((v[1] & 0x3Fu) << 12) | ((v[2] & 0x3Fu) << 6) | (v[3] & 0x3Fu);
     if (cp < 0xE0100 || cp >= 0xE0100 + kSlots) return -1;
     *len = 7;
+    *fit = false;
     if (i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x89) *len = 10;
+    else if (*img && i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x83) { *len = 10; *fit = true; }
     return (int)(cp - 0xE0100);
 }
 
@@ -160,8 +164,8 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < cap; i++) {
         size_t mlen;
-        bool img = false;
-        int slot = marker_at(t, n, i, &mlen, &img);
+        bool img = false, fit = false;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit);
         if (slot < 0) continue;
         if (img ? slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
@@ -191,13 +195,21 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         float adv = x1 - x0;
         if (img) {
             // Images draw from the marker's top-left at their own size; the element around the
-            // marker reserves the room (see the <img> conversion in js/cinder/ui.js).
+            // marker reserves the room (see the <img> conversion in js/cinder/ui.js). In text
+            // (fit), they are scaled into the marker's room and centred on the line.
             ImgSlot* m = g_imgs[slot];
             Draw& d = out[got];
             d.b[0] = x + (x0 - row_x);
             d.b[1] = y + row * lh;
             d.b[2] = m->w;
             d.b[3] = m->h;
+            if (fit) {
+                float s = min(min(adv * 0.85f, lh * 0.95f), min(m->w, m->h));
+                if (s < 4) { i += mlen - 1; continue; }
+                d.b[0] += (adv - s) / 2;
+                d.b[1] += (lh - s) / 2;
+                d.b[2] = d.b[3] = s;
+            }
             d.slot = slot;
             d.img = true;
             got++;
@@ -310,7 +322,8 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
             uint8_t* arc = m->arc.load(std::memory_order_acquire);
             if (!g_paint_image || !arc) continue;
             InterlockedIncrement64((volatile LONG64*)arc);   // paint_image takes (and drops) one reference
-            float radii[4] = {m->radius, m->radius, m->radius, m->radius};
+            float r = m->w > 0 ? m->radius * draws[i].b[2] / m->w : m->radius;   // scaled when fitted into text
+            float radii[4] = {r, r, r, r};
             void* err = g_paint_image(window, draws[i].b, draws[i].b, radii, arc, 0, 0);
             if (err) {
                 if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image %s", m->url.c_str());
@@ -411,7 +424,7 @@ std::string fetchable(std::string url) {
 
 }  // namespace
 
-std::string inline_image_marker(const std::string& url, float w, float h, float radius) {
+std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text) {
     if (!g_paint_image || url.empty() || url.size() > 4096 || !(w >= 1 && h >= 1 && w <= 4096 && h <= 4096)) return "";
     if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) return "";
     std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
@@ -458,5 +471,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
     uint32_t cp = 0xE0100 + slot;
     char m[7] = {'\xE2', '\x80', '\x87',
                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F))};
-    return std::string(m, sizeof m);
+    std::string out(m, sizeof m);
+    if (in_text) out += "\xE2\x80\x83";   // EM SPACE: room in Phoenix's text, see marker_at
+    return out;
 }
