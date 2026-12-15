@@ -337,11 +337,18 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   drops its own Arc reference (the row keeps a clone). Checked live: `#general` shows the plugin's
   name, cut with "..." at the row's width, and inline `<svg>` icons (TypingIndicator's dots) draw
   there; voice rows still go through `label_new`.
-- **Rows are not rebuilt on demand (measured Dec 15).** A log in the item builder shows it runs once
-  when the list appears and again on hover or a channel switch. A local `TYPING_START` (injected for
-  Phoenix plus fed to TypingStore) showed Phoenix's typing bar and TypingStore had the user for 10 s,
-  but the builder never ran: not after `requestRedraw()` (0x405 frame), and not after
-  `App::refresh_windows` (0x9b8b9f0) pushed from inside a frame (the call ran; the frame's update end
-  applies it). So the list keeps its built rows beyond gpui's view cache; an update needs a notify on
-  the channel list's own entity (not found yet). Same reason an animated icon stays on its first frame.
-  (3.5's "requestRedraw updates voice rows" was most likely Phoenix rebuilding the voice rows itself.)
+- **Rows are not rebuilt on demand (measured Dec 15).** What was measured, with a log in the item
+  builder `0xffb964e` and in the list's row renderer `0xffda330` (the builder's caller, at
+  `0xffdad2a`):
+  - The builder ran once when the forge's list appeared, and not again on hover (the renderer did
+    run again then, without calling the builder) or after any of the attempts below.
+  - A local `TYPING_START` (injected for Phoenix plus fed to TypingStore) showed Phoenix's own typing
+    bar, and TypingStore held the user for 10 s, but the builder never ran after: `requestRedraw()`
+    (a 0x405 frame), `App::refresh_windows` (`0x9b8b9f0`) called from a window message or from a text
+    paint (the call returned normally both times), or `App::notify` (`0x9b8e350`) on the entity id at
+    renderer `self+0x38` (`1:0x3a`).
+  - Not known: why. The renderer dispatches on a row kind byte (5 and 6 take different paths) and may
+    keep per-row results; `App::notify` with the right row entity may still work. An animated icon
+    stays on its first frame for the same reason.
+- The tag-25 (Arc) name path is safe: with a 26-byte plugin name, the Arc's strong count was 3 after
+  the builder returned (the row took clones), so dropping our own reference is correct.
