@@ -17,9 +17,11 @@
 #include <atomic>
 #include <cstdint>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -41,7 +43,7 @@ enum Fn {
     F_SW_NEW, F_SW_LABEL, F_SW_DESC, F_SW_ROW, F_ALLOC, F_WNDPROC,
     F_ITEMS_CENTER, F_CHILD_ANY, F_BTN_NEW, F_CHILD_BTN,
     F_SEL_NEW, F_SEL_LABEL, F_SEL_OPT_NEW, F_SEL_OPTIONS, F_SEL_VALUE, F_SEL_INTO_ANY,
-    F_FIELD_NEW, F_INPUT_NEW, F_INPUT_PLACEHOLDER, F_CHILD_INPUT, F_ENTITY_GET, F_FIELD_TEXT, F_DEFERRED_ANY, F_COUNT
+    F_FIELD_NEW, F_INPUT_NEW, F_INPUT_PLACEHOLDER, F_CHILD_INPUT, F_ENTITY_GET, F_FIELD_TEXT, F_DEFERRED_ANY, F_UPDATE_ENTITY, F_SET_VALUE_CALL, F_COUNT
 };
 
 struct FnSpec { const char* name; uint32_t rva; uint8_t head[16]; };
@@ -80,6 +82,10 @@ const FnSpec kFns[F_COUNT] = {
     {"field_state_text", 0x952f3f0, {0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x88,0x00,0x00,0x00,0x48}},
     // AnyElement::new::<gpui::Deferred>(out, Deferred{child: AnyElement (0x20), priority: usize})
     {"deferred_into_any", 0x9e47dc0, {0x55,0x56,0x53,0x48,0x81,0xec,0xc0,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00}},
+    // App::update_entity (dyn): (App*, const Entity*, type name, len, env, FnMut vtable)
+    {"update_entity", 0x9b8cef0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x68}},
+    // Discord's FieldState::set_value closure (call_mut); its vtable is found from it at init
+    {"field_set_value_call", 0x45a7a10, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0x88,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}},
 };
 
 void* g_fn[F_COUNT] = {};
@@ -129,6 +135,7 @@ using InputNew = void* (*)(void* out, const void* entity);
 using InputStr = void* (*)(void* out, void* self, SStr* s);
 using EntityGet = void* (*)(void* map, uint32_t id_lo, uint32_t id_hi);
 using FieldText = SStr* (*)(SStr* out, void* field, void* app);
+using UpdateEntity = void (*)(void* app, const void* entity, const char* type_name, size_t name_len, void* env, const void* vtable);
 
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
@@ -567,6 +574,8 @@ void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOptio
     add_select(parent, std::string("cinder-op-") + p.name + "-" + o.key, title, labels, picked, action(K_SELECT, pi, oi));
 }
 
+bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric = false);
+
 void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
     std::string title = title_of(o.key);
     switch (o.type) {
@@ -577,6 +586,14 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
             break;
         }
         case OptionType::Number: {
+            if (o.markers.empty()) {
+                // A plain NUMBER: a text field, as in Vencord; text that is not a number is not saved.
+                add_text(root, pooled(title));
+                if (add_string_field(root, p, o, true)) {
+                    if (o.description && *o.description) add_text(root, o.description);
+                    break;
+                }
+            }
             DivBuf r;
             row(r);
             std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
@@ -589,6 +606,13 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
         }
         case OptionType::Select:
             if (!o.choices.empty()) { add_select(root, p, pi, o, oi); break; }
+            [[fallthrough]];
+        case OptionType::String:
+            add_text(root, pooled(title));
+            if (add_string_field(root, p, o)) {
+                if (o.description && *o.description) add_text(root, o.description);
+                break;
+            }
             [[fallthrough]];
         default: {
             std::string v = json_text(option_value(p, o));
@@ -640,6 +664,85 @@ std::string search_text() {
     std::string r = sstr_text(t);
     sstr_release(t);
     return r;
+}
+
+// String options: one Phoenix text field each, made the first time the option is shown and kept
+// for the session (like the search field). The field starts with the stored value, set through
+// Discord's own FieldState::set_value closure; after that every frame compares the field's text
+// with the last value synced: a change there is typing and is saved, while a stored value that
+// changed elsewhere (an import, a plugin) is pushed into the field.
+// synced: the field's text when last looked at; stored: the setting's text then. Typing changes
+// the first, an outside change the second, so a number half typed ("2.") is never overwritten.
+struct alignas(16) StringField { uint8_t entity[0x20]; std::string synced, stored; };
+std::unordered_map<std::string, StringField*> g_string_fields;   // "plugin\0key" -> field (leaked)
+const void* g_set_value_vtable = nullptr;
+
+struct RustString { size_t cap; const char* ptr; size_t len; };
+const char kFieldStateType[] = "mana_gpui::field_state::FieldState";
+
+bool field_set(StringField& f, const std::string& text) {
+    RustString s{0, text.data(), text.size()};   // cap 0: Phoenix copies the bytes, never frees ours
+    uint8_t done = 0;
+    struct { RustString* value; const void* field; uint8_t* done; } env{&s, f.entity, &done};
+    fn<UpdateEntity>(F_UPDATE_ENTITY)(g_app, f.entity, kFieldStateType, sizeof kFieldStateType - 1, &env, g_set_value_vtable);
+    return done == 1;
+}
+
+std::string field_text(const StringField& f) {
+    uint32_t id_lo, id_hi;
+    memcpy(&id_lo, f.entity, 4);
+    memcpy(&id_hi, f.entity + 4, 4);
+    void* field = fn<EntityGet>(F_ENTITY_GET)((uint8_t*)g_app + 0x28, id_lo, id_hi);
+    if (!field) return f.synced;
+    SStr t{};
+    fn<FieldText>(F_FIELD_TEXT)(&t, field, g_app);
+    std::string r = sstr_text(t);
+    sstr_release(t);
+    return r;
+}
+
+// Adds the option's text field; false when this build has no way to set a field's text.
+bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric) {
+    if (!g_set_value_vtable || !g_app || !g_window) return false;
+    auto stored_text = [&] {
+        nlohmann::json v = option_value(p, o);
+        return v.is_string() ? v.get<std::string>() : v.is_null() ? std::string() : v.dump();
+    };
+    std::string stored = stored_text();
+    auto save = [&](const std::string& text) {
+        if (!numeric) { cinder_setting_set_string(p.name, o.key, text); return; }
+        const char* s = text.c_str();
+        char* end = nullptr;
+        double d = strtod(s, &end);
+        while (end && *end == ' ') end++;
+        if (!text.empty() && end && *end == 0 && std::isfinite(d)) cinder_setting_set_number(p.name, o.key, d);
+    };
+    std::string key = std::string(p.name) + '\0' + o.key;
+    StringField*& f = g_string_fields[key];
+    if (!f) {
+        f = new StringField{};
+        fn<FieldNew>(F_FIELD_NEW)(f->entity, g_app, g_window);
+        if (!stored.empty() && !field_set(*f, stored)) vp_log("native page: could not fill %s.%s", p.name, o.key);
+        f->synced = f->stored = stored;
+    } else {
+        std::string cur = field_text(*f);
+        if (cur != f->synced) {
+            save(cur);
+            f->synced = cur;
+            f->stored = stored_text();
+        } else if (stored != f->stored) {
+            field_set(*f, stored);
+            f->synced = f->stored = stored;
+        }
+    }
+    InputBuf a, b;
+    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+    SStr ph = sstr(o.description && *o.description ? o.description : "");
+    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
+    DivBuf t;
+    fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+    memcpy(root.b, t.b, kDiv);
+    return true;
 }
 
 void add_search(DivBuf& root) {
@@ -796,6 +899,26 @@ uint32_t find_token_offset(const uint8_t* wndproc) {
 }
 
 std::atomic<int> g_builds{0};
+
+// The FnMut vtable {drop, size 0x18, align 8, call_once, call_mut} whose call_mut is Discord's
+// set_value closure. 2.0.101321 has it at 0x11b56348; otherwise .rdata is scanned for it.
+const void* find_set_value_vtable(uint8_t* exe) {
+    if (!g_fn[F_SET_VALUE_CALL] || !g_fn[F_UPDATE_ENTITY]) return nullptr;
+    const uint64_t call = (uint64_t)g_fn[F_SET_VALUE_CALL];
+    auto is_vt = [&](const uint64_t* q) { return q[1] == 0x18 && q[2] == 8 && q[4] == call; };
+    const uint64_t* fixed = (const uint64_t*)(exe + 0x11b56348);
+    auto* dos = (IMAGE_DOS_HEADER*)exe;
+    auto* nt = (IMAGE_NT_HEADERS64*)(exe + dos->e_lfanew);
+    if (0x11b56348 + 0x28 <= nt->OptionalHeader.SizeOfImage && is_vt(fixed)) return fixed;
+    auto* sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
+        if (memcmp(sec->Name, ".rdata", 6) != 0) continue;
+        const uint64_t* q = (const uint64_t*)(exe + sec->VirtualAddress);
+        size_t n = sec->Misc.VirtualSize / 8;
+        for (size_t k = 0; k + 5 <= n; k++) if (q[k + 4] == call && is_vt(q + k)) return q + k;
+    }
+    return nullptr;
+}
 }  // namespace
 
 // Each function is taken from vp-symbols.json ("ui_<name>", found by pattern when the patcher
@@ -814,6 +937,8 @@ bool native_page_init(uint8_t* exe) {
             vp_log("native page: spacing not found, using 4px steps");
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
+        } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
+            vp_log("native page: %s not found, text options read-only", kFns[i].name);
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i].name);
             return false;
@@ -821,6 +946,8 @@ bool native_page_init(uint8_t* exe) {
         g_fn[i] = p;
     }
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
+    g_set_value_vtable = find_set_value_vtable(exe);
+    if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
     g_token_off = find_token_offset((const uint8_t*)g_fn[F_WNDPROC]);
     vp_log("native page: ready (redraw token at +%#x)", g_token_off);
     g_ready = true;
