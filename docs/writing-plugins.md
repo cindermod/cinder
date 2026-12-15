@@ -133,7 +133,9 @@ a second, and `useStateFromStores` reads the stores at that moment.
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
-  `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`.
+  `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
+  (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
+  `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
 - `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup).
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
   (`MESSAGE_CREATE` gets `{ channelId, guildId, message, optimistic }`, `MESSAGE_DELETE` gets

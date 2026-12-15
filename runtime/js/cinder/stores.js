@@ -779,7 +779,12 @@ C.channelById = id => channels.get(id);
 C.navMenuProps = (navId, a, b) => {
     switch (navId) {
         case "user-context":
-            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: undefined };
+        {
+            // Phoenix builds one user menu for every place; with a DM open with them, it is the
+            // menu of that DM row as well, so `channel` is the DM (as on Vencord's DM rows).
+            const dm = b ? undefined : ChannelStore.getDMFromUserId?.(a);
+            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: dm ? channels.get(dm) : undefined };
+        }
         case "channel-context":
         case "gdm-context":
         case "thread-context": {
