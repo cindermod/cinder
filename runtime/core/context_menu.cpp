@@ -312,14 +312,19 @@ bool build_donor(uint8_t* out, uint8_t* ctx) {
 
 // Each menu section has its own iterator; they are interleaved. Per iterator: whether it is the main
 // section and how many of our items it has appended.
-struct IterState { uint8_t* iter; bool main; size_t added; };
+// Phoenix builds the message menu with an outer iterator that yields each group's first item and
+// an inner one per group for the rest. Plugin items go at the end of the main group's inner
+// iterator. The outer one also yields one main-section item (the main group's first, copy-text) and
+// returns None for a group whose first item a plugin hid, so an iterator counts as the main group's
+// only after two main-section items.
+struct IterState { uint8_t* iter; uint8_t mains; bool main; size_t added; };
 thread_local IterState t_iters[16];
 
 IterState* iter_state(uint8_t* iter, bool create) {
     for (IterState& s : t_iters) if (s.iter == iter) return &s;
     if (!create) return nullptr;
-    for (IterState& s : t_iters) if (!s.iter) { s = {iter, false, 0}; return &s; }
-    t_iters[0] = {iter, false, 0};
+    for (IterState& s : t_iters) if (!s.iter) { s = {iter, 0, false, 0}; return &s; }
+    t_iters[0] = {iter, 0, false, 0};
     return &t_iters[0];
 }
 
@@ -334,8 +339,8 @@ uint8_t* __fastcall next_hook(uint8_t* out, uint8_t* iter) {
     uint8_t* r = g_next_orig(out, iter);
     if (*(uint64_t*)out != kNone) {
         IterState* st = iter_state(iter, true);
-        if (st->added) *st = {iter, false, 0};   // address reused by a new menu build
-        if (t_last_kind != 0xff && is_main_kind(t_last_kind)) st->main = true;
+        if (st->added) *st = {iter, 0, false, 0};   // address reused by a new menu build
+        if (t_last_kind != 0xff && is_main_kind(t_last_kind) && ++st->mains >= 2) st->main = true;
         return r;
     }
     IterState* st = iter_state(iter, false);
