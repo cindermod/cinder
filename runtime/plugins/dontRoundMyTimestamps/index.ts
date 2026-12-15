@@ -1,0 +1,17 @@
+/*
+ * Cinder port of Vencord's DontRoundMyTimestamps (Devs.Lexi).
+ *
+ * What it does on Phoenix: relative timestamps round down (Vencord sets
+ * moment.relativeTimeRounding(Math.floor); Phoenix's relative time is native).
+ * The drawing happens in Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
+ * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled.
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    name: "DontRoundMyTimestamps",
+    description: "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y",
+    authors: [Devs.Lexi],
+});
