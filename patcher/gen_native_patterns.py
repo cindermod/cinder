@@ -71,6 +71,8 @@ FUNCS = {
     "member_row_a": 0xbd8f440, "member_row_b": 0xbd93a0b, "member_row_c": 0xf4dd4f9,
     # toasts (runtime/core/toast.cpp)
     "toast_show": 0x82c6dc7, "paint_svg": 0x9bd7970,
+    # notices (runtime/core/notice.cpp)
+    "shown_notice_get": 0x72e0f72, "shown_notice_dismiss_click": 0x65d4660, "string_clone": 0x9cafef0,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 

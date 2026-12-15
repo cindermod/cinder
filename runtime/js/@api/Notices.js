@@ -1,24 +1,93 @@
-// Vencord's Notices API (a banner at the top of Discord). Phoenix has no banner slot for mods,
-// so a notice becomes a Windows notification; clicking it runs the notice's button callback.
+// Vencord: src/api/Notices.tsx. A notice is Discord's bar across the top of the window; on Phoenix
+// it is shown in Phoenix's own notice bar (core/notice.cpp): the message's text, the notice's
+// button (buttonText, runs callback) and Phoenix's Dismiss button as the close button. One notice
+// at a time, the rest wait in noticesQueue, as in Vencord. Without the bar (another Discord build)
+// a notice becomes a Windows notification; clicking it runs the callback.
 import { showNotification } from "@api/Notifications";
 
-export const NoticeColors = { DEFAULT: "default", NEUTRAL: "neutral", BRAND: "brand", WARNING: "warning", DANGER: "danger", INFO: "info", STREAMER_MODE: "streamer-mode", CUSTOM: "custom", PREMIUM_TIER_0: "premium-tier-0", PREMIUM_TIER_1: "premium-tier-1", PREMIUM_TIER_2: "premium-tier-2" };
+const C = globalThis.__cinder;
+const N = globalThis.__native;
+
+export const NoticeColors = { DEFAULT: "default", NEUTRAL: "neutral", BRAND: "brand", WARNING: "warning", DANGER: "danger", INFO: "info", STREAMER_MODE: "streamer-mode", CUSTOM: "custom", SPOTIFY: "spotify", PLAYSTATION: "playstation", PREMIUM_TIER_0: "premium-tier-0", PREMIUM_TIER_1: "premium-tier-1", PREMIUM_TIER_2: "premium-tier-2" };
+// Phoenix's notice colour enum, in the same order as Discord's NoticeColors.
+const COLOUR_INDEX = Object.fromEntries(Object.values(NoticeColors).map((c, i) => [c, i]));
 export const VENCORD_NOTICE_TYPE = "VencordNotice";
 export const noticesQueue = [];
-export let currentNotice;
+export let currentNotice = undefined;
 
-const text = n => typeof n === "string" ? n : Array.isArray(n) ? n.map(text).join("") : n?.props?.children != null ? text(n.props.children) : String(n ?? "");
+let nextId = 1;
+const text = n => n == null || typeof n === "boolean" ? "" : typeof n === "string" || typeof n === "number" ? String(n)
+    : Array.isArray(n) ? n.map(text).join("") : n?.props?.children != null ? text(n.props.children) : "";
 
-export function showNotice(messageOrNotice, buttonText, onOkClick) {
-    const n = typeof messageOrNotice === "object" && messageOrNotice && "message" in messageOrNotice && !messageOrNotice.props
-        ? messageOrNotice
-        : { message: messageOrNotice, buttonText, onOkClick };
+export function dismissNotice(notice) {
+    if (notice?.cinderId) N.noticeClear?.(notice.cinderId);
+}
+
+export async function popNotice() {
+    const notice = currentNotice;
+    if (notice) {
+        currentNotice = undefined;
+        await dismissNotice(notice);
+    }
+    nextNotice();
+}
+
+export function nextNotice() {
+    currentNotice = noticesQueue.shift();
+    if (!currentNotice) return;
+    const n = currentNotice;
+    const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0);
+    if (shown) return;
+    // No notice bar on this build: a Windows notification instead.
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
-        onClick: () => (n.onOkClick ?? n.onClick)?.(),
+        onClick: () => n.callback({ event: undefined }),
     });
+    currentNotice = undefined;
+    nextNotice();
 }
-export function dismissNotice() { }
-export function popNotice() { }
-export function nextNotice() { }
+
+C.noticeEvent = (id, what) => {
+    const n = currentNotice;
+    if (!n || String(n.cinderId) !== String(id)) return;
+    try {
+        if (what === "button") n.callback({ event: undefined });
+        else { currentNotice = undefined; nextNotice(); }   // closed with Dismiss, or replaced
+    } catch (e) { C.report("notice", e); }
+};
+
+function buildLegacyNotice(message, buttonText, onOkClick) {
+    return { message, buttonText, callback: onOkClick };
+}
+
+export function showNotice(messageOrNotice, buttonText, onOkClick) {
+    const notice = messageOrNotice && typeof messageOrNotice === "object" && "message" in messageOrNotice && !messageOrNotice.props
+        ? messageOrNotice
+        : buildLegacyNotice(messageOrNotice, buttonText, onOkClick);
+
+    const fullNotice = {
+        id: String(nextId),
+        cinderId: nextId++,
+        ...notice,
+        // Vencord defaults the button to "Dismiss"; Phoenix's bar has its own Dismiss button, so
+        // without buttonText and callback there is no second one.
+        buttonText: notice.buttonText || (notice.callback ? "Dismiss" : ""),
+        callback(event) {
+            const dismiss = async () => {
+                if (currentNotice === fullNotice) {
+                    currentNotice = undefined;
+                    await dismissNotice(fullNotice);
+                    nextNotice();
+                }
+            };
+            if (notice.callback) notice.callback({ event, dismiss });
+            else dismiss();
+        },
+        type: VENCORD_NOTICE_TYPE,
+    };
+    noticesQueue.push(fullNotice);
+    if (!currentNotice) nextNotice();
+}
+
+export function _renderNotice() { return null; }

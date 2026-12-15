@@ -396,6 +396,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     { extern bool toast_install(uint8_t*); toast_install(exe); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+    { extern bool notice_install(uint8_t*); notice_install(exe); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
