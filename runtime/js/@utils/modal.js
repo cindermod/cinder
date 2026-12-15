@@ -24,7 +24,8 @@ const N = globalThis.__native;
 
 export const ModalSize = { SMALL: "small", MEDIUM: "medium", LARGE: "large", DYNAMIC: "dynamic" };
 export const ModalTransitionState = { ENTERING: 0, ENTERED: 1, EXITING: 2, EXITED: 3, HIDDEN: 4 };
-const WIDTH = { small: 440, medium: 600, large: 800 };
+// Discord's newer Modal takes sm/md/lg/xl.
+const WIDTH = { small: 440, medium: 600, large: 800, sm: 440, md: 600, lg: 800, xl: 960 };
 
 const open = new Map();   // key -> { renderer, onCloseCallback }
 let nextKey = 1;
@@ -97,7 +98,8 @@ export function ModalHeader({ children, separator = true, style }) {
 }
 
 export function ModalContent({ children, style }) {
-    return C.h("div", { style: { display: "flex", flexDirection: "column", padding: "0 16px 16px 16px", gap: 8, ...style } }, children);
+    // Scrolls past 520 px, as Discord's modal content does (Cinder cannot read the window's height yet).
+    return C.h("div", { style: { display: "flex", flexDirection: "column", padding: "0 16px 16px 16px", gap: 8, maxHeight: 520, overflowY: "auto", ...style } }, children);
 }
 
 export function ModalFooter({ children, style }) {

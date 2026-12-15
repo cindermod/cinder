@@ -20,6 +20,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <deque>
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -1081,7 +1083,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // onChange); a "v" from JS that differs from both is pushed into the field (a controlled value).
 // Needs the App and Window of the render (native_tree_set_context); without them the placeholder
 // is drawn as text.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; };
+// "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
+// has gone further since, not a new value, and must not overwrite the field.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
@@ -1107,13 +1111,18 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     } else {
         std::string cur;
         if (entity_field_text(app, f->entity, cur)) {
+            bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
+            if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
             if (cur != f->synced) {
                 f->synced = cur;
+                f->sent.push_back(cur);
+                if (f->sent.size() > 8) f->sent.pop_front();
                 if (g_tree_input_cb) g_tree_input_cb(id, cur);
                 if (has_v) f->pushed = v;
-            } else if (has_v && v != f->pushed && v != cur) {
+            } else if (has_v && v != f->pushed && v != cur && !echo) {
                 entity_field_set(app, f->entity, v);
                 f->synced = f->pushed = v;
+                f->sent.clear();
             } else if (has_v) {
                 f->pushed = v;
             }
@@ -1176,7 +1185,11 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
 constexpr size_t kStyleBox = 0x410;
 constexpr size_t kTextColor = 0x88, kFontWeight = 0x30, kFontSize = 0x38, kPadding = 0x198, kMargin = 0x218,
                  kWidth = 0x1e8, kHeight = 0x1f0, kBackground = 0x150, kRadius = 0x130, kJustify = 0x27c,
-                 kAlignItems = 0x279, kCursor = 0x27d;
+                 kAlignItems = 0x279, kCursor = 0x27d, kOverflowX = 0x270, kOverflowY = 0x271, kMaxHeight = 0x210;
+// Interactivity: element_id (Option<ElementId>; tag byte 0xff = None, 2 = Name with a SmolStr at +8),
+// seen in mana's Scroll component (0x98d8050), which gives its div the id "mana-scroll" when it has
+// none. gpui keeps a scrolled element's offset in element state, which needs an id.
+constexpr size_t kElementId = 0x390;
 
 void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
 // 0xRRGGBBAA -> gpui Hsla (h, s, l, a in 0..1).
@@ -1231,6 +1244,20 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
+    if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
+    // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
+    // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
+    std::string sid = st.value("sid", std::string());
+    if (st.value("scroll", 0) && !sid.empty() && sid.size() < 0x18) {
+        if (inter[kElementId] == 0xff) {
+            memset(inter + kElementId, 0, 0x20);
+            inter[kElementId] = 2;
+            inter[kElementId + 8] = (uint8_t)sid.size();
+            memcpy(inter + kElementId + 9, sid.data(), sid.size());
+        }
+        S[kOverflowY] = 3;
+    }
 }
 
 }  // namespace

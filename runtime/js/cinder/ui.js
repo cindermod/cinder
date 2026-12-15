@@ -61,6 +61,10 @@ function styleOf(type, p) {
     if (s.width === "100%") st.fullWidth = 1;
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
+    if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    const ov = s.overflowY ?? s.overflow;
+    if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
+    else if (ov === "hidden" || ov === "clip") st.clip = 1;
     if (s.textAlign === "center") st.center = 1;
     const J = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
     const A = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
@@ -81,7 +85,16 @@ let nextClick = 1;
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
-let inputPrefix = "", inputSeq = 0;
+let inputPrefix = "", inputSeq = 0, scrollSeq = 0;
+
+// A scrolling box keeps its offset under an element id, so it needs one that stays the same from
+// one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
+// scrolling boxes. Phoenix keeps ids of up to 23 bytes inline.
+function scrollId() {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < inputPrefix.length; i++) h = Math.imul(h ^ inputPrefix.charCodeAt(i), 0x01000193);
+    return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
+}
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
 function convert(node, out, clicks) {
@@ -134,6 +147,7 @@ export function describe(tree, clicks = [], prefix = "") {
     const out = [];
     inputPrefix = prefix;
     inputSeq = 0;
+    scrollSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
     if (!out.length) return null;
     return out.length === 1 && out[0].t === "div" ? out[0] : { t: "div", dir: "col", st: {}, c: out };

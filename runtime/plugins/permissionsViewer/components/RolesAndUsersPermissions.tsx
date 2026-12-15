@@ -1,0 +1,139 @@
+/*
+ * Vencord: src/plugins/permissionsViewer/components/RolesAndUsersPermissions.tsx, on Cinder's
+ * element trees: the list (roles, members, the owner) on the left, the selected one's allowed and
+ * denied permissions on the right.
+ */
+
+import ErrorBoundary from "@components/ErrorBoundary";
+import { Paragraph } from "@components/Paragraph";
+import { GuildRoleStore, Modal, openModal, PermissionsBits, UserStore, useState } from "@webpack/common";
+
+import { PermissionOverwriteType } from "..";
+
+// Discord's permission titles (Vencord reads them from Discord's permission spec map).
+const TITLES: Record<string, string> = {
+    CREATE_INSTANT_INVITE: "Create Invite", KICK_MEMBERS: "Kick Members", BAN_MEMBERS: "Ban Members",
+    ADMINISTRATOR: "Administrator", MANAGE_CHANNELS: "Manage Channels", MANAGE_GUILD: "Manage Server",
+    ADD_REACTIONS: "Add Reactions", VIEW_AUDIT_LOG: "View Audit Log", PRIORITY_SPEAKER: "Priority Speaker",
+    STREAM: "Video", VIEW_CHANNEL: "View Channels", SEND_MESSAGES: "Send Messages",
+    SEND_TTS_MESSAGES: "Send Text-to-Speech Messages", MANAGE_MESSAGES: "Manage Messages", EMBED_LINKS: "Embed Links",
+    ATTACH_FILES: "Attach Files", READ_MESSAGE_HISTORY: "Read Message History",
+    MENTION_EVERYONE: "Mention @everyone, @here, and All Roles", USE_EXTERNAL_EMOJIS: "Use External Emoji",
+    VIEW_GUILD_ANALYTICS: "View Server Insights", CONNECT: "Connect", SPEAK: "Speak", MUTE_MEMBERS: "Mute Members",
+    DEAFEN_MEMBERS: "Deafen Members", MOVE_MEMBERS: "Move Members", USE_VAD: "Use Voice Activity",
+    CHANGE_NICKNAME: "Change Nickname", MANAGE_NICKNAMES: "Manage Nicknames", MANAGE_ROLES: "Manage Roles",
+    MANAGE_WEBHOOKS: "Manage Webhooks", MANAGE_GUILD_EXPRESSIONS: "Manage Expressions",
+    USE_APPLICATION_COMMANDS: "Use Application Commands", REQUEST_TO_SPEAK: "Request to Speak",
+    MANAGE_EVENTS: "Manage Events", MANAGE_THREADS: "Manage Threads", CREATE_PUBLIC_THREADS: "Create Public Threads",
+    CREATE_PRIVATE_THREADS: "Create Private Threads", USE_EXTERNAL_STICKERS: "Use External Stickers",
+    SEND_MESSAGES_IN_THREADS: "Send Messages in Threads", USE_EMBEDDED_ACTIVITIES: "Use Activities",
+    MODERATE_MEMBERS: "Timeout Members", VIEW_CREATOR_MONETIZATION_ANALYTICS: "View Server Subscription Insights",
+    USE_SOUNDBOARD: "Use Soundboard", CREATE_GUILD_EXPRESSIONS: "Create Expressions", CREATE_EVENTS: "Create Events",
+    USE_EXTERNAL_SOUNDS: "Use External Sounds", SEND_VOICE_MESSAGES: "Send Voice Messages",
+    SET_VOICE_CHANNEL_STATUS: "Set Voice Channel Status", SEND_POLLS: "Create Polls", USE_EXTERNAL_APPS: "Use External Apps",
+    PIN_MESSAGES: "Pin Messages", BYPASS_SLOWMODE: "Bypass Slowmode",
+};
+
+
+function roleColor(role: any) {
+    if (role?.colorString) return role.colorString;
+    return role?.color ? "#" + Number(role.color).toString(16).padStart(6, "0") : "#80848e";
+}
+
+function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, header }: { permissions: any[]; guild: any; modalProps: any; header: string; }) {
+    const [selectedItemIndex, selectItem] = useState(0);
+    const selectedItem = permissions[selectedItemIndex];
+
+    const roles = GuildRoleStore.getRolesSnapshot(guild.id);
+
+    return (
+        <Modal
+            {...modalProps}
+            size="xl"
+            title={`${header} Permissions`}
+        >
+            {!selectedItem && (
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: 24 }}>
+                    <Paragraph size="lg">No permissions to display!</Paragraph>
+                </div>
+            )}
+
+            {selectedItem && (
+                <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                    <div style={{ display: "flex", flexDirection: "column", width: 260, maxHeight: 460, overflowY: "auto", gap: 2 }}>
+                        {permissions.map((permission, index) => {
+                            const user = UserStore.getUser(permission.id ?? "");
+                            const role = roles[permission.id ?? ""];
+                            const active = selectedItemIndex === index;
+
+                            return (
+                                <div
+                                    key={index}
+                                    style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 4, background: active ? "#404249" : undefined }}
+                                    onClick={() => selectItem(index)}
+                                >
+                                    {(permission.type === PermissionOverwriteType.ROLE || permission.type === PermissionOverwriteType.OWNER) && (
+                                        <span style={{ color: roleColor(role) }}>●</span>
+                                    )}
+                                    <span style={{ color: active ? "#ffffff" : "var(--interactive-normal)" }}>
+                                        {
+                                            permission.type === PermissionOverwriteType.ROLE
+                                                ? (permission.id === guild.id ? "@everyone" : role?.name ?? permission.name ?? "Unknown Role")
+                                                : permission.type === PermissionOverwriteType.MEMBER
+                                                    ? (user != null && (user.globalName ?? user.global_name ?? user.username)) || "Unknown User"
+                                                    : "@owner 👑"
+                                        }
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <div style={{ width: 1, background: "var(--background-modifier-accent)" }} />
+                    <div style={{ display: "flex", flexDirection: "column", width: 640, maxHeight: 460, overflowY: "auto", gap: 2 }}>
+                        {Object.entries(PermissionsBits as Record<string, bigint>).map(([name, bit]) => {
+                            const overrideType = (() => {
+                                const { permissions, overwriteAllow, overwriteDeny } = selectedItem;
+
+                                if (permissions != null)
+                                    return (permissions & bit) === bit
+                                        ? "allowed"
+                                        : "denied";
+
+                                if (overwriteAllow && (overwriteAllow & bit) === bit)
+                                    return "allowed";
+                                if (overwriteDeny && (overwriteDeny & bit) === bit)
+                                    return "denied";
+
+                                return "default";
+                            })();
+
+                            if (overrideType === "default") return null;
+
+                            return (
+                                <div key={name} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "6px 8px" }}>
+                                    {overrideType === "allowed"
+                                        ? <span style={{ color: "#23a55a", fontWeight: 700 }}>✓</span>
+                                        : <span style={{ color: "#f23f43", fontWeight: 700 }}>✕</span>}
+                                    <Paragraph size="md">{TITLES[name] ?? name}</Paragraph>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+        </Modal>
+    );
+}
+
+const RolesAndUsersPermissions = ErrorBoundary.wrap(RolesAndUsersPermissionsComponent);
+
+export default function openRolesAndUsersPermissionsModal(permissions: any[], guild: any, header: string) {
+    return openModal(modalProps => (
+        <RolesAndUsersPermissions
+            modalProps={modalProps}
+            permissions={permissions}
+            guild={guild}
+            header={header}
+        />
+    ));
+}

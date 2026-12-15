@@ -1,0 +1,37 @@
+/*
+ * Vencord: src/plugins/serverInfo/UserRow.tsx. Discord's UserInfo (avatar, name, account name,
+ * activity) is drawn as the status dot, the display name and the username; a click opens the
+ * profile.
+ */
+
+import ErrorBoundary from "@components/ErrorBoundary";
+import { openUserProfile } from "@utils/discord";
+import { PresenceStore, UserStore, useStatusFillColor } from "@webpack/common";
+
+export const UserRow = ({ id }: { id: string; guildId: string; }) => {
+    const user = UserStore.getUser(id);
+    const status = PresenceStore.getStatus(id);
+    const color = useStatusFillColor(status);
+
+    if (!user) return null;
+
+    const custom = PresenceStore.getActivities(id).find((a: any) => a.type === 4)?.state;
+
+    return (
+        <ErrorBoundary noop>
+            <div
+                style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12, padding: "8px 8px", borderRadius: 8 }}
+                onClick={() => openUserProfile(id)}
+            >
+                <span style={{ color }}>●</span>
+                <div style={{ display: "flex", flexDirection: "column" }}>
+                    <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
+                        <span style={{ color: "var(--header-primary, #f2f3f5)", fontWeight: 600 }}>{user.globalName ?? user.global_name ?? user.username}</span>
+                        <span style={{ color: "var(--text-muted)" }}>{user.username}</span>
+                    </div>
+                    {custom && <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{custom}</span>}
+                </div>
+            </div>
+        </ErrorBoundary>
+    );
+};
