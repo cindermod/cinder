@@ -47,7 +47,7 @@ Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
-| MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour; DM list not yet |
+| MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour. DM list (`ui/dm_row.cpp`, `props.type` "dm" with `channel`): only rows whose user has a display name style so far; plain-name rows (seen: a bot, Discord's system DM) not yet |
 | MessageAccessoriesAPI | core | `runtime/js/@api/MessageAccessories.js` (a slot per message row, `ui/ui_inject.cpp`) |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
@@ -70,7 +70,7 @@ Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers, "Add Category" names it Pinned) |
-| PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages and after the name in the server member list; tooltips and profile badges not on Phoenix yet |
+| PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows (those with a styled name, see MemberListDecoratorsAPI); tooltips and profile badges not on Phoenix yet |
 | PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |

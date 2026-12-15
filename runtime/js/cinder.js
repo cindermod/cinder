@@ -783,6 +783,14 @@
             const user = globalThis.__cinder.userById?.(userId) ?? { id: userId };
             return decorate({ type: "guild", user, guildId, isOwner: isOwner === "1" });
         },
+        // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
+        dmDecoration(channelId, userId) {
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
+            const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
+            if (!uid) return "";
+            const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
+            return decorate({ type: "dm", user, channel, isOwner: false });
+        },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
         // The author name in a message header (ui/message_header.cpp): the first started plugin's
