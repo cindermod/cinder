@@ -49,7 +49,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
-          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, kFns };
+          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD, kFns };
 struct Def { const char* name; uintptr_t rva; const char* head; };   // 32-byte head
 const Def kDef[kFns] = {
     {"menu_user_build", 0x152e280, "554157415641554154565753b868160000e8ca92950f4829c4488dac24800000"},
@@ -78,6 +78,9 @@ const Def kDef[kFns] = {
     // (a1, &request, a2, a3) with the click's three arguments: the user menu's "Profile" item (its
     // overlay variant, 0x145bae0) opens Phoenix's full profile through this
     {"user_profile_open", 0x8355bfe, "55415741565657534881eca8000000488dac248000000048c74520feffffff4c"},
+    // (out Vec<MenuItem>, &message, ...): a search result's menu (Pin, Mark Unread, Copy Message Link,
+    // Delete, Copy Message ID, Copy Author ID); called by the result's right-click handler 0xa05940
+    {"menu_search_result_build", 0xa8c180, "5541574156415541545657534881ec880a0000488dac248000000048c785000a"},
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -274,6 +277,47 @@ u64 __fastcall user_collect_hook(ARGS20) {
         append_a((void*)a2, t_ctx);
     }
     return g_orig[USER_COLLECT](PASS20);
+}
+
+// ---- search results (FullSearchContext): the message menu's plugin items in a result's menu
+u64 read_u64_guarded(u64 p) {
+    __try { return *(const u64*)p; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+void append_message_items(void* vec, u64 message) {
+    if (!plausible_vec(vec)) { vp_log("menus: search result: unexpected item list, no plugin items"); return; }
+    for (const MenuItem& src : context_menu_message_items(message)) {
+        alignas(16) uint8_t buf[kItemA];
+        memset(buf, 0, sizeof buf);
+        uint8_t label[24] = {};
+        label[0] = 24;
+        const char* text = intern(src.label);
+        *(const char**)(label + 8) = text;
+        *(u64*)(label + 16) = strlen(text);
+        ((item_new_t)g_fn[ITEM_NEW])(buf, label, message, 0);
+        if (*(u64*)buf != 2 || buf[kAId] != 0xff || !*(u64*)(buf + kAVtable)) {
+            g_failed_a = true;
+            vp_log("menus: unexpected item layout, plugin items in menus off");
+            return;
+        }
+        MenuItem m = src;
+        auto action = src.action;
+        m.action = [action, message](uint64_t) { if (action) action(message); };
+        context_menu_convert_item(buf, m);
+        ((push_t)g_fn[PUSH_A])(vec, buf);
+    }
+}
+
+u64 __fastcall search_build_hook(ARGS20) {
+    u64 r = g_orig[SEARCH_BUILD](PASS20);
+    if (!g_failed_a && a1 && a2 && cinder_plugin_enabled("FullSearchContext", false)) {
+        // The result's message: its id at +0x1e8, then its channel's (checked as a second snowflake).
+        u64 message = read_u64_guarded(a2 + 0x1e8), channel = read_u64_guarded(a2 + 0x1f0);
+        auto snowflake = [](u64 v) { return v > (1ull << 50) && v < (1ull << 62); };
+        if (snowflake(message) && snowflake(channel)) append_message_items((void*)a1, message);
+        else vp_log("menus: search result: message not found, no plugin items");
+    }
+    return r;
 }
 
 // (out, Vec<item>*): channel and group DM menus are finished inside their builders.
@@ -553,6 +597,7 @@ bool nav_menus_install() {
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
     if (a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
-    vp_log("menus: %d of 7 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
+    if (a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
+    vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }

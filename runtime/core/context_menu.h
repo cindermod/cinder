@@ -37,6 +37,9 @@ void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, 
 // symbols are missing; item layout is checked against the first built menu and patches turn off
 // if it does not match.
 bool context_menu_install();
+// The items enabled plugins add to the message menu of `message_id` (no hiding): used for menus
+// that show a message elsewhere, such as a search result's (FullSearchContext).
+std::vector<MenuItem> context_menu_message_items(uint64_t message_id);
 
 // Phoenix icon enum value for a name, -1 if unknown.
 int phoenix_icon(const std::string& name);

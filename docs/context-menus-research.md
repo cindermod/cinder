@@ -318,3 +318,13 @@ menu; they are probably the server settings role list and mention menus.
 - **Click arguments**: Cinder's click thunk keeps the three arguments of the click closure in a
   thread-local for the action (`context_menu_click_args`), which is how `phoenixAction` calls
   `0x8355bfe`.
+
+## Search result menu (FullSearchContext)
+
+- A search result's right-click handler `0xa05940` (reached through a vtable) builds the items with
+  `0xa8c180(out Vec<MenuItem>, &message, ...)` (Pin, Mark Unread, Copy Message Link, Delete, separator,
+  Copy Message ID, Copy Author ID; 0x210-byte items without ids) and opens them through the generic
+  `0x678b8d9` (items as its fifth argument), which finishes them with `menu_finish`.
+- The message record passed to the builder: id at `+0x1e8`, channel `+0x1f0`, guild `+0x2b8`.
+- Cinder hooks the builder as `menu_search_result_build` and appends the message menu's plugin items after
+  it returns (only while FullSearchContext is on).
