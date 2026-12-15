@@ -24,6 +24,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/ui_inject.h"
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
@@ -238,9 +239,11 @@ bool wanted() {
 void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2,
                                  uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
     void* r = g_row_orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
-    if (!g_on || g_failed || !wanted() || !native_page_ready()) return r;
+    if (!g_on || g_failed || !native_page_ready()) return r;
     uint64_t id = read_u64(row + kRowId);
     if (!id) return r;
+    ui_inject_message(sret, id);   // message accessories, under the row's content
+    if (!wanted()) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
     if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");

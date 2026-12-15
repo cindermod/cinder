@@ -1,15 +1,15 @@
 /*
  * Cinder port of Vencord's Translate (Devs.Ven, Devs.AshtonMemer).
- * Phoenix has no message accessories or chat bar buttons: "Translate" in the message menu
- * shows the translation under the message text (a local edit only you see), and the same item
- * ("Hide Translation") puts the original back. Auto-translating sent messages is not available yet.
+ * "Translate" in the message menu shows the translation under the message (Vencord's
+ * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it. Phoenix has no
+ * chat bar buttons, so auto-translating sent messages is not available yet.
  */
 
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, Menu, MessageStore, showToast } from "@webpack/common";
+import { Menu, MessageStore, showToast } from "@webpack/common";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages } from "./languages";
 
@@ -81,22 +81,32 @@ export function translate(text: string): Promise<TranslationValue> {
     return (service === "google" ? googleTranslate : deeplTranslate)(text, receivedInput || "auto", receivedOutput || "en");
 }
 
-// message id -> the original message, while a translation is shown
-const shown = new Map<string, any>();
+// message id -> its translation, while shown (Vencord's TranslationAccessory state)
+const shown = new Map<string, TranslationValue>();
 
-function showTranslation(message: any, t: TranslationValue) {
-    shown.set(message.id, message);
-    const quoted = t.text.split("\n").map(l => "> " + l).join("\n");
-    FluxDispatcher.dispatch({
-        type: "MESSAGE_UPDATE",
-        message: { ...message, content: `${message.content}\n${quoted}\n-# translated from ${t.sourceLanguage}` },
-    });
+function showTranslation(id: string, t: TranslationValue) {
+    shown.set(id, t);
+    UiUpdate();
 }
 
 function hideTranslation(id: string) {
-    const original = shown.get(id);
     shown.delete(id);
-    if (original) FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: original });
+    UiUpdate();
+}
+
+const UiUpdate = () => (globalThis as any).__cinder.uiSchedule?.();
+
+function TranslationAccessory({ message }: { message: any; }) {
+    const translation = shown.get(message.id);
+    if (!translation) return null;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
+            <span>{translation.text}</span>
+            <span style={{ fontSize: 12 }}>
+                (translated from {translation.sourceLanguage} - <span style={{ color: "var(--text-link)" }} onClick={() => hideTranslation(message.id)}>Dismiss</span>)
+            </span>
+        </div>
+    );
 }
 
 export default definePlugin({
@@ -118,19 +128,16 @@ export default definePlugin({
             group.push(
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
                     action={async () => {
-                        try { showTranslation(full, await translate(full.content)); }
+                        try { showTranslation(message.id, await translate(full.content)); }
                         catch (e) { showToast(typeof e === "string" ? e : "Translation failed"); console.error("[Translate]", e); }
                     }} />
             );
         },
     },
 
-    flux: {
-        // a real edit replaces the translation
-        MESSAGE_UPDATE({ message }) { if (message?.id && shown.has(message.id)) shown.delete(message.id); },
-    },
+    renderMessageAccessory: props => <TranslationAccessory message={props.message} />,
 
     stop() {
-        for (const id of [...shown.keys()]) hideTranslation(id);
+        shown.clear();
     },
 });
