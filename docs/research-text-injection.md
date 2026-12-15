@@ -312,6 +312,7 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   pointer at +0xa8 (vtable or fn). `0x9202bd0` unwraps it into the item's 0x100-byte result. So the
   row is a component struct, not an element yet: an overlay needs either a trailing-element field in
   that struct (look for `Option<AnyElement>` fields) or a hook where the struct is rendered.
+- `0x1000b4f9` (the other `"sidebar-channel"` user) is never called while a server's channel list is shown: not the row render.
 - New tool since then: UI slots can paint over Phoenix (`zIndex` = gpui deferred), so once the real
   row (or its parent list item) is found, an overlay keyed by channel id is enough; no name swap.
 
