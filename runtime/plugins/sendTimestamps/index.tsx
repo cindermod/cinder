@@ -6,9 +6,9 @@
  * Cinder port of Vencord's SendTimestamps (Devs.Ven, Devs.Tyler, Devs.Grzesiek11).
  * The text shortcut works as in Vencord: `HH:MM` (with the backticks) in a message you send
  * becomes a Discord timestamp. The chat bar button opens the timestamp picker in a modal, with Copy
- * and Insert as in Vencord. Difference: Cinder's modals have no text inputs yet, so the date and time
- * are picked with step buttons instead of a datetime-local field, and the format previews are drawn
- * by the plugin (en-US style) instead of Discord's markdown parser.
+ * and Insert as in Vencord. Differences: the date field is a text field (Phoenix has no date picker;
+ * it takes "YYYY-MM-DD HH:MM"), with step buttons next to it, and the format previews are drawn by
+ * the plugin (en-US style) instead of Discord's markdown parser.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
@@ -17,6 +17,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
+import { useState } from "@webpack/common";
 
 const settings = definePluginSettings({
     replaceMessageContents: {
@@ -77,8 +78,12 @@ function preview(time: number, format: Format) {
 
 const formatTimestamp = (time: number, format: Format) => `<t:${time}${format && `:${format}`}>`;
 
-// Picker state (Cinder re-renders the modal from these after every click).
-const state = { time: 0, format: "f" as Format };
+// "2026-12-24 18:30", "2026-12-24T18:30" (what datetime-local gives), or anything Date parses.
+function parseInput(text: string) {
+    const m = text.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)) : new Date(text);
+    return Number.isNaN(d.getTime()) ? undefined : Math.round(d.getTime() / 1000);
+}
 
 function Button({ label, primary, onClick, width }: { label: string; primary?: boolean; onClick(): void; width?: number; }) {
     return (
@@ -91,8 +96,8 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     );
 }
 
-function Stepper({ label, step }: { label: string; step: number; }) {
-    const move = (n: number) => () => { state.time += n; };
+function Stepper({ label, step, setTime }: { label: string; step: number; setTime(f: (t: number) => number): void; }) {
+    const move = (n: number) => () => setTime(t => t + n);
     return (
         <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
             <Button label="-" onClick={move(-step)} />
@@ -103,7 +108,9 @@ function Stepper({ label, step }: { label: string; step: number; }) {
 }
 
 function PickerModal(props: { onClose(): void; transitionState: number; }) {
-    const { time, format } = state;
+    const [value, setValue] = useState<string>("");
+    const [time, setTime] = useState(() => Math.round(Date.now() / 1000));
+    const [format, setFormat] = useState<Format>("f");
     const formatted = formatTimestamp(time, format);
     // The long formats get rows of their own (text in a button does not wrap).
     const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
@@ -114,22 +121,32 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
                 <span style={{ fontSize: 20, fontWeight: 700 }}>Timestamp Picker</span>
             </ModalHeader>
             <ModalContent>
+                <input
+                    type="datetime-local"
+                    placeholder="YYYY-MM-DD HH:MM"
+                    value={value}
+                    onChange={e => {
+                        setValue(e.currentTarget.value);
+                        const t = parseInput(e.currentTarget.value);
+                        if (t !== undefined) setTime(t);
+                    }}
+                />
                 <span style={{ fontSize: 16, fontWeight: 600 }}>{preview(time, "F")}</span>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="day" step={86400} />
-                    <Stepper label="hour" step={3600} />
+                    <Stepper label="day" step={86400} setTime={setTime} />
+                    <Stepper label="hour" step={3600} setTime={setTime} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="15 min" step={900} />
-                    <Stepper label="1 min" step={60} />
+                    <Stepper label="15 min" step={900} setTime={setTime} />
+                    <Stepper label="1 min" step={60} setTime={setTime} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row" }}>
-                    <Button label="Now" onClick={() => { state.time = Math.round(Date.now() / 1000); }} />
+                    <Button label="Now" onClick={() => { setValue(""); setTime(Math.round(Date.now() / 1000)); }} />
                 </div>
                 <span style={{ color: "#b5bac1", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
                 {rows.map(([row, width]) => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
-                        {row.map(m => <Button label={preview(time, m)} primary={format === m} width={width} onClick={() => { state.format = m; }} />)}
+                        {row.map(m => <Button label={preview(time, m)} primary={format === m} width={width} onClick={() => setFormat(m)} />)}
                     </div>
                 ))}
                 <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "#1e1f22", padding: "2px 4px" }}>{formatted}</code></span>
@@ -160,10 +177,7 @@ const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat }) => {
     return (
         <ChatBarButton
             tooltip="Insert Timestamp"
-            onClick={() => {
-                state.time = Math.round(Date.now() / 1000);
-                openModal(props => <PickerModal {...props} />, { modalKey: "send-timestamps-picker" });
-            }}
+            onClick={() => openModal(props => <PickerModal {...props} />)}
             buttonProps={{ "aria-haspopup": "dialog" }}
         >
             <SendTimestampIcon />

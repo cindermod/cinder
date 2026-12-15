@@ -106,7 +106,7 @@ bool entity_alive(const uint8_t* h) {
     }
 }
 
-void* render_modal(void* out, const ModalHandle* h, void* /*window*/, void* /*app*/) {
+void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
     std::string key;
@@ -119,7 +119,9 @@ void* render_modal(void* out, const ModalHandle* h, void* /*window*/, void* /*ap
     static const nlohmann::json empty = nlohmann::json::parse(R"({"t":"div","dir":"col","st":{},"c":[]})");
     std::shared_ptr<const nlohmann::json> tree;
     if (!key.empty()) tree = ui_inject_slot("modal:" + key);
+    native_tree_set_context(app, window);   // text inputs in the modal
     if (!tree || !native_tree_build(*tree, out, &ui_inject_add_press)) native_tree_build(empty, out, &ui_inject_add_press);
+    native_tree_set_context(nullptr, nullptr);
     return out;
 }
 

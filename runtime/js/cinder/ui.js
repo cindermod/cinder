@@ -68,6 +68,13 @@ function styleOf(type, p) {
 const clickFns = new Map();   // id -> handler, for the slot that registered it
 let nextClick = 1;
 
+// Text inputs: <input>/<textarea> become {t:"input"} nodes, each backed by a Phoenix text field
+// kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
+// epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
+const inputFns = new Map();   // id -> onChange
+let inputPrefix = "", inputSeq = 0;
+const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
+
 function convert(node, out, clicks) {
     if (node == null || node === false || node === true) return;
     if (typeof node === "string" || typeof node === "number") { out.push({ t: "text", s: String(node) }); return; }
@@ -81,6 +88,16 @@ function convert(node, out, clicks) {
         return;
     }
     const type = String(node.type ?? "");
+    if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
+        const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
+        const fn = p.onChange ?? p.onInput;
+        if (typeof fn === "function") inputFns.set(id, fn);
+        const n = { t: "input", id, ph: String(p.placeholder ?? ""), st: styleOf(type, p) };
+        const v = p.value ?? p.defaultValue;
+        if (v != null) n.v = String(v);
+        out.push(n);
+        return;
+    }
     const st = styleOf(type, p);
     const kids = [];
     convert(p.children, kids, clicks);
@@ -104,33 +121,52 @@ function convert(node, out, clicks) {
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
-export function describe(tree, clicks = []) {
+export function describe(tree, clicks = [], prefix = "") {
     const out = [];
+    inputPrefix = prefix;
+    inputSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
     if (!out.length) return null;
     return out.length === 1 && out[0].t === "div" ? out[0] : { t: "div", dir: "col", st: {}, c: out };
 }
 
-// slot -> { renderers: Set<() => tree>, last: string, clicks: number[] }
+// slot -> { renderers: Set<() => tree>, last: string, clicks: number[], epoch: number }
 const slots = new Map();
+let epochs = 0;
 
 export function addSlotRenderer(slot, fn) {
-    if (!slots.has(slot)) slots.set(slot, { renderers: new Set(), last: "", clicks: [] });
+    if (!slots.has(slot)) slots.set(slot, { renderers: new Set(), last: "", clicks: [], epoch: ++epochs });
     slots.get(slot).renderers.add(fn);
     schedule();
 }
 export function removeSlotRenderer(slot, fn) {
-    slots.get(slot)?.renderers.delete(fn);
+    const s = slots.get(slot);
+    if (!s) return;
+    s.renderers.delete(fn);
+    if (!s.renderers.size) {
+        // Forget the slot: its clicks and inputs go, and a later slot of this name starts fresh.
+        for (const id of s.clicks) clickFns.delete(id);
+        const prefix = prefixOf(slot, s);
+        for (const id of inputFns.keys()) if (id.startsWith(prefix)) inputFns.delete(id);
+        C.dropHookScope(prefix);
+        if (s.last) N.uiSet?.(slot, "");
+        slots.delete(slot);
+    }
     schedule();
 }
 
+const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
+
 function renderSlot(name, s) {
     const clicks = [];
-    const trees = [];
-    for (const fn of s.renderers) {
-        try { trees.push(fn()); } catch (e) { C.report?.("ui " + name, e); }
-    }
-    const d = describe(trees, clicks);
+    const prefix = prefixOf(name, s);
+    const d = C.withHooks(prefix, () => {
+        const trees = [];
+        for (const fn of s.renderers) {
+            try { trees.push(fn()); } catch (e) { C.report?.("ui " + name, e); }
+        }
+        return describe(trees, clicks, prefix);
+    });
     const json = d ? JSON.stringify(d) : "";
     for (const id of s.clicks) clickFns.delete(id);
     s.clicks = clicks;
@@ -147,7 +183,7 @@ export function addSlotProvider(fn) { providers.set(fn, new Map()); schedule(); 
 export function removeSlotProvider(fn) {
     const had = providers.get(fn);
     providers.delete(fn);
-    for (const [name, s] of had ?? []) { for (const id of s.clicks) clickFns.delete(id); if (s.last) N.uiSet?.(name, ""); }
+    for (const [name, s] of had ?? []) { for (const id of s.clicks) clickFns.delete(id); C.dropHookScope(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
 
 function renderProvider(fn, had) {
@@ -156,6 +192,7 @@ function renderProvider(fn, had) {
     for (const [name, s] of had) {
         if (want?.has(name)) continue;
         for (const id of s.clicks) clickFns.delete(id);
+        C.dropHookScope(prefixOf(name, s));
         if (s.last) N.uiSet?.(name, "");
         had.delete(name);
     }
@@ -172,10 +209,13 @@ export function renderAll() {
     for (const [fn, had] of providers) renderProvider(fn, had);
 }
 
-let timer = null;
-function schedule() {
-    if (timer) return;
-    timer = setTimeout(() => { timer = null; renderAll(); }, 250);
+// Renders again at most every 250 ms; soon (after a click, typing or a state change) sooner.
+let timer = null, timerSoon = false;
+function schedule(soon) {
+    if (timer && (timerSoon || !soon)) return;
+    if (timer) clearTimeout(timer);
+    timerSoon = !!soon;
+    timer = setTimeout(() => { timer = null; renderAll(); }, soon ? 16 : 250);
 }
 
 // From the native side: an element with onClick was clicked.
@@ -185,7 +225,19 @@ C.uiClick = (id, button) => {
     try {
         fn({ button: +button || 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }
-    schedule();
+    schedule(true);
+};
+
+// From the native side: text typed into an input. React-style handlers get an event; Cinder's
+// TextInput passes the value on (see @webpack/common).
+C.uiInput = (id, text) => {
+    const fn = inputFns.get(id);
+    if (!fn) return;
+    const target = { value: text };
+    try {
+        fn({ target, currentTarget: target, type: "change", preventDefault() {}, stopPropagation() {} });
+    } catch (e) { C.report?.("ui input", e); }
+    schedule(true);
 };
 
 C.uiSchedule = schedule;

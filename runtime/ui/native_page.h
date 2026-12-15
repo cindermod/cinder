@@ -17,6 +17,10 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.
 // click(div, id) is called for every box with an onClick, to add its listener.
 #include "json.hpp"
+// Inputs in element trees: the App and Window of the render that builds them (set before
+// native_tree_build), and who hears typing (id, text).
+void native_tree_set_context(void* app, void* window);
+void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
 // horizontal: [node any] side by side (items centred) instead of stacked.
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
