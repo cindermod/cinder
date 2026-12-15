@@ -204,7 +204,28 @@
         return undefined;
     }
 
+    // An object or array setting, as Vencord's SettingsStore gives it: changing it in place
+    // (settings.store.list[id] ??= [], .push(...), delete ...) saves the whole setting.
+    function savingProxy(root, save) {
+        const proxies = new WeakMap();
+        const wrap = o => {
+            if (!o || typeof o !== "object") return o;
+            let p = proxies.get(o);
+            if (!p) {
+                p = new Proxy(o, {
+                    get: (t, k) => wrap(Reflect.get(t, k)),
+                    set: (t, k, v) => { const r = Reflect.set(t, k, v); save(); return r; },
+                    deleteProperty: (t, k) => { const r = Reflect.deleteProperty(t, k); save(); return r; },
+                });
+                proxies.set(o, p);
+            }
+            return p;
+        };
+        return wrap(root);
+    }
+
     function definePluginSettings(def, checks) {
+        const cache = new Map();   // key -> { raw, proxy } for object settings
         const s = {
             def, checks, pluginName: undefined,
             // settings.store.key reads/writes plugins.<name>.key in settings.json
@@ -212,11 +233,24 @@
                 get: (_, key) => {
                     if (typeof key !== "string") return undefined;
                     const raw = s.pluginName && N.settingGet(s.pluginName, key);
-                    if (raw !== undefined && raw !== null && raw !== "null") return JSON.parse(raw);
-                    return def[key] ? defaultOf(def[key]) : undefined;
+                    const has = raw !== undefined && raw !== null && raw !== "null";
+                    const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
+                    if (!value || typeof value !== "object" || !s.pluginName) return value;
+                    const c = cache.get(key);
+                    if (c && c.raw === (has ? raw : null)) return c.proxy;
+                    // A default object is a copy, saved once it is changed.
+                    const obj = has ? value : JSON.parse(JSON.stringify(value));
+                    const entry = { raw: has ? raw : null, proxy: null };
+                    entry.proxy = savingProxy(obj, () => {
+                        N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                        entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                    });
+                    cache.set(key, entry);
+                    return entry.proxy;
                 },
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
+                    cache.delete(key);
                     N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { def[key]?.onChange?.(value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     return true;
@@ -504,6 +538,10 @@
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
     // (user-context, channel-context, gdm-context, guild-context): JSON [{plugin, id, label, icon, danger}].
+    const NAV_ANCHORS = {
+        "user-context": props => props.channel ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
+        "gdm-context": () => ["mark-channel-read", "leave-channel"],
+    };
     function navMenu(navId, a, b) {
         const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
         const out = [];
@@ -512,7 +550,9 @@
             const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
             if (p.contextMenus?.[navId]) entries.push({ plugin: p.name, fn: p.contextMenus[navId] });
             if (!entries.length) continue;
-            const children = [];
+            // Stand-ins for the stock items plugins anchor on (Vencord's ids), not shown.
+            const anchors = NAV_ANCHORS[navId]?.(base) ?? [];
+            const children = anchors.length ? [el("MenuGroup", { children: anchors.map(id => ({ ...el("MenuItem", { id }), $stock: true })) })] : [];
             const props = { ...base, navId };
             for (const e of entries) {
                 try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }

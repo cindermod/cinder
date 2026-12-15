@@ -69,7 +69,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
 | PictureInPicture | todo D | needs UI_INJECT |
-| PinDMs | todo C | the Pin DM item is now possible (user-context / gdm-context); reordering the DM list needs a hook on its sort |
+| PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers, "Add Category" names it Pinned) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages and after the name in the server member list; tooltips and profile badges not on Phoenix yet |
 | PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
 | ReactErrorDecoder | n/a | React only |
