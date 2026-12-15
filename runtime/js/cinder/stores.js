@@ -604,6 +604,45 @@ export const VoiceStateStore = {
     isInChannel: (cid, uid = me?.id) => VoiceStateStore.getVoiceStateForChannel(cid, uid) != null,
 };
 
+// Go Live streams, from the voice states (self_stream). Discord's stream key:
+// "guild:<guild>:<channel>:<owner>" or "call:<channel>:<owner>".
+const streamOf = (gid, uid, v) => v?.selfStream && v.channelId ? {
+    streamType: gid === "@me" ? "call" : "guild", guildId: gid === "@me" ? null : gid, channelId: v.channelId, ownerId: uid,
+} : null;
+export const ApplicationStreamingStore = {
+    ...listeners(),
+    getAnyStreamForUser(uid) {
+        for (const [gid, m] of voiceStates) { const s = streamOf(gid, uid, m.get(uid)); if (s) return s; }
+        return null;
+    },
+    getStreamForUser(uid, gid) { return streamOf(gid ?? "@me", uid, voiceStates.get(gid ?? "@me")?.get(uid)); },
+    getAllApplicationStreams() {
+        const out = [];
+        for (const [gid, m] of voiceStates) for (const [uid, v] of m) { const s = streamOf(gid, uid, v); if (s) out.push(s); }
+        return out;
+    },
+    getAllApplicationStreamsForChannel(cid) { return this.getAllApplicationStreams().filter(s => s.channelId === cid); },
+    getActiveStreamForApplicationStream: () => null,
+    getCurrentUserActiveStream: () => (me ? ApplicationStreamingStore.getAnyStreamForUser(me.id) : null),
+    getName: () => "ApplicationStreamingStore",
+};
+export const encodeStreamKey = s => s.guildId ? `guild:${s.guildId}:${s.channelId}:${s.ownerId}` : `call:${s.channelId}:${s.ownerId}`;
+// The stream's preview image: GET /streams/<key>/preview -> { url } (a signed CDN link). Discord's
+// store answers from its cache; here it is fetched (a promise; plugins await it as Vencord's do).
+export const ApplicationStreamPreviewStore = {
+    ...listeners(),
+    async getPreviewURL(guildId, channelId, ownerId) {
+        const key = encodeStreamKey({ guildId, channelId, ownerId });
+        try {
+            const r = await RestAPI.get({ url: `/streams/${encodeURIComponent(key)}/preview`, query: { version: Date.now() } });
+            return r.body?.url ?? null;
+        } catch { return null; }
+    },
+    getPreviewURLForStreamKey(key) { const [t, ...rest] = key.split(":"); return t === "guild" ? this.getPreviewURL(rest[0], rest[1], rest[2]) : this.getPreviewURL(null, rest[0], rest[1]); },
+    getIsPreviewLoading: () => false,
+    getName: () => "ApplicationStreamPreviewStore",
+};
+
 // Discord's permission bits (Vencord: PermissionsBits from @webpack/common).
 export const PermissionsBits = Object.freeze({
     CREATE_INSTANT_INVITE: 1n << 0n, KICK_MEMBERS: 1n << 1n, BAN_MEMBERS: 1n << 2n, ADMINISTRATOR: 1n << 3n,

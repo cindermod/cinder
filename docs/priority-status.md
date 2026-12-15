@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 52, partial 18, n/a 13, stock 4, todo 8
+Counts: core 10, done 53, partial 18, n/a 13, stock 4, todo 7
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -18,7 +18,7 @@ Counts: core 10, done 52, partial 18, n/a 13, stock 4, todo 8
 | BetterSessions | done | `runtime/plugins/betterSessions` |
 | BetterSubstitutions | n/a | not in Vencord, Equicord (current or history) or BetterDiscord; skipped (Inimi) |
 | BetterUploadButton | done | `runtime/plugins/betterUploadButton` (native: a click passes Phoenix's own double-click-to-upload, a right press on the "+" opens the menu) |
-| BiggerStreamPreview | todo C | needs MENU_EXT, MENU, REST_CALL, NATIVE |
+| BiggerStreamPreview | done | `runtime/plugins/biggerStreamPreview`: "View Stream Preview" in the user menu of someone who is live; the preview (`GET /streams/<key>/preview`) opens in the browser (plugins cannot open Phoenix's image viewer). Checked live with Develini's own Go Live in the forge. Phoenix has no stream context menu. New stores: `ApplicationStreamingStore` (from voice states) and `ApplicationStreamPreviewStore` |
 | CallTimer | partial | native: "Voice Connected 00:42" in the voice panel, both of Vencord's formats, ticks every second; the voice member hover-card timer is not ported |
 | CharacterCounter | done | native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
 | ChatInputButtonAPI | done | `@api/ChatButtons` (`addChatBarButton`, `chatBarButton` in definePlugin, `ChatBarButton`): buttons left of Phoenix's gift button, as Vencord unshifts them. Phoenix builds the chat bar from six builders registered per kind (gift, GIF, sticker, emoji, apps, send; `ui/ui_inject.cpp`); the slot goes before the first one that draws. Main message box only (not the edit box), none where you can't send. Checked live: click, redraw after a click, placement. No tooltips; icons are one colour |
