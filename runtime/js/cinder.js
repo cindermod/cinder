@@ -19,6 +19,27 @@
         console.error(`${where}:`, e);
     }
 
+    // ---- VencordNative.pluginHelpers ---------------------------------------------------------
+    // A plugin's native side: the helpers its native.cpp registers (NativeHelper in
+    // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
+    // return the value itself; `await Native.fn()` works the same.
+    const helperCache = new Map();
+    function pluginHelpers(plugin) {
+        if (helperCache.has(plugin)) return helperCache.get(plugin);
+        const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
+        const obj = {};
+        for (const name of names)
+            obj[name] = (...args) => {
+                const r = N.nativeCall(plugin, name, JSON.stringify(args));
+                return r === undefined ? undefined : JSON.parse(r) ?? undefined;
+            };
+        helperCache.set(plugin, Object.freeze(obj));
+        return obj;
+    }
+    globalThis.VencordNative = Object.freeze({
+        pluginHelpers: new Proxy({}, { get: (_, plugin) => typeof plugin === "string" ? pluginHelpers(plugin) : undefined }),
+    });
+
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
     const timers = new Map();
