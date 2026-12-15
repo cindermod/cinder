@@ -138,7 +138,8 @@ fallback, else keeps Phoenix's text colour).
 32 without them; `borderRadius` in px or `"50%"` rounds it). The URL is fetched over plain HTTPS
 with no token, so only public images work (Discord's CDN, Spotify covers, ...); PNG, JPEG, GIF (first
 frame) and BMP decode, and Discord CDN `.webp` links are asked for as PNG. Until it loads the box is
-empty. `onClick` works on it.
+empty. `onClick` works on it. `openImageModal({ url, width, height })` from `@utils/discord` shows a picture in a
+modal (fitted into 800 x 560) with Discord's "Open in Browser" link.
 `onClick` works on any element (left and right button, `event.button` 0 or 2). `<input>` (text
 types) and `<textarea>` are Phoenix's own text fields: `value`, `defaultValue`, `placeholder`,
 `onChange`/`onInput` (the event's `currentTarget.value`), and `width` in `style`; `TextInput` and

@@ -1,6 +1,7 @@
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
 import { Clipboard, RestAPI, showToast } from "@webpack/common";
 import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";
+import { ModalRoot, ModalSize, openModal } from "@utils/modal";
 
 export const Theme = { Dark: 1, Light: 2 };
 export const getTheme = () => Theme.Dark;
@@ -27,7 +28,20 @@ export const insertTextIntoChatInputBox = text => {
 };
 export const fetchUserProfile = async () => undefined;
 export const confirmAction = async ({ onConfirm }) => onConfirm?.();
-export const openImageModal = item => item?.url && open(item.url);
+// Discord's image viewer: the picture, fitted into 800 x 560, with "Open in Browser" under it. A
+// click outside closes it. Returns the modal key.
+export function openImageModal(item) {
+    const url = typeof item === "string" ? item : item?.url;
+    if (!url) return;
+    const w0 = +item?.width || 512, h0 = +item?.height || 512;
+    const k = Math.min(1, 800 / w0, 560 / h0);
+    const width = Math.max(1, Math.round(w0 * k)), height = Math.max(1, Math.round(h0 * k));
+    const h = globalThis.__cinder.h;
+    return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6 } },
+        h("img", { src: url, alt: "", style: { width, height, borderRadius: 4 } }),
+        h("span", { style: { color: "#ffffff", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
+    ));
+}
 // Vencord: sendMessage(channelId, data, waitForChannelReady, extra). Sent through Phoenix's own
 // client (so message pre-send handlers run on it too); resolves to the sent message.
 export async function sendMessage(channelId, data = {}, _waitForChannelReady, extra = {}) {

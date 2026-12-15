@@ -6,7 +6,7 @@
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
-import { getGuildAcronym } from "@utils/discord";
+import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { useAwaiter } from "@utils/react";
 import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState } from "@webpack/common";
 
@@ -48,7 +48,16 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
             title={
                 <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 16 }}>
                     {iconUrl
-                        ? <img src={iconUrl} alt="" style={{ width: 48, height: 48, borderRadius: "50%" }} />
+                        ? <img
+                            src={iconUrl}
+                            alt=""
+                            style={{ width: 48, height: 48, borderRadius: "50%" }}
+                            onClick={() => openImageModal({
+                                url: iconUrl.replace(/size=\d+/, "size=512"),
+                                height: 512,
+                                width: 512,
+                            })}
+                        />
                         : <div style={{ width: 48, height: 48, borderRadius: 24, background: "#1e1f22", color: "#f2f3f5", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
                             {getGuildAcronym(guild)}
                         </div>
