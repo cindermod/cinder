@@ -7,7 +7,6 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
 }
 
 // Plugins still defined in C++ (being moved to index.ts + native.cpp).
-const PluginDef& plugin_alwaysExpandRoles();
 const PluginDef& plugin_callTimer();
 const PluginDef& plugin_characterCounter();
 const PluginDef& plugin_dontRoundMyTimestamps();
@@ -18,7 +17,6 @@ const PluginDef& plugin_messageLogger();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
-        plugin_alwaysExpandRoles(),
         plugin_callTimer(),
         plugin_characterCounter(),
         plugin_dontRoundMyTimestamps(),
