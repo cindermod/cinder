@@ -16,6 +16,8 @@
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
+bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
+std::string ui_inject_draft();                                             // ui/ui_inject.cpp
 
 namespace {
 
@@ -53,6 +55,27 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     return out;
 }
 
+// While Phoenix's "/" command picker is open, Enter goes to it first: pane_send calls
+// autocomplete_enter (0x69a40a0, bool f(&Entity<RichTextState>, &Window, &App)) and returns without
+// sending when that is true, so "/artist" became the picker's highlighted "/gif". When the message
+// box holds a Cinder command, the picker is skipped (false): pane_send goes on to submit, where
+// classify_hook runs the command and Phoenix clears the box (and closes the picker).
+constexpr uintptr_t kAutocompleteRva = 0x69a40a0;
+const uint8_t kAutocompleteHead[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88};
+using AutocompleteEnter = bool (__fastcall*)(void* handle, void* window, void* app);
+AutocompleteEnter g_orig_ac = nullptr;
+
+bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
+    std::string d = ui_inject_draft();
+    size_t i = d.find_first_not_of(" \t\r\n");
+    if (i != std::string::npos && d[i] == '/' && cinder_js_has_command(d)) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, Phoenix's command picker skipped");
+        return false;
+    }
+    return g_orig_ac(handle, window, app);
+}
+
 }  // namespace
 
 bool composer_install() {
@@ -64,5 +87,12 @@ bool composer_install() {
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    if (st == MH_OK) {
+        uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
+        if (!ac && memcmp(exe + kAutocompleteRva, kAutocompleteHead, 16) == 0) ac = exe + kAutocompleteRva;
+        MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
+        if (sa == MH_OK) sa = MH_EnableHook(ac);
+        vp_log("composer: command picker hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
+    }
     return st == MH_OK;
 }

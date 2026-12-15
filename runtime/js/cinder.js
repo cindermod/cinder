@@ -829,6 +829,7 @@
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
         // which replaces this when a plugin uses it).
         runCommand() { return false; },
+        hasCommand() { return false; },
 
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
