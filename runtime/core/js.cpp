@@ -681,6 +681,8 @@ void register_plugins() {
             if (o.contains("choices") && o["choices"].is_array())
                 for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
+            if (o.contains("markers") && o["markers"].is_array())
+                for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);

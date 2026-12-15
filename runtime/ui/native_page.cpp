@@ -364,7 +364,15 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         if (const PluginOption* o = option_at(p, opt_of(a))) {
             nlohmann::json v = option_value(*p, *o);
             double d = v.is_number() ? v.get<double>() : 0;
-            cinder_setting_set_number(p->name, o->key, d + (kind_of(a) == K_INC ? 1 : -1));
+            bool up = kind_of(a) == K_INC;
+            double next = d + (up ? 1 : -1);
+            if (!o->markers.empty()) {
+                // A slider: move to the next marker in that direction, staying on the slider's range.
+                next = up ? o->markers.back() : o->markers.front();
+                for (double m : o->markers)
+                    if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
+            }
+            cinder_setting_set_number(p->name, o->key, next);
         }
     }
     native_page_request_redraw();
