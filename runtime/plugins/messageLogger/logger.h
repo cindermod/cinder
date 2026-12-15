@@ -38,3 +38,8 @@ std::string msglog_clear_history(const std::string& id);
 // Cached messages of a channel that are deleted or have edit history (Vencord: the channel menu's
 // "Clear Message Log" shows when there are any).
 std::vector<std::string> msglog_history_ids(const std::string& channel_id);
+// The user is deleting this message (seen in the outgoing REST request). Phoenix drops its own
+// copy when the request succeeds, so the gateway's MESSAGE_DELETE is turned into a MESSAGE_CREATE
+// that adds the message back, marked deleted, instead of a MESSAGE_UPDATE of a message it no
+// longer has.
+void msglog_mark_own_delete(const std::string& id);

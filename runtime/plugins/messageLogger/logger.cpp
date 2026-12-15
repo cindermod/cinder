@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cctype>
 #include <unordered_map>
+#include <unordered_set>
 #include "json.hpp"
 
 using json = nlohmann::json;
@@ -34,6 +35,7 @@ std::list<std::string> g_order;             // front = newest
 FILE* g_out = nullptr;
 MsgLogStats g_stats;
 std::string g_self_id;
+std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
 
 std::string str(const json& j, const char* k) {
     auto it = j.find(k);
@@ -260,6 +262,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     json rec = {{"type", "delete"}, {"at", now_iso()}, {"id", id}, {"channel_id", channel}};
     if (!guild.is_null()) rec["guild_id"] = guild;
     Cached* c = find(id);
+    bool own = g_own_deletes.erase(id) > 0;
     if (!c) {
         rec["uncached"] = true;
         g_stats.deletes_uncached++;
@@ -277,7 +280,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     d.erase("_cinder_history");
     d["content"] = compose(c->full.value("_cinder_history", json::array()), c->original, true);
     c->full["_cinder_deleted"] = true;
-    json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
+    json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
     g_stats.frames_rewritten++;
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -460,4 +463,10 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
     d.erase("_cinder_history");
     d["content"] = content;
     return json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+void msglog_mark_own_delete(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_own_deletes.size() > 500) g_own_deletes.clear();
+    g_own_deletes.insert(id);
 }

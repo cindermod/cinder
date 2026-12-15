@@ -2,57 +2,57 @@
 //   logger.cpp  gateway side: caches messages, rewrites MESSAGE_DELETE/UPDATE frames so
 //               Phoenix keeps showing deleted text and edit history, logs to msglog.jsonl
 //   render.cpp  paint side: recolors the marked words (deleted = red, history = faded)
-//   native.cpp  the message and channel context menu items (they read the native cache)
-//   index.ts    the plugin's definition and settings
-#include "core/context_menu.h"
+//   native.cpp  helpers index.tsx calls for its menu actions (they work on the native cache)
+//   index.tsx   the plugin's definition, settings and context menu items
 #include "core/gateway.h"
 #include "core/plugins.h"
 #include "plugins/messageLogger/logger.h"
 
 extern void vp_log(const char* fmt, ...);
+using json = nlohmann::json;
 
 namespace {
 
-// Same list and ids as Vencord (src/plugins/messageLogger/index.tsx).
-const char* const kButtonsToRemove[] = {"edit", "reply", "forward", "thread", "pin", "delete",
-                                        "mark-unread", "apps", "bookmark", "reminder"};
-constexpr const char* REMOVE_HISTORY_ID = "ml-remove-history";
-constexpr const char* TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
-
-void inject(const std::string& frame, const char* what) {
-    if (frame.empty()) { vp_log("MessageLogger: %s: message no longer cached", what); return; }
+// Builds the frame and hands it to Phoenix as if the gateway had sent it. Returns whether it did.
+bool inject(const std::string& frame, const char* what) {
+    if (!gateway_can_inject()) return false;
+    if (frame.empty()) { vp_log("MessageLogger: %s: message no longer cached", what); return false; }
     gateway_inject(frame);
+    return true;
 }
 
-void message_menu(MessageMenu& m) {
-    if (!gateway_can_inject()) return;
-    std::string id = std::to_string(m.message_id);
-    MsgLogMenuState st = msglog_menu_state(id);
-    if (!st.cached || (!st.deleted && !st.edited)) return;
-    if (st.deleted) {
-        for (const char* b : kButtonsToRemove) m.hide.push_back(b);
-        m.add.push_back({TOGGLE_DELETE_STYLE_ID, "Toggle Deleted Highlight", "Eye", false,
-                         [](uint64_t mid) { inject(msglog_toggle_highlight(std::to_string(mid)), "toggle highlight"); }});
-    }
-    m.add.push_back({REMOVE_HISTORY_ID, "Clear Message History", "Clock", true,
-                     [](uint64_t mid) { inject(msglog_clear_history(std::to_string(mid)), "clear history"); }});
+std::string arg_id(const json& args) {
+    if (args.empty()) return {};
+    return args[0].is_string() ? args[0].get<std::string>() : args[0].dump();
 }
 
-// Vencord's channel menu item: forgets the logged history of every cached message in the channel.
-void channel_menu(const std::string& nav, uint64_t channel, uint64_t, std::vector<MenuItem>& add) {
-    if ((nav != "channel-context" && nav != "gdm-context") || !gateway_can_inject()) return;
-    std::string id = std::to_string(channel);
-    if (msglog_history_ids(id).empty()) return;
-    add.push_back({"vc-ml-clear-channel", "Clear Message Log", "Clock", true, [id](uint64_t) {
-        for (const std::string& mid : msglog_history_ids(id)) inject(msglog_clear_history(mid), "clear history");
-    }});
+// Helpers for index.tsx (VencordNative.pluginHelpers.MessageLogger):
+
+// toggleHighlight(messageId): Vencord's "Toggle Deleted Highlight" (it toggles a CSS class).
+json toggle_highlight(const json& args) {
+    return inject(msglog_toggle_highlight(arg_id(args)), "toggle highlight");
 }
 
-void start() {
-    context_menu_add_message_patch("MessageLogger", message_menu);
-    context_menu_add_nav_patch("MessageLogger", channel_menu);
+// clearHistory(messageId): Vencord's clearMessageHistory (drops the edit history; a deleted
+// message leaves the chat).
+json clear_history(const json& args) {
+    return inject(msglog_clear_history(arg_id(args)), "clear history");
+}
+
+// historyIds(channelId): the cached messages of a channel that have history (deleted or edited).
+json history_ids(const json& args) {
+    return msglog_history_ids(arg_id(args));
+}
+
+// ownDelete(messageId): the user is deleting the message (see index.tsx's httpRequest).
+json own_delete(const json& args) {
+    msglog_mark_own_delete(arg_id(args));
+    return nullptr;
 }
 
 } // namespace
 
-static NativePatch reg{"MessageLogger", start};
+static NativeHelper h1{"MessageLogger", "toggleHighlight", toggle_highlight};
+static NativeHelper h2{"MessageLogger", "clearHistory", clear_history};
+static NativeHelper h3{"MessageLogger", "historyIds", history_ids};
+static NativeHelper h4{"MessageLogger", "ownDelete", own_delete};
