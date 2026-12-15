@@ -62,7 +62,7 @@ FUNCS = {
     "menu_role_item": 0x13d0c9a, "menu_role_open": 0x10c058c,
     "menu_profile_actions_build": 0x151bde0, "user_profile_open": 0x8355bfe,
     # channel list names (runtime/ui/channel_list.cpp)
-    "channel_list_label": 0x3fea2db,
+    "channel_list_label": 0x3fea2db, "channel_list_item": 0xffb964e,
     # CharacterCounter, ShowAllMessageButtons (runtime/plugins/*)
     "smolstr_new": 0xaefc9a9, "char_counter_state": 0xbdc9d4d, "char_counter_render": 0x670234f,
     "hover_bar_render": 0xa11fd35, "relative_time_bucket": 0xc067227,
