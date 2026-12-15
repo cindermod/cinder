@@ -1,21 +1,16 @@
 // Direct message list rows: the MemberListDecorators API for DMs (props.type "dm", text only).
 //
-// Phoenix (2.0.101321) renders each DM row with DmRowView's render (0x162db85, dm_row_view.rs):
-// (out, &DmRowView, ...). The view holds the DM channel id at +0x18 and the recipient's user id at
-// +0x28 (checked live; a group DM has no single recipient). The shown name is not stored in the view:
-// render clones it into a text element it builds on its stack and passes by pointer to a text
-// builder (0x78970fc: out, &text, &style; 5 callers). That element's ElementId has the key
-// "dm-name" (a static SmolStr at +0x90) and the name SmolStr follows at +0xa8.
+// Phoenix (2.0.101321) renders each DM row with 0x162db85 (dm_row_view.rs):
+// (out, &DmRowView, &row, window, cx). The view holds the DM channel id at +0x18 and the
+// recipient's user id at +0x28 (checked live; a group DM has no single recipient). `row` is a struct
+// the render owns and drops; its name is an Arc<str> {ArcInner*, len} at +0x48, which the render
+// turns into the SmolStr every name element of the row is made from (the styled-name branch's
+// "dm-name" text and the plain branch alike).
 //
-// Only that branch is decorated. Render takes it when 0x8376391(view) is true; checked live on a DM
-// whose user has a display name style. The other rows (seen: a bot and Discord's system DM) take
-// another branch whose visible name was not found: replacing the name passed to 0x666ae88 (key
-// "dm"), 0xf91bba3 or 0x9665b40 there changed nothing on screen.
-//
-// While a DM row renders (a thread_local set around the render), the text builder's "dm-name"
-// element gets "name  decoration" instead of the name, as in server member rows (ui/member_row.cpp):
-// a SmolStr made with Phoenix's SmolStr::new, the old one released. The element is the caller's own
-// value, so whoever ends up owning it releases ours.
+// Cinder puts a new Arc<str> of "name  decoration" (Phoenix's allocator, counts 1/1) at +0x48 before
+// the call and releases Phoenix's reference itself: the render drops ours with the struct. Checked
+// live on a styled-name DM, a bot and Discord's system DM. (Putting Phoenix's back after the call is
+// wrong: the render has dropped the field by then.)
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -24,8 +19,8 @@
 #include <string>
 #include <unordered_map>
 #include "MinHook.h"
-#include "core/smolstr.h"
 #include "core/symbols.h"
+#include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
@@ -37,13 +32,14 @@ using u64 = uint64_t;
 #define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
 using fn_t = u64(__fastcall*)(ARGS8);
 
-constexpr uintptr_t kRowRva = 0x162db85, kTextRva = 0x78970fc;
+constexpr uintptr_t kRowRva = 0x162db85;
 const uint8_t kRowHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0xa8,0x17,0x00};
-const uint8_t kTextHead[16] = {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45};
-constexpr size_t kViewChannel = 0x18, kViewUser = 0x28, kTextKey = 0x90, kTextName = 0xa8;
+constexpr size_t kViewChannel = 0x18, kViewUser = 0x28, kRowName = 0x48;
 
-fn_t g_row_orig = nullptr, g_text_orig = nullptr;
-thread_local u64 t_channel = 0, t_user = 0;   // the DM row being rendered on this thread
+fn_t g_row_orig = nullptr;
+using Dealloc = void (*)(void* ptr, size_t size, size_t align);
+Dealloc g_dealloc = nullptr;
+std::atomic<bool> g_failed{false};
 
 // ---- (channel) -> text, asked again after 3 s; kept while the JS thread is busy
 struct Deco { std::string text; ULONGLONG at; };
@@ -71,56 +67,6 @@ std::string decoration_for(u64 channel, u64 user) {
     return text;
 }
 
-// The text of a SmolStr (tags 0..23 inline, 24 static, 25 Arc<str>), or false for another shape.
-bool smol_text(const uint8_t* s, std::string& out) {
-    uint8_t tag = s[0];
-    if (tag <= 23) { out.assign((const char*)s + 1, tag); return true; }
-    if (tag == 24 || tag == 25) {
-        const char* p = *(const char* const*)(s + 8);
-        size_t n = *(const size_t*)(s + 16);
-        if (!p || n > 1000) return false;
-        if (tag == 25) p += 16;
-        out.assign(p, n);
-        return true;
-    }
-    return false;
-}
-
-// A static SmolStr (tag 24) holding exactly `want`.
-bool is_static(const uint8_t* key, const char* want, size_t n) {
-    __try {
-        if (key[0] != 24 || *(const u64*)(key + 16) != n) return false;
-        return memcmp(*(const char* const*)(key + 8), want, n) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-
-// Replaces the name SmolStr at `slot` (owned by the caller's element) with "name  decoration".
-void decorate(uint8_t* slot) {
-    std::string deco = decoration_for(t_channel, t_user);
-    if (deco.empty()) return;
-    std::string name;
-    if (!smol_text(slot, name)) return;
-    name += "  ";
-    name += deco;
-    alignas(8) uint8_t fresh[24];
-    if (!cinder_smolstr_make(fresh, name.data(), name.size())) return;
-    std::string back;
-    if (!smol_text(fresh, back) || back != name) {
-        cinder_smolstr_drop(fresh);
-        return;
-    }
-    cinder_smolstr_drop(slot);
-    memcpy(slot, fresh, 24);
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 2) vp_log("dm row: decorators on a DM name (%zu bytes)", name.size());
-}
-
-u64 __fastcall text_hook(ARGS8) {
-    if (t_channel && a2 > 0x10000 && is_static((const uint8_t*)a2 + kTextKey, "dm-name", 7)) decorate((uint8_t*)a2 + kTextName);
-    return g_text_orig(PASS8);
-}
-
-
 bool read_ids(const uint8_t* view, u64* channel, u64* user) {
     __try {
         *channel = *(const u64*)(view + kViewChannel);
@@ -129,16 +75,52 @@ bool read_ids(const uint8_t* view, u64* channel, u64* user) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// The row's name: an Arc<str> whose counts look alive, holding up to 512 bytes.
+bool read_name(const uint8_t* row, u64* arc, u64* len, std::string* out) {
+    __try {
+        *arc = *(const u64*)(row + kRowName);
+        *len = *(const u64*)(row + kRowName + 8);
+        if (*arc < 0x10000 || *len > 512) return false;
+        u64 strong = *(const u64*)*arc, weak = *(const u64*)(*arc + 8);
+        if (strong == 0 || strong > (1ull << 32) || weak == 0 || weak > (1ull << 32)) return false;
+        out->assign((const char*)*arc + 16, (size_t)*len);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void release_arc(u64 arc, u64 len) {
+    if (InterlockedDecrement64((volatile LONG64*)arc) == 0 && InterlockedDecrement64((volatile LONG64*)(arc + 8)) == 0)
+        g_dealloc((void*)arc, (16 + len + 7) & ~7ull, 8);
+}
+
 u64 __fastcall row_hook(ARGS8) {
     u64 channel = 0, user = 0;
-    if (a2 < 0x10000 || !read_ids((const uint8_t*)a2, &channel, &user) || channel < (1ull << 32)) return g_row_orig(PASS8);
-    u64 pc = t_channel, pu = t_user;
-    t_channel = channel;
-    t_user = user < (1ull << 32) ? 0 : user;
-    u64 r = g_row_orig(PASS8);
-    t_channel = pc;
-    t_user = pu;
-    return r;
+    if (g_failed || a2 < 0x10000 || a3 < 0x10000 || !read_ids((const uint8_t*)a2, &channel, &user) || channel < (1ull << 32))
+        return g_row_orig(PASS8);
+    std::string deco = decoration_for(channel, user < (1ull << 32) ? 0 : user);
+    if (deco.empty()) return g_row_orig(PASS8);
+    uint8_t* row = (uint8_t*)a3;
+    u64 old = 0, len = 0;
+    std::string name;
+    if (!read_name(row, &old, &len, &name)) {
+        g_failed = true;
+        vp_log("dm row: unexpected row layout, DM decorators off");
+        return g_row_orig(PASS8);
+    }
+    std::string ours = name + "  " + deco;
+    size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
+    uint8_t* arc = (uint8_t*)native_alloc(8, size);
+    if (!arc) return g_row_orig(PASS8);
+    ((u64*)arc)[0] = 1;
+    ((u64*)arc)[1] = 1;
+    memcpy(arc + 16, ours.data(), ours.size());
+    // The render owns `row` and drops it, ours included; Phoenix's reference is released here.
+    *(u64*)(row + kRowName) = (u64)arc;
+    *(u64*)(row + kRowName + 8) = ours.size();
+    release_arc(old, len);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 2) vp_log("dm row: decorators on a DM name (%zu bytes)", ours.size());
+    return g_row_orig(PASS8);
 }
 
 uint8_t* find(uint8_t* exe, const char* sym, uintptr_t rva, const uint8_t (&head)[16]) {
@@ -153,12 +135,10 @@ bool dm_row_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     uint8_t* row = find(exe, "dm_row_render", kRowRva, kRowHead);
-    uint8_t* text = find(exe, "dm_row_text", kTextRva, kTextHead);
-    if (!row || !text) { vp_log("dm row: renderer not found on this build, DM decorators off"); return false; }
-    MH_STATUS st = MH_CreateHook(text, (void*)&text_hook, (void**)&g_text_orig);
-    if (st == MH_OK) st = MH_EnableHook(text);
-    if (st == MH_OK) st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
+    g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
+    if (!row || !g_dealloc) { vp_log("dm row: renderer not found on this build, DM decorators off"); return false; }
+    MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
     if (st == MH_OK) st = MH_EnableHook(row);
-    vp_log("dm row: hooks @ +%#llx / +%#llx: %s", (unsigned long long)(row - exe), (unsigned long long)(text - exe), MH_StatusToString(st));
+    vp_log("dm row: hook @ +%#llx: %s", (unsigned long long)(row - exe), MH_StatusToString(st));
     return st == MH_OK;
 }
