@@ -206,6 +206,10 @@ const MenuCache& menu_for(uint64_t message) {
     return t_menu;
 }
 
+}  // namespace
+std::vector<MenuItem> context_menu_message_items(uint64_t message_id) { return menu_for(message_id).menu.add; }
+namespace {
+
 bool hidden(uint8_t* ctx, const std::string& id) {
     if (id.empty() || !g_layout_ok) return false;
     uint64_t m = read_message_id(ctx);

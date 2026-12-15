@@ -883,7 +883,7 @@ C.emojiById = id => {
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
     for (const list of messages.values()) { const m = list.get(id); if (m) return m; }
-    return undefined;
+    return searchResults.get(id);
 };
 
 // Phoenix identifies with the versions of what it has cached, so Discord sends a partial READY
@@ -904,6 +904,19 @@ import { addHttpInterceptor } from "@api/Http";
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
+// Search results, kept apart from the channels' history (they are not part of it) for the message
+// menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
+const searchResults = new Map();   // id -> message, the last 500
+for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"])
+    addHttpInterceptor("response", route, (body, { status }) => {
+        if (status !== 200 || !Array.isArray(body?.messages)) return;
+        for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
+            if (!m?.id) continue;
+            searchResults.delete(m.id);
+            searchResults.set(m.id, m);
+            if (searchResults.size > 500) searchResults.delete(searchResults.keys().next().value);
+        }
+    });
 
 // The channel open in Phoenix. Phoenix does not tell Cinder, so it is taken from what Phoenix itself
 // sends: guild subscriptions (op 14 / op 37, sent when a guild channel is viewed) and, for any

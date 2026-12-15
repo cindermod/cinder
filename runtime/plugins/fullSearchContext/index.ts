@@ -1,0 +1,23 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Cinder port of Vencord's FullSearchContext (Devs.Ven, Devs.Aria).
+ * Vencord swaps a search result's reduced menu for the full message menu. Phoenix builds that
+ * menu natively and its stock items cannot be moved over, so Cinder keeps Phoenix's search menu
+ * (Pin, Mark Unread, Copy Message Link, Delete, Copy Message ID, Copy Author ID: Copy Author ID,
+ * which Vencord adds, is already there) and appends the items plugins add to the message menu
+ * (ui/nav_menus.cpp, menu_search_result_build). Plugins that need more than the message's id get
+ * what Cinder has seen of the message; results older than what was loaded may only carry the id.
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+
+export default definePlugin({
+    name: "FullSearchContext",
+    description: "Makes the message context menu in message search results have all options you'd expect",
+    tags: ["Utility"],
+    authors: [Devs.Ven, Devs.Aria],
+});

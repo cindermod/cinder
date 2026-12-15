@@ -61,6 +61,7 @@ FUNCS = {
     # the role menu (runtime/ui/nav_menus.cpp)
     "menu_role_item": 0x13d0c9a, "menu_role_open": 0x10c058c,
     "menu_profile_actions_build": 0x151bde0, "user_profile_open": 0x8355bfe,
+    "menu_search_result_build": 0xa8c180,
     # channel list names (runtime/ui/channel_list.cpp)
     "channel_list_label": 0x3fea2db, "channel_list_item": 0xffb964e,
     # DM list decorators (runtime/ui/dm_row.cpp)
