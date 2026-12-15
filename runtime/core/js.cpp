@@ -909,6 +909,16 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     return true;
 }
 
+// MemberListDecoratorsAPI in the DM list (ui/dm_row.cpp): the decorator text for a DM row ("" = none).
+// Phoenix's UI thread: false when the JS thread is busy.
+bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    out = call_cinder("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
+    return true;
+}
+
 // ForceOwnerCrown: the owner of guild `id` (0 when not known). Phoenix's UI thread: false when the
 // JS thread is busy.
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
