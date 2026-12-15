@@ -111,10 +111,11 @@ bool hook_at(uint8_t* exe, uintptr_t rva, const uint8_t* head, const char* sym, 
 }
 }  // namespace
 
-// The colour for a "@Name" mention (plugins' userColor("mention", { name })), 0xRRGGBB or -1.
-// Called from the text paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s.
-int32_t role_colors_mention(const char* name, size_t n) {
-    std::string key = "mention:" + std::string(name, n);
+// The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
+// "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
+// paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s.
+int32_t role_colors_name(const char* kind, const char* name, size_t n) {
+    std::string key = std::string(kind) + ":" + std::string(name, n);
     ULONGLONG now = GetTickCount64();
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -122,7 +123,7 @@ int32_t role_colors_mention(const char* name, size_t n) {
         if (it != g_cache.end() && now - it->second.at < 3000) return it->second.rgb;
     }
     int32_t rgb = -1;
-    if (!cinder_js_name_color("mention", std::string(name, n), &rgb)) return -1;
+    if (!cinder_js_name_color(kind, std::string(name, n), &rgb)) return -1;
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_cache.size() > 2000) g_cache.clear();
     g_cache[key] = {rgb, now};
