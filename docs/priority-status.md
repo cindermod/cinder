@@ -48,7 +48,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | ImplicitRelationships | todo D | needs UI_INJECT |
 | MemberCount | done | `runtime/plugins/memberCount` |
 | MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour; DM list not yet |
-| MessageAccessoriesAPI | todo D | needs - |
+| MessageAccessoriesAPI | core | `runtime/js/@api/MessageAccessories.js` (a slot per message row, `ui/ui_inject.cpp`) |
 | MessageClickActions | done | double-click edit/reply via Phoenix's own commands (row hook), Backspace+click delete via REST |
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
 | MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend` |
@@ -98,7 +98,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | Summaries | unknown | not in Vencord or Equicord (current or history): a user plugin? source needed |
 | SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
-| Translate | done | `runtime/plugins/translate` |
+| Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
 | TypingIndicator | partial | "Name is typing... •••" after the channel name, all of Vencord's settings; shows on voice channel rows only, text rows draw their name in a component not mapped yet |
 | TypingTweaks | todo D | needs UI_INJECT |
 | Unindent | done | `runtime/plugins/unindent` |

@@ -450,9 +450,21 @@
     }
     // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)" -> 0xRRGGBBAA; anything else (currentColor,
     // var(--...)) -> 0, the text's own colour.
+    // Discord's CSS colour variables plugins use, as Phoenix's dark theme draws them.
+    const CSS_VARS = {
+        "--text-normal": "#dbdee1", "--text-default": "#dbdee1", "--text-muted": "#949ba4", "--text-link": "#00a8fc",
+        "--header-primary": "#f2f3f5", "--header-secondary": "#b5bac1", "--interactive-normal": "#b5bac1",
+        "--interactive-hover": "#dbdee1", "--interactive-active": "#ffffff", "--interactive-muted": "#4e5058",
+        "--text-danger": "#fa777c", "--status-danger": "#da373c", "--status-positive": "#23a55a", "--status-warning": "#f0b232",
+        "--brand-500": "#5865f2", "--brand-experiment": "#5865f2", "--white-500": "#ffffff",
+        "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
+        "--background-tertiary": "#1e1f22", "--background-modifier-accent": "#3f4147",
+    };
     function parseColor(c) {
         if (typeof c === "number") return c >>> 0;
         if (typeof c !== "string") return 0;
+        const v = c.trim().match(/^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/);
+        if (v) return CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2]) : 0;
         let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
         if (m) {
             let h = m[1];

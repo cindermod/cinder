@@ -139,8 +139,36 @@ function renderSlot(name, s) {
     }
 }
 
+// Slots named at render time (one per message, ...): fn() -> Map<slot, () => tree>. A slot it no
+// longer names is cleared.
+const providers = new Map();   // fn -> Map<slot, { last, clicks }>
+export function addSlotProvider(fn) { providers.set(fn, new Map()); schedule(); }
+export function removeSlotProvider(fn) {
+    const had = providers.get(fn);
+    providers.delete(fn);
+    for (const [name, s] of had ?? []) { for (const id of s.clicks) clickFns.delete(id); if (s.last) N.uiSet?.(name, ""); }
+}
+
+function renderProvider(fn, had) {
+    let want;
+    try { want = fn(); } catch (e) { C.report?.("ui slots", e); return; }
+    for (const [name, s] of had) {
+        if (want?.has(name)) continue;
+        for (const id of s.clicks) clickFns.delete(id);
+        if (s.last) N.uiSet?.(name, "");
+        had.delete(name);
+    }
+    for (const [name, render] of want ?? []) {
+        if (!had.has(name)) had.set(name, { renderers: new Set(), last: "", clicks: [] });
+        const s = had.get(name);
+        s.renderers = new Set([render]);
+        renderSlot(name, s);
+    }
+}
+
 export function renderAll() {
     for (const [name, s] of slots) renderSlot(name, s);
+    for (const [fn, had] of providers) renderProvider(fn, had);
 }
 
 let timer = null;
@@ -160,4 +188,5 @@ C.uiClick = (id, button) => {
 };
 
 C.uiSchedule = schedule;
+export { schedule };
 setInterval(renderAll, 1000);
