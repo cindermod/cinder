@@ -163,3 +163,103 @@ export const SnowflakeUtils = {
     fromTimestamp: ms => String(BigInt(Math.floor(ms) - 1420070400000) << 22n),
     age: id => Date.now() - SnowflakeUtils.extractTimestamp(id),
 };
+
+// Discord's form components (Vencord finds them in webpack), drawn as Cinder elements.
+import { Button as VcButton } from "@components/Button";
+import { Switch as VcSwitch } from "@components/Switch";
+import { FormSwitch as VcFormSwitch } from "@components/FormSwitch";
+import { Text as VcText } from "@components/Text";
+import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize } from "@utils/modal";
+
+export const Button = VcButton;
+export const Switch = VcSwitch;
+export const FormSwitch = VcFormSwitch;
+export function Text({ variant = "text-md/normal", tag = "div", style, children, ...rest }) {
+    const [size, weight] = String(variant).replace(/^(text|heading)-/, "").split("/");
+    return VcText({ tag, size: size === "xxl" || size === "xl" || size === "lg" || size === "md" || size === "sm" || size === "xs" || size === "xxs" ? size : "md", weight: weight ?? "normal", style, ...rest, children });
+}
+export const Heading = Text;
+export const Forms = {
+    FormTitle: ({ children, tag, style }) => VcText({ tag: tag ?? "h5", size: "xs", weight: "bold", style: { color: "var(--header-secondary, #b5bac1)", textTransform: "uppercase", marginBottom: 8, ...style }, children }),
+    FormText: ({ children, style }) => VcText({ size: "sm", style: { color: "var(--text-muted)", ...style }, children }),
+    FormSection: ({ children, title, style }) => C.h("div", { style: { display: "flex", flexDirection: "column", gap: 8, ...style } }, title ? Forms.FormTitle({ children: title }) : null, children),
+    FormDivider: ({ style }) => C.h("div", { style: { height: 1, width: "100%", background: "var(--background-modifier-accent, #3f4147)", margin: "8px 0", ...style } }),
+    FormSwitch: ({ children, note, value, onChange, disabled, hideBorder }) => VcFormSwitch({ title: children, description: note, value, onChange, disabled, hideBorder }),
+};
+export const FormTitle = Forms.FormTitle, FormText = Forms.FormText, FormSection = Forms.FormSection, FormDivider = Forms.FormDivider;
+export function Checkbox({ value, onChange, disabled, children }) {
+    return C.h("div", { style: { display: "flex", flexDirection: "row", gap: 8 }, onClick: disabled ? undefined : e => onChange?.(e, !value) },
+        C.h("div", { style: { width: 20, height: 20, borderRadius: 4, background: value ? "#5865f2" : "#4e5058", color: "#ffffff", textAlign: "center" } }, value ? "✓" : ""),
+        children);
+}
+
+// Discord's Modal (title, actions) as Vencord's newer plugins use it.
+const ACTION_VARIANTS = { "critical-primary": "dangerPrimary", "critical-secondary": "dangerSecondary", critical: "dangerPrimary", danger: "dangerPrimary", expressive: "primary" };
+export function Modal({ title, subtitle, actions = [], actionBarInput, notice, onClose, size = ModalSize.MEDIUM, children, ...rest }) {
+    return ModalRoot({
+        ...rest, onClose, size, children: [
+            ModalHeader({
+                children: [
+                    C.h("div", { style: { display: "flex", flexDirection: "column", width: "100%" } },
+                        VcText({ size: "lg", weight: "bold", children: title }),
+                        subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null),
+                    C.h("div", { style: { color: "#b5bac1", padding: 4 }, onClick: () => onClose?.() }, "✕"),
+                ],
+            }),
+            ModalContent({
+                children: [
+                    notice ? C.h("div", { style: { background: notice.type === "critical" ? "#3d2629" : "#2b2d31", color: notice.type === "critical" ? "#f23f43" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
+                    children,
+                ],
+            }),
+            actions.length || actionBarInput ? ModalFooter({
+                children: [
+                    actionBarInput ? C.h("div", { style: { width: "100%" } }, actionBarInput) : null,
+                    ...actions.map(a => VcButton({ variant: ACTION_VARIANTS[a.variant] ?? a.variant ?? "primary", disabled: a.disabled, onClick: a.onClick, children: a.text })),
+                ],
+            }) : null,
+        ],
+    });
+}
+
+// Discord's Select (options; isSelected/select/serialize) and SearchableSelect (value/onChange):
+// a box showing the choice; a click opens the list under it (with a search field for
+// SearchableSelect).
+function SelectBox({ label, placeholder, open, setOpen, disabled }) {
+    return C.h("div", {
+        style: { display: "flex", flexDirection: "row", width: "100%", background: "#1e1f22", borderRadius: 4, padding: "8px 12px", gap: 8, color: label ? "var(--text-default, #dbdee1)" : "#80848e" },
+        onClick: disabled ? undefined : () => setOpen(!open),
+    }, C.h("div", { style: { width: "100%" } }, label ?? placeholder ?? "Select"), open ? "▴" : "▾");
+}
+function OptionList({ options, isSelected, pick, max }) {
+    return C.h("div", { style: { display: "flex", flexDirection: "column", background: "#2b2d31", borderRadius: 4, padding: 4 } },
+        options.slice(0, max).map(o => C.h("div", {
+            style: { padding: "6px 8px", borderRadius: 4, width: "100%", ...(isSelected(o) ? { background: "#404249", color: "#ffffff" } : {}) },
+            onClick: o.disabled ? undefined : () => pick(o),
+        }, o.label)),
+        options.length > max ? C.h("div", { style: { padding: "4px 8px", color: "#80848e", fontSize: 12 } }, `${options.length - max} more: type to search`) : null);
+}
+export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
+    const [open, setOpen] = C.useState(false);
+    const current = options.find(o => isSelected?.(o.value));
+    return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
+        SelectBox({ label: current?.label, placeholder, open, setOpen, disabled: isDisabled }),
+        open ? OptionList({ options, max: maxVisibleItems, isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); } }) : null);
+}
+export function SearchableSelect({ options = [], value, onChange, placeholder, closeOnSelect = true, maxVisibleItems = 5, multi, isDisabled }) {
+    const [open, setOpen] = C.useState(false);
+    const [query, setQuery] = C.useState("");
+    const values = multi ? [].concat(value ?? []) : [value];
+    const current = multi ? options.filter(o => values.includes(o.value)).map(o => o.label).join(", ") || undefined : options.find(o => o.value === value)?.label;
+    const q = query.trim().toLowerCase();
+    const shown = q ? options.filter(o => String(o.label).toLowerCase().includes(q)) : options;
+    const pick = o => {
+        if (multi) onChange?.(values.includes(o.value) ? values.filter(v => v !== o.value) : [...values, o.value]);
+        else onChange?.(o.value);
+        if (closeOnSelect && !multi) { setOpen(false); setQuery(""); }
+    };
+    return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
+        SelectBox({ label: current, placeholder, open, setOpen: o => { setOpen(o); if (!o) setQuery(""); }, disabled: isDisabled }),
+        open ? C.h("input", { type: "search", placeholder: "Search", value: query, onChange: e => setQuery(e.currentTarget.value) }) : null,
+        open ? OptionList({ options: shown, max: maxVisibleItems, isSelected: o => values.includes(o.value), pick }) : null);
+}

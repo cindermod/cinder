@@ -52,11 +52,20 @@ function styleOf(type, p) {
         }
         if (any) st[short] = b;
     }
+    // Vencord's Margins classes (@components/margins)
+    for (const m of String(p.className ?? "").matchAll(/\bvc-margin-(top|right|bottom|left)-(\d+)\b/g)) {
+        st.m ??= [0, 0, 0, 0];
+        st.m[["top", "right", "bottom", "left"].indexOf(m[1])] = +m[2];
+    }
     if (typeof s.zIndex === "number" && s.zIndex > 0) st.layer = s.zIndex;   // painted over later elements
     if (s.width === "100%") st.fullWidth = 1;
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (s.textAlign === "center") st.center = 1;
+    const J = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
+    const A = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
+    if (J[s.justifyContent] !== undefined) st.justify = J[s.justifyContent];
+    if (A[s.alignItems] !== undefined) st.align = A[s.alignItems];
     const r = px(s.borderRadius);
     if (r) st.radius = r;
     const gap = px(s.gap);
@@ -238,6 +247,31 @@ C.uiInput = (id, text) => {
         fn({ target, currentTarget: target, type: "change", preventDefault() {}, stopPropagation() {} });
     } catch (e) { C.report?.("ui input", e); }
     schedule(true);
+};
+
+// COMPONENT settings (Vencord's OptionType.COMPONENT) on Cinder's settings page: while a plugin's
+// settings are open there, each component is rendered into slot "setting:<plugin>:<key>"
+// (ui/native_page.cpp draws it after the plugin's other settings). Props as Vencord gives them.
+const settingRenderers = new Map();   // slot -> fn
+C.settingsExpanded = (name, open) => {
+    const plugin = [...(C.plugins ?? [])].find(p => p.name === name);
+    for (const [key, def] of Object.entries(plugin?.settings?.def ?? {})) {
+        if (def?.type !== C.OptionType?.COMPONENT || typeof def.component !== "function") continue;
+        const slot = `setting:${name}:${key}`;
+        const had = settingRenderers.get(slot);
+        if (had) { removeSlotRenderer(slot, had); settingRenderers.delete(slot); }
+        if (!open) continue;
+        const fn = () => C.h(def.component, {
+            setValue: v => { plugin.settings.store[key] = v; },
+            setError() { },
+            option: def,
+            pluginSettings: plugin.settings.store,
+            id: key,
+            plugin,
+        });
+        settingRenderers.set(slot, fn);
+        addSlotRenderer(slot, fn);
+    }
 };
 
 C.uiSchedule = schedule;

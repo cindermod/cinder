@@ -48,6 +48,7 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
+void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 
 namespace {
 
@@ -301,6 +302,9 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         });
         native_tree_set_input_listener([](const std::string& id, const std::string& text) {
             post([id, text] { call_cinder("uiInput", {id, text}); });
+        });
+        native_page_set_expand_listener([](const std::string& plugin, bool open) {
+            post([plugin, open] { call_cinder("settingsExpanded", {plugin, open ? "1" : ""}); });
         });
     }
     ui_inject_set(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
@@ -735,7 +739,8 @@ void register_plugins() {
                 case 1: case 5: ot = OptionType::Number; break;
                 case 3: ot = OptionType::Boolean; break;
                 case 4: ot = OptionType::Select; break;
-                default: continue;   // BIGINT / COMPONENT / CUSTOM: no native editor
+                case 6: d.components.push_back(keep(o.value("key", ""))); continue;   // drawn by the plugin
+                default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
             if (o.contains("choices") && o["choices"].is_array())

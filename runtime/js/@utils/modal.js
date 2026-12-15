@@ -14,7 +14,8 @@
 //   closeModal(key);
 //
 // Differences from Vencord: no enter/exit animation (transitionState is always ENTERED), Escape
-// does not close a modal yet (a click on the backdrop does), and openMediaModal is not available.
+// closes a modal only while one of its text fields has focus (a click on the backdrop always
+// does), and openMediaModal is not available.
 
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
@@ -91,7 +92,7 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
 
 export function ModalHeader({ children, separator = true, style }) {
     return C.h("div", {
-        style: { display: "flex", flexDirection: "row", padding: 16, gap: 8, ...style },
+        style: { display: "flex", flexDirection: "row", padding: 16, gap: 8, alignItems: "center", ...style },
     }, children);
 }
 
@@ -103,7 +104,7 @@ export function ModalFooter({ children, style }) {
     return C.h("div", {
         style: {
             display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--background-secondary)",
-            borderRadius: 8, ...style,
+            borderRadius: 8, justifyContent: "flex-end", alignItems: "center", ...style,
         },
     }, children);
 }

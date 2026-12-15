@@ -1,0 +1,13 @@
+// Vencord: src/components/Switch.tsx. A pill with a knob; a click toggles it.
+const C = globalThis.__cinder;
+export function Switch({ checked, onChange, disabled }) {
+    const knob = C.h("div", { style: { width: 16, height: 16, borderRadius: 8, background: "#ffffff" } });
+    return C.h("div", {
+        style: {
+            display: "flex", flexDirection: "row", width: 40, height: 24, borderRadius: 12, padding: 4,
+            background: checked ? (disabled ? "#3b4a8a" : "#5865f2") : (disabled ? "#3a3c42" : "#72767d"),
+            justifyContent: checked ? "flex-end" : "flex-start",
+        },
+        onClick: disabled ? undefined : () => onChange?.(!checked),
+    }, checked ? [C.h("div", { style: { width: 16 } }), knob] : knob);
+}

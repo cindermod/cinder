@@ -19,6 +19,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -33,6 +34,9 @@ extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/v
 extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
+
+std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
+void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 
 namespace {
 
@@ -184,6 +188,7 @@ int notif_style() {
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
+void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint64_t action) {
@@ -365,8 +370,13 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         return;
     }
     if (kind_of(a) == K_EXPAND) {
-        std::lock_guard<std::mutex> lk(g_expand_mu);
-        if (!g_expanded.erase(pi)) g_expanded.insert(pi);
+        bool open;
+        {
+            std::lock_guard<std::mutex> lk(g_expand_mu);
+            open = !g_expanded.erase(pi);
+            if (open) g_expanded.insert(pi);
+        }
+        if (p && g_expand_cb) g_expand_cb(p->name, open);
     } else if ((kind_of(a) == K_DEC || kind_of(a) == K_INC) && p) {
         if (const PluginOption* o = option_at(p, opt_of(a))) {
             nlohmann::json v = option_value(*p, *o);
@@ -810,6 +820,20 @@ void build_cinder(DivBuf& root) {
     build_backup(root);
 }
 
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
+
+// A COMPONENT setting: the plugin's component, rendered by cinder/ui.js into its slot while the
+// plugin's settings are open.
+void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+    auto tree = ui_inject_slot(std::string("setting:") + p.name + ":" + key);
+    if (!tree || !tree->is_object()) return;
+    native_tree_set_context(g_app, g_window);
+    DivBuf d;
+    build_tree(d, *tree, 0, &ui_inject_add_press);
+    native_tree_set_context(nullptr, nullptr);
+    add_div(root, d);
+}
+
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
     std::vector<size_t> order(ps.size());
@@ -822,11 +846,11 @@ void build_plugins(DivBuf& root) {
     for (size_t i : order) {
         const PluginDef& p = ps[i];
         bool enabled = cinder_plugin_enabled(p.name, p.enabledByDefault);
-        if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty())) continue;
+        if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty() && p.components.empty())) continue;
         if (!contains_ci(p.name, query) && !contains_ci(p.description, query)) continue;
         const std::string& id = intern(std::string("cinder-pl-") + p.name);
         add_switch(root, id.c_str(), enabled, p.name, p.description, action(K_ENABLE, i));
-        if (p.options.empty()) continue;
+        if (p.options.empty() && p.components.empty()) continue;
         bool open;
         { std::lock_guard<std::mutex> lk(g_expand_mu); open = g_expanded.count(i) != 0; }
         DivBuf r;
@@ -837,6 +861,7 @@ void build_plugins(DivBuf& root) {
         DivBuf box;
         column(box, 4);
         for (size_t k = 0; k < p.options.size(); k++) add_option(box, p, i, p.options[k], k);
+        for (const char* key : p.components) add_component(box, p, key);
         add_div(root, box);
     }
 }
@@ -1121,8 +1146,8 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
                 if (cst.value("upper", 0)) for (auto& ch : s) ch = (char)toupper((unsigned char)ch);
                 if (cst.empty()) { add_text(out, tree_text(s)); continue; }
-                DivBuf span;   // styled text: its own box carrying the text style
-                bare_row(span);
+                DivBuf span;   // styled text: its own box carrying the text style (a column, so
+                column(span, 0);   // the text takes the parent's width and wraps)
                 add_text(span, tree_text(s));
                 tree_style(span, cst);
                 add_div(out, span);
@@ -1200,6 +1225,11 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
+    // taffy's enums: JustifyContent start 0, end 1, flex-start 2, flex-end 3, center 4, stretch 5,
+    // space-between 6, space-evenly 7, space-around 8; AlignItems ... center 4, baseline 5, stretch 6.
+    float jv, av;
+    if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
+    if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
 }
 
@@ -1212,6 +1242,7 @@ bool native_page_new_entity(void* out, void* app, void* window) {
     return true;
 }
 
+void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
 void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 

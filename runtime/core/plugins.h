@@ -30,6 +30,9 @@ struct PluginDef {
     const char* description;
     std::vector<const char*> authors;
     std::vector<PluginOption> options;
+    // COMPONENT settings (Vencord's OptionType.COMPONENT): drawn by the plugin's own component as
+    // an element tree in UI slot "setting:<plugin>:<key>" (cinder/ui.js), after the options.
+    std::vector<const char*> components;
     bool enabledByDefault = true;
     // Vencord's start(): runs once at load, after the core hooks. Register patches here
     // (context menus, gateway handlers); they only take effect while the plugin is enabled.
