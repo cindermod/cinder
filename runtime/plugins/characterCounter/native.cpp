@@ -106,14 +106,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_characterCounter() {
-    static const PluginDef def = {
-        .name = "CharacterCounter",
-        .description = "Adds a character counter to the chat input",
-        .authors = {"thororen", "creations"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"CharacterCounter", start};
