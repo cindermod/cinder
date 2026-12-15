@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
+Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -99,7 +99,7 @@ Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
 | SuperReactionTweaks | todo D | untestable here (needs Nitro super reactions). Only a coarse hook found: add-reaction route `0xa46edbc`, arg 6 = type (1 = burst); the picker toggle's initial value was not located |
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
-| TypingIndicator | done | Discord's three typing dots after the channel name in the server channel list (text and voice rows), as an inline icon; all of Vencord's settings. Phoenix's rows take text and SVG icons only, so the dots don't animate and there are no avatars or tooltip ("Avatars" shows the dots) |
+| TypingIndicator | partial | Discord's three typing dots after the channel name in the server channel list (text and voice rows), as an inline icon. But Phoenix keeps the rows it built: they are rebuilt on hover, channel switch and Phoenix's own updates, not when someone starts typing (a local TYPING_START reached TypingStore and Phoenix's typing bar, but the row stayed as it was for the whole 10 s; `requestRedraw()` and even `App::refresh_windows` pushed inside a frame did not rebuild it). Needs a notify on the channel list's own entity. No animation, avatars or tooltip; `indicatorMode` has no effect |
 | TypingTweaks | partial | `runtime/plugins/typingTweaks`: role colours on the names in Phoenix's "X is typing..." bar (each name is its own text run, recoloured at paint time; checked live in forge with a faked TYPING_START). Avatars and the "A, B and N others" wording not yet |
 | Unindent | done | `runtime/plugins/unindent` |
 | UnsuppressEmbeds | done | `runtime/plugins/unsuppressEmbeds` |

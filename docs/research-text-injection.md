@@ -337,6 +337,11 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   drops its own Arc reference (the row keeps a clone). Checked live: `#general` shows the plugin's
   name, cut with "..." at the row's width, and inline `<svg>` icons (TypingIndicator's dots) draw
   there; voice rows still go through `label_new`.
-- Animating an inline icon in a channel row does not work: `requestRedraw()` (a window refresh)
-  neither rebuilds the rows nor repaints them (the sidebar's view is cached until Phoenix notifies
-  it, e.g. on hover or a typing event), so a per-frame SVG stays on its first frame.
+- **Rows are not rebuilt on demand (measured Dec 15).** A log in the item builder shows it runs once
+  when the list appears and again on hover or a channel switch. A local `TYPING_START` (injected for
+  Phoenix plus fed to TypingStore) showed Phoenix's typing bar and TypingStore had the user for 10 s,
+  but the builder never ran: not after `requestRedraw()` (0x405 frame), and not after
+  `App::refresh_windows` (0x9b8b9f0) pushed from inside a frame (the call ran; the frame's update end
+  applies it). So the list keeps its built rows beyond gpui's view cache; an update needs a notify on
+  the channel list's own entity (not found yet). Same reason an animated icon stays on its first frame.
+  (3.5's "requestRedraw updates voice rows" was most likely Phoenix rebuilding the voice rows itself.)
