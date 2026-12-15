@@ -43,9 +43,9 @@ void on_press(uint64_t id, int button, uint64_t) {
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
 
-bool wrap_guarded(void* any, const nlohmann::json* node, bool after) {
+bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
     __try {
-        return native_tree_wrap(any, *node, after, &add_press);
+        return native_tree_wrap(any, *node, after, &add_press, horizontal);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -124,6 +124,58 @@ template <int... I> constexpr void* hooks_of(int i, Seq<I...>) {
 }
 void* hook_for(int i) { return hooks_of(i, typename MakeSeq<kSiteCount>::type{}); }
 
+// The chat bar buttons (Vencord's ChatInputButtonAPI). The composer (0x6e371d5) builds its buttons
+// in a fixed order of kinds, each from a builder registered for it at startup:
+//   0 gift, 1 GIF, 2 sticker, 3 emoji, 4 apps, 5 send
+// all called from one place with (out: Option<AnyElement>, rdx, r8, r9, one stack argument). A
+// builder writes None (first qword 0) when its button is hidden. The slot "chatbar-buttons" goes
+// to the left of the first button that is drawn, where Vencord unshifts its buttons. Kind 0 is
+// always called first, so its hook starts a new pass.
+struct ChatKind {
+    const char* name;   // "ui_site_chatbar_<name>"
+    uint32_t rva;
+    uint8_t head[16];
+};
+const ChatKind kChatKinds[] = {
+    {"gift", 0x1d26520, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x18}},
+    {"gif", 0x3507e60, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xe8}},
+    {"sticker", 0x3509810, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x0e,0x00,0x00,0x48,0x8d,0xac}},
+    {"emoji", 0x3508a20, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x1e,0x00}},
+    {"apps", 0x495bd40, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x0e,0x00}},
+    {"send", 0x6984930, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xb8}},
+};
+constexpr int kChatKindCount = sizeof kChatKinds / sizeof kChatKinds[0];
+using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
+ChatFn g_chat_orig[kChatKindCount] = {};
+thread_local bool t_chat_placed = false;   // this pass already has the slot
+
+void chat_decorate(void* sret) {
+    if (g_failed || !native_page_ready()) return;
+    auto node = slot("chatbar-buttons");
+    if (!node || !node->is_object()) return;
+    if (!wrap_guarded(sret, node.get(), false, true)) {
+        g_failed = true;
+        vp_log("ui: building slot chatbar-buttons faulted, plugin elements off");
+    }
+}
+
+template <int K>
+void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
+    if (K == 0) t_chat_placed = false;
+    void* r = g_chat_orig[K](sret, a1, a2, a3, s0);
+    bool some = sret && *(void**)sret != nullptr;
+    if (some && !t_chat_placed) {
+        t_chat_placed = true;
+        chat_decorate(sret);
+    }
+    return r;
+}
+template <int... I> constexpr void* chat_hooks_of(int i, Seq<I...>) {
+    void* table[] = {(void*)&chat_hook<I>...};
+    return table[i];
+}
+void* chat_hook_for(int i) { return chat_hooks_of(i, typename MakeSeq<kChatKindCount>::type{}); }
+
 }  // namespace
 
 void ui_inject_set(const std::string& name, const std::string& json) {
@@ -165,6 +217,20 @@ bool ui_inject_install(uint8_t* exe) {
         if (st == MH_OK) on++;
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
-    vp_log("ui: %d plugin element sites", on);
+    int chat = 0;
+    for (int i = 0; i < kChatKindCount; i++) {
+        const ChatKind& k = kChatKinds[i];
+        char sym[64];
+        snprintf(sym, sizeof sym, "ui_site_chatbar_%s", k.name);
+        uint8_t* p = cinder_symbol_opt(sym);
+        if (!p && memcmp(exe + k.rva, k.head, 16) == 0) p = exe + k.rva;
+        if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
+        MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
+        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) chat++;
+        else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
+    }
+    if (chat) on++;
+    vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     return on > 0;
 }

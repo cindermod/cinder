@@ -1,0 +1,84 @@
+// Vencord: src/api/ChatButtons.tsx. Buttons in the chat bar, left of Phoenix's own (gift, GIF,
+// sticker, emoji, apps), where Vencord unshifts them.
+// On Phoenix they are drawn by Cinder's UI slot "chatbar-buttons" (cinder/ui.js,
+// ui/ui_inject.cpp), which only the main message box has (not the edit box), so isMainChat and
+// isAnyChat are always true. Not on Cinder: tooltips (ChatBarButton's tooltip is not shown) and
+// hooks that keep state (React's useState does not re-render); keep a button's state in the
+// plugin, the bar is drawn again after a click and on any change.
+import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
+import { ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
+import { Settings } from "@api/Settings";
+
+const C = globalThis.__cinder;
+
+export const ChatBarButtonMap = new Map();   // id -> { render, icon }
+
+export const addChatBarButton = (id, render, icon) => { ChatBarButtonMap.set(id, { render, icon }); sync(); };
+export const removeChatBarButton = id => { ChatBarButtonMap.delete(id); sync(); };
+
+// Vencord's ChatBarButton: an icon button. Right-click calls onContextMenu.
+export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAuxClick, buttonProps }) {
+    return {
+        type: "div",
+        props: {
+            ...buttonProps,
+            "aria-label": tooltip,
+            style: { padding: 4, borderRadius: 4, color: "#b5bac1", ...buttonProps?.style },
+            onClick: e => (e.button === 2 ? onContextMenu ?? onAuxClick : onClick)?.(e),
+            children,
+        },
+    };
+}
+
+// The message box's props, as far as Cinder knows them (Vencord's ChatBarProps).
+function chatProps() {
+    const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+    if (!channel) return null;
+    const dm = channel.type === 1 || channel.type === 3;
+    const disabled = !dm && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+    const type = {
+        analyticsName: "normal",
+        attachments: true,
+        emojis: { button: true },
+        gifs: { button: true, allowSending: true },
+        gifts: { button: true },
+        stickers: { button: true, allowSending: true, autoSuggest: true },
+        submit: { button: false },
+    };
+    return { channel, disabled, isEmpty: true, type, isMainChat: true, isAnyChat: true };
+}
+
+function enabled(id) {
+    try { return Settings.uiElements?.chatBarButtons?.[id]?.enabled !== false; } catch { return true; }
+}
+
+function render() {
+    const props = chatProps();
+    if (!props || props.disabled) return null;
+    const buttons = [];
+    for (const [id, { render: Button }] of ChatBarButtonMap) {
+        if (!enabled(id)) continue;
+        try {
+            const el = Button(props);
+            if (el != null && el !== false) buttons.push(el);
+        } catch (e) { C.report?.(`${id} chat bar button`, e); }
+    }
+    if (!buttons.length) return null;
+    return { type: "div", props: { style: { display: "flex", gap: 8, marginRight: 10 }, children: buttons } };
+}
+
+let on = false;
+function sync() {
+    if (ChatBarButtonMap.size && !on) { addSlotRenderer("chatbar-buttons", render); on = true; }
+    else if (!ChatBarButtonMap.size && on) { removeSlotRenderer("chatbar-buttons", render); on = false; }
+    else C.uiSchedule?.();
+}
+
+// Vencord's patch hook; Cinder renders through the slot above.
+export function _injectButtons(buttons, props) { }
+
+// definePlugin({ chatBarButton: { icon, render } }), as Vencord's PluginManager wires it.
+C.pluginHooks.add({
+    start(p) { if (typeof p.chatBarButton?.render === "function") addChatBarButton(p.name, p.chatBarButton.render, p.chatBarButton.icon); },
+    stop(p) { if (p.chatBarButton) removeChatBarButton(p.name); },
+});

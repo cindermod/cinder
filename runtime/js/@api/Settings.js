@@ -38,6 +38,21 @@ Object.defineProperty(Settings, "notifications", {
         });
     },
 });
+// Vencord's Settings.uiElements: { chatBarButtons: { <id>: { enabled } }, messagePopoverButtons: ... },
+// saved as Cinder's "uiElements" setting. Changes go through setUiElement.
+Object.defineProperty(Settings, "uiElements", {
+    enumerable: true,
+    get() {
+        let saved = {};
+        try { saved = JSON.parse(N.settingGet("Cinder", "uiElements") ?? "{}") ?? {}; } catch { }
+        return { chatBarButtons: {}, messagePopoverButtons: {}, ...saved };
+    },
+});
+export function setUiElement(kind, id, enabled) {
+    const all = Settings.uiElements;
+    all[kind] = { ...all[kind], [id]: { ...all[kind]?.[id], enabled } };
+    N.settingSet("Cinder", "uiElements", JSON.stringify(all));
+}
 export function useSettings() { return Settings; }
 
 // Vencord: migratePluginSettings(name, ...oldNames). For a renamed plugin: when there are no
