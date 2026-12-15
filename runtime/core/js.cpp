@@ -931,6 +931,14 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
 }
 
+// Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
+// picker takes the Enter). From the UI thread; waits for JS as runCommand does.
+bool cinder_js_has_command(const std::string& text) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("hasCommand", {text}) == "true";
+}
+
 // A name colour for a user (ui/role_colors.cpp), from Phoenix's UI thread while it builds a view:
 // plugins' userColor(kind, { guildId, userId }). False when JS is busy (never waits). rgb is
 // 0xRRGGBB, or -1 for "keep Phoenix's colour".

@@ -108,6 +108,13 @@ C.pluginHooks.add({
 // Runs "/name ..." typed in `channelId` if it is a Cinder command: true when handled (the typed
 // message must then not be sent). execute() may be async; a returned { content } is sent as a
 // message, a thrown or returned error is shown with sendBotMessage.
+// Whether "/name ..." names a Cinder command (the message box asks before Phoenix's command picker
+// takes the Enter).
+C.hasCommand = text => {
+    const m = /^\/([\w-]+)(?:\s|$)/.exec(String(text).trim());
+    return !!(m && commands.has(m[1]));
+};
+
 C.runCommand = (text, channelId) => {
     const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(String(text).trim());
     const entry = m && commands.get(m[1]);

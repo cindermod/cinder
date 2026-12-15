@@ -237,6 +237,39 @@ function putSessions(list) {
             clientInfo: { client: x.client_info?.client ?? "unknown", os: x.client_info?.os ?? "unknown", version: x.client_info?.version ?? 0 },
         });
     }
+    if (spotifyActivity && !spotifyActivity.metadata?.album_id) lookupSpotifyTrack(spotifyActivity.sync_id);
+}
+
+// Cinder: the Spotify activity can come without its metadata (album and artist ids), e.g. when your
+// Spotify connection publishes it rather than a desktop client. Discord's client fills its
+// SpotifyStore from Spotify's Web API; Cinder does the same for those tracks: GET /v1/tracks/<id>
+// once per track, with the connection's access token, cached by id.
+const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
+let spotifyToken = null;
+async function spotifyAccessToken(force) {
+    if (spotifyToken && !force) return spotifyToken;
+    const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
+    const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
+    if (!c) return spotifyToken = null;
+    const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
+    return spotifyToken = body?.access_token ?? null;
+}
+async function lookupSpotifyTrack(id) {
+    const have = spotifyTracks.get(id);
+    if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
+    spotifyTracks.set(id, Date.now());
+    try {
+        for (const force of [false, true]) {
+            const token = await spotifyAccessToken(force);
+            if (!token) return;
+            const res = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+            if (res.status === 401 && !force) continue;
+            if (res.ok) spotifyTracks.set(id, await res.json());
+            return;
+        }
+    } catch (e) {
+        console.warn("[Cinder] Spotify track lookup failed", e);
+    }
 }
 
 // Who is typing where (Vencord's TypingStore): TYPING_START lasts 10 s or until that user's message.
@@ -749,12 +782,22 @@ export const SessionsStore = {
 
 // Vencord's SpotifyStore, from the Spotify activity Discord shows on you (Phoenix has no Spotify
 // player connection of its own): getTrack() gives { id, name, duration, isLocal, album, artists }
-// while you listen; album/artist ids come from the activity's metadata.
+// while you listen; album/artist ids come from the activity's metadata, or from Spotify's Web API
+// when the activity has none (lookupSpotifyTrack).
 export const SpotifyStore = {
     ...listeners(),
     getTrack() {
         const a = spotifyActivity;
         if (!a) return null;
+        const full = spotifyTracks.get(a.sync_id);
+        if (typeof full === "object") {
+            const img = full.album?.images?.[0];
+            return {
+                id: full.id, name: full.name, duration: full.duration_ms, isLocal: !!full.is_local,
+                album: { id: full.album?.id, name: full.album?.name ?? "", image: img && { url: img.url, width: img.width, height: img.height } },
+                artists: (full.artists ?? []).map(x => ({ id: x.id, name: x.name, type: "artist", uri: x.uri, href: x.href, external_urls: x.external_urls })),
+            };
+        }
         const names = (a.state ?? "").split("; ");
         const ids = a.metadata?.artist_ids ?? [];
         const img = a.assets?.large_image?.startsWith("spotify:") ? `https://i.scdn.co/image/${a.assets.large_image.slice(8)}` : undefined;

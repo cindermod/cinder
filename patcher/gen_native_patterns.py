@@ -92,6 +92,10 @@ FUNCS = {
     "rich_text_set_text": 0x6690f59, "entity_handle_clone": 0x9b656e0, "entity_weak_drop": 0x1596910,
     "composer_plus_clicked": 0x6e2a6a5, "composer_render": 0x6e371d5,
     "dm_sort_key": 0xc604810, "dm_order_update": 0xaac8790, "dm_order_rebuild": 0xaac9bb0,
+    # ui/composer.cpp: the "/" command picker's Enter; plugins/spotifyCrack: the auto-pause task's poll
+    "autocomplete_enter": 0x69a40a0, "spotify_auto_pause_poll": 0xf8c0c20,
+    # core/inline_icons.cpp: Window::paint_image, images in element trees
+    "paint_image": 0x9bbbfd0,
 }
 MIN_LEN, MAX_LEN = 24, 1024
 
