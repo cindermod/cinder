@@ -92,9 +92,10 @@ export default definePlugin({
         if (!ids.length) return;
 
         const mode = settings.store.indicatorMode;
+        // Dots first: a long row is cut at the end, and the dots are the indicator.
         const parts: string[] = [];
-        if (mode & IndicatorMode.Avatars) parts.push(typingText(guildId, ids));
         if (mode & IndicatorMode.Dots) parts.push("•••");
+        if (mode & IndicatorMode.Avatars) parts.push(typingText(guildId, ids));
         return `${name}  ${parts.join(" ")}`;
     },
 });

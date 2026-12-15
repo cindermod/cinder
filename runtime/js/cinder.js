@@ -817,7 +817,10 @@
         // channelListName(channel, name) answer for a server channel list row. "" keeps Phoenix's name.
         channelListName(channelId, name) {
             if (!plugins.some(p => p.started && typeof p.channelListName === "function")) return "";
-            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
+            // Server channels only, as Vencord's channel list: the sidebar builder Cinder hooks also
+            // makes Home's rows and the DM list.
+            const channel = globalThis.__cinder.channelById?.(channelId);
+            if (!channel?.guild_id) return "";
             for (const p of plugins) {
                 if (!p.started || typeof p.channelListName !== "function") continue;
                 try {
