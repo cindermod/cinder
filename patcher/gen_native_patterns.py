@@ -65,7 +65,7 @@ FUNCS = {
     # channel list names (runtime/ui/channel_list.cpp)
     "channel_list_label": 0x3fea2db, "channel_list_item": 0xffb964e,
     # DM list decorators (runtime/ui/dm_row.cpp)
-    "dm_row_render": 0x162db85, "dm_row_text": 0x78970fc,
+    "dm_row_render": 0x162db85,
     # CharacterCounter, ShowAllMessageButtons (runtime/plugins/*)
     "smolstr_new": 0xaefc9a9, "char_counter_state": 0xbdc9d4d, "char_counter_render": 0x670234f,
     "hover_bar_render": 0xa11fd35, "relative_time_bucket": 0xc067227,
