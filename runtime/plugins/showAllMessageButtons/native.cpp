@@ -68,14 +68,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_showAllMessageButtons() {
-    static const PluginDef def = {
-        .name = "ShowAllMessageButtons",
-        .description = "Always show all message buttons no matter if you are holding the shift key or not.",
-        .authors = {"Nuckyz"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"ShowAllMessageButtons", start};
