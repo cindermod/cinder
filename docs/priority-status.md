@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 16, n/a 13, stock 4, todo 10, unknown 2
+Counts: core 10, done 50, partial 17, n/a 13, stock 4, todo 9, unknown 2
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -110,7 +110,7 @@ Counts: core 10, done 50, partial 16, n/a 13, stock 4, todo 10, unknown 2
 | ViewRaw | done | `runtime/plugins/viewRaw` |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
 | VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording is stock on Phoenix ("Record Voice Message" in the + menu) |
-| VolumeBooster | todo C | needs AUDIO |
+| VolumeBooster | partial | `runtime/plugins/volumeBooster`: the User/Stream Volume slider in the user menu goes to 200 x multiplier (slider constructor hooked for that one call, the volume-to-position curve's 200 cap lifted), like Vencord's desktop maxValue patch; a set volume above 200% is stored and shown (checked with a local fake voice state). The voice engine's handling of it (no clamp in Phoenix's setter, 0x530112e) is unheard: the sandbox has no audio |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
 | petpet | done | /petpet url: or user:; the GIF is sent right away; no image attachment option |
