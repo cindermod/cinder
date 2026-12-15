@@ -1,6 +1,6 @@
 /*
  * Vencord: src/plugins/serverInfo/UserRow.tsx. Discord's UserInfo (avatar, name, account name,
- * activity) is drawn as the status dot, the display name and the username; a click opens the
+ * activity) is drawn as the avatar, the status dot, the display name and the username; a click opens the
  * profile.
  */
 
@@ -23,6 +23,7 @@ export const UserRow = ({ id }: { id: string; guildId: string; }) => {
                 style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12, padding: "8px 8px", borderRadius: 8 }}
                 onClick={() => openUserProfile(id)}
             >
+                <img src={user.getAvatarURL(void 0, 64)} style={{ width: 32, height: 32, borderRadius: "50%" }} />
                 <span style={{ color }}>●</span>
                 <div style={{ display: "flex", flexDirection: "column" }}>
                     <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>

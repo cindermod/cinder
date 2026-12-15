@@ -75,6 +75,18 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                     {(permission.type === PermissionOverwriteType.ROLE || permission.type === PermissionOverwriteType.OWNER) && (
                                         <span style={{ color: roleColor(role) }}>●</span>
                                     )}
+                                    {permission.type === PermissionOverwriteType.ROLE && role?.icon && (
+                                        <img
+                                            src={`https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.png?size=24&quality=lossless`}
+                                            style={{ width: 20, height: 20 }}
+                                        />
+                                    )}
+                                    {permission.type === PermissionOverwriteType.MEMBER && user != null && (
+                                        <img
+                                            src={user.getAvatarURL(void 0, 32, false)}
+                                            style={{ width: 20, height: 20, borderRadius: "50%" }}
+                                        />
+                                    )}
                                     <span style={{ color: active ? "#ffffff" : "var(--interactive-normal)" }}>
                                         {
                                             permission.type === PermissionOverwriteType.ROLE

@@ -67,7 +67,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | NoticesAPI | core | `@api/Notices` in Phoenix's notice bar (`core/notice.cpp`): text, colour, button and close, queued like Vencord's |
 | OpenInApp | done | `runtime/plugins/openInApp` |
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
-| PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; no profile role-list button (popout) or permission descriptions yet |
+| PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; role icons and member avatars in the list; no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers yet; "Add Category" opens Vencord's category modal, swatches and a hex field for the colour) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows; tooltips and profile badges not on Phoenix yet |
@@ -79,7 +79,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut, and the chat bar button with the timestamp picker modal (Copy, Insert, the 9 formats). Differs: the date is a text field ("YYYY-MM-DD HH:MM"; Phoenix has no date picker) with step buttons beside it, and the previews are en-US text, not Discord's parser |
-| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; no images yet (icon as acronym), user tabs list members Cinder has seen |
+| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none) and member avatars, user tabs list members Cinder has seen |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
@@ -91,7 +91,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | ShowTimeoutDuration | done | `runtime/plugins/showTimeoutDuration` |
 | SilentMessageToggle | done | `runtime/plugins/silentMessageToggle`: Vencord's chat bar button (bell, crossed out while off; checked live in forge), flag `SUPPRESS_NOTIFICATIONS` on send. The slash is not red (icons are one colour) |
 | SilentTyping | done | `runtime/plugins/silentTyping`: the typing request (`POST /channels/:id/typing`) is blocked; Vencord's chat bar button (`showIcon`, checked live: toggles `isEnabled`) and `/silenttype`. Not here: the message box context menu entry (Phoenix's message box has none Cinder can extend) |
-| SpotifyControls | partial | `runtime/plugins/spotifyControls` (Vencord's player above the account panel: song/artist/album links, seek bar, shuffle/prev/play/next/repeat via Spotify's Web API with your Spotify connection's token; drawn on a zIndex layer over the channel list; checked with real playback: state, progress, pause/resume (seek only on a fake track; next/previous/shuffle/repeat untested); no album cover, no hover-only mode, no volume menu, no copy-link menus) |
+| SpotifyControls | partial | `runtime/plugins/spotifyControls` (Vencord's player above the account panel: song/artist/album links, seek bar, shuffle/prev/play/next/repeat via Spotify's Web API with your Spotify connection's token; drawn on a zIndex layer over the channel list; checked with real playback: state, progress, pause/resume (seek only on a fake track; next/previous/shuffle/repeat untested); album cover (untested with real playback), no hover-only mode, no volume menu, no copy-link menus) |
 | SpotifyCrack | todo B | untestable here (Develini has no Spotify connected). Spotify calls don't go through Discord's REST client (Cinder's HTTP hooks): `/me/player/pause` is used by the pause future poll `0xf8c0c20` (logs "spotify: auto pause" on failure) and by `0xf8c64d3` (callers `0xf8b1ac2`, `0xf8b1f2c`); the auto-pause trigger is upstream of those |
 | SpotifyShareCommands | partial | /track /album /artist work; the track comes from your Spotify activity, untested with real playback |
 | StartupTimings | n/a | Electron/React timings |
