@@ -473,7 +473,7 @@ const handlers = {
     MESSAGE_CREATE(d) {
         putMessage(d);
         if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
-        if (d?.channel_id && d.id) {
+        if (d?.channel_id && d.id && !((d.flags ?? 0) & 64)) {   // ephemeral (local bot) messages never count as the last message
             const prev = lastMessageIds.get(d.channel_id);
             if (!prev || BigInt(d.id) > BigInt(prev)) lastMessageIds.set(d.channel_id, d.id);
             const ch = channels.get(d.channel_id);
@@ -664,6 +664,16 @@ export const PermissionStore = {
         (computePermissions(channelOrGuild, guildId, overwrites, userId) & BigInt(permission)) === BigInt(permission),
     getChannelPermissions: channel => computePermissions(channel),
     getGuildPermissions: guild => computePermissions(guilds.get(guild?.id ?? guild)),
+    // Discord's canManageUser: you have the permission and outrank them (the owner outranks all
+    // and can't be managed). Positions are each member's highest role.
+    canManageUser(permission, user, guild) {
+        const g = guilds.get(guild?.id ?? guild), uid = user?.id ?? user;
+        if (!g || !uid || !me?.id || uid === g.owner_id) return false;
+        if (me.id === g.owner_id) return true;
+        if (!PermissionStore.can(permission, g)) return false;
+        const top = id => Math.max(0, ...(members.get(g.id)?.get(id)?.roles ?? []).map(r => g.roles?.[r]?.position ?? 0));
+        return top(me.id) > top(uid);
+    },
 };
 
 export const RelationshipStore = {
