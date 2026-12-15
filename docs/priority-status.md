@@ -87,7 +87,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | ShowAllMessageButtons | partial | native: the hover bar always gets Copy ID, Copy Link, Mark Unread and Reply; Pin, Thread and Bookmark still need Shift (Phoenix checks their permissions where it builds the list, which is not mapped) |
 | ShowConnections | done | `runtime/plugins/showConnections` |
 | ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |
-| ShowHiddenThings | partial | `runtime/plugins/showHiddenThings`: showTimeouts as a red clock after the time on messages from timed-out members (Phoenix shows none, even to moderators; checked live in forge with a fixture marking Develini timed out in incoming gateway events). Invites-paused tooltip and mod view not yet |
+| ShowHiddenThings | partial | `runtime/plugins/showHiddenThings`: showTimeouts. Phoenix draws Discord's timeout icon before the name only when you can moderate the author; for other timed-out authors (yourself included) Cinder adds a red clock after the message time, so every timeout shows. Both cases checked live in forge with local fixtures. Invites-paused tooltip and mod view not yet |
 | ShowTimeoutDuration | done | `runtime/plugins/showTimeoutDuration` |
 | SilentMessageToggle | done | `runtime/plugins/silentMessageToggle` |
 | SilentTyping | done | `runtime/plugins/silentTyping` |

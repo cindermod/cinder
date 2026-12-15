@@ -1,17 +1,19 @@
 /*
  * Cinder port of Vencord's ShowHiddenThings (Devs.Dolfies).
  *
- * Vencord lifts the moderator check on Discord's timeout icon in chat. Phoenix's chat header has
- * no such icon to unlock, so Cinder adds one: a clock after the message time when the author is
- * timed out, for everyone (as with the plugin on). Like every message decoration it is decided
- * when Phoenix builds the message's row, so a timeout given later shows once the row is rebuilt.
- * The invites-paused tooltip and the mod view menu item are not on Cinder yet.
+ * Vencord lifts the moderator check on Discord's timeout icon in chat. Phoenix draws that icon
+ * (before the author's name) only when you can moderate the author, as Discord does; for the
+ * other timed-out authors Cinder adds a clock after the message time, so everyone's timeout shows
+ * (as with the plugin on). The invites-paused tooltip and the mod view menu item are not on
+ * Cinder yet.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType, PluginSettingDef } from "@utils/types";
-import { GuildMemberStore } from "@webpack/common";
+import { GuildMemberStore, PermissionStore } from "@webpack/common";
+
+const MODERATE_MEMBERS = 1n << 40n;
 
 const opt = (description: string) => ({
     type: OptionType.BOOLEAN,
@@ -49,6 +51,10 @@ export default definePlugin({
 
     renderMessageDecoration({ message, channel }: any) {
         if (!settings.store.showTimeouts) return null;
-        return isTimedOut(channel?.guild_id, message?.author?.id) ? <TimeoutIcon /> : null;
+        const guildId = channel?.guild_id, userId = message?.author?.id;
+        if (!isTimedOut(guildId, userId)) return null;
+        // Phoenix shows its own icon to those who can moderate the author.
+        if (PermissionStore.canManageUser?.(MODERATE_MEMBERS, userId, guildId)) return null;
+        return <TimeoutIcon />;
     },
 });

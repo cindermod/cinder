@@ -105,9 +105,10 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
 
 // RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
 // Grey text that names a hoisted role gets the colour plugins give it.
-// TypingTweaks' role colours: Phoenix paints "Name is typing..." / "A and B are typing..." as one
-// text whose names are their own runs, brighter than the rest (read live: name l 0.94, text l 0.68).
-// Each name run gets the colour plugins give the name.
+// TypingTweaks' role colours: Phoenix paints "Name is typing..." as one text whose name is its own
+// run, brighter than the rest (read live: name l 0.94, text l 0.68). Each such run gets the colour
+// plugins give the name. Only the one-user case was seen live; several names are assumed to be
+// runs of their own too.
 volatile LONG g_typing = 0;
 void recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns < 2 || nruns > 16) return;
