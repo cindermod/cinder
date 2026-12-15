@@ -75,7 +75,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none) |
 | `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (children only, no tooltip yet), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` only), stores: `AuthenticationStore` (`getId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
 | `@api/Notifications` | `showNotification({ title, body, onClick })` (a Windows notification) |
@@ -85,7 +85,9 @@ Imports use Vencord's paths. What exists:
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@api/Badges` | `addProfileBadge(badge)`, `removeProfileBadge(badge)`, `BadgePosition` (profile badges: `description`, `iconSrc`, `link`, `position`, `shouldShow({ userId, guildId })`, `getBadges(...)`; `name`, `rarity` (`BadgeRarity`) and `largeIconSrc` are used in "Your badges", the list that opens when you click a badge on your own profile). `iconSrc` must be on `cdn.discordapp.com` or be a Discord badge icon hash; `component` and `onClick` are not supported. `guildId` is the open server (Phoenix fetches profiles without one). Badges show when Phoenix next fetches the profile |
-| `@api/MemberListDecorators` | `addMemberListDecorator(id, fn, onlyIn?)`, `removeMemberListDecorator(id)`; or `renderMemberListDecorator(props)` in `definePlugin` (text after the name in a server member list row; `props` = `{ type, user, guildId, isOwner }`) |
+| `@api/MemberListDecorators` | `addMemberListDecorator(id, fn, onlyIn?)`, `removeMemberListDecorator(id)`; or `renderMemberListDecorator(props)` in `definePlugin` (text and icons after the name in a server member list row; `props` = `{ type, user, guildId, isOwner }`) |
+| `@components/PhoenixIcon` | `PhoenixIcon` (Cinder only: one of Phoenix's own icons inside text, see "Icons in text") |
+| `@utils/react` | `areStatesTheSame`, `useForceUpdater` |
 | `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
@@ -170,13 +172,20 @@ accounts (403, that route is for bots): use `fetchMessage`, which asks for the h
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
   Messages Cinder has not seen (author unknown) are not reported.
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
-  as Vencord's message decorations, but text only: return a string (or an element; its text is
-  used, without icons, colours or tooltips) and it is shown after the time in the message's
-  header ("2:41 PM  ·  your text"), in the time's style. Several plugins' texts are joined with
-  `·`. It is asked while Phoenix draws, so keep it fast; answers are cached for 3 seconds per
+  as Vencord's message decorations: return a string or an element and it is shown after the time
+  in the message's header ("2:41 PM  ·  your text"), in the time's style. Of an element, its text
+  and its `<svg>` icons are shown (see "Icons in text" below); other styling and tooltips are not.
+  Several plugins' texts are joined with `·`. It is asked while Phoenix draws, so keep it fast; answers are cached for 3 seconds per
   message. Messages that join the group above show no header, so no decoration (as in Vencord).
   Rows Phoenix draws from its own cache before Cinder has seen the message get their decoration
   once Cinder has loaded the open channel's history around them (one request, then a redraw).
+- Icons in text: wherever a plugin's element is shown as text (message decorations, member list
+  decorators), an `<svg>` element is drawn as an icon in the line, as Vencord's own icon
+  components are. Its `width`/`height` give the size (capped to the line), its `fill` (or `color`)
+  the colour; leave both out (or use `currentColor`) for the text's colour. The icon is drawn in one
+  colour, like Discord's icons, so colours inside it are ignored. Phoenix's own icons work too:
+  `<PhoenixIcon name="Screen" color="#23a55a" />` from `@components/PhoenixIcon` draws
+  `icons/Screen.svg` from Phoenix's assets. Up to 240 distinct icon/colour/size combinations.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
   to keep it. The first started plugin that answers wins. Only the header changes (the member

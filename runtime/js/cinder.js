@@ -390,18 +390,74 @@
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
 
-    // The text of a rendered element tree (strings, numbers, children of elements).
+    // Icons in text: an <svg> element (or Cinder's PhoenixIcon) becomes a marker that the native
+    // side draws as that icon where the text is painted (core/inline_icons.cpp).
+    const SVG_CAMEL = new Set(["viewBox", "preserveAspectRatio", "gradientUnits", "gradientTransform", "patternUnits",
+        "patternContentUnits", "patternTransform", "clipPathUnits", "maskUnits", "maskContentUnits", "spreadMethod"]);
+    const escAttr = v => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    function svgMarkup(node, root) {
+        if (node == null || node === false || node === true) return "";
+        if (typeof node === "string" || typeof node === "number") return escAttr(node);
+        if (Array.isArray(node)) return node.map(n => svgMarkup(n, false)).join("");
+        if (typeof node !== "object") return "";
+        const p = node.props ?? {};
+        if (typeof node.type === "function") { try { return svgMarkup(node.type(p), root); } catch { return ""; } }
+        if (typeof node.type !== "string") return svgMarkup(p.children, false);
+        let attrs = root ? ' xmlns="http://www.w3.org/2000/svg"' : "";
+        for (const [k, v] of Object.entries(p)) {
+            if (k === "children" || k === "key" || k === "ref" || k === "className" || k === "style" || k === "xmlns"
+                || k.startsWith("on") || k.startsWith("aria") || v == null || v === false || typeof v === "function" || typeof v === "object") continue;
+            const name = SVG_CAMEL.has(k) ? k : k.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+            // Icons are drawn as one-colour masks: any paint but "none" just marks the shape.
+            const val = (name === "fill" || name === "stroke") && v !== "none" && v !== "transparent" ? "#000" : v;
+            attrs += ` ${name}="${escAttr(val)}"`;
+        }
+        return `<${node.type}${attrs}>${svgMarkup(p.children, false)}</${node.type}>`;
+    }
+    // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)" -> 0xRRGGBBAA; anything else (currentColor,
+    // var(--...)) -> 0, the text's own colour.
+    function parseColor(c) {
+        if (typeof c === "number") return c >>> 0;
+        if (typeof c !== "string") return 0;
+        let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
+        if (m) {
+            let h = m[1];
+            if (h.length === 3 || h.length === 4) h = [...h].map(x => x + x).join("");
+            if (h.length === 6) h += "ff";
+            return h.length === 8 ? parseInt(h, 16) >>> 0 : 0;
+        }
+        m = c.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i);
+        if (m) {
+            let a = m[4] == null ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+            return ((+m[1] & 255) << 24 | (+m[2] & 255) << 16 | (+m[3] & 255) << 8 | Math.round(a * 255) & 255) >>> 0;
+        }
+        return 0;
+    }
+    function iconOf(node) {
+        const p = node.props ?? {};
+        if (node.type === "phoenix-icon") {
+            const name = String(p.name ?? "");
+            return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0) ?? "" : "";
+        }
+        const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0);
+        return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size) ?? "";
+    }
+
+    // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
     function textOf(node) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return String(node);
         if (Array.isArray(node)) return node.map(textOf).join("");
         if (typeof node === "object") {
             const p = node.props ?? {};
+            if (node.type === "svg" || node.type === "phoenix-icon") return iconOf(node);
             if (typeof node.type === "function") { try { return textOf(node.type(p)); } catch { return ""; } }
             return textOf(p.children);
         }
         return "";
     }
+    // trim() would also strip an icon marker's spaces.
+    const trimText = s => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 
     // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
     // "<submenu>: <item>".
@@ -659,7 +715,7 @@
             const props = { type: "guild", user, guildId, isOwner: isOwner === "1" };
             const parts = [];
             const add = (who, fn) => {
-                try { const t = textOf(fn(props)).trim(); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
+                try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
             };
             for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== "dms") add(key, render);
             for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q));
@@ -724,7 +780,7 @@
             const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
             const parts = [];
             const add = (who, fn) => {
-                try { const t = textOf(fn(props)).trim(); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
+                try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
             };
             for (const [key, fn] of decorationsFactories) add(key, fn);
             for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q));
