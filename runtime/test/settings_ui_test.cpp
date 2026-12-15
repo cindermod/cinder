@@ -3,6 +3,7 @@
 //   settings_ui_test.exe --expand   open it with MessageLogger expanded
 //   settings_ui_test.exe --hotkey   open it by pressing Ctrl+Shift+F10 (SendInput)
 // Uses settings_ui_test.json next to the exe and runs until the window is closed.
+#include "core/plugins.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
 #include <windows.h>
@@ -42,6 +43,18 @@ static void press_hotkey() {
 
 int main(int argc, char** argv) {
     bool expand = argc > 1 && !strcmp(argv[1], "--expand"), hotkey = argc > 1 && !strcmp(argv[1], "--hotkey");
+    // Plugins register at runtime (their index.ts); register MessageLogger's definition here.
+    static PluginDef ml = {
+        .name = "MessageLogger",
+        .description = "Temporarily logs deleted and edited messages",
+        .authors = {"Cinder"},
+        .options = {
+            plugin_bool("showDeleted", "Whether to keep deleted messages in chat, marked as deleted", true),
+            plugin_bool("showEdits", "Whether to show the previous text under edited messages", true),
+            plugin_bool("ignoreBots", "Whether to ignore messages by bots", false),
+        },
+    };
+    cinder_register_plugin(ml);
     const wchar_t* path = L"settings_ui_test.json";
     DeleteFileW(path);
     cinder_settings_init(path);
