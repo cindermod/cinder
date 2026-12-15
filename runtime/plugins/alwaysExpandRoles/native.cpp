@@ -76,14 +76,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_alwaysExpandRoles() {
-    static const PluginDef def = {
-        .name = "AlwaysExpandRoles",
-        .description = "Always expands the role list in profile popouts",
-        .authors = {"surgedevs"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"AlwaysExpandRoles", start};
