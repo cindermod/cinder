@@ -17,6 +17,7 @@
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
+bool cinder_js_message_extra_kinds(std::string& out);   // core/js.cpp
 
 namespace {
 
@@ -32,9 +33,38 @@ const uint8_t kRenderHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x
 
 bool enabled() { return cinder_plugin_enabled("ShowAllMessageButtons", false); }
 
-// Kinds that need no permission: Copy ID, Copy Link, Mark Unread, Reply. Pin, Thread and Bookmark
-// depend on permissions and state Phoenix checks where it builds the list, so they are left to it.
+// Kinds that need no permission: Copy ID, Copy Link, Mark Unread, Reply. Bookmark, Pin and Thread
+// come from JS (C.messageExtraKinds: the selected channel's permissions, as the web client decides
+// its Shift extras); this list is used while JS has not answered yet.
 const uint8_t kSafe[] = {0, 1, 3, 7};
+
+// The kinds JS gave, asked again after 2 s (permissions and the selected channel change). UI thread.
+uint8_t g_kinds[8];
+size_t g_nkinds = 0;
+ULONGLONG g_asked = 0;
+std::string g_last;   // the last answer, logged when it changes
+const uint8_t* kinds(size_t* n) {
+    ULONGLONG now = GetTickCount64();
+    if (!g_asked || now - g_asked > 2000) {
+        std::string r;
+        if (cinder_js_message_extra_kinds(r)) {
+            g_asked = now;
+            size_t k = 0;
+            for (const char* p = r.c_str(); *p && k < 8;) {
+                char* end;
+                long v = strtol(p, &end, 10);
+                if (end == p) break;
+                if (v >= 0 && v <= 7) g_kinds[k++] = (uint8_t)v;
+                p = *end == ',' ? end + 1 : end;
+            }
+            if (r != g_last) { g_last = r; vp_log("ShowAllMessageButtons: extra buttons %s", r.c_str()); }
+            g_nkinds = k;
+        }
+    }
+    if (g_nkinds) { *n = g_nkinds; return g_kinds; }
+    *n = sizeof kSafe;
+    return kSafe;
+}
 
 bool read_vec(uint8_t* props, u64 v[3]) {
     __try { memcpy(v, props + 0x18, 24); return props[0x4c] == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -46,7 +76,9 @@ u64 __fastcall render_hook(ARGS8) {
     // Only an empty, unallocated list (cap 0) is replaced: the static buffer also has cap 0, so
     // whoever drops the props frees nothing. Phoenix's own list (Shift held) is left as it is.
     if (!props || !enabled() || !read_vec(props, v) || v[0] != 0 || v[2] != 0) return g_orig(PASS8);
-    u64 mine[3] = {0, (u64)kSafe, sizeof kSafe};
+    size_t n = 0;
+    const uint8_t* list = kinds(&n);
+    u64 mine[3] = {0, (u64)list, n};
     memcpy(props + 0x18, mine, 24);
     u64 r = g_orig(PASS8);
     memcpy(props + 0x18, v, 24);

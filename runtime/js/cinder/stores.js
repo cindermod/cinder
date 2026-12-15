@@ -784,6 +784,22 @@ export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGu
 C.channelGuild = id => channels.get(id)?.guild_id;
 C.channelById = id => channels.get(id);
 
+// ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
+// plugins/showAllMessageButtons/native.cpp) for messages in the selected channel, comma separated:
+// Copy ID, Copy Link, Mark Unread and Reply always; Bookmark; Pin and Thread when allowed, as the
+// web client's Shift extras.
+C.messageExtraKinds = () => {
+    const kinds = [0, 1, 3, 4, 7];
+    const ch = channels.get(selectedChannelId);
+    if (ch) {
+        const dm = ch.type === 1 || ch.type === 3;
+        const can = p => PermissionStore.can(p, ch);
+        if (dm || can(PermissionsBits.PIN_MESSAGES) || can(PermissionsBits.MANAGE_MESSAGES)) kinds.push(5);
+        if (!dm && (ch.type === 0 || ch.type === 5) && can(PermissionsBits.CREATE_PUBLIC_THREADS)) kinds.push(6);
+    }
+    return kinds.sort((a, b) => a - b).join(",");
+};
+
 // Props of a Vencord context menu (by navId) for the menus Phoenix builds natively (ui/nav_menus.cpp).
 // a and b are the menu's target ids: user + guild, channel, or guild.
 C.navMenuProps = (navId, a, b) => {
