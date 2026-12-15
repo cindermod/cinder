@@ -95,7 +95,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/react` | `areStatesTheSame`, `useForceUpdater` |
 | `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
-| `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `hasGuildFeature`, ... |
+| `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `insertTextIntoChatInputBox(text)` (adds the text at the end of the open message box; Vencord inserts at the cursor), `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |

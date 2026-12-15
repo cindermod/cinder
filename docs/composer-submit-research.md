@@ -237,3 +237,21 @@ void __fastcall hk_pane_send(uint8_t* self, bool flag, void* window, void** cx) 
 6. If step 1 shows no call for `/cindertest`: install the 5.2 fallback and repeat 4 and 5. Check that the `/`
    autocomplete popup closes after `reset_composer`.
 7. Make sure `/shrug`, `/me` and `/giphy` still behave as before with the hook installed (pass-through).
+
+## Reading and writing the message box (DraftStore, insertTextIntoChatInputBox)
+
+Done in `runtime/ui/ui_inject.cpp`, in the hook on the first chat bar builder (UI thread, during the
+ChatPaneView render). The builders are called as `(out, &ChatPaneView, _, &Window, &Context)`: the
+pane is the same pointer `pane_send` gets as `self` (checked live), and `*(App**)Context` is the App.
+
+- **Read:** `Entity::read` `0x6d5b72a(&pane+0x1830, App*)` returns the `RichTextState`; its text is the
+  `String {cap, ptr, len}` at `+0x30`. The chat bar is rebuilt as the text changes, so the copy kept
+  there is current; a change between empty and not empty triggers a redraw so `isEmpty` follows.
+- **Write:** `App::update_entity` `0x9b8cef0(App*, &pane+0x1830, "mana_gpui::components::rich_text::state::RichTextState",
+  0x36, env, vtable)` with Cinder's own FnMut vtable. Its `call_mut(env, state, any_entity, App*)` does what
+  Phoenix's clear closure `0x6c2c380` (vtable `0x142f3718`, from `reset_composer`) does: build
+  `Context<RichTextState>` = `{App*, weak clone of the handle}` (clone `0x9b656e0(out, &handle)`, 0x20 bytes),
+  call `RichTextState::set_text(state, ptr, len, &ctx)` `0x6690f59` (an empty text is `ptr = 1, len = 0`),
+  then drop the clone (`0x1596910(&clone+8)`). Checked live: the text appears, the cursor is at its end,
+  typing continues after it.
+
