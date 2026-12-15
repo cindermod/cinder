@@ -31,7 +31,11 @@ export const FluxDispatcher = {
         }
         if (action.type === "DELETE_PENDING_REPLY") return Promise.resolve();   // Phoenix's reply bar is its own
         const d = action.d ?? toGateway(action);
-        N.inject(JSON.stringify({ t: action.type, op: 0, d }));
+        const frame = JSON.stringify({ t: action.type, op: 0, d });
+        N.inject(frame);
+        // Like Vencord's dispatch, Cinder's own stores and flux subscribers see the action too (an
+        // injected frame reaches Phoenix but not Cinder's gateway hook).
+        globalThis.__cinder?.flux?.(action.type, frame);
         return Promise.resolve();
     },
 };

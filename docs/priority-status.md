@@ -100,7 +100,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | SupportHelper | core | n/a (Vencord support server tooling) |
 | Translate | done | `runtime/plugins/translate` (the translation is Vencord's accessory under the message, with Dismiss) |
 | TypingIndicator | partial | "Name is typing... •••" after the channel name, all of Vencord's settings; shows on voice channel rows only, text rows draw their name in a component not mapped yet |
-| TypingTweaks | todo D | needs UI_INJECT |
+| TypingTweaks | partial | `runtime/plugins/typingTweaks`: role colours on the names in Phoenix's "X is typing..." bar (each name is its own text run, recoloured at paint time; checked live in forge with a faked TYPING_START). Avatars and the "A, B and N others" wording not yet |
 | Unindent | done | `runtime/plugins/unindent` |
 | UnsuppressEmbeds | done | `runtime/plugins/unsuppressEmbeds` |
 | UserSettingsAPI | n/a | Discord's web settings proto |
