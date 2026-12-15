@@ -574,7 +574,8 @@
             for (const it of added) {
                 actions.set(`${p.name}\0${navId}|${it.id}`, it.action);   // same id may be in several menus
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger" });
+                const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", phoenixAction });
             }
         }
         return JSON.stringify(out);

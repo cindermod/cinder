@@ -60,6 +60,7 @@ FUNCS = {
     "menu_chain_set_click": 0x33df0ee, "menu_chain_push": 0x83e6031, "rc_alloc": 0x64345c,
     # the role menu (runtime/ui/nav_menus.cpp)
     "menu_role_item": 0x13d0c9a, "menu_role_open": 0x10c058c,
+    "menu_profile_actions_build": 0x151bde0, "user_profile_open": 0x8355bfe,
     # channel list names (runtime/ui/channel_list.cpp)
     "channel_list_label": 0x3fea2db,
     # CharacterCounter, ShowAllMessageButtons (runtime/plugins/*)

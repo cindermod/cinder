@@ -49,7 +49,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
-          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, kFns };
+          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, kFns };
 struct Def { const char* name; uintptr_t rva; const char* head; };   // 32-byte head
 const Def kDef[kFns] = {
     {"menu_user_build", 0x152e280, "554157415641554154565753b868160000e8ca92950f4829c4488dac24800000"},
@@ -72,6 +72,12 @@ const Def kDef[kFns] = {
     {"rc_alloc", 0x64345c, "56574883ec284889ce4885d2741d4889d74889f1e82bbff3ff4885c075104889"},
     {"menu_role_item", 0x13d0c9a, "5556574881ec80000000488dac248000000048c745f8feffffff4889ce488d7d"},
     {"menu_role_open", 0x10c058c, "5541565657534881ecb0000000488dac24800000000f297d200f29751048c745"},
+    // (out Vec<MenuItem>, user, Option<GuildId> tag, id, ...): a profile's "..." menu (Share Profile,
+    // Copy User Info; on others: View Full Profile, Report)
+    {"menu_profile_actions_build", 0x151bde0, "5541574156415541545657534881ec58080000488dac248000000048c785d007"},
+    // (a1, &request, a2, a3) with the click's three arguments: the user menu's "Profile" item (its
+    // overlay variant, 0x145bae0) opens Phoenix's full profile through this
+    {"user_profile_open", 0x8355bfe, "55415741565657534881eca8000000488dac248000000048c74520feffffff4c"},
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -88,7 +94,8 @@ struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
 thread_local Ctx t_ctx;
 
 // ---- the plugins' items, cached per menu target
-struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; };
+// phoenix: a "phoenixAction" (JSON) run natively in the click, instead of the plugin's JS action.
+struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; std::string phoenix; };
 
 std::mutex g_native_mu;
 std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins' patches
@@ -111,6 +118,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         item.label = it.value("label", "");
         item.icon = it.value("icon", "");
         item.danger = it.value("danger", false);
+        if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) item.phoenix = it["phoenixAction"].dump();
         if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
     }
     std::vector<std::pair<std::string, NavMenuPatch>> native;
@@ -139,6 +147,43 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
     } else {
         cinder_js_menu_action(plugin, nav + "|" + id);   // navMenu keys actions by menu and id
     }
+}
+
+// Phoenix actions a JS menu item can ask for (its phoenixAction), run in the click itself because
+// they need the click closure's arguments:
+//   {type: "openUserProfile", userId, guildId?, channelId?}: Phoenix's profile for that user, as the
+//   user menu's "Profile" item opens it (with a server, that server's profile).
+u64 id_of(const nlohmann::json& j, const char* key) {
+    if (!j.contains(key)) return 0;
+    const auto& v = j[key];
+    if (v.is_string()) return _strtoui64(v.get<std::string>().c_str(), nullptr, 10);
+    if (v.is_number_unsigned()) return v.get<u64>();
+    return 0;
+}
+
+// The request the "Profile" item hands over (seen live on 2.0.101321): kind 2 (a user's profile),
+// Option<GuildId>, Option<ChannelId>, the analytics location as a &'static [&str] (the member
+// list's is ["member list", "guild channel user menu", "context menu"]), the user, a flag.
+struct RustStr { const char* ptr; size_t len; };
+struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; };
+static_assert(sizeof(ProfileRequest) == 0x48);
+const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
+const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
+
+void run_phoenix_action(const std::string& plugin, const std::string& json) {
+    nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
+    std::string type = j.is_object() ? j.value("type", "") : "";
+    void* args[3] = {};
+    if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
+    if (type == "openUserProfile" && g_fn[PROFILE_OPEN]) {
+        u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
+        if (!user) return;
+        ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
+        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), user, guild);
+        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
+        return;
+    }
+    vp_log("menus: %s: unknown phoenixAction %s", plugin.c_str(), type.c_str());
 }
 
 const char* intern(const std::string& s) {   // labels must outlive every menu
@@ -191,8 +236,11 @@ void append_a(void* vec, const Ctx& c) {
         m.danger = it.danger;
         std::string plugin = it.plugin, id = it.id;
         std::function<void()> native = it.native;
-        std::string nav = c.nav;
-        m.action = [nav, plugin, id, native](uint64_t) { run_item(nav, plugin, id, native); };
+        std::string nav = c.nav, phoenix = it.phoenix;
+        m.action = [nav, plugin, id, native, phoenix](uint64_t) {
+            if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
+            else run_item(nav, plugin, id, native);
+        };
         context_menu_convert_item(buf, m);
         ((push_t)g_fn[PUSH_A])(vec, buf);   // moves the item into the Vec
     }
@@ -209,6 +257,13 @@ u64 __fastcall build_hook(ARGS20) {
     }
     u64 r = g_orig[I](PASS20);
     t_ctx = saved;
+    return r;
+}
+
+// (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
+u64 __fastcall profile_actions_hook(ARGS20) {
+    u64 r = g_orig[PROFILE_ACTIONS](PASS20);
+    if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }
 
@@ -497,6 +552,7 @@ bool nav_menus_install() {
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
-    vp_log("menus: %d of 6 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
+    if (a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
+    vp_log("menus: %d of 7 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }

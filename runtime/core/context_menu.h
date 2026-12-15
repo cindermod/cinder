@@ -46,6 +46,9 @@ int phoenix_icon(const std::string& name);
 // item.action(0) instead of the stock closure. Used by ui/nav_menus.cpp, whose callers checked the
 // item layout.
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
+// Inside a menu item's action: the three arguments Phoenix passed to the click closure, so the
+// action can call Phoenix functions that need them. False outside a click.
+bool context_menu_click_args(void* args[3]);
 
 // Native plugins' items for the user, channel, group DM and server menus (ui/nav_menus.cpp), by
 // Vencord navId: "user-context" (a = user, b = guild or 0), "channel-context" / "gdm-context"

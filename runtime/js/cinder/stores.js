@@ -795,6 +795,8 @@ C.navMenuProps = (navId, a, b) => {
             const dm = b ? undefined : ChannelStore.getDMFromUserId?.(a);
             return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: dm ? channels.get(dm) : undefined };
         }
+        case "user-profile-actions":   // a profile's "..." menu: the user, and the server it was opened in
+            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined };
         case "channel-context":
         case "gdm-context":
         case "thread-context": {

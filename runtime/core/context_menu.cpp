@@ -123,10 +123,17 @@ void run_click(const Click& c) {
     catch (...) { vp_log("menu: %s threw", c.id.c_str()); }
 }
 
-void* __fastcall thunk_call(uint8_t* self, void*, void*, void*) {
+thread_local void* t_click[3] = {};
+
+void* __fastcall thunk_call(uint8_t* self, void* a, void* b, void* d) {
     Click c;
+    void* saved[3] = {t_click[0], t_click[1], t_click[2]};
+    t_click[0] = a;   // the closure's arguments, for actions that call into Phoenix
+    t_click[1] = b;
+    t_click[2] = d;
     if (find_click(self, c)) run_click(c);
     else vp_log("menu: click on an unknown closure %p", (void*)self);
+    memcpy(t_click, saved, sizeof saved);
     return nullptr;
 }
 
@@ -369,6 +376,11 @@ int phoenix_icon(const std::string& name) {
     for (size_t i = 0; i < g_icon_names.size(); i++)
         if (g_icon_names[i] == name) return (int)i;
     return -1;
+}
+
+bool context_menu_click_args(void* args[3]) {
+    memcpy(args, t_click, sizeof t_click);
+    return t_click[0] && t_click[1];
 }
 
 void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
