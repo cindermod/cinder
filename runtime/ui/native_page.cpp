@@ -1139,6 +1139,13 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
 
 }  // namespace
 
+// A new FieldState entity (a private, otherwise unused entity: backs Cinder's modals).
+bool native_page_new_entity(void* out, void* app, void* window) {
+    if (!g_ready || !g_fn[F_FIELD_NEW] || !app || !window) return false;
+    fn<FieldNew>(F_FIELD_NEW)(out, app, window);
+    return true;
+}
+
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {
     if (!g_ready || !any_out || !node.is_object()) return false;
     DivBuf d;

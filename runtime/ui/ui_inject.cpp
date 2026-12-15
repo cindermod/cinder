@@ -279,9 +279,18 @@ void read_draft(void* pane, uint64_t cx) {
     if (was_empty != empty && g_draft_listener) g_draft_listener(empty);
 }
 
+}  // namespace
+void modal_capture(void* window, void* app);   // ui/modal.cpp
+namespace {
+
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
-    if (K == 0) { t_chat_placed = false; write_pending(a1, s0); read_draft(a1, s0); }
+    if (K == 0) {
+        t_chat_placed = false;
+        write_pending(a1, s0);
+        read_draft(a1, s0);
+        if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
+    }
 
     void* r = g_chat_orig[K](sret, a1, a2, a3, s0);
     bool some = sret && *(void**)sret != nullptr;
@@ -322,6 +331,9 @@ void ui_inject_message(void* sret, uint64_t id) {
 }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+
+std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
+void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 
