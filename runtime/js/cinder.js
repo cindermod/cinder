@@ -821,6 +821,19 @@
             return String(globalThis.__cinder.myVoiceElapsed?.() ?? -1);
         },
 
+        // The typing bar's text when more than three people type (plugins/typingTweaks/native.cpp):
+        // the first started plugin's typingSeveralText() answer; "" keeps Phoenix's.
+        typingSeveral() {
+            for (const p of plugins) {
+                if (!p.started || typeof p.typingSeveralText !== "function") continue;
+                try {
+                    const t = p.typingSeveralText();
+                    if (typeof t === "string" && t) return t.slice(0, 300);
+                } catch (e) { report(`${p.name} typingSeveralText`, e); }
+            }
+            return "";
+        },
+
         // ShowAllMessageButtons: the hover bar's extra button kinds for the selected channel ("0,1,3,...").
         messageExtraKinds() {
             return globalThis.__cinder.messageExtraKinds?.() ?? "";

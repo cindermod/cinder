@@ -3,8 +3,10 @@
  *
  * Phoenix draws "Name is typing..." itself, with each name as its own bold text run. Cinder's
  * userColor hook gives those runs the member's role colour (kind "typing", matched by the name
- * Phoenix shows among the users typing in the open channel). Avatars in the indicator and the
- * "A, B and N others are typing..." wording are not on Cinder yet.
+ * Phoenix shows among the users typing in the open channel). With more than three people typing,
+ * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
+ * (native.cpp swaps the text; the names in it are plain). Avatars in the indicator are not on
+ * Cinder yet.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -26,7 +28,7 @@ const settings = definePluginSettings({
     alternativeFormatting: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show a more useful message when several users are typing (not on Cinder yet)"
+        description: "Show a more useful message when several users are typing"
     }
 });
 
@@ -54,6 +56,20 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     authors: [Devs.zt, Devs.sadan],
     settings,
+
+    // Vencord's buildSeveralUsers, as text: the first (count) names, then "and {count} others",
+    // count being the number of users typing minus two (as Vencord has it).
+    typingSeveralText() {
+        if (!settings.store.alternativeFormatting) return "";
+        const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+        if (!channel) return "";
+        const me = UserStore.getCurrentUser()?.id;
+        const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
+            .filter(id => id !== me && !RelationshipStore.isBlocked(id));
+        if (ids.length <= 3) return "";
+        const count = ids.length - 2;
+        return ids.slice(0, count).map(id => displayName(id, channel.guild_id) + ", ").join("") + `and ${count} others are typing...`;
+    },
 
     userColor(kind: string, { name }: { name?: string; }) {
         if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name);
