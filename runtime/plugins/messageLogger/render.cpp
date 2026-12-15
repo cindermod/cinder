@@ -33,7 +33,7 @@ namespace {
 
 constexpr size_t kLineSize = 0x38, kRunSize = 0x5c;
 constexpr size_t kLineRuns = 0x08, kLineRunsLen = 0x10, kLineText = 0x18;
-constexpr size_t kRunColor = 0x4c;
+constexpr size_t kRunColor = 0x4c, kRunLen = 0x48;
 
 // logger.cpp marks old edit versions with "word" ZWNJ and deleted text with "word" VS15.
 const uint8_t kZwnj[3] = {0xE2, 0x80, 0x8C};   // U+200C
@@ -105,6 +105,38 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
 
 // RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
 // Grey text that names a hoisted role gets the colour plugins give it.
+// TypingTweaks' role colours: Phoenix paints "Name is typing..." / "A and B are typing..." as one
+// text whose names are their own runs, brighter than the rest (read live: name l 0.94, text l 0.68).
+// Each name run gets the colour plugins give the name.
+volatile LONG g_typing = 0;
+void recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns < 2 || nruns > 16) return;
+    const float* last = (const float*)(runs + (nruns - 1) * kRunSize + kRunColor);
+    size_t off = 0;
+    for (size_t i = 0; i + 1 < nruns; i++) {
+        uint8_t* run = runs + i * kRunSize;
+        uint32_t len = *(const uint32_t*)(run + kRunLen);
+        if (len == 0 || off + len > n) return;
+        float* c = (float*)(run + kRunColor);
+        if (c[1] < 0.2f && c[2] > last[2] + 0.1f) {   // a bright, grey name run
+            int32_t rgb = role_colors_name("typing", (const char*)t + off, len);
+            if (rgb > 0) {
+                float h, sat, l;
+                rgb_to_hsl(rgb, &h, &sat, &l);
+                float orig[4];
+                memcpy(orig, c, sizeof orig);
+                for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
+                    float* cc = (float*)(run + o);
+                    if (o != kRunColor && memcmp(cc, orig, sizeof orig)) continue;
+                    cc[0] = h; cc[1] = sat; cc[2] = l;
+                }
+                if (InterlockedIncrement(&g_typing) <= 2) vp_log("render: typing name coloured (%06x)", rgb);
+            }
+        }
+        off += len;
+    }
+}
+
 volatile LONG g_headers = 0;
 void recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns == 0 || nruns > 4) return;
@@ -137,7 +169,8 @@ void recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
 void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     const uint8_t* t; size_t n;
     if (!line_text(text, &t, &n) || n > (1u << 20)) return;
-    if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
+    if (n >= 12 && n <= 400 && !memcmp(t + n - 9, "typing...", 9)) recolor_typing(t, n, runs, nruns);
+    else if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
     else if (n >= 1 && n <= 100) recolor_header(t, n, runs, nruns);
     if (n < 4) return;
     // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right

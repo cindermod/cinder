@@ -232,10 +232,13 @@ a second, and `useStateFromStores` reads the stores at that moment.
   typed in full.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
-- `userColor(kind, { guildId, userId })` (Cinder only): a name colour where Phoenix uses its theme
-  colour. Return `"#rrggbb"` or a number `0xRRGGBB`, or nothing to keep Phoenix's. Kinds so far:
-  `"voice"` (names in the voice channel user list; a speaking user keeps Phoenix's highlight).
-  Asked while Phoenix builds the view, so keep it fast; answers are kept 3 seconds.
+- `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
+  theme colour. Return `"#rrggbb"` or a number `0xRRGGBB`, or nothing to keep Phoenix's. Kinds:
+  `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
+  Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
+  yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`
+  (a member list group header's name) and `"typing"` (a name in "X is typing..."), all in the
+  open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
@@ -250,7 +253,8 @@ a second, and `useStateFromStores` reads the stores at that moment.
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
   Discord shows on you).
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
-  sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally).
+  sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
+  stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components, `managedStyle`/CSS, modals, chat bar
