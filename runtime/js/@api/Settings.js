@@ -54,3 +54,13 @@ export function migratePluginSettings(name, ...oldNames) {
         return;
     }
 }
+
+// Vencord: migratePluginSetting(pluginName, oldSetting, newSetting). For a renamed setting: when
+// the plugin has a value under the old key and none under the new one, move it over.
+export function migratePluginSetting(pluginName, oldSetting, newSetting) {
+    const old = N.settingGet(pluginName, oldSetting);
+    if (old === undefined || N.settingGet(pluginName, newSetting) !== undefined) return;
+    N.settingSet(pluginName, newSetting, old);
+    N.settingSet(pluginName, oldSetting, "null");
+    console.info(`Settings: moved ${pluginName}.${oldSetting} to ${newSetting}`);
+}
