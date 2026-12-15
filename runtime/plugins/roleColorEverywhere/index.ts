@@ -2,8 +2,9 @@
  * Cinder port of Vencord's RoleColorEverywhere (Devs.KingFish, Devs.lewisakura, Devs.AutumnVN,
  * Devs.Kyuuhachi, Devs.jamesbt365).
  *
- * Same settings. On Phoenix so far: names in the voice channel user list take the member's top
- * role colour (Cinder's userColor hook; speaking keeps Phoenix's highlight). Phoenix already
+ * Same settings. On Phoenix so far: names in the voice channel user list and user mentions in chat
+ * and the message box take the member's top role colour (Cinder's userColor hook; speaking keeps
+ * Phoenix's highlight; the mention background stays Phoenix's). Phoenix already
  * colours message authors, the reply bar and member list names itself. The other places are
  * marked "(not on Cinder yet)". Gradient role colours show their primary colour.
  */
@@ -11,14 +12,34 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { ChannelStore, GuildMemberStore, GuildStore } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserStore } from "@webpack/common";
+
+// Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
+// shows (server nickname, else display name, else username) among the open server's members.
+const MENTION_TTL = 5000;
+let mentionGuild: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
+function mentionColor(name: string) {
+    const guildId = SelectedGuildStore.getGuildId();
+    if (!guildId) return undefined;
+    if (guildId !== mentionGuild || Date.now() - mentionAt > MENTION_TTL) {
+        mentionGuild = guildId; mentionAt = Date.now(); mentionNames = new Map();
+        for (const userId of GuildMemberStore.getMemberIds(guildId)) {
+            const member = GuildMemberStore.getMember(guildId, userId);
+            const color = member?.colorString || member?.colorStrings?.primaryColor;
+            if (!color) continue;
+            const user = UserStore.getUser(userId);
+            const shown = member.nick || user?.globalName || user?.username;
+            if (shown && !mentionNames.has(shown)) mentionNames.set(shown, color);
+        }
+    }
+    return mentionNames.get(name);
+}
 
 const settings = definePluginSettings({
     chatMentions: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in chat mentions (including in the message box) (not on Cinder yet)",
-        restartNeeded: true
+        description: "Show role colors in chat mentions (including in the message box)",
     },
     memberList: {
         type: OptionType.BOOLEAN,
@@ -76,7 +97,8 @@ export default definePlugin({
     },
 
     // Cinder: names Phoenix draws in its theme colour.
-    userColor(kind: string, { guildId, userId }: { guildId: string, userId: string; }) {
+    userColor(kind: string, { guildId, userId, name }: { guildId: string, userId: string, name?: string; }) {
         if (kind === "voice" && settings.store.voiceUsers) return this.getColorInt(userId, guildId) || undefined;
+        if (kind === "mention" && settings.store.chatMentions && name) return mentionColor(name);
     },
 });

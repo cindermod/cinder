@@ -77,7 +77,7 @@ Counts: core 8, done 47, partial 12, n/a 12, stock 4, todo 19, unknown 3
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
 | ReplyTimestamp | done | native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
-| RoleColorEverywhere | partial | voice user list coloured; Phoenix colours authors/member list itself; mentions, member list headers, reactors, polls, message text not yet |
+| RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); Phoenix colours authors/member list itself; member list headers, reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps` |
 | ServerInfo | done | `runtime/plugins/serverInfo` |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
