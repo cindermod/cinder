@@ -11,6 +11,8 @@ bool inline_icons_available();
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size);
 // The marker text for an image (Vencord's <img>): fetched from `url` (http/https, no token), drawn
 // w x h px from the marker's top-left with rounded corners. "" if images can't be drawn.
-std::string inline_image_marker(const std::string& url, float w, float h, float radius);
+// in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the
+// image is fitted into it, centred on the line.
+std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text = false);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);

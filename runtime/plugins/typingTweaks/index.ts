@@ -5,8 +5,9 @@
  * userColor hook gives those runs the member's role colour (kind "typing", matched by the name
  * Phoenix shows among the users typing in the open channel). With more than three people typing,
  * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
- * (native.cpp swaps the text; the names in it are plain). Avatars in the indicator are not on
- * Cinder yet.
+ * (native.cpp swaps the text; the names in it are plain). showAvatars puts each typing user's
+ * avatar before their name, inside Phoenix's own text (typingDecorate; drawn by Cinder's inline
+ * images).
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -14,11 +15,13 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMemberStore, RelationshipStore, SelectedChannelStore, ChannelStore, TypingStore, UserStore } from "@webpack/common";
 
+const N = (globalThis as any).__native;
+
 const settings = definePluginSettings({
     showAvatars: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show avatars in the typing indicator (not on Cinder yet)"
+        description: "Show avatars in the typing indicator"
     },
     showRoleColors: {
         type: OptionType.BOOLEAN,
@@ -39,7 +42,11 @@ function displayName(userId: string, guildId: string | undefined) {
     return nick || user?.globalName || user?.username;
 }
 
+// An avatar marker before a name (typingDecorate): FIGURE SPACE, a variation selector, EM SPACE.
+const AVATAR_MARKER = /^\u2007[\u{E0100}-\u{E01EF}]\u2003/u;
+
 function typingColor(name: string) {
+    name = name.replace(AVATAR_MARKER, "");
     const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
     const guildId = channel?.guild_id;
     if (!channel || !guildId) return undefined;
@@ -69,6 +76,22 @@ export default definePlugin({
         if (ids.length <= 3) return "";
         const count = ids.length - 2;
         return ids.slice(0, count).map(id => displayName(id, channel.guild_id) + ", ").join("") + `and ${count} others are typing...`;
+    },
+
+    // A string Phoenix makes while it builds its typing bar: a typing user's name gets their avatar
+    // before it; anything else is left ("").
+    typingDecorate(text: string) {
+        if (!settings.store.showAvatars) return "";
+        const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+        if (!channel) return "";
+        const me = UserStore.getCurrentUser()?.id;
+        for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
+            if (id === me || RelationshipStore.isBlocked(id) || displayName(id, channel.guild_id) !== text) continue;
+            const url = UserStore.getUser(id)?.getAvatarURL?.(channel.guild_id, 32);
+            const m = url ? N?.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
+            return m ? m + text : "";
+        }
+        return "";
     },
 
     userColor(kind: string, { name }: { name?: string; }) {

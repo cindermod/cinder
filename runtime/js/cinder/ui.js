@@ -5,7 +5,8 @@
 // from (ui/ui_inject.cpp) at a slot, e.g. "serverlist-above". Text and icons (<svg>, PhoenixIcon)
 // become text runs, elements become boxes (a row when their children flow inline, a column when
 // they stack), and a subset of CSS is kept: color, fontSize, fontWeight, padding, margin, width,
-// textAlign, background, borderRadius, gap. onClick works on any element.
+// textAlign, background, borderRadius, gap. onClick (left button) and onContextMenu (right button)
+// work on any element.
 //
 // Slots are rendered again when something changes (any Flux event, at most every 250 ms, and once
 // a second), and sent to the native side only when the description changed.
@@ -125,9 +126,9 @@ function convert(node, out, clicks) {
     const kids = [];
     convert(p.children, kids, clicks);
     let click = 0;
-    if (typeof p.onClick === "function") {
+    if (typeof p.onClick === "function" || typeof p.onContextMenu === "function") {
         click = nextClick++;
-        clickFns.set(click, p.onClick);
+        clickFns.set(click, { click: p.onClick, menu: p.onContextMenu });
         clicks.push(click);
     }
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
@@ -157,11 +158,11 @@ function convertImg(p, out, clicks) {
     const st = { ...styleOf("img", p), w, h };
     delete st.fullWidth;
     let click = 0;
-    if (typeof p.onClick === "function") {
+    if (typeof p.onClick === "function" || typeof p.onContextMenu === "function") {
         click = nextClick++;
-        clickFns.set(click, p.onClick);
+        clickFns.set(click, { click: p.onClick, menu: p.onContextMenu });
         clicks.push(click);
-        st.pointer = 1;
+        if (p.onClick) st.pointer = 1;
     }
     out.push({ t: "div", dir: "col", st, click, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
 }
@@ -266,8 +267,11 @@ function schedule(soon) {
 }
 
 // From the native side: an element with onClick was clicked.
+// button: 0 left, 2 any other (right). As in the browser, onClick is the left button only and a
+// right-click goes to onContextMenu.
 C.uiClick = (id, button) => {
-    const fn = clickFns.get(+id);
+    const h = clickFns.get(+id);
+    const fn = +button === 2 ? h?.menu : h?.click;
     if (!fn) return;
     try {
         fn({ button: +button || 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
