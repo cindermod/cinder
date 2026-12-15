@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 18, n/a 14, stock 5, todo 8
+Counts: core 10, done 50, partial 18, n/a 14, stock 4, todo 9
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -13,7 +13,7 @@ Counts: core 10, done 50, partial 18, n/a 14, stock 5, todo 8
 | AddAttachments | done | message menu item (no hover bar or paste in Phoenix); Windows file picker, @api/Upload |
 | AlwaysExpandRoles | done | native: profile role lists start expanded with a working collapse button, as Vencord's |
 | BadgeAPI | partial | `@api/Badges`: badges are added to the `GET /users/:id/profile` response, which Phoenix draws (icons from `cdn.discordapp.com/badge-icons/<icon>.png`; a relative icon like `../emojis/<id>` loads any image on Discord's CDN). Checked live: start/end order, a badge icon hash and an emoji image, `getBadges`. The badges are also listed in \"Your badges\" (`GET /users/@me/badges`, opened by clicking a badge on your own profile) with name and rarity, checked live. The badge editor on your profile ("Customize your badges") lists them too; Cinder strips its ids from what that saves (`/users/@me/badges/settings`: `display_order`, `hidden_badges`), untested because the editor does not react to synthetic clicks. Click on other users' profiles untested. Tooltips did not show on hover for Discord's own badges either (synthetic mouse input), so they are unchecked. Not possible: images on other hosts (so no Vencord donor badges, which are hosted on badges.vencord.dev; the contributor badge's icon is on the CDN), `component` badges, `onClick` |
-| BetterFormatting | partial | not a Vencord plugin: BetterDiscord's BetterFormattingRedux (Zerebos, MIT), ported in `runtime/plugins/betterFormatting`: all ten wrapper formats, chaining and options, applied on send (same output as the original on a test set; checked live). The formatting toolbar above the chat box is not ported (Phoenix's composer is native) |
+| BetterFormatting | partial | in Inimi's Vencord settings, so most likely a userplugin (only `enabled` is saved; its source was not found). Ported instead from BetterDiscord's BetterFormattingRedux (Zerebos, MIT), in `runtime/plugins/betterFormatting`: all ten wrapper formats, chaining and options, applied on send (same output as the original on a test set; checked live). The formatting toolbar above the chat box is not ported (Phoenix's composer is native) |
 | BetterRoleContext | partial | "Copy Role Color" (checked live) and "View Role Icon" (untested here: no role with an icon) in the role menu (right-click a role in a profile; navId "dev-context" with `{ id }`). Not ported: "Edit Role" (Cinder cannot open server settings at a role), "View Role Members" (a popout) and role-header menus in the member list (Phoenix has none). Needs Developer Mode on (no role menu without it; Vencord turns it on, Cinder cannot yet) |
 | BetterSessions | done | `runtime/plugins/betterSessions` |
 | BetterSubstitutions | n/a | not in Vencord, Equicord (current or history) or BetterDiscord; skipped (Inimi) |
@@ -60,7 +60,7 @@ Counts: core 10, done 50, partial 18, n/a 14, stock 5, todo 8
 | NewGuildSettings | done | `runtime/plugins/newGuildSettings` |
 | NoDevtoolsWarning | n/a | JS devtools only |
 | NoF1 | done | `runtime/plugins/noF1` |
-| NoOnboardingDelay | stock | Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover. Phoenix's native cover (ONBOARDING_COVER_WELCOME_SUBTITLE, fn 0x2192597; built from 0x217967a) has no 3 s timer: no 3000 ms / 3e9 ns / 3.0 / secs=3 Duration in it, its callers or 354 callees two deep. Not seen live (forge has no onboarding) |
+| NoOnboardingDelay | todo D | untestable here (forge has no onboarding) and the delay is not located: Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover; Phoenix's cover is ONBOARDING_COVER_WELCOME_SUBTITLE in fn 0x2192597 (built from 0x217967a). No 3000 ms / 3e9 ns / 3.0 / secs=3 (mov or push/pop) found in it, 0x217967a, their callers, or 465 functions called or lea-referenced three deep, so either the cover has no delay or it lives elsewhere |
 | NoTrack | done | `runtime/plugins/noTrack` |
 | NoUnblockToJump | todo C | untestable here (needs a blocked user's message): the "unblock to jump" dialog is built by `0xaac2d00`, opened from `0x835ce82` (6 callers); the jump-vs-dialog decision is upstream of that |
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
@@ -110,7 +110,7 @@ Counts: core 10, done 50, partial 18, n/a 14, stock 5, todo 8
 | ViewRaw | done | `runtime/plugins/viewRaw` |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
 | VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording is stock on Phoenix ("Record Voice Message" in the + menu) |
-| VolumeBooster | partial | `runtime/plugins/volumeBooster`: the User/Stream Volume slider in the user menu goes to 200 x multiplier (slider constructor hooked for that one call, the volume-to-position curve's 200 cap lifted), like Vencord's desktop maxValue patch; a set volume above 200% is stored and shown (checked with a local fake voice state). The voice engine's handling of it (no clamp in Phoenix's setter, 0x530112e) is unheard: the sandbox has no audio |
+| VolumeBooster | partial | `runtime/plugins/volumeBooster`: the User/Stream Volume slider in the user menu goes to 200 x multiplier (slider constructor hooked for that one call, the volume-to-position curve's 200 cap lifted), like Vencord's desktop maxValue patch; a volume above 200% is set and shown for the session (checked with a local fake voice state), but comes back as 200% after a restart: the saved value is capped somewhere not yet found (lifting the MediaEngineStore localVolumes loader's clamp at 0x7ff3710 did not change it). The voice engine's handling of it (no clamp in Phoenix's setter, 0x530112e) is unheard: the sandbox has no audio |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
 | petpet | done | /petpet url: or user:; the GIF is sent right away; no image attachment option |
