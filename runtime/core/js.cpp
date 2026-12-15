@@ -909,6 +909,16 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     return true;
 }
 
+// ShowAllMessageButtons: the hover bar's extra button kinds for the selected channel, as
+// "0,1,3,...". Phoenix's UI thread: false when the JS thread is busy.
+bool cinder_js_message_extra_kinds(std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    out = call_cinder("messageExtraKinds", {});
+    return true;
+}
+
 // MemberListDecoratorsAPI in the DM list (ui/dm_row.cpp): the decorator text for a DM row ("" = none).
 // Phoenix's UI thread: false when the JS thread is busy.
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out) {

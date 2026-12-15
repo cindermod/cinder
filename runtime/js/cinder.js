@@ -821,6 +821,11 @@
             return String(globalThis.__cinder.myVoiceElapsed?.() ?? -1);
         },
 
+        // ShowAllMessageButtons: the hover bar's extra button kinds for the selected channel ("0,1,3,...").
+        messageExtraKinds() {
+            return globalThis.__cinder.messageExtraKinds?.() ?? "";
+        },
+
         // Favourite emoji for the native autocomplete sort (FavoriteEmojiFirst): ids / unicode, one per line.
         favoriteEmojis() {
             return (globalThis.__cinder.favoriteEmojiList?.() ?? []).join("\n");

@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
+Counts: core 10, done 51, partial 18, n/a 14, stock 4, todo 8
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -84,7 +84,7 @@ Counts: core 10, done 50, partial 19, n/a 14, stock 4, todo 8
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
 | ShikiCodeblocks | partial | `runtime/plugins/shikiCodeblocks`: Phoenix highlights code blocks itself (Discord's highlight.js classes); the chosen theme (Vencord's list and URLs, or customTheme) is fetched, its TextMate scopes resolved to those classes, and the runs recoloured at paint time (checked live in forge with Dark+ and Monokai, switching live; un-highlighted blocks take the theme's foreground, no other UI text uses that colour). Tokens stay Discord's, not Shiki's grammars; the background stays Phoenix's, so light themes are left out; language icons and bgOpacity not ported |
-| ShowAllMessageButtons | partial | native: the hover bar always gets Copy ID, Copy Link, Mark Unread and Reply; Pin, Thread and Bookmark still need Shift (Phoenix checks their permissions where it builds the list, which is not mapped) |
+| ShowAllMessageButtons | done | native: the hover bar always gets the Shift extras: Copy ID, Copy Link, Mark Unread, Bookmark and Reply, plus Pin and Create Thread when the selected channel's permissions allow them (Pin: DMs, `PIN_MESSAGES` or `MANAGE_MESSAGES`; Thread: text or announcement channels with `CREATE_PUBLIC_THREADS`), decided in JS (`C.messageExtraKinds`) since Phoenix's own Shift check is not mapped. Checked live in the forge: all seven buttons |
 | ShowConnections | done | `runtime/plugins/showConnections` |
 | ShowHiddenChannels | done | `runtime/plugins/showHiddenChannels` |
 | ShowHiddenThings | partial | `runtime/plugins/showHiddenThings`: showTimeouts. Phoenix draws Discord's timeout icon before the name only when you can moderate the author; for other timed-out authors (yourself included) Cinder adds a red clock after the message time, so every timeout shows. Both cases checked live in forge with local fixtures. Invites-paused tooltip and mod view not yet |
