@@ -72,14 +72,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_dontRoundMyTimestamps() {
-    static const PluginDef def = {
-        .name = "DontRoundMyTimestamps",
-        .description = "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y",
-        .authors = {"Lexi"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"DontRoundMyTimestamps", start};
