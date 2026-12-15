@@ -183,6 +183,27 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
 JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(); return JS_UNDEFINED; }
+// __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
+// Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
+// here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
+// calls included) waits meanwhile, so keep it for short, opt-in waits.
+JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t ms = 50;
+    if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
+    if (ms < 0) ms = 0;
+    if (ms > 1000) ms = 1000;
+    ULONGLONG want = GetTickCount64() + ms + 100;
+    if (g_deadline < want) g_deadline = want;
+    std::deque<std::function<void()>> work;
+    {
+        std::unique_lock<std::mutex> lk(g_q_mu);
+        g_q_cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !g_queue.empty(); });
+        work.swap(g_queue);
+    }
+    for (auto& fn : work) fn();
+    run_jobs();
+    return JS_NewBool(ctx, !work.empty());
+}
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)GetTickCount64()); }
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
     { std::lock_guard<std::mutex> lk(g_q_mu); g_wake = true; }
@@ -544,7 +565,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -699,14 +720,16 @@ DWORD WINAPI js_thread(LPVOID) {
     unsigned seen_gen = cinder_settings_generation();
     DWORD wait = 1000;
     for (;;) {
-        std::deque<std::function<void()>> work;
         {
             std::unique_lock<std::mutex> lk(g_q_mu);
             g_q_cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return g_wake; });
             g_wake = false;
-            work.swap(g_queue);
         }
+        // Enter JS before taking the work: code waiting in __native.waitIO holds JS and runs the
+        // completions it waits for itself, so they must stay in the queue until then.
         JsScope js(5000);
+        std::deque<std::function<void()>> work;
+        { std::lock_guard<std::mutex> lk(g_q_mu); work.swap(g_queue); }
         for (auto& fn : work) fn();
         unsigned gen = cinder_settings_generation();
         if (gen != seen_gen) { seen_gen = gen; call_cinder("sync", {}); }
