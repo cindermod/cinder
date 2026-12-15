@@ -304,6 +304,14 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   from an `Rc` around 0x100 bytes (`0x9202bd0`: Rc::try_unwrap + 0x100-byte move).
 - `"sidebar-channel"` (15 bytes) is passed as a name to builders in `0xffb964e` (`0xffba5b6`) and
   `0x1000b4f9` (`0x1000e760`); those two are the next candidates for the real row.
+- `0xffda330` is the sidebar list's item renderer (r9 = item index); its only callee for rows is
+  `0xffb964e` (called from `0xffdad25`), a **generic sidebar item** builder: it runs for forge's
+  `#general` (rcx+0x70 = the channel id, 1582005742247092368) and for Home's "Shop" nav row. It
+  returns an `Rc` (strong 1, weak 1) around a 0x100-byte component struct: +0 ElementId (tag 2,
+  inline SmolStr, e.g. `"shop"`), +0x50.. the label as an inline string (`"Shop Day 12"`), an exe
+  pointer at +0xa8 (vtable or fn). `0x9202bd0` unwraps it into the item's 0x100-byte result. So the
+  row is a component struct, not an element yet: an overlay needs either a trailing-element field in
+  that struct (look for `Option<AnyElement>` fields) or a hook where the struct is rendered.
 - New tool since then: UI slots can paint over Phoenix (`zIndex` = gpui deferred), so once the real
   row (or its parent list item) is found, an overlay keyed by channel id is enough; no name swap.
 
