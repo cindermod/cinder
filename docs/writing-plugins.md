@@ -56,6 +56,11 @@ folder, Cinder's counterpart of a Vencord plugin's `native.ts`. `native.cpp` reg
 function with `static NativePatch reg{"PluginName", install};` (`core/plugins.h`); it runs once at
 load, and the hooks check the plugin's enabled flag and settings themselves (see
 `plugins/dontRoundMyTimestamps` for a small one, `plugins/messageLogger` for a large one).
+`native.cpp` can also offer functions to the plugin's TSX, as a Vencord `native.ts` does:
+`static NativeHelper h{"MessageLogger", "clearHistory", clear_history};` (a function taking the
+arguments as a JSON array and returning JSON), called from `index.tsx` as
+`VencordNative.pluginHelpers.MessageLogger.clearHistory(id)`. Calls are synchronous; `await` on
+them works as in Vencord. MessageLogger's context menus use this.
 Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher's symbol table),
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a

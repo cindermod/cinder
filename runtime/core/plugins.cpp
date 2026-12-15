@@ -25,6 +25,25 @@ void cinder_install_native_patches() {
     for (const NativePatch* n : native_patches()) if (n->install) n->install();
 }
 
+static std::vector<const NativeHelper*>& native_helpers() {
+    static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
+    return list;
+}
+NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f) : plugin(p), name(n), fn(f) {
+    native_helpers().push_back(this);
+}
+const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name) {
+    for (const NativeHelper* h : native_helpers())
+        if (plugin == h->plugin && name == h->name) return h;
+    return nullptr;
+}
+std::vector<std::string> cinder_native_helper_names(const std::string& plugin) {
+    std::vector<std::string> names;
+    for (const NativeHelper* h : native_helpers())
+        if (plugin == h->plugin) names.push_back(h->name);
+    return names;
+}
+
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {

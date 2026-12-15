@@ -51,6 +51,21 @@ struct NativePatch {
 // Runs every registered NativePatch's install().
 void cinder_install_native_patches();
 
+// A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
+// native.ts. The plugin calls it as VencordNative.pluginHelpers.<Plugin>.<name>(...args); fn gets
+// the arguments as a JSON array and returns JSON (null for undefined). It runs on the JS thread,
+// synchronously (a Vencord plugin's `await` on it still works):
+//     static NativeHelper clear{"MessageLogger", "clearHistory", clear_history};
+using NativeHelperFn = nlohmann::json (*)(const nlohmann::json& args);
+struct NativeHelper {
+    const char* plugin;
+    const char* name;
+    NativeHelperFn fn;
+    NativeHelper(const char* plugin, const char* name, NativeHelperFn fn);
+};
+const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);
+std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
+
 const std::vector<PluginDef>& cinder_plugins();
 // Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
 void cinder_register_plugin(const PluginDef& def);
