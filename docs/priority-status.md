@@ -71,7 +71,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers, "Add Category" names it Pinned) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows (those with a styled name, see MemberListDecoratorsAPI); tooltips and profile badges not on Phoenix yet |
-| PreviewMessage | partial | /preview <message> shows it as you, only to you (no chat bar button; attachments not previewed) |
+| PreviewMessage | partial | `runtime/plugins/previewMessage`: Vencord's chat bar button (shown while the message box has text, reads it through `DraftStore`) shows the message as you, only to you (checked live); also /preview <message>. Missing: attachments are not previewed (Phoenix's pending uploads are not readable) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |

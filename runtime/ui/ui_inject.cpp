@@ -159,9 +159,58 @@ void chat_decorate(void* sret) {
     }
 }
 
+// The message box text (Vencord's DraftStore), read while the chat bar is built: the builders get
+// (out, &ChatPaneView, _, &Window, &Context), the same view pane_send gets. Its composer is the
+// Entity<RichTextState> at +0x1830; Entity::read(handle, &App) gives the state, whose text is the
+// String {cap, ptr, len} at +0x30 (docs/composer-submit-research.md). The bar is rebuilt as the
+// text changes (the send button follows it), so this stays current.
+using EntityReadFn = uint8_t* (*)(const void* handle, void* app);
+EntityReadFn g_entity_read = nullptr;
+std::mutex g_draft_mu;
+std::string g_draft;
+void (*g_draft_listener)(bool empty) = nullptr;
+constexpr size_t kPaneComposer = 0x1830, kStateText = 0x30;
+
+bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
+    __try {
+        void* app = *(void**)cx;
+        uint8_t* st = g_entity_read((uint8_t*)pane + kPaneComposer, app);
+        if (!st) return false;
+        *ptr = *(const char**)(st + kStateText + 8);
+        *len = *(const size_t*)(st + kStateText + 16);
+        return *len == 0 || (*ptr && *len < (1u << 20));
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool copy_guarded(char* dst, const char* src, size_t n) {
+    __try { if (n) memcpy(dst, src, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void read_draft(void* pane, uint64_t cx) {
+    if (!g_entity_read || !pane || !cx) return;
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!read_draft_raw(pane, cx, &p, &n)) {
+        g_entity_read = nullptr;
+        vp_log("ui: reading the message box text faulted, DraftStore off");
+        return;
+    }
+    std::string text(n, '\0');
+    if (!copy_guarded(text.data(), p, n)) return;
+    bool was_empty, empty = text.empty();
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (g_draft == text) return;
+        was_empty = g_draft.empty();
+        g_draft.swap(text);
+    }
+    if (was_empty != empty && g_draft_listener) g_draft_listener(empty);
+}
+
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
-    if (K == 0) t_chat_placed = false;
+    if (K == 0) { t_chat_placed = false; read_draft(a1, s0); }
+
     void* r = g_chat_orig[K](sret, a1, a2, a3, s0);
     bool some = sret && *(void**)sret != nullptr;
     if (some && !t_chat_placed) {
@@ -202,6 +251,13 @@ void ui_inject_message(void* sret, uint64_t id) {
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 
+void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
+
+std::string ui_inject_draft() {
+    std::lock_guard<std::mutex> lk(g_draft_mu);
+    return g_draft;
+}
+
 bool ui_inject_install(uint8_t* exe) {
     int on = 0;
     for (int i = 0; i < kSiteCount; i++) {
@@ -231,6 +287,13 @@ bool ui_inject_install(uint8_t* exe) {
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }
     if (chat) on++;
+    {
+        static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
+        uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
+        if (!p && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
+        g_entity_read = (EntityReadFn)p;
+        if (!p) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
+    }
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     return on > 0;
 }

@@ -816,6 +816,19 @@ export const ReadStateStore = {
     },
 };
 
+// Vencord's DraftStore for the open message box (Phoenix keeps one draft per channel; Cinder reads
+// the one on screen, ui/ui_inject.cpp). Other channels' drafts are not readable: "".
+export const DraftType = { ChannelMessage: 0, ThreadSettings: 1, FirstThreadMessage: 2, ApplicationLauncherCommand: 3, Poll: 4, SlashCommand: 5, ForwardContextMessage: 6 };
+export const DraftStore = {
+    ...listeners(),
+    getDraft(channelId, type = DraftType.ChannelMessage) {
+        if (type !== DraftType.ChannelMessage || String(channelId) !== String(selectedChannelId)) return "";
+        return globalThis.__native.draftText?.() ?? "";
+    },
+    getState: () => ({}),
+    getName: () => "DraftStore",
+};
+C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
 export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: () => undefined, getLastSelectedChannelId: () => selectedChannelId };
 export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGuildId, getLastSelectedGuildId: () => selectedGuildId };
 
