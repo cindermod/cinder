@@ -7,13 +7,11 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
 }
 
 // Plugins still defined in C++ (being moved to index.ts + native.cpp).
-const PluginDef& plugin_replyTimestamp();
 const PluginDef& plugin_showAllMessageButtons();
 const PluginDef& plugin_messageLogger();
 
 static std::vector<PluginDef>& registry() {
     static std::vector<PluginDef> plugins = {
-        plugin_replyTimestamp(),
         plugin_showAllMessageButtons(),
         plugin_messageLogger(),
     };

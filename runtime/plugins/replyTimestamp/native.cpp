@@ -143,14 +143,5 @@ void start() {
 
 }  // namespace
 
-const PluginDef& plugin_replyTimestamp() {
-    static const PluginDef def = {
-        .name = "ReplyTimestamp",
-        .description = "Shows a timestamp on replied-message previews",
-        .authors = {"Kyuuhachi"},
-        .options = {},
-        .enabledByDefault = false,
-        .start = start,
-    };
-    return def;
-}
+// The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativePatch reg{"ReplyTimestamp", start};
