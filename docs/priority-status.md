@@ -67,7 +67,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | NoticesAPI | core | `@api/Notices` in Phoenix's notice bar (`core/notice.cpp`): text, colour, button and close, queued like Vencord's |
 | OpenInApp | done | `runtime/plugins/openInApp` |
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
-| PermissionsViewer | done | `runtime/plugins/permissionsViewer` |
+| PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers, "Add Category" names it Pinned) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows; tooltips and profile badges not on Phoenix yet |
@@ -79,7 +79,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut, and the chat bar button with the timestamp picker modal (Copy, Insert, the 9 formats). Differs: the date is a text field ("YYYY-MM-DD HH:MM"; Phoenix has no date picker) with step buttons beside it, and the previews are en-US text, not Discord's parser |
-| ServerInfo | done | `runtime/plugins/serverInfo` |
+| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; no images yet (icon as acronym), user tabs list members Cinder has seen |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
@@ -107,7 +107,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | UserVoiceShow | done | `runtime/plugins/userVoiceShow` |
 | ValidReply | done | `runtime/plugins/validReply` |
 | ValidUser | done | `runtime/plugins/validUser` |
-| ViewRaw | done | `runtime/plugins/viewRaw` |
+| ViewRaw | done | `runtime/plugins/viewRaw`: Vencord's modal from the server, channel, thread, group DM, user, role and message menus; no message popover yet, so the message menu always has View Raw and Copy Raw |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
 | VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording is stock on Phoenix ("Record Voice Message" in the + menu) |
 | VolumeBooster | partial | `runtime/plugins/volumeBooster`: the User/Stream Volume slider in the user menu goes to 200 x multiplier (slider constructor hooked for that one call, the volume-to-position curve's 200 cap lifted), like Vencord's desktop maxValue patch; a volume above 200% is set and shown for the session (checked with a local fake voice state), but comes back as 200% after a restart: the saved value is capped somewhere not yet found (lifting the MediaEngineStore localVolumes loader's clamp at 0x7ff3710 did not change it). The voice engine's handling of it (no clamp in Phoenix's setter, 0x530112e) is unheard: the sandbox has no audio |

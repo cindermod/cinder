@@ -1,18 +1,38 @@
 /*
  * Cinder port of Vencord's ViewRaw (Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna).
- * Phoenix has no modals or message popover, so the message menu gets "Copy Raw Content" and
- * "Copy Raw Data" (the two buttons of Vencord's modal), and the server, channel, group DM and user
- * menus get "Copy Raw Data" where Vencord has "View Raw".
+ * "View Raw" opens Vencord's modal (content and data, each with a Copy button) from the server,
+ * channel, thread, group DM, user, role (dev menu) and message menus. Phoenix has no message popover
+ * for plugins yet, so the message menu always has "View Raw" (Vencord's messageContextMenu setting
+ * is kept for later) and also "Copy Raw Content", the popover button's other click.
  */
 
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
+import { CodeBlock } from "@components/CodeBlock";
+import ErrorBoundary from "@components/ErrorBoundary";
+import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
+import { getCurrentGuild } from "@utils/discord";
+import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu } from "@webpack/common";
+import { GuildRoleStore, Menu, Modal, openModal, showToast } from "@webpack/common";
 
 const settings = definePluginSettings({
+    clickMethod: {
+        description: "Change the button to view the raw content/data of any message.",
+        type: OptionType.SELECT,
+        options: [
+            { label: "Left Click to view the raw content.", value: "Left", default: true },
+            { label: "Right click to view the raw content.", value: "Right" }
+        ]
+    },
+    messageContextMenu: {
+        description: "Show in message context menu",
+        type: OptionType.BOOLEAN,
+        default: false
+    },
     sortKeys: {
         description: "Alphabetically sort the keys of the raw data.",
         type: OptionType.BOOLEAN,
@@ -46,7 +66,9 @@ const deleteProperties = (obj: any, keys: string[]) => obj && keys.forEach(key =
 
 function redactUser(data: any) {
     if (settings.store.stripSensitiveData)
-        deleteProperties(data, ["email", "phone", "storeCountry", "personalConnectionId"]);
+        deleteProperties(data, ["email", "phone", "storeCountry", "personalConnectionId",
+            // Phoenix's records keep Discord's own (snake_case) names as well
+            "store_country", "personal_connection_id"]);
     return data;
 }
 
@@ -60,18 +82,86 @@ function cleanMessage(msg: any) {
     return msg;
 }
 
-// Vencord's MakeContextCallback, with the modal's "Copy Raw Data" as the action.
-function copyRawCallback(name: "Guild" | "Channel" | "User") {
+function openViewRawModal(data: object, type: string, msgContent?: string) {
+    const json = JSON.stringify(sortObject(data), null, 4);
+
+    openModal(props => (
+        <ErrorBoundary>
+            <Modal
+                {...props}
+                title={`Raw ${type} Data`}
+                size="xl"
+                actions={[
+                    {
+                        text: `Copy ${type} Data`,
+                        variant: "secondary",
+                        onClick: () => copyWithToast(json, `${type} data copied to clipboard!`)
+                    },
+                    msgContent && {
+                        text: "Copy Raw Content",
+                        variant: "secondary",
+                        onClick: () => copyWithToast(msgContent, "Content copied to clipboard!")
+                    }
+                ].filter(Boolean)}
+            >
+                {!!msgContent && (
+                    <>
+                        <Heading className={Margins.bottom8}>Message Content</Heading>
+                        <CodeBlock className="vc-viewRaw-codeBlock" content={msgContent} lang="" />
+                        <Heading className={classes(Margins.top16, Margins.bottom8)}>Message Data</Heading>
+                    </>
+                )}
+                <CodeBlock className="vc-viewRaw-codeBlock" content={json} lang="json" />
+            </Modal>
+        </ErrorBoundary>
+    ));
+}
+
+const openViewRawModalMessage = (msg: any) => openViewRawModal(cleanMessage(msg), "Message", msg.content);
+
+const copyMessage = (msg: any) => {
+    const message = msg.messageSnapshots?.[0]?.message ?? msg;
+    if (!message.content) return showToast({ text: "Can't copy empty message.", variant: "critical" });
+    copyWithToast(message.content);
+};
+
+function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
     return (children: any[], props: any) => {
         const value = props[name.toLowerCase()];
         if (!value?.id) return;
-        const data = name === "User" ? redactUser(cloneObject(value)) : cloneObject(value);
-        children.push(
-            <Menu.MenuItem id={`vc-view-${name.toLowerCase()}-raw`} label="Copy Raw Data" icon="QrCode"
-                action={() => copyWithToast(JSON.stringify(sortObject(data), null, 4), `${name} data copied to clipboard!`)} />
-        );
+        const isMessage = name === "Message";
+
+        const id = `vc-view-${name.toLowerCase()}-raw`;
+        const action = isMessage
+            ? () => openViewRawModalMessage(value)
+            : name === "User"
+                ? () => openViewRawModal(redactUser(cloneObject(value)), name)
+                : () => openViewRawModal(cloneObject(value), name);
+
+        const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
+        const group = devContainer ?? children;
+        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="Code" />;
+        if (group === children) group.splice(Math.max(0, group.length - 1), 0, item);
+        else group.push(item);
+
+        // The popover button's other click (Copy Raw), while Phoenix has no message popover.
+        if (isMessage && typeof value.content === "string")
+            group.push(<Menu.MenuItem id="vc-copy-raw-content" label="Copy Raw" icon="Copy" action={() => copyMessage(value)} />);
     };
 }
+
+const devContextCallback = (children: any[], { id }: { id: string; }) => {
+    const guild = getCurrentGuild();
+    if (!guild) return;
+
+    const role = GuildRoleStore.getRole(guild.id, id);
+    if (!role) return;
+
+    children.push(
+        <Menu.MenuItem id="vc-view-role-raw" label="View Raw" icon="Code"
+            action={() => openViewRawModal(cloneObject(role), "Role")} />
+    );
+};
 
 export default definePlugin({
     name: "ViewRaw",
@@ -80,24 +170,12 @@ export default definePlugin({
     settings,
 
     contextMenus: {
-        "guild-context": copyRawCallback("Guild"),
-        "channel-context": copyRawCallback("Channel"),
-        "thread-context": copyRawCallback("Channel"),
-        "gdm-context": copyRawCallback("Channel"),
-        "user-context": copyRawCallback("User"),
-        message(children, { message }) {
-            if (!message?.id) return;
-            const group = findGroupChildrenByChildId("copy-id", children) ?? children;
-            if (typeof message.content === "string") {
-                group.push(
-                    <Menu.MenuItem id="vc-copy-raw-content" label="Copy Raw Content" icon="Copy"
-                        action={() => copyWithToast(message.content, "Content copied to clipboard!")} />
-                );
-            }
-            group.push(
-                <Menu.MenuItem id="vc-copy-raw-data" label="Copy Raw Data" icon="QrCode"
-                    action={() => copyWithToast(JSON.stringify(sortObject(cleanMessage(message)), null, 4), "Message data copied to clipboard!")} />
-            );
-        },
+        "guild-context": MakeContextCallback("Guild"),
+        "channel-context": MakeContextCallback("Channel"),
+        "thread-context": MakeContextCallback("Channel"),
+        "gdm-context": MakeContextCallback("Channel"),
+        "user-context": MakeContextCallback("User"),
+        "dev-context": devContextCallback,
+        "message": MakeContextCallback("Message"),
     },
 });

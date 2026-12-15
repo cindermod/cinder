@@ -195,7 +195,7 @@ export function Checkbox({ value, onChange, disabled, children }) {
 
 // Discord's Modal (title, actions) as Vencord's newer plugins use it.
 const ACTION_VARIANTS = { "critical-primary": "dangerPrimary", "critical-secondary": "dangerSecondary", critical: "dangerPrimary", danger: "dangerPrimary", expressive: "primary" };
-export function Modal({ title, subtitle, actions = [], actionBarInput, notice, onClose, size = ModalSize.MEDIUM, children, ...rest }) {
+export function Modal({ title, subtitle, actions = [], actionBarInput, notice, input, onClose, size = ModalSize.MEDIUM, children, ...rest }) {
     return ModalRoot({
         ...rest, onClose, size, children: [
             ModalHeader({
@@ -206,6 +206,7 @@ export function Modal({ title, subtitle, actions = [], actionBarInput, notice, o
                     C.h("div", { style: { color: "#b5bac1", padding: 4 }, onClick: () => onClose?.() }, "✕"),
                 ],
             }),
+            input ? C.h("div", { style: { padding: "0 16px 8px 16px" } }, input) : null,
             ModalContent({
                 children: [
                     notice ? C.h("div", { style: { background: notice.type === "critical" ? "#3d2629" : "#2b2d31", color: notice.type === "critical" ? "#f23f43" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
@@ -220,6 +221,33 @@ export function Modal({ title, subtitle, actions = [], actionBarInput, notice, o
             }) : null,
         ],
     });
+}
+
+// Discord's TabBar: TabBar.Item children ({ id, children }); a click selects (onItemSelect(id)).
+// The selected tab is drawn in the text colour with a bar under it ("brand" look).
+export function TabBar({ selectedItem, onItemSelect, children, style }) {
+    // Cinder calls components when the element is made, so the items arrive as TabBar.Item's nodes.
+    const items = [].concat(children ?? []).flat(Infinity).filter(c => c?.type === "cinder-tab");
+    return C.h("div", { style: { display: "flex", flexDirection: "row", gap: 24, ...style } },
+        items.map(it => {
+            const p = it.props ?? {};
+            const selected = p.id === selectedItem;
+            return C.h("div", {
+                style: { display: "flex", flexDirection: "column", gap: 6 },
+                onClick: p.disabled ? undefined : () => onItemSelect?.(p.id),
+            },
+            C.h("div", { style: { color: selected ? "var(--header-primary, #f2f3f5)" : "var(--interactive-normal, #b5bac1)", fontWeight: 500 } }, p.children),
+            C.h("div", { style: { height: 2, borderRadius: 1, background: selected ? "#5865f2" : "#00000000" } }));
+        }));
+}
+TabBar.Item = function TabBarItem(props) { return { type: "cinder-tab", props }; };
+
+// Discord's Timestamp: the date as its message timestamps show it ("12/15/2026 10:08 PM").
+export function Timestamp({ timestamp, compact, style }) {
+    const d = timestamp instanceof Date ? timestamp : new Date(timestamp);
+    const h = d.getHours() % 12 || 12, m = String(d.getMinutes()).padStart(2, "0"), ap = d.getHours() < 12 ? "AM" : "PM";
+    const time = `${h}:${m} ${ap}`;
+    return C.h("span", { style }, compact ? time : `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${time}`);
 }
 
 // Discord's Select (options; isSelected/select/serialize) and SearchableSelect (value/onChange):
