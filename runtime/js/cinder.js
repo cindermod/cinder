@@ -611,6 +611,9 @@
                         key, type: d.type, description: d.description ?? "", default: defaultOf(d) ?? null,
                         choices: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
+                        // SLIDER: the -/+ buttons step between these points (Vencord's markers).
+                        markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
+                            ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
                     })),
             })));
         },
