@@ -20,6 +20,7 @@
 #include "core/settings.h"
 #include "plugins/messageLogger/logger.h"   // message cache (until core has a message store)
 #include "core/notify.h"
+#include "core/toast.h"
 #include "core/fetch.h"
 #include "quickjs.h"
 #include <windows.h>
@@ -231,6 +232,14 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         return JS_ThrowInternalError(ctx, "%s.%s: %s", plugin.c_str(), name.c_str(), e.what());
     }
     return JS_NewStringLen(ctx, s.data(), s.size());
+}
+// toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
+JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || !toast_available()) return JS_FALSE;
+    int kind = 0;
+    if (argc > 1) JS_ToInt32(ctx, &kind, argv[1]);
+    toast_show(arg_str(ctx, argv[0]), kind);
+    return JS_TRUE;
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
@@ -478,7 +487,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);

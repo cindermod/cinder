@@ -12,7 +12,7 @@ export const hasGuildFeature = (guild, feature) => !!guild?.features?.includes?.
 export const getIntlMessage = key => key;
 export async function copyWithToast(text, toastMessage = "Copied to clipboard!") {
     Clipboard.copy(text);
-    showToast(toastMessage);
+    showToast({ text: toastMessage, variant: "success" });
 }
 // Links open in the browser (Cinder only opens http(s) links).
 export const openPrivateChannel = userId => open(`https://discord.com/users/${userId}`);
