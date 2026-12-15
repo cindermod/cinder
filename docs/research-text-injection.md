@@ -296,6 +296,17 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   Next try: the text element that `0x95d06c0` measures (SharedString at `struct+0x28`), at its
   constructor, keyed by this learnt id.
 
+### 3.7 Text rows, third try (Dec 15)
+
+- `0xffda330` is **not** the text row: a log-only hook shows its sret starts with an inline-SmolStr
+  `ElementId` (`"dm-header-more"`, `"deafen-button"`, `"pair-fill"`, `"fill"`), so it is a generic
+  icon/button component (r9 = 2..5 looks like a size) that the row merely calls. Its result is built
+  from an `Rc` around 0x100 bytes (`0x9202bd0`: Rc::try_unwrap + 0x100-byte move).
+- `"sidebar-channel"` (15 bytes) is passed as a name to builders in `0xffb964e` (`0xffba5b6`) and
+  `0x1000b4f9` (`0x1000e760`); those two are the next candidates for the real row.
+- New tool since then: UI slots can paint over Phoenix (`zIndex` = gpui deferred), so once the real
+  row (or its parent list item) is found, an overlay keyed by channel id is enough; no name swap.
+
 ## 4. Not followed / open
 
 - CallTimer subtitle: `0x8250eb7` is identified (1.3), but its exact output text was not checked live.
