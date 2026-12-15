@@ -158,9 +158,18 @@ function scopeColor(theme: ShikiTheme, scopes: string[]) {
 }
 
 function palette(theme: ShikiTheme) {
-    const fg = theme.colors?.["editor.foreground"] ?? theme.fg
+    const fg = theme.colors?.["editor.foreground"] ?? theme.colors?.foreground ?? theme.fg
         ?? (theme.tokenColors ?? theme.settings ?? []).find(r => !r.scope && r.settings?.foreground)?.settings?.foreground ?? null;
     return CLASS_SCOPES.map((scopes, i) => i === 0 ? fg : scopeColor(theme, scopes));
+}
+
+// VS Code themes are often JSON with comments and trailing commas (Material Candy is).
+function parseTheme(text: string): ShikiTheme {
+    try { return JSON.parse(text); } catch { }
+    const clean = text
+        .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, str) => str ?? "")
+        .replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (m, str, close) => str ?? close);
+    return JSON.parse(clean);
 }
 
 const themeCache = new Map<string, ShikiTheme>();
@@ -176,7 +185,7 @@ async function apply() {
     try {
         let t = themeCache.get(url);
         if (!t) {
-            t = await (await fetch(url)).json() as ShikiTheme;
+            t = parseTheme(await (await fetch(url)).text());
             themeCache.set(url, t);
         }
         if (applied !== key) return;   // the settings changed while it loaded

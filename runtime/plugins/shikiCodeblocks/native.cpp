@@ -6,12 +6,16 @@
 // for every run; a run in one of these colours gets the theme's colour for that class. index.ts
 // fetches the theme and resolves its TextMate scopes to the classes (setPalette).
 //
-// Text layouts are cached and painted again, so a run may already carry an earlier theme's colour:
-// every colour a class has had this session is remembered and mapped to the class's current one
-// (back to Phoenix's own when the plugin is off).
+// Text layouts are cached and painted again, so a run may already carry an earlier theme's colour.
+// A run recoloured here is tagged with its class in the low mantissa bits of its alpha (bits 1-7:
+// 0b101 then the class + 1; bit 0 is MessageLogger's edit dimming), a change of less than 2^-16.
+// A tagged run whose colour is one its class has had this session gets the class's current colour
+// (Phoenix's own when the plugin is off, which also removes the tag). Colour alone would not do:
+// a theme colour may also be a UI colour, and two classes may share one in a theme.
 #include <windows.h>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "core/plugins.h"
@@ -92,18 +96,39 @@ static NativeHelper h{"ShikiCodeblocks", "setPalette", set_palette};
 // Whether runs need asking at all: a theme is on, or was on (its colours may still be cached).
 bool shiki_active() { return g_used != 0; }
 
+static constexpr uint32_t kTagMask = 0xFE, kTagSig = 0xA0;   // bits 1-7; bits 5-7 = 0b101, bits 1-4 = class + 1
+
+// The class a run's alpha is tagged with, or -1.
+static int tag_of(float a) {
+    uint32_t b; memcpy(&b, &a, 4);
+    if ((b & 0xE0) != kTagSig) return -1;
+    int k = (int)((b >> 1) & 0xF) - 1;
+    return k >= 0 && k < kClasses ? k : -1;
+}
+static float with_tag(float a, int k) {
+    uint32_t b; memcpy(&b, &a, 4);
+    b &= ~kTagMask;
+    if (k >= 0) b |= kTagSig | (uint32_t)(k + 1) << 1;
+    memcpy(&a, &b, 4);
+    return a;
+}
+
 // The colour a run in `c` (Hsla) should have, written to `out`; false when it keeps its own.
 bool shiki_code_color(const float* c, float* out) {
     if (!g_used) return false;
-    bool hit = false;
+    int cls = -1;
+    bool tagged = false;
     AcquireSRWLockShared(&g_lock);
-    for (int k = 0; k < kClasses && !hit; k++) {
-        for (const Hsl& h : g_known[k]) {
-            if (!close(h, c)) continue;
-            const Hsl& t = g_on ? g_target[k] : kPhoenix[k];
-            if (!close(t, c)) { out[0] = t.h; out[1] = t.s; out[2] = t.l; out[3] = c[3]; hit = true; }
-            else k = kClasses;   // already right
-            break;
+    int t = tag_of(c[3]);
+    if (t >= 0) for (const Hsl& h : g_known[t]) if (close(h, c)) { cls = t; tagged = true; break; }
+    if (cls < 0) for (int k = 0; k < kClasses; k++) if (close(kPhoenix[k], c)) { cls = k; break; }
+    bool hit = false;
+    if (cls >= 0) {
+        const Hsl& to = g_on ? g_target[cls] : kPhoenix[cls];
+        int want_tag = g_on ? cls : -1;
+        if (!close(to, c) || (tagged ? want_tag != cls : want_tag >= 0)) {
+            out[0] = to.h; out[1] = to.s; out[2] = to.l; out[3] = with_tag(c[3], want_tag);
+            hit = true;
         }
     }
     ReleaseSRWLockShared(&g_lock);
