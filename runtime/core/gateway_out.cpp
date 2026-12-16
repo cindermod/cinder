@@ -73,10 +73,14 @@ void* __fastcall hook_b(void* out, void* self, void* stream, uint64_t* frame) { 
 void gateway_out_install() {
     // static_clone: mov rax,rcx; mov [rcx+8],r8; mov [rcx+16],r9; and qword [rcx+24],0; lea rcx,[rip+STATIC_VTABLE]
     if (uint8_t* clone = cinder_symbol("bytes_static_clone")) {
-        if (clone[16] == 0x48 && clone[17] == 0x8D && clone[18] == 0x0D) {
-            int32_t disp;
-            memcpy(&disp, clone + 19, 4);
-            g_static_vtable = clone + 23 + disp;
+        // the lea follows the zeroing of the fourth field: at +16 (`and`, 5 bytes) or +19 (`mov`, 8 bytes)
+        for (int at : {16, 19}) {
+            if (clone[at] == 0x48 && clone[at + 1] == 0x8D && clone[at + 2] == 0x0D) {
+                int32_t disp;
+                memcpy(&disp, clone + at + 3, 4);
+                g_static_vtable = clone + at + 7 + disp;
+                break;
+            }
         }
     }
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }

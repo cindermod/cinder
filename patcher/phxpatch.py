@@ -270,12 +270,15 @@ def sym_gateway_decode(img):
 
 
 def sym_gateway_on_message(img):
-    """fn(out, transport, _, nbytes, a5, a6): pulls one frame out of the inflater at
-    transport+0x338 and runs gateway_decode on it. The only caller of gateway_decode;
-    runs on the transport task once per inbound websocket message."""
+    """fn(out, transport, _, nbytes, a5, a6): pulls one frame out of the inflater inside the
+    transport (`lea reg, [rdx + 0x3xx]`: +0x338 on 2.0.101321, +0x348 on 2.0.101652) and runs
+    gateway_decode on it. Of gateway_decode's callers, the one taking that field's address; runs on
+    the transport task once per inbound websocket message."""
+    import re
     dec = sym_gateway_decode(img)
+    field = re.compile(r"^r\w+, \[rdx \+ 0x[0-9a-f]{3}\]$")
     fns = [f for f in {img.func_of(c)[0] for c in _call_sites(img, dec)}
-           if any(x.mnemonic == "lea" and "0x338]" in x.op_str for x in img.disasm(f, f + 0x60))]
+           if any(x.mnemonic == "lea" and field.match(x.op_str) for x in img.disasm(f, f + 0x60))]
     if len(fns) != 1:
         raise PatchError(f"gateway_on_message: expected 1 caller of gateway_decode using the inflater, found {len(fns)}")
     return fns[0]
@@ -455,8 +458,9 @@ def sym_rich_text_glyph_runs(img):
 
 def sym_message_menu_item(img):
     """fn(out, ctx, kind: u8, flag) -> out: builds one message context menu item (out tag -1 = none).
-    The only function referencing the concatenated item-id blob "add-reactionreactionsreply..."."""
-    funcs = {img.func_of(r)[0] for s in img.strings("add-reactionreactionsreply") for r in img.refs(s)}
+    The only function referencing the concatenated item-id blob "add-reactionreactions..." (followed
+    by "reply" on 2.0.101321, "editreply" on 2.0.101652: the runtime learns the kinds from built items)."""
+    funcs = {img.func_of(r)[0] for s in img.strings("add-reactionreactions") for r in img.refs(s)}
     if len(funcs) != 1:
         raise PatchError(f"message_menu_item: expected 1 function using the menu item ids, found {len(funcs)}")
     return funcs.pop()
@@ -464,25 +468,29 @@ def sym_message_menu_item(img):
 
 def sym_message_menu_next(img):
     """fn(out, iter) -> out: Iterator::next over the menu's (kind, flag) byte pairs. Reads [r15] and
-    [r15 + 1], passes iter + 0x20 (a &ctx) to a thunk `mov rdx, [rdx]; jmp message_menu_item`."""
+    [r15 + 1], passes iter + 0x20 (a &ctx) to a thunk `mov rdx, [rdx]; jmp message_menu_item`
+    (2.0.101652: reads them through r13 and calls message_menu_item itself)."""
     item = sym_message_menu_item(img)
     thunks = []
     for j in _jmp_sites(img, item):
         off = img.rva_to_off(j - 3)
         if bytes(img.data[off:off + 3]) == bytes.fromhex("488b12"):   # mov rdx, qword ptr [rdx]
             thunks.append(j - 3)
+    # 2.0.101652 inlines the thunk: there the iterator calls message_menu_item directly (and keeps
+    # the pairs pointer in r13 instead of r15).
+    import re
+    pair = re.compile(r"^r9b, byte ptr \[r\w+ \+ 1\]$")
     out = set()
-    for t in thunks:
-        for c in _call_sites(img, t):
-            try:
-                b, e = img.func_of(c)
-            except PatchError:
-                continue
-            if e - b > 0x100:
-                continue
-            ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
-            if ("mov", "r9b, byte ptr [r15 + 1]") in ops and ("lea", "rdi, [rdx + 0x20]") in ops:
-                out.add(b)
+    for c in [c for t in thunks for c in _call_sites(img, t)] + _call_sites(img, item):
+        try:
+            b, e = img.func_of(c)
+        except PatchError:
+            continue
+        if e - b > 0x100:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        if any(m == "mov" and pair.match(o) for m, o in ops) and ("lea", "rdi, [rdx + 0x20]") in ops:
+            out.add(b)
     if len(out) != 1:
         raise PatchError(f"message_menu_next: expected 1 (kind, flag) iterator over message_menu_item, found {len(out)}")
     return out.pop()
@@ -515,12 +523,15 @@ def _ws_buffer_frames(img):
 
 def sym_bytes_static_clone(img):
     """bytes::Bytes STATIC_VTABLE.clone (static_clone). The runtime reads STATIC_VTABLE from its
-    `lea rcx, [rip+STATIC_VTABLE]` at +16 (a data symbol would not survive relocation checks)."""
-    pat = bytes.fromhex("4889c84c8941084c89491048836118004" "88d0d")
+    `lea rcx, [rip+STATIC_VTABLE]` (a data symbol would not survive relocation checks). The zeroing of
+    the fourth field is `and qword [rcx+0x18], 0` on 2.0.101321, `mov qword [rcx+0x18], 0` on 2.0.101652."""
+    head = bytes.fromhex("4889c84c8941084c894910")
     t = bytes(img.text)
-    hits, i = [], -1
-    while (i := t.find(pat, i + 1)) >= 0:
-        hits.append(img.text_rva + i)
+    hits = []
+    for zero in (bytes.fromhex("4883611800"), bytes.fromhex("48c7411800000000")):
+        pat, i = head + zero + bytes.fromhex("488d0d"), -1
+        while (i := t.find(pat, i + 1)) >= 0:
+            hits.append(img.text_rva + i)
     if len(hits) != 1:
         raise PatchError(f"bytes_static_clone: expected 1 static_clone, found {len(hits)}")
     return hits[0]
@@ -543,14 +554,27 @@ def _callers(img, target):
     return out
 
 
+def _callers_upto(img, func, goal, depth):
+    """The functions of `goal` that reach `func` through at most `depth` levels of direct calls.
+    Chains like poll -> instrumented poll -> exec gain or lose a level when the compiler inlines
+    differently between builds, so finders walk up a few levels instead of a fixed number."""
+    frontier, seen = {func}, {func}
+    for _ in range(depth):
+        frontier = set().union(*(set(_callers(img, f)) for f in frontier)) - seen
+        hit = frontier & goal
+        if hit:
+            return hit
+        seen |= frontier
+    return set()
+
+
 def _rest_future(img):
     """libdiscord http client.rs: the boxed request future's vtable {drop, size, align, poll}.
     exec (the REST executor, "rest gate: waiting out the route's pause") has one caller, the tracing
     Instrumented poll; of that poll's callers the request future's poll handles "captcha: retry answered"."""
     exe = _one((f for f, _ in funcs_referencing(img, "rest gate: waiting out the route's pause")), "rest executor")
-    inst = _one(_callers(img, exe), "rest instrumented poll")
     captcha = {f for f, _ in funcs_referencing(img, "captcha: retry answered")}
-    poll = _one(_callers(img, inst) & captcha, "rest future poll")
+    poll = _one(_callers_upto(img, exe, captcha, 3), "rest future poll")
     want = np.uint64(img.base + poll)
     hits = []
     for sec_rva, q in _qwords(img):
@@ -732,7 +756,7 @@ def _small_callees(img, func, limit):
 def sym_settings_page_visible(img):
     """page_visible(page: u8, gates: u64) -> bool: the sidebar's visibility filter (a leaf with no
     unwind info). Compares the page with 0x19 (Phoenix Dev) and reads a gate byte with
-    `shr rdx, 0x30`, all within its first 0x90 bytes."""
+    `shr rdx, 0x30` (0x38 on 2.0.101652), all within its first 0x90 bytes."""
     hits = set()
     for x in img.disasm(*img.func_of(_settings(img)["sidebar"])):
         if x.mnemonic != "call" or not x.op_str.startswith("0x"):
@@ -742,7 +766,8 @@ def sym_settings_page_visible(img):
             ops = [(y.mnemonic, y.op_str) for y in img.disasm(t, t + 0x90)]
         except Exception:
             continue
-        if ("cmp", "ecx, 0x19") in ops and ("shr", "rdx, 0x30") in ops and ops[0][0] == "movabs":
+        if ("cmp", "ecx, 0x19") in ops and (("shr", "rdx, 0x30") in ops or ("shr", "rdx, 0x38") in ops) \
+                and ops[0][0] == "movabs":
             hits.add(t)
     return _one(hits, "settings page_visible")
 
@@ -793,14 +818,16 @@ def _tokio(img):
     0x60 bytes, whose first call is the CONTEXT TLS getter) and Handle::enter (the caller of
     try_set_current under 0x40 bytes)."""
     sc = _one((f for f, _ in funcs_referencing(img, "reached max `enter` depth")), "tokio set_current")
-    small = []
-    for c in _callers(img, sc):
-        b, e = img.func_of(c)
-        if e - b < 0x60:
-            small.append(b)
-    tsc = _one(small, "tokio try_set_current")
-    getter = next(int(x.op_str, 16) for x in img.disasm(*img.func_of(tsc))
-                  if x.mnemonic == "call" and x.op_str.startswith("0x"))
+    # try_set_current is the one small caller (0x52 bytes on 2.0.101321, 0x8b on 2.0.101652); the
+    # others inline set_current into bigger bodies (0xe5 and up on both).
+    sizes = sorted((e - b, b) for b, e in (img.func_of(c) for c in _callers(img, sc)))
+    if not sizes or sizes[0][0] >= 0xa0 or (len(sizes) > 1 and sizes[1][0] < 0xc0):
+        raise PatchError(f"tokio try_set_current: no clear small caller {[hex(n) for n, _ in sizes[:3]]}")
+    tsc = sizes[0][1]
+    # The CONTEXT TLS getter: try_set_current's first call other than set_current (2.0.101652
+    # inlines the getter there, so this may be some other function; try_current checks for that).
+    getter = next((int(x.op_str, 16) for x in img.disasm(*img.func_of(tsc))
+                   if x.mnemonic == "call" and x.op_str.startswith("0x") and int(x.op_str, 16) != sc), None)
     enter = []
     for c in _callers(img, tsc):
         b, e = img.func_of(c)
@@ -810,17 +837,30 @@ def _tokio(img):
 
 
 def sym_tokio_try_current(img):
-    """Handle::try_current(out): a caller of the CONTEXT getter that writes Err as tag 2
-    (`mov qword ptr [rsi], 2`) after `cmp dword ptr [rax], 2`."""
-    hits = set()
-    for c in _call_sites(img, _tokio(img)["getter"]):
+    """Handle::try_current(out): reads tokio's CONTEXT (through the getter on 2.0.101321, inline
+    from the TLS block `gs:[0x58]` on 2.0.101652) and writes Err as tag 2 with its kind byte 1
+    (`mov qword ptr [rsi], 2` ... `mov byte ptr [rsi + 8], 1`)."""
+    import re
+    getter = _tokio(img)["getter"]
+    cands = set()
+    for c in (_call_sites(img, getter) if getter else []):
         try:
-            b, e = img.func_of(c)
+            cands.add(img.func_of(c))
+        except PatchError:
+            pass
+    tls = re.compile(rb"\x65[\x48\x4c]\x8b[\x04\x0c\x14\x1c\x24\x2c\x34\x3c]\x25\x58\x00\x00\x00")
+    for m in tls.finditer(bytes(img.text)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
         except PatchError:
             continue
+        if e - b < 0x180:
+            cands.add((b, e))
+    hits = set()
+    for b, e in cands:
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
-        if ("mov", "qword ptr [rsi], 2") in ops and ("cmp", "dword ptr [rax], 2") in ops \
-                and ("mov", "byte ptr [rsi + 8], 1") in ops:
+        if ("mov", "qword ptr [rsi], 2") in ops and ("mov", "byte ptr [rsi + 8], 1") in ops \
+                and any(m == "cmp" and o.endswith(", 2") for m, o in ops):
             hits.add(b)
     return _one(hits, "tokio Handle::try_current")
 
