@@ -7,4 +7,6 @@ FIELDS = {
     'channel_item_id': {'pattern': ['mov qword ptr m, r', 'mov qword ptr m, r', 'mov r, qword ptr m', 'mov qword ptr m, r', 'mov byte ptr m, i', 'mov qword ptr m, r'], 'at': 2, 'what': 'disp', 'value': 112, 'func': 'channel_list_item'},
     'channel_item_name': {'pattern': ['xor r, r', 'lea r, m', 'mov byte ptr m, i'], 'at': 1, 'what': 'disp', 'value': 40, 'func': 'channel_list_item'},
     'row_message_id': {'pattern': ['xor r, r', 'mov r, qword ptr m', 'mov r, qword ptr m', 'mov r, qword ptr m', 'mov r, i', 'mov byte ptr m, r', 'mov byte ptr m, r'], 'at': 3, 'what': 'disp', 'value': 2000, 'func': 'click_row_render'},
+    'rail_items': {'pattern': ['mov r, r', 'mov r, qword ptr m', 'mov r, r', 'shl r, i'], 'at': 1, 'what': 'disp', 'value': 840, 'func': 'ui_site_rail_item'},
+    'pane_composer': {'pattern': ['lea r, m', 'mov r, qword ptr m'], 'at': 0, 'what': 'disp', 'value': 6192, 'func': 'reset_composer'},
 }
