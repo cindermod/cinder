@@ -35,6 +35,10 @@ ANCHORS = {
     "channel_item_name": ("channel_list_item", 0xffb9a89, "disp"),      # lea rdx, [rbx + 0x28]
     # message row render: the row's message id (2.0.101652: +0x10)
     "row_message_id": ("click_row_render", 0xe464f69, "disp"),         # mov rdx, [rax + 0x7d0]
+    # server list: RailView's item slice (ptr; len follows), 2.0.101652: +0x10
+    "rail_items": ("ui_site_rail_item", 0x2a4ce7a, "disp"),            # mov rax, [rdx + 0x348]
+    # chat pane: the composer's Entity<RichTextState> (2.0.101652: +0x18)
+    "pane_composer": ("reset_composer", 0x6dfd681, "disp"),           # lea rdx, [rdi + 0x1830]
 }
 
 MAX_WINDOW = 12

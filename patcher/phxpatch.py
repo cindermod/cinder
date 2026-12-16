@@ -1894,6 +1894,161 @@ def sym_ui_field_state_text(img):
     return hits[0]
 
 
+_DESKTOP_SRC = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+
+
+def _crate_location_funcs(img, crate, path):
+    """Functions with a panic Location in <crate>/src/<path> (any line)."""
+    return _location_funcs_any(img, _DESKTOP_SRC + crate + "/src\\" + path.replace("/", "\\"))
+
+
+def _string_funcs(img, text):
+    """Functions referencing a string that starts with `text` (leaf functions are skipped)."""
+    out = set()
+    for s in img.strings(text):
+        for r in img.refs(s):
+            try:
+                out.add(img.func_of(r)[0])
+            except PatchError:
+                pass
+    return out
+
+
+# Plugin element sites (runtime/ui/ui_inject.cpp): each is the one function with both a panic
+# Location in its source file(s) and one of its own strings (unique on 2.0.101321 and 2.0.101652).
+_UI_SITES = {
+    "ui_site_rail_item": ([("discord-desktop-guild-rail", "rail.rs"), ("discord-desktop-guild-rail", "rail/items.rs"),
+                           ("discord-desktop-guild-rail", "rail/pending.rs")], "rail-home"),
+    "ui_site_account_panel": ([("discord-desktop", "ui/user_panel.rs")], "panelthread"),
+    "ui_site_typing": ([("discord-desktop-chat", "chat/typing.rs")], "TypingUsers"),
+    "ui_site_chatbar_gift": ([("discord-desktop-premium", "composer_gift_button.rs")], "gift-button.wrap"),
+    "ui_site_chatbar_gif": ([("discord-desktop-expressions", "chat/composer_buttons.rs")], "gif-button-pulse-"),
+    "ui_site_chatbar_emoji": ([("discord-desktop-expressions", "chat/composer_buttons.rs")], "default-emojis-popover"),
+    "ui_site_chatbar_sticker": ([("discord-desktop-expressions", "chat/composer_buttons.rs")], "Open sticker picker"),
+    "ui_site_chatbar_apps": ([("discord-desktop-apps", "chat/composer_apps_button.rs")], "apps-button"),
+    "ui_site_chatbar_send": ([("discord-desktop-chat", "chat/composer_buttons.rs")], "SEND_MESSAGE"),
+}
+
+
+def _ui_site(name):
+    locs, text = _UI_SITES[name]
+
+    def find(img):
+        hits = _string_funcs(img, text)
+        for crate, path in locs:
+            hits &= _crate_location_funcs(img, crate, path)
+        if len(hits) != 1:
+            raise PatchError(f"{name}: {len(hits)} functions with its locations and {text!r}")
+        return hits.pop()
+    return find
+
+
+def _symbol_any(img, name):
+    """A symbol by its pattern, else its native fallback finder."""
+    try:
+        return pattern_copies(img, name)[0]
+    except PatchError:
+        if name in NATIVE_FALLBACKS:
+            return NATIVE_FALLBACKS[name](img)
+        raise
+
+
+def sym_entity_read_rich_text(img):
+    """Entity<RichTextState>::read (runtime/ui/ui_inject.cpp, DraftStore): small copies that look the
+    entity up, compare its TypeId (pcmpeqb) and name RichTextState in their panic; any copy does,
+    the one with the most callers is taken (98 on 2.0.101321)."""
+    rts = set(img.strings(_RICH_TEXT_STATE))
+    seen, hits = set(), []
+    for s in rts:
+        for r in img.refs(s):
+            try:
+                b, e = img.func_of(r)
+            except PatchError:
+                continue
+            if b in seen or not 0x60 <= e - b <= 0xb0:
+                continue
+            seen.add(b)
+            if b"\x66\x0f\x74\x05" in bytes(img.data[img.rva_to_off(b):img.rva_to_off(e)]):
+                hits.append((len(_call_sites(img, b)), b))
+    if not hits:
+        raise PatchError("entity_read_rich_text: no candidates")
+    return max(hits)[1]
+
+
+def _composer_clear(img):
+    """Phoenix's clear-the-composer closure (from reset_composer): it checks the RichTextState TypeId,
+    clones the entity handle, calls RichTextState::set_text(state, dangling, 0, &ctx) and drops the
+    clone. set_text has no other caller (1 on 2.0.101321 and 2.0.101652); the other closures that
+    call a RichTextState method between clone and drop pass a length or call a shared helper."""
+    cache = img.__dict__.get("_composer_clear")
+    if cache:
+        return cache
+    hc = _symbol_any(img, "entity_handle_clone")
+    wd = _symbol_any(img, "entity_weak_drop")
+
+    def typeid(f, limit):
+        w = bytes(img.data[img.rva_to_off(f):img.rva_to_off(f) + limit])
+        j = w.find(b"\x66\x0f\x74\x05")
+        if j < 0:
+            return None
+        c = f + j + 8 + int.from_bytes(w[j + 4:j + 8], "little", signed=True)
+        return bytes(img.data[img.rva_to_off(c):img.rva_to_off(c) + 16])
+    rts_type = typeid(_symbol_any(img, "entity_read_rich_text"), 0xb0)
+    if img._funcs is None:
+        img._build_funcs()
+    begs, ends = img._funcs
+    d = _text_bytes(img)
+    found = set()
+    for b, e in zip(begs.tolist(), ends.tolist()):
+        if not 0x90 <= e - b <= 0xd0:
+            continue
+        w = bytes(d[b - img.text_rva:e - img.text_rva])
+        if b"\x66\x0f\x74\x05" not in w or b"\x45\x31\xc0" not in w:
+            continue
+        calls = _calls_in(img, b, e)
+        if hc not in calls or wd not in calls or typeid(b, e - b) != rts_type:
+            continue
+        ins = img.disasm(b, e)
+        for i, x in enumerate(ins):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                continue
+            t = int(x.op_str, 16)
+            if t in (hc, wd) or not any(y.mnemonic == "xor" and y.op_str == "r8d, r8d" for y in ins[max(0, i - 6):i]):
+                continue
+            if len(_call_sites(img, t)) == 1:
+                found.add((b, t))
+    if len(found) != 1:
+        raise PatchError(f"composer clear closure: {len(found)} candidates "
+                         + " ".join(f"{c:#x}->{t:#x}" for c, t in sorted(found)))
+    img.__dict__["_composer_clear"] = found.pop()
+    return img.__dict__["_composer_clear"]
+
+
+def sym_rich_text_set_text(img):
+    return _composer_clear(img)[1]
+
+
+def sym_reset_composer(img):
+    """ChatPaneView's reset_composer: the function that builds the clear closure's vtable
+    ({drop, size, align, call_once, call_mut = the closure}) and runs it on the composer entity."""
+    import struct
+    closure = _composer_clear(img)[0]
+    needle = struct.pack("<Q", img.base + closure)
+    sec = img.secs[".rdata"]
+    blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    out, i = set(), blob.find(needle)
+    while i >= 0:
+        for r in img.refs(sec.VirtualAddress + i - 0x20):
+            try:
+                out.add(img.func_of(r)[0])
+            except PatchError:
+                pass
+        i = blob.find(needle, i + 1)
+    if len(out) != 1:
+        raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
+    return out.pop()
+
+
 def _member_rows(img):
     """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
     that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
@@ -2090,6 +2245,10 @@ NATIVE_FALLBACKS = {
     "ui_field_state_new": sym_ui_field_state_new,
     "ui_field_state_text": sym_ui_field_state_text,
     "ui_field_set_value_call": sym_ui_field_set_value_call,
+    **{name: _ui_site(name) for name in _UI_SITES},
+    "entity_read_rich_text": sym_entity_read_rich_text,
+    "rich_text_set_text": sym_rich_text_set_text,
+    "reset_composer": sym_reset_composer,
 }
 
 
@@ -2165,6 +2324,9 @@ OPTIONAL_SYMBOLS |= {"shown_notice_render_ret"}
 SYMBOLS.append(("click_msg_edit_handler", lambda img: _click_handlers(img)["edit"], "discord.exe"))
 SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["reply"], "discord.exe"))
 OPTIONAL_SYMBOLS |= {"click_msg_edit_handler", "click_msg_reply_handler"}
+# Only a field anchor (fields.py pane_composer): the function that clears the message box.
+SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
+OPTIONAL_SYMBOLS |= {"reset_composer"}
 
 
 def _workspace_hooks(img):
