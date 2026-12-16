@@ -350,5 +350,15 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
   - Not known: why. The renderer dispatches on a row kind byte (5 and 6 take different paths) and may
     keep per-row results; `App::notify` with the right row entity may still work. An animated icon
     stays on its first frame for the same reason.
+- **Measured again (Dec 16), every row build logged with a backtrace, 6 faked typing cycles:**
+  - Voice rows (`label_new` path, built from `0x4056ef1` <- `0x401877b` <- `0x9deb7ad`) are rebuilt
+    every 0.3-1 s while the list is open, so their names follow TypingStore within a frame.
+  - Text rows (builder `0xffb964e` <- renderer `0xffdad2a` <- `0x8766175` <- `0x9deb7ad`) were built
+    once on navigation and not again for TYPING_START in the open or another channel, nor for a
+    no-op `CHANNEL_UPDATE` with the channel's own data. Two earlier "rebuilt on typing" sightings
+    were unrelated rebuilds. `0x8766175` returns from `call [rip+...]` on a boxed `dyn Fn` (data at
+    `rsi+0xb0`, vtable at `rsi+0xb8`, method at vtable+0x28): most likely the list's render_item
+    closure inside a view that is only rendered again when notified. That view's entity is the
+    notify target still to find.
 - The tag-25 (Arc) name path is safe: with a 26-byte plugin name, the Arc's strong count was 3 after
   the builder returned (the row took clones), so dropping our own reference is correct.
