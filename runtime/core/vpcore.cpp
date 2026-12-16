@@ -393,9 +393,16 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // The settings entry decodes its offsets from the code it hooks; its native pages use only
     // GPUI builders found per build and fall back part by part (native_page_init).
     { extern void settings_entry_install(); settings_entry_install(); }
-    if (!cinder_offsets_checked("gateway hooks")) goto checked_only;
+    // The gateway parsers take (out, text, len): plugins see and rewrite events as JSON, whatever
+    // the build's structs look like.
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
+    // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
+    http_install();
+    { extern void rest_install(); rest_install(); }
+    // Injection writes a websocket message (enum tags) into Phoenix's stream: checked builds only.
+    if (!cinder_offsets_checked("gateway injection and the rest")) goto checked_only;
     {
         Symbol s;
         if (find_symbol(json, "gateway_decode_text", s) && head_matches(exe + s.rva, s.head)) {
@@ -438,9 +445,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool dm_row_install(); dm_row_install(); }
     { extern bool modal_install(); modal_install(); }
     gateway_out_install();
-    http_install();
     { extern void links_install(); links_install(); }
-    { extern void rest_install(); rest_install(); }
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     { extern bool toast_install(uint8_t*); toast_install(exe); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
