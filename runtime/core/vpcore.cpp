@@ -477,9 +477,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); click_actions_install(); }
+    // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
+    // FieldState backing entity are found per build (patcher); App's entity slots are checked by
+    // shape before use and replaced by the handle Phoenix's own lookup resolves.
+    { extern bool modal_install(); modal_install(); }
     if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     { extern bool nav_menus_install(); nav_menus_install(); }
-    { extern bool modal_install(); modal_install(); }
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
