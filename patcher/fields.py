@@ -33,6 +33,8 @@ ANCHORS = {
     # channel list text rows: the sidebar item's channel id and its name (SmolStr); 101652 grew it
     "channel_item_id": ("channel_list_item", 0xffb9697, "disp"),        # mov rax, [rcx + 0x70]
     "channel_item_name": ("channel_list_item", 0xffb9a89, "disp"),      # lea rdx, [rbx + 0x28]
+    # message row render: the row's message id (2.0.101652: +0x10)
+    "row_message_id": ("click_row_render", 0xe464f69, "disp"),         # mov rdx, [rax + 0x7d0]
 }
 
 MAX_WINDOW = 12

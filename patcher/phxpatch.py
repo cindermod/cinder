@@ -1670,6 +1670,118 @@ def sym_dm_row_render(img):
     return hits[0]
 
 
+_APP_API_CHAT = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+                 "discord-desktop-app-api/src\\chat.rs")
+_PANE_NAME = "discord_desktop_chat::chat::pane::ChatPaneView"
+
+
+def _click_handlers(img):
+    """The chat pane's Edit and Reply message commands (runtime/ui/click_actions.cpp): each
+    updates the ChatPaneView entity (its type name passed with length 0x2e) with a boxed closure
+    whose call function starts editing or replying in app-api chat.rs, with a bool argument in dl:
+    1 for edit, 0 for reply. On 2.0.101321 the closure goes through a modifiers wrapper and a thunk;
+    on 2.0.101652 the wrapper is inlined, so the chat.rs function is searched up to 3 calls deep."""
+    import re
+    cache = img.__dict__.setdefault("_click_handlers", {})
+    if cache:
+        return cache
+    targets = _location_funcs_any(img, _APP_API_CHAT)
+    reach_memo = {}
+
+    def reaches(f, depth):
+        if f in targets:
+            return True
+        if depth == 0:
+            return False
+        key = (f, depth)
+        if key in reach_memo:
+            return reach_memo[key]
+        reach_memo[key] = False
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return False
+        ok = e - b <= 0x300 and any(reaches(t, depth - 1) for t in _calls_in(img, b, e))
+        reach_memo[key] = ok
+        return ok
+
+    def flag(callfn):
+        b, e = img.func_of(callfn)
+        ins = img.disasm(b, e)
+        for i, x in enumerate(ins):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x") or not reaches(int(x.op_str, 16), 2):
+                continue
+            for y in reversed(ins[max(0, i - 10):i]):
+                t = f"{y.mnemonic} {y.op_str}"
+                if y.mnemonic == "call":
+                    break
+                if t in ("mov dl, 1", "mov edx, 1"):
+                    return 1
+                if t in ("xor edx, edx", "xor dl, dl", "mov dl, 0"):
+                    return 0
+                if re.match(r"\w+ (rdx|edx|dx|dl),", t):
+                    break
+            return None
+        return None
+
+    found = {0: set(), 1: set()}
+    for srva in img.strings(_PANE_NAME):
+        for site in img.refs(srva):
+            try:
+                b, e = img.func_of(site)
+            except PatchError:
+                continue
+            if not 0x100 <= e - b <= 0x200:
+                continue
+            for x in img.disasm(b, e):
+                m = re.match(r"lea r\w+, \[rip \+ (0x[0-9a-f]+)\]", f"{x.mnemonic} {x.op_str}")
+                if not m:
+                    continue
+                vt = x.address + x.size + int(m.group(1), 16)
+                try:
+                    q = struct.unpack("<5Q", bytes(img.data[img.rva_to_off(vt):img.rva_to_off(vt) + 40]))
+                except Exception:
+                    continue
+                if q[0] != 0 or q[2] != 8 or q[4] <= img.base:
+                    continue
+                try:
+                    f = flag(q[4] - img.base)
+                except PatchError:
+                    continue
+                if f is not None:
+                    found[f].add(b)
+    if len(found[1]) != 1 or len(found[0]) != 1:
+        raise PatchError(f"message commands: {len(found[1])} edit, {len(found[0])} reply")
+    cache["edit"], cache["reply"] = found[1].pop(), found[0].pop()
+    return cache
+
+
+def sym_workspace_lookup(img):
+    """Phoenix's Workspace lookup (handle -> Option<Entity<Workspace>>, runtime/ui/modal.cpp): a small
+    function that first upgrades the handle with gpui's entity upgrade (the first call of the Edit
+    command, _click_handlers) and then compares the TypeId with pcmpeqb. Of those, it is the one
+    every workspace action calls: 144 callers on 2.0.101321 and 146 on 2.0.101652, the next 4."""
+    edit = _click_handlers(img)["edit"]
+    upgrade = _calls_in(img, edit, img.func_of(edit)[1])[0]
+    d = _text_bytes(img)
+    if img._funcs is None:
+        img._build_funcs()
+    begs, ends = img._funcs
+    hits = []
+    for b, e in zip(begs.tolist(), ends.tolist()):
+        if not 0x50 <= e - b <= 0xb0:
+            continue
+        w = bytes(d[b - img.text_rva:b - img.text_rva + 0x60])
+        j = w.find(b"\x66\x0f\x74\x05")              # pcmpeqb xmm0, [rip + disp32]
+        k = w.find(b"\xe8", 0, j) if j > 0 else -1
+        if 0 <= k <= 0x20 and b + k + 5 + int.from_bytes(w[k + 1:k + 5], "little", signed=True) == upgrade:
+            hits.append(b)
+    ranked = sorted(((len(_call_sites(img, b)), b) for b in hits), reverse=True)
+    if not ranked or ranked[0][0] < 20 or (len(ranked) > 1 and ranked[0][0] < 4 * ranked[1][0]):
+        raise PatchError(f"workspace lookup: callers {[n for n, _ in ranked[:3]]}")
+    return ranked[0][1]
+
+
 def _member_rows(img):
     """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
     that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
@@ -1862,6 +1974,7 @@ NATIVE_FALLBACKS = {
     "ui_switch_row": sym_ui_switch_row,
     "ui_spacing": sym_ui_spacing,
     "ui_child_text_input": sym_ui_child_text_input,
+    "workspace_lookup": sym_workspace_lookup,
 }
 
 
@@ -1933,6 +2046,10 @@ OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
 # Not a function: the return address of the notice renderer's shown_notice_get call.
 SYMBOLS.append(("shown_notice_render_ret", sym_shown_notice_render_ret, "discord.exe"))
 OPTIONAL_SYMBOLS |= {"shown_notice_render_ret"}
+# The chat pane's Edit and Reply commands (52 look alike: found by what their closures call).
+SYMBOLS.append(("click_msg_edit_handler", lambda img: _click_handlers(img)["edit"], "discord.exe"))
+SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["reply"], "discord.exe"))
+OPTIONAL_SYMBOLS |= {"click_msg_edit_handler", "click_msg_reply_handler"}
 
 
 def _workspace_hooks(img):
@@ -1978,13 +2095,29 @@ def _modal_opts_vtable_lea(img):
     the fifth argument (`lea rcx, [rip+vt]; mov [rsp+0x20], rcx`). The symbol is that lea (the
     runtime reads its target): a vtable's own bytes are pointers, moved by relocation, so they
     cannot serve as the symbol's head check."""
-    fn = pattern_copies(img, "modal_opts_user")
+    try:
+        fn = pattern_copies(img, "modal_opts_user")
+        need_one = False
+    except PatchError:
+        # 2.0.101652: the pattern no longer fits. The opener is the function that names the
+        # modal's type ("leyline::modal::ModalView") and passes has_opts = 1 with the vtable.
+        fn = set()
+        for s in img.strings("leyline::modal::ModalView"):
+            for r in img.refs(s):
+                try:
+                    fn.add(img.func_of(r)[0])
+                except PatchError:
+                    pass
+        need_one = True
     targets = set()
     for f in fn:
         ins = img.disasm(f, img.func_of(f)[1])
-        for a, b in zip(ins, ins[1:]):
+        for i, (a, b) in enumerate(zip(ins, ins[1:])):
             if a.mnemonic == "lea" and a.op_str.startswith("rcx, [rip") and b.mnemonic == "mov" \
                     and b.op_str == "qword ptr [rsp + 0x20], rcx":
+                nxt = [f"{x.mnemonic} {x.op_str}" for x in ins[i + 2:i + 6]]
+                if need_one and not ("push 1" in nxt and "pop r9" in nxt or "mov r9d, 1" in nxt):
+                    continue
                 targets.add((rip_target(a), a.address))
     if len({t for t, _ in targets}) != 1:
         raise PatchError(f"modal options vtable: {len(targets)} candidates")
