@@ -956,6 +956,26 @@ const void* find_set_value_vtable(uint8_t* exe) {
 }
 }  // namespace
 
+// Switch::label/description where the build inlined them into each caller (2.0.101652): the same
+// steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
+// 0x1e8-byte inner part at offset 0 of a 0x258-byte Switch.
+namespace {
+constexpr size_t kSwitchInner = 0x1e8;
+using SwInnerStr = void* (*)(void* out, void* self, SStr* s);
+SwInnerStr g_sw_inner_label = nullptr, g_sw_inner_desc = nullptr;
+
+void* sw_set(SwInnerStr inner, void* out, void* self, SStr* s) {
+    alignas(16) uint8_t in[kSwitchInner], res[kSwitchInner];
+    memcpy(in, self, kSwitchInner);
+    inner(res, in, s);
+    memcpy(self, res, kSwitchInner);
+    memcpy(out, self, kSwitch);
+    return out;
+}
+void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_label, out, self, s); }
+void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
+}  // namespace
+
 // Each function is taken from vp-symbols.json ("ui_<name>", found by pattern when the patcher
 // ran on this build), else from the fixed table for 2.0.101321 when its first bytes still match.
 bool native_page_init(uint8_t* exe) {
@@ -968,6 +988,10 @@ bool native_page_init(uint8_t* exe) {
             from_map++;
         } else if (memcmp(exe + kFns[i].rva, kFns[i].head, sizeof kFns[i].head) == 0) {
             p = exe + kFns[i].rva;
+        } else if (i == F_SW_LABEL && (g_sw_inner_label = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_label"))) {
+            p = (uint8_t*)&sw_label_inlined;
+        } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
+            p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
             vp_log("native page: spacing not found, using 4px steps");
         } else if (i == F_DEFERRED_ANY) {

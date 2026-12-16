@@ -556,6 +556,126 @@ def sym_message_menu_collect(img):
     raise PatchError("message_menu_collect: message_menu_item does not take a pointer to the ctx pointer")
 
 
+def _switch_inner_setter(img, cands, what):
+    """Of candidate setters on Switch's inner part (0x1e8 bytes at offset 0), the one whose call
+    sites most often move a whole Switch (0x258 bytes) right after: Switch::label/description
+    copy the inner part out, call the setter, put it back and move the Switch to their result
+    (2.0.101321 keeps that wrapper as a function; 2.0.101652 inlines it into each caller)."""
+    d = _text_bytes(img)
+    def score(f):
+        n = 0
+        for site in _call_sites(img, f):
+            o = site - img.text_rva
+            if b"\x58\x02\x00\x00" in d[o:o + 0xa0]:
+                n += 1
+        return n
+    scored = sorted(((score(f), f) for f in set(cands)), reverse=True)
+    if not scored or scored[0][0] == 0:
+        raise PatchError(f"{what}: no setter on Switch's inner part ({len(scored)} candidates)")
+    if len(scored) > 1 and scored[1][0] == scored[0][0] and not same_code(img, [scored[0][1], scored[1][1]]):
+        raise PatchError(f"{what}: {scored[0][1]:#x} and {scored[1][1]:#x} tie")
+    return scored[0][1]
+
+
+def sym_ui_switch_inner_label(img):
+    """fn(out: *mut Inner, self: *mut Inner, label: *const SharedString) -> out: sets Option<
+    SharedString> at +0x98 of Switch's inner part. Starts by testing the old value's tag
+    (`movzx eax, byte ptr [rdx + 0x98]; cmp al, 0xff`: None) before dropping it."""
+    import re
+    d = _text_bytes(img)
+    cands = []
+    for m in re.finditer(re.escape(b"\x0f\xb6\x82\x98\x00\x00\x00\x3c\xff"), d):
+        rva = img.text_rva + m.start()
+        try:
+            f = img.func_of(rva)[0]
+        except PatchError:
+            continue
+        if rva - f < 0x40:
+            cands.append(f)
+    return _switch_inner_setter(img, cands, "ui_switch_inner_label")
+
+
+def sym_ui_switch_inner_description(img):
+    """fn(out: *mut Inner, self: *mut Inner, text: *const SharedString) -> out: sets the
+    SharedString at +0xb0 of Switch's inner part (`lea rcx, [rdx + 0xb0]` near the start), resets
+    +0x30 to -1 and moves the 0x1e8-byte inner part to out (rep movsb or a memcpy call)."""
+    import re
+    d = _text_bytes(img)
+    cands = []
+    for m in re.finditer(re.escape(b"\x48\x8d\x8a\xb0\x00\x00\x00"), d):
+        rva = img.text_rva + m.start()
+        try:
+            f = img.func_of(rva)[0]
+        except PatchError:
+            continue
+        if rva - f > 0x40:
+            continue
+        body = d[f - img.text_rva:f - img.text_rva + 0xa0]
+        reset = b"\x48\x83\x48\x30\xff" in body or b"\x48\xc7\x40\x30\xff\xff\xff\xff" in body
+        size = b"\xb9\xe8\x01\x00\x00" in body or b"\x41\xb8\xe8\x01\x00\x00" in body
+        if reset and size:
+            cands.append(f)
+    return _switch_inner_setter(img, cands, "ui_switch_inner_description")
+
+
+def _text_bytes(img):
+    if "_text_bytes" not in img.__dict__:
+        img._text_bytes = img.text.tobytes()
+    return img._text_bytes
+
+
+def _calls_in(img, beg, end):
+    return [int(x.op_str, 16) for x in img.disasm(beg, end) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+
+def _moves_size(img, f, size, span=0x80):
+    """True if f copies `size` bytes near its start: `mov r8d, size` before a call (memcpy) or
+    `mov ecx, size` before rep movsb."""
+    d = _text_bytes(img)
+    o = f - img.text_rva
+    w = d[o:o + span]
+    le = size.to_bytes(4, "little")
+    return b"\x41\xb8" + le in w or b"\xb9" + le in w
+
+
+def _div_children(img):
+    """Div::child::<T>(out, parent, child) -> out for each T: `call into_any::<T>; call push;
+    memcpy(out, parent, 0x88)`. Keyed by into_any. Found from child_str (by pattern), which has
+    the same shape: every caller of its push with that shape is a sibling."""
+    if "_div_children" in img.__dict__:
+        return img._div_children
+    child_str = pattern_copies(img, "ui_child_str")[0]
+    calls = _calls_in(img, child_str, child_str + 0x80)
+    if len(calls) != 3:
+        raise PatchError(f"child_str: expected 3 calls, found {len(calls)}")
+    push = calls[1]
+    out = {}
+    for site in _call_sites(img, push):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        c = _calls_in(img, f, min(e, f + 0x80))
+        if len(c) == 3 and c[1] == push and _moves_size(img, f, 0x88, 0x80):
+            out[c[0]] = f
+    img._div_children = out
+    return out
+
+
+def sym_ui_div_into_any(img):
+    """fn(out: *mut AnyElement, div: *mut Div) -> out: boxes a 0x88-byte Div. Of the into_any
+    functions Div::child calls, the one that moves 0x88 bytes."""
+    found = [a for a in _div_children(img) if _moves_size(img, a, 0x88, 0x70)]
+    if len(found) != 1:
+        raise PatchError(f"ui_div_into_any: expected 1 into_any moving a Div, found {len(found)}")
+    return found[0]
+
+
+def sym_ui_child_div(img):
+    """fn(out: *mut Div, parent: *mut Div, child: *mut Div) -> out (Div::child::<Div>)."""
+    return _div_children(img)[sym_ui_div_into_any(img)]
+
+
 def sym_icon_names(img):
     """Data: the icon enum's variant names, space separated, starting at variant 1 ("Accessibility";
     variant 0 is "A"). Icon u16 n is the n-th name. The runtime checks this against built menu items."""
@@ -964,6 +1084,8 @@ SYMBOLS = [
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
+    ("ui_switch_inner_label", sym_ui_switch_inner_label, "discord.exe"),
+    ("ui_switch_inner_description", sym_ui_switch_inner_description, "discord.exe"),
     ("icon_names", sym_icon_names, "discord.exe"),
     ("ws_buffer_frame_a", lambda img: _ws_buffer_frames(img)[0], "discord.exe"),
     ("ws_buffer_frame_b", lambda img: _ws_buffer_frames(img)[1], "discord.exe"),
@@ -994,7 +1116,9 @@ OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icon
                     "settings_category_header", "settings_page_dispatch",
                     "tokio_try_current", "tokio_enter", "rust_dealloc",
                     # a build has one of the two, see the finders
-                    "message_menu_next", "message_menu_collect"}
+                    "message_menu_next", "message_menu_collect",
+                    # native settings pages: used where Switch::label/description are inlined
+                    "ui_switch_inner_label", "ui_switch_inner_description"}
 
 
 def func_refs(img, func):
@@ -1241,10 +1365,261 @@ def pattern_copies(img, name):
     return hits
 
 
+def sym_ui_gpui_wndproc(img):
+    """GPUI's window procedure: the one function pointer the window-class registration (it
+    reports "Unable to get module handle") loads with a RIP-relative lea, as lpfnWndProc."""
+    found = set()
+    for s in img.strings("Unable to get module handle"):
+        for r in img.refs(s):
+            f, e = img.func_of(r)
+            for x in img.disasm(f, e):
+                if x.mnemonic == "lea" and "rip" in x.op_str:
+                    t = rip_target_at(img, x.address)
+                    try:
+                        if t is not None and img.func_of(t)[0] == t:
+                            found.add(t)
+                    except PatchError:
+                        pass
+    if len(found) != 1:
+        raise PatchError(f"ui_gpui_wndproc: expected 1 function pointer in the window class registration, found {len(found)}")
+    return found.pop()
+
+
+def _field_setters(img, field, size, must=(), span=0xc0):
+    """Builder setters `fn(out, self, value) -> out` that store into self + field and move the
+    `size`-byte builder to out: `lea rcx, [reg + field]` within 0x80 bytes of the start, then a
+    move of `size` bytes (rep movsb or memcpy), and every byte string in `must` (each a tuple of
+    alternatives) within `span`."""
+    import re
+    d = _text_bytes(img)
+    lea = re.compile(b"[\\x48\\x49]\\x8d[\\x88-\\x8b\\x8d-\\x8f]" + re.escape(field.to_bytes(4, "little")))
+    out = set()
+    for m in lea.finditer(d):
+        rva = img.text_rva + m.start()
+        try:
+            f = img.func_of(rva)[0]
+        except PatchError:
+            continue
+        if rva - f > 0x80 or not _moves_size(img, f, size, span):
+            continue
+        body = d[f - img.text_rva:f - img.text_rva + span]
+        if all(any(a in body for a in alts) for alts in must):
+            out.add(f)
+    return sorted(out)
+
+
+def _takes_value_ptr(img, f, field):
+    """A setter taking its value by pointer (r8) rather than as a &str (pointer and length in r8,
+    r9, converted first): no r9 before the field is addressed."""
+    for x in img.disasm(f, f + 0x60):
+        if hex(field) in x.op_str:
+            return True
+        if "r9" in x.op_str:
+            return False
+    return True
+
+
+def _select_setters(img):
+    """Select's label / value / options setters. Each shape has a copy for more than one builder
+    on some builds; Select's are the ones that sit together: label, then value, then options,
+    within 0x1000 bytes (on 2.0.101321 and 2.0.101652 alike)."""
+    if "_select_setters" in img.__dict__:
+        return img._select_setters
+    size = 0x470
+    labels = [f for f in _field_setters(img, 0x2f8, size) if _takes_value_ptr(img, f, 0x2f8)]
+    values = _field_setters(img, 0x298, size, must=((b"\x3c\xff",),))
+    options = _field_setters(img, 0x1f8, size, must=((b"\x38\x01\x00\x00",),))
+    found = []
+    for lab in labels:
+        v = [x for x in values if lab < x < lab + 0x1000]
+        o = [x for x in options if lab < x < lab + 0x1000]
+        if v and o and min(v) < min(o):
+            found.append({"label": lab, "value": min(v), "options": min(o)})
+    if len(found) != 1:
+        raise PatchError(f"select setters: expected 1 label/value/options group, found {len(found)} "
+                         f"({len(labels)} label, {len(values)} value, {len(options)} options setters)")
+    img._select_setters = found[0]
+    return found[0]
+
+
+def sym_ui_text_input_placeholder(img):
+    """fn(out, self: *mut TextInput, placeholder: *const SharedString) -> out: stores at +0x1d8 and
+    moves the 0x310-byte TextInput."""
+    found = [f for f in _field_setters(img, 0x1d8, 0x310) if _takes_value_ptr(img, f, 0x1d8)]
+    if len(found) != 1:
+        raise PatchError(f"ui_text_input_placeholder: expected 1 setter, found {len(found)}")
+    return found[0]
+
+
+def sym_ui_switch_new(img):
+    """fn(out: *mut Switch, id: *const u8, id_len: usize, checked: bool) -> out. Switch::new has a
+    copy per id type, all at the same line of leyline's hosted.rs; this is the &'static str one:
+    the id is stored as a static SharedString (tag 0x18) straight from rdx and r8, `checked` (r9b)
+    lands at +0x250, +0x253 is set to 2, and the 0x1e8-byte inner part is moved in."""
+    import re
+    d = _text_bytes(img)
+    found = set()
+    for m in re.finditer(b"\xc6[\x80-\x87]\x53\x02\x00\x00\x02", d):
+        rva = img.text_rva + m.start()
+        try:
+            f, e = img.func_of(rva)
+        except PatchError:
+            continue
+        if rva - f > 0xc0 or e - f > 0x180 or not _moves_size(img, f, 0x1e8, e - f):
+            continue
+        head = list(img.disasm(f, f + 0x60))
+        ops = [(x.mnemonic, x.op_str) for x in head]
+        tag = any(m_ == "mov" and re.match(r"^byte ptr \[rbp \+ 0x[0-9a-f]+\], 0x18$", o) for m_, o in ops)
+        idp = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], rdx$", o) for m_, o in ops)
+        idl = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], r8$", o) for m_, o in ops)
+        chk = any(m_ == "mov" and o.endswith(", r9b") for m_, o in ops)
+        if tag and idp and idl and chk:
+            found.add(f)
+    if len(found) > 1 and same_code(img, sorted(found)):
+        return max(found, key=lambda f: len(_call_sites(img, f)))
+    if len(found) != 1:
+        raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
+    return found.pop()
+
+
+def _str_id_ctors(img):
+    """Leyline builders' new(out, id: &'static str, ...) -> out: they store the id as a static
+    SharedString (tag 0x18) straight from rdx and r8, then call the builder that makes the
+    0x1e8-byte inner part (the second call of Switch::new) with it."""
+    if "_str_id_ctors" in img.__dict__:
+        return img._str_id_ctors
+    sw = sym_ui_switch_new(img)
+    calls = _calls_in(img, sw, img.func_of(sw)[1])
+    if len(calls) < 2:
+        raise PatchError("Switch::new: expected the inner part's builder as its second call")
+    inner = calls[1]
+    out = set()
+    for site in _call_sites(img, inner):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        if e - f > 0x300 or f in out:
+            continue
+        ops = [x.op_str for x in img.disasm(f, f + 0x60)]
+        if any("byte ptr [rbp" in o and o.endswith(", 0x18") for o in ops) and any(o.endswith("], rdx") for o in ops) \
+                and any(o.endswith("], r8") for o in ops):
+            out.add(f)
+    img._str_id_ctors = out
+    return out
+
+
+def sym_ui_select_new(img):
+    """fn(out: *mut Select, id: *const u8, id_len: usize) -> out: of the &str constructors that
+    refer to leyline's hosted/select.rs, the one in front of Select's setters (within 0x1000)."""
+    label = _select_setters(img)["label"]
+    found = [f for f in _str_id_ctors(img) if label - 0x1000 < f < label
+             and any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
+    if len(found) != 1:
+        raise PatchError(f"ui_select_new: expected 1 Select::new before the setters, found {len(found)}")
+    return found[0]
+
+
+def _is_spacing(img, f):
+    off = img.rva_to_off(f)
+    return bytes(img.data[off:off + 7]) == b"\x0f\xb6\xc1\xf3\x0f\x2a\xc0"   # movzx eax, cl; cvtsi2ss xmm0, eax
+
+
+def sym_ui_switch_row(img):
+    """fn(out: *mut AnyElement, sw: *mut Switch) -> out: leyline's forms.rs row around a Switch.
+    A short caller of Div::new (first call, by pattern) that refers to forms.rs, sets a gap from
+    the spacing scale (fourth call) and moves a 0x258-byte Switch. Identical copies: the most called."""
+    div = pattern_copies(img, "ui_div")[0]
+    found = set()
+    for site in _call_sites(img, div):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        if e - f > 0x200 or f in found:
+            continue
+        c = _calls_in(img, f, e)
+        if len(c) >= 4 and c[0] == div and _is_spacing(img, c[3]) and _moves_size(img, f, 0x258, e - f) \
+                and any(r.endswith("forms.rs") for r in func_refs(img, f)):
+            found.add(f)
+    if len(found) > 1 and same_code(img, sorted(found)):
+        return max(found, key=lambda f: len(_call_sites(img, f)))
+    if len(found) != 1:
+        raise PatchError(f"ui_switch_row: expected 1 forms.rs row around a Switch, found {len(found)}")
+    return found.pop()
+
+
+def sym_ui_spacing(img):
+    """fn(token: u8) -> f32: the spacing scale. The fourth call of the Switch row (its gap), checked
+    by its start: `movzx eax, cl; cvtsi2ss xmm0, eax`."""
+    row = sym_ui_switch_row(img)
+    c = _calls_in(img, row, img.func_of(row)[1])
+    if len(c) < 4:
+        raise PatchError("ui_spacing: the Switch row has fewer than 4 calls")
+    if not _is_spacing(img, c[3]):
+        raise PatchError(f"ui_spacing: {c[3]:#x} does not start with movzx eax, cl; cvtsi2ss")
+    return c[3]
+
+
+def sym_ui_child_text_input(img):
+    """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
+    TextInput>` (it moves the 0x310-byte TextInput), push, move the 0x88-byte Div. Leyline's
+    Div::child copies sit together: it is within 0x1000 bytes of the one the Switch row calls last."""
+    import bisect
+    row = sym_ui_switch_row(img)
+    anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
+    if img._funcs is None:
+        img._build_funcs()
+    starts = img._funcs[0]
+    i = bisect.bisect_left(starts, anchor - 0x1000)
+    found = []
+    while i < len(starts) and starts[i] < anchor + 0x1000:
+        f = int(starts[i])
+        i += 1
+        e = img.func_of(f)[1]
+        if e - f > 0x100:
+            continue
+        c = _calls_in(img, f, e)
+        if len(c) >= 2 and _moves_size(img, f, 0x88, e - f) and _moves_size(img, c[0], 0x310, 0x80):
+            found.append(f)
+    if len(found) != 1:
+        raise PatchError(f"ui_child_text_input: expected 1 Div::child::<TextInput> near the row's, found {len(found)}")
+    return found[0]
+
+
+# Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
+# fits: the scan finds the function by what it does, so it survives codegen changes.
+NATIVE_FALLBACKS = {
+    "ui_child_div": sym_ui_child_div,
+    "ui_div_into_any": sym_ui_div_into_any,
+    "ui_gpui_wndproc": sym_ui_gpui_wndproc,
+    "ui_select_label": lambda img: _select_setters(img)["label"],
+    "ui_select_value": lambda img: _select_setters(img)["value"],
+    "ui_select_options": lambda img: _select_setters(img)["options"],
+    "ui_text_input_placeholder": sym_ui_text_input_placeholder,
+    "ui_switch_new": sym_ui_switch_new,
+    "ui_select_new": sym_ui_select_new,
+    "ui_switch_row": sym_ui_switch_row,
+    "ui_spacing": sym_ui_spacing,
+    "ui_child_text_input": sym_ui_child_text_input,
+}
+
+
 def _native_symbols():
-    """Phoenix functions used by the native settings pages and themes, found by pattern only."""
+    """Phoenix functions used by the native settings pages and themes, found by pattern, else by
+    their scan in NATIVE_FALLBACKS."""
     def locate(name):
-        return lambda img: pattern_copies(img, name)[0]
+        def find(img):
+            try:
+                return pattern_copies(img, name)[0]
+            except PatchError as e:
+                if name not in NATIVE_FALLBACKS:
+                    raise
+                try:
+                    return NATIVE_FALLBACKS[name](img)
+                except PatchError as e2:
+                    raise PatchError(f"{e}; scan: {e2}")
+        return find
     return [(name, locate(name), "discord.exe") for name in PATTERNS if name not in FAST_PATTERNS]
 
 
