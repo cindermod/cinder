@@ -401,8 +401,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
     http_install();
     { extern void rest_install(); rest_install(); }
-    // Injection writes a websocket message (enum tags) into Phoenix's stream: checked builds only.
-    if (!cinder_offsets_checked("gateway injection and the rest")) goto checked_only;
+    // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
+    // (Pending -2, Message 26, Binary 3) and on_message's None are the same on 2.0.101321 and
+    // 2.0.101652 (only the transport's own fields moved, which we pass through untouched).
     {
         Symbol s;
         if (find_symbol(json, "gateway_decode_text", s) && head_matches(exe + s.rva, s.head)) {
@@ -417,6 +418,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
             }
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
     }
+    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
