@@ -1782,6 +1782,118 @@ def sym_workspace_lookup(img):
     return ranked[0][1]
 
 
+def sym_ui_field_state_new(img):
+    """App::new::<FieldState> with FieldState::new(window, cx) as its closure: (out, app, window),
+    returns Entity<FieldState> (native text fields, modal backing entities). Every App::new::<FieldState>
+    calls one small helper naming "mana_gpui::field_state::FieldState" (the most-called function that
+    names it: 230 callers on 2.0.101321, 218 on 2.0.101652). Its standalone callers are copies of a
+    few closures; the plain FieldState::new one makes the fewest calls (the others add an initial
+    value), and of its copies the one with the most callers is taken (copies are identical)."""
+    name = "mana_gpui::field_state::FieldState"
+    named = set()
+    for s in img.strings(name):
+        for r in img.refs(s):
+            try:
+                named.add(img.func_of(r))
+            except PatchError:
+                pass
+    small = [b for b, e in named if 0x50 <= e - b <= 0xc0]
+    if not small:
+        raise PatchError("field_state_new: no FieldState helper")
+    helper = max(small, key=lambda b: len(_call_sites(img, b)))
+    copies = {}
+    for c in _call_sites(img, helper):
+        b, e = img.func_of(c)
+        if 0x150 <= e - b <= 0x400 and b not in copies:
+            copies[b] = len(_calls_in(img, b, e))
+    if not copies:
+        raise PatchError("field_state_new: no App::new::<FieldState> copies")
+    fewest = min(copies.values())
+    ranked = sorted(((len(_call_sites(img, b)), b) for b, n in copies.items() if n == fewest), reverse=True)
+    if ranked[0][0] < 3 or _stack_args(img, ranked[0][1]) != 4:
+        raise PatchError(f"field_state_new: best copy has {ranked[0][0]} callers")
+    return ranked[0][1]
+
+
+_RICH_TEXT_STATE = "mana_gpui::components::rich_text::state::RichTextState"
+
+
+def _names_rich_text_state(img, f, limit=0x600):
+    rts = img.__dict__.get("_rts_strings")
+    if rts is None:
+        rts = img.__dict__["_rts_strings"] = set(img.strings(_RICH_TEXT_STATE))
+    try:
+        b, e = img.func_of(f)
+    except PatchError:
+        return False
+    if e - b > limit:
+        return False
+    return any(x.mnemonic == "lea" and "rip" in x.op_str and rip_target(x) in rts for x in img.disasm(b, e))
+
+
+def _field_state_new_any(img):
+    try:
+        return pattern_copies(img, "ui_field_state_new")[0]
+    except PatchError:
+        return sym_ui_field_state_new(img)
+
+
+def sym_ui_field_set_value_call(img):
+    """Discord's FieldState::set_value closure (call_mut; runtime/ui/native_page.cpp finds its vtable
+    from it). Closures that take their String (`or`/`mov qword [reg], -1`), check FieldState's TypeId
+    (the 16-byte constant field_state_new loads: the same on 2.0.101321 and 2.0.101652) and call a
+    RichTextState setter. FieldState::set_value is the setter with more than one caller (3 on both
+    builds, 0x270/0x2fa bytes); of its closures the smallest is the plain one (0xe8/0xeb)."""
+    import re
+    fsn = _field_state_new_any(img)
+    tid = None
+    for x in img.disasm(fsn, img.func_of(fsn)[1]):
+        if x.mnemonic.startswith("mov") and "xmm" in x.op_str and "rip" in x.op_str:
+            t = rip_target(x)
+            tid = bytes(img.data[img.rva_to_off(t):img.rva_to_off(t) + 16])
+    if tid is None:
+        raise PatchError("set_value closure: FieldState TypeId not found in field_state_new")
+    d = _text_bytes(img)
+    if img._funcs is None:
+        img._build_funcs()
+    begs, ends = img._funcs
+    found = []
+    for b, e in zip(begs.tolist(), ends.tolist()):
+        if not 0xa0 <= e - b <= 0x160:
+            continue
+        w = bytes(d[b - img.text_rva:e - img.text_rva])
+        if not re.search(rb"\x48\x83[\x08-\x0f]\xff|\x48\xc7[\x00-\x07]\xff\xff\xff\xff", w[:0x50]):
+            continue
+        j = w.find(b"\x66\x0f\x74\x05")                 # pcmpeqb xmm0, [rip + disp32]
+        if j < 0:
+            continue
+        c = b + j + 8 + int.from_bytes(w[j + 4:j + 8], "little", signed=True)
+        if bytes(img.data[img.rva_to_off(c):img.rva_to_off(c) + 16]) != tid:
+            continue
+        for t in _calls_in(img, b, e):
+            try:
+                tb, te = img.func_of(t)
+            except PatchError:
+                continue
+            if te - tb >= 0x180 and _names_rich_text_state(img, t) and len(_call_sites(img, t)) >= 2:
+                found.append((e - b, b))
+                break
+    if not found:
+        raise PatchError("set_value closure: none found")
+    return min(found)[1]
+
+
+def sym_ui_field_state_text(img):
+    """FieldState's text: its pattern also fits a second function on 2.0.101652; the right one
+    names RichTextState (and reads it from the entity map)."""
+    spec = PATTERNS["ui_field_state_text"]
+    pat = spec if isinstance(spec, str) else spec["pattern"]
+    hits = [h for h in find_pattern(img, pat, limit=16) if _names_rich_text_state(img, h)]
+    if len(hits) != 1:
+        raise PatchError(f"field_state_text: {len(hits)} hits name RichTextState")
+    return hits[0]
+
+
 def _member_rows(img):
     """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
     that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
@@ -1975,6 +2087,9 @@ NATIVE_FALLBACKS = {
     "ui_spacing": sym_ui_spacing,
     "ui_child_text_input": sym_ui_child_text_input,
     "workspace_lookup": sym_workspace_lookup,
+    "ui_field_state_new": sym_ui_field_state_new,
+    "ui_field_state_text": sym_ui_field_state_text,
+    "ui_field_set_value_call": sym_ui_field_set_value_call,
 }
 
 
