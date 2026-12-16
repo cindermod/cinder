@@ -390,6 +390,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
     // build; what comes after the check still uses fixed ones.
     context_menu_install();
+    // The settings entry decodes its offsets from the code it hooks; its native pages use only
+    // GPUI builders found per build and fall back part by part (native_page_init).
+    { extern void settings_entry_install(); settings_entry_install(); }
     if (!cinder_offsets_checked("gateway hooks")) goto checked_only;
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
@@ -438,7 +441,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
     http_install();
     { extern void links_install(); links_install(); }
     { extern void rest_install(); rest_install(); }
-    { extern void settings_entry_install(); settings_entry_install(); }
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     { extern bool toast_install(uint8_t*); toast_install(exe); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
