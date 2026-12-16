@@ -934,6 +934,46 @@ OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icon
                     "tokio_try_current", "tokio_enter", "rust_dealloc"}
 
 
+def func_refs(img, func):
+    """What a function references in .rdata that stays put between builds: the source file of each
+    panic Location in Discord's own code ("L:path", without line and column) and the start of each string literal
+    ("S:" + up to 24 characters, 8 at least). Empty for a function without unwind info."""
+    import re
+    cache = img.__dict__.setdefault("_refs_cache", {})
+    if func in cache:
+        return cache[func]
+    out = set()
+    try:
+        b, e = img.func_of(func)
+    except PatchError:
+        cache[func] = out
+        return out
+    rd = img.secs[".rdata"]
+    lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize
+    for x in img.disasm(b, e):
+        t = rip_target(x)
+        if t is None or not lo <= t < hi:
+            continue
+        off = img.rva_to_off(t)
+        raw = bytes(img.data[off:off + 24])
+        m = re.match(rb"[\x20-\x7e]{8,24}", raw)
+        if m:
+            out.add("S:" + m.group(0).decode())
+            continue
+        if len(raw) < 24:
+            continue
+        p, n = int.from_bytes(raw[0:8], "little") - img.base, int.from_bytes(raw[8:16], "little")
+        if 4 < n < 300 and lo <= p < hi:
+            path = bytes(img.data[img.rva_to_off(p):img.rva_to_off(p) + n])
+            # Discord's own source files only: the standard library's and third-party crates'
+            # are shared by thousands of functions.
+            if path.endswith(b".rs") and all(32 <= c < 127 for c in path) and b"desktop" in path \
+                    and not path.startswith(b"/rustc/") and b"crates.io" not in path:
+                out.add("L:" + path.decode())
+    cache[func] = out
+    return out
+
+
 def find_pattern(img, pattern, limit=None, leaf=False):
     """RVAs of function starts (.pdata) whose bytes match `pattern` ("55 48 ?? ..", ?? = any byte).
     leaf: any position in .text (leaf functions have no .pdata entry)."""
@@ -1099,7 +1139,7 @@ def image_sha256(img):
 def pattern_copies(img, name):
     """Every address the pattern of `name` (native_patterns.py) resolves to; identical copies
     count as one function. An entry is a pattern, or {"pattern": ..., "calls": {offset: other
-    symbol}, "data": {offset: hex}} when the pattern alone also fits other functions: the call at
+    symbol}, "data": {offset: hex}, "refs": [...]} when the pattern alone also fits other functions: the call at
     that offset must land on the other symbol, and the RIP-relative operand of the instruction at
     that offset must point at data holding those bytes (from +8, past a relocated pointer: e.g. a
     Location's len/line/col). "near": {"symbol", "delta"} pins it at that distance from another
@@ -1123,6 +1163,12 @@ def pattern_copies(img, name):
         if "near" in spec:
             anchors = set(pattern_copies(img, spec["near"]["symbol"]))
             hits = [h for h in hits if h - spec["near"]["delta"] in anchors]
+        if spec.get("refs"):
+            # A prologue can fit an unrelated function on a new build: the hit must still
+            # reference one of the source files or strings the function referenced when the
+            # pattern was made.
+            want = set(spec["refs"])
+            hits = [h for h in hits if func_refs(img, h) & want]
         if not hits or (len(hits) > 1 and (spec.get("leaf") or not same_code(img, hits))):
             raise PatchError(f"pattern matched {len(hits)} functions")
     except PatchError as e:
