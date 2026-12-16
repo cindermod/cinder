@@ -195,9 +195,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   in an element's `onContextMenu`: opens the menu as a Phoenix menu where the element
   was clicked. Its `Menu.MenuItem`s (nested ones flattened as "Parent: Child") become plain items
   that run `action`; checkboxes, radios and controls (sliders) are not shown yet. Phoenix closes it
-  (an item, a click elsewhere, Esc). It needs a click on a plugin element first (the position) and
-  Phoenix's workspace handle, which it learns at the first navigation (opening a server, channel
-  or DM); a menu asked for before that is dropped.
+  (an item, a click elsewhere, Esc). It needs a click on a plugin element (or a Phoenix element
+  from `addElementContextMenu`) first, for the position; it works right after start, before you
+  open anything.
 - Right-clicks on Phoenix's own elements, where Vencord patches an `onContextMenu` into Discord's
   component: `addElementContextMenu(name, handler)` / `removeElementContextMenu(name, handler)`
   from `cinder/ui` (in `start`/`stop`). The handler gets the right-click as an event, so
