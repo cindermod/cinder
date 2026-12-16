@@ -449,7 +449,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
     cinder_js_start();
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
+    return 0;
 checked_only:
+    // JS plugins start on every build: what they reach natively is gated part by part (REST, inject,
+    // toasts, drafts and native helpers answer "not available" until their part is installed), and
+    // their message menu items need only the menu hooks installed above.
+    cinder_js_start();
     return 0;
 }
 
