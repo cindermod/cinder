@@ -289,6 +289,45 @@ uint8_t* cinder_symbol_opt(const char* name) {
     return cinder_symbol(name);
 }
 
+static std::string g_build;
+
+const char* cinder_build() {
+    if (g_build.empty() && !g_symbols_json.empty()) {
+        size_t k = g_symbols_json.find("\"version\"");
+        size_t q1 = k == std::string::npos ? k : g_symbols_json.find('"', g_symbols_json.find(':', k) + 1);
+        size_t q2 = q1 == std::string::npos ? q1 : g_symbols_json.find('"', q1 + 1);
+        if (q2 != std::string::npos) g_build = g_symbols_json.substr(q1 + 1, q2 - q1 - 1);
+    }
+    return g_build.c_str();
+}
+
+bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
+
+bool cinder_offsets_checked(const char* what) {
+    if (cinder_is_baseline()) return true;
+    vp_log("%s off: its struct offsets are checked on %s, not on %s", what, kCinderBaseline,
+           *cinder_build() ? cinder_build() : "this build");
+    return false;
+}
+
+int64_t cinder_field(const char* name, int64_t baseline) {
+    size_t at = g_symbols_json.find("\"fields\"");
+    if (at != std::string::npos) {
+        std::string key = std::string("\"") + name + "\":";
+        size_t k = g_symbols_json.find(key, at);
+        if (k != std::string::npos) {
+            const char* p = g_symbols_json.c_str() + k + key.size();
+            while (*p == ' ') p++;
+            char* end = nullptr;
+            long long v = strtoll(p, &end, 10);
+            if (end != p) return v;
+        }
+    }
+    if (cinder_is_baseline()) return baseline;
+    vp_log("field %s: not found for %s", name, *cinder_build() ? cinder_build() : "this build");
+    return kNoField;
+}
+
 bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* target = cinder_symbol(name);
     if (!target) return false;
@@ -346,6 +385,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     g_symbols_json = json;
     g_exe = exe;
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
+           cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+    if (!cinder_offsets_checked("gateway hooks")) goto checked_only;
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
     {
@@ -405,6 +447,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
     cinder_js_start();
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
+checked_only:
+    // Parts whose offsets are found per build (cinder_field) start here too, once ported.
     return 0;
 }
 

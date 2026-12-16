@@ -1,0 +1,191 @@
+"""Struct offsets (fields) the runtime reads, found per build like functions are.
+
+Phoenix's structs change between builds (on 2.0.101652 menu items gained 8 bytes, the settings
+window moved fields, the gateway transport grew 0x10). The runtime must not read a fixed offset
+on a build it was not checked on, so each offset it uses is found again in every build, from an
+instruction that uses it:
+
+    ANCHORS[name] = (function symbol, instruction address on the baseline build, what)
+
+`what` is "disp" (the memory operand's displacement) or "imm" (the immediate). gen() turns each
+anchor into a window of instructions around it, normalized (registers, displacements and
+immediates dropped, so register reallocation and moved fields keep it matching), grown until it
+is unique in the function, and writes native_fields.py. find() looks for that window in the
+same function of another build and reads the operand there.
+
+    python patcher/fields.py gen <baseline Discord.exe> <baseline vp-symbols.json>
+    python patcher/fields.py check <Discord.exe> <vp-symbols.json>
+"""
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import capstone  # noqa: E402
+
+# name: (function symbol, instruction RVA on the baseline build, "disp" | "imm")
+ANCHORS = {}
+
+MAX_WINDOW = 12
+
+_MEM = re.compile(r"\[[^\]]*\]")
+_IMM = re.compile(r"\b0x[0-9a-f]+\b|\b\d+\b")
+_REG = re.compile(r"\b(r[a-z0-9]+|e[a-z]{2}|[a-d][lh]|[sd]il?|[bs]pl?|xmm\d+|ymm\d+)\b")
+
+
+def norm(ins):
+    ops = _MEM.sub("m", ins.op_str)
+    ops = _IMM.sub("i", ops)
+    ops = _REG.sub("r", ops)
+    return ins.mnemonic + " " + ops
+
+
+def _cs():
+    cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    cs.detail = True
+    return cs
+
+
+def _function(img, P, rva):
+    try:
+        b, e = img.func_of(rva)
+    except P.PatchError:
+        # a leaf without unwind info: up to its first ret
+        b, e = rva, rva + 0x400
+    off = img.rva_to_off(b)
+    ins = list(_cs().disasm(bytes(img.data[off:off + (e - b)]), b))
+    if e - b == 0x400:
+        for k, x in enumerate(ins):
+            if x.mnemonic == "ret":
+                ins = ins[:k + 1]
+                break
+    return ins
+
+
+def _operand(ins, what):
+    for op in ins.operands:
+        if what == "disp" and op.type == capstone.x86.X86_OP_MEM:
+            return op.mem.disp
+        if what == "imm" and op.type == capstone.x86.X86_OP_IMM:
+            return op.imm
+    return None
+
+
+def _count(seq, window):
+    n = len(window)
+    return [i for i in range(len(seq) - n + 1) if seq[i:i + n] == window]
+
+
+def make(img, P, func, at, what):
+    """The spec for the instruction at `at` in the function starting at `func`."""
+    ins = _function(img, P, func)
+    idx = [k for k, x in enumerate(ins) if x.address == at]
+    if not idx:
+        raise P.PatchError(f"{at:#x} is not an instruction of {func:#x}")
+    i = idx[0]
+    value = _operand(ins[i], what)
+    if value is None:
+        raise P.PatchError(f"{at:#x} ({ins[i].mnemonic} {ins[i].op_str}) has no {what} operand")
+    seq = [norm(x) for x in ins]
+    # grow the window around i, alternating after and before, until it is unique
+    lo, hi = i, i + 1
+    while True:
+        if len(_count(seq, seq[lo:hi])) == 1:
+            return {"pattern": seq[lo:hi], "at": i - lo, "what": what, "value": value}
+        if hi - lo >= MAX_WINDOW:
+            raise P.PatchError(f"no unique window of {MAX_WINDOW} instructions around {at:#x}")
+        if (hi - lo) % 2 and hi < len(seq):
+            hi += 1
+        elif lo > 0:
+            lo -= 1
+        elif hi < len(seq):
+            hi += 1
+        else:
+            raise P.PatchError(f"no unique window around {at:#x}")
+
+
+def find(img, P, func, spec):
+    ins = _function(img, P, func)
+    seq = [norm(x) for x in ins]
+    hits = _count(seq, spec["pattern"])
+    if len(hits) != 1:
+        raise P.PatchError(f"window matched {len(hits)} times")
+    v = _operand(ins[hits[0] + spec["at"]], spec["what"])
+    if v is None:
+        raise P.PatchError("no operand")
+    return v
+
+
+def fields(img, syms):
+    """{name: value} for every field whose window is found; errors as (name, why)."""
+    import phxpatch as P
+    try:
+        from native_fields import FIELDS
+    except ImportError:
+        return {}, []
+    out, errors = {}, []
+    for name, spec in FIELDS.items():
+        s = syms.get(spec["func"])
+        if not s:
+            errors.append((name, f"function {spec['func']} not found"))
+            continue
+        try:
+            out[name] = find(img, P, s["rva"], spec)
+        except P.PatchError as e:
+            errors.append((name, str(e)))
+    return out, errors
+
+
+def _load_syms(path):
+    return {k: {"rva": v["rva"] if isinstance(v["rva"], int) else int(v["rva"], 16)}
+            for k, v in json.load(open(path))["symbols"].items()}
+
+
+def gen(exe, syms_path):
+    import hashlib
+    import phxpatch as P
+    img = P.Image(exe)
+    syms = _load_syms(syms_path)
+    out = {}
+    for name, (func, at, what) in ANCHORS.items():
+        spec = make(img, P, syms[func]["rva"], at, what)
+        spec["func"] = func
+        out[name] = spec
+        print(f"{name}: {func} {at:#x} -> {spec['value']:#x}, {len(spec['pattern'])} instructions")
+    sha = hashlib.sha256(bytes(img.data)).hexdigest()
+    lines = ['"""Generated by fields.py gen: do not edit by hand."""', "",
+             f"GENERATED_FOR = {sha!r}", "", "FIELDS = {"]
+    for name, spec in out.items():
+        lines.append(f"    {name!r}: {spec!r},")
+    lines.append("}")
+    open(os.path.join(HERE, "native_fields.py"), "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+    # every field must come back with its own value on the build it was made from
+    import importlib
+    import native_fields
+    importlib.reload(native_fields)
+    got, errors = fields(img, syms)
+    bad = [n for n, s in out.items() if got.get(n) != s["value"]] + [n for n, _ in errors]
+    print("CHECK FAILED: " + ", ".join(bad) if bad else f"wrote {len(out)} fields")
+
+
+def check(exe, syms_path):
+    import phxpatch as P
+    img = P.Image(exe)
+    got, errors = fields(img, _load_syms(syms_path))
+    try:
+        from native_fields import FIELDS
+    except ImportError:
+        FIELDS = {}
+    for name in FIELDS:
+        if name in got:
+            base = FIELDS[name]["value"]
+            print(f"{name}: {got[name]:#x}" + ("" if got[name] == base else f" (was {base:#x})"))
+    for name, why in errors:
+        print(f"{name}: NOT FOUND ({why})")
+
+
+if __name__ == "__main__":
+    {"gen": gen, "check": check}[sys.argv[1]](*sys.argv[2:4])
