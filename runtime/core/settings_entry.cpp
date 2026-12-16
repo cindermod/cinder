@@ -211,8 +211,15 @@ bool find_jump_table() {
         memcpy(&rel, lea + 3, 4);
         g_jump = (int32_t*)(lea + 7 + rel);
         const uint8_t* empty = (const uint8_t*)g_jump + g_jump[1];
-        bool shape = empty[0] == 0x48 && empty[1] == 0x8B && empty[2] == 0x8D && empty[7] == 0xE8 &&
-                     empty[12] == 0x90 && (empty[13] == 0xE9 || empty[13] == 0xEB);
+        // `mov rcx, <out>` (from the frame on 2.0.101321, from a register on 2.0.101652), then
+        // `call Empty; nop; jmp merge`.
+        int mov = 0;
+        if (empty[0] == 0x48 && empty[1] == 0x8B && empty[2] == 0x8D) mov = 7;                  // [rbp + disp32]
+        else if (empty[0] == 0x48 && empty[1] == 0x8B && empty[2] == 0x4D) mov = 4;             // [rbp + disp8]
+        else if (empty[0] == 0x48 && empty[1] == 0x89 && (empty[2] & 0xC7) == 0xC1) mov = 3;    // rcx, reg
+        else if (empty[0] == 0x4C && empty[1] == 0x89 && (empty[2] & 0xC7) == 0xC1) mov = 3;    // rcx, r8..r15
+        const uint8_t* c = empty + mov;
+        bool shape = mov && c[0] == 0xE8 && c[5] == 0x90 && (c[6] == 0xE9 || c[6] == 0xEB);
         if (!shape) return false;
         g_jump_empty = g_jump[1];
         for (int k = 0; k < g_npages; k++) g_jump_old[k] = g_jump[g_pages[k]];

@@ -21,9 +21,14 @@ static std::vector<const NativePatch*>& native_patches() {
     return list;
 }
 NativePatch::NativePatch(const char* p, void (*i)()) : plugin(p), install(i) { native_patches().push_back(this); }
+static bool g_native_installed = false;
 void cinder_install_native_patches() {
     for (const NativePatch* n : native_patches()) if (n->install) n->install();
+    g_native_installed = true;
 }
+// Native helpers reach into Phoenix with the offsets of the build they were written for: they only
+// run where the native patches were installed (the checked build).
+bool cinder_native_helpers_ready() { return g_native_installed; }
 
 static std::vector<const NativeHelper*>& native_helpers() {
     static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main

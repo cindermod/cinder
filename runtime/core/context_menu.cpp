@@ -546,6 +546,17 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
     uint8_t* ctx = mains >= 2 && g_layout_ok ? read_iter_ctx(iter) : nullptr;
     uint64_t message = ctx ? read_message_id(ctx) : 0;
     size_t extra = message ? menu_for(message).menu.add.size() : 0;
+    if (mains >= 2) {
+        // Once per message (the menu is rebuilt every frame while open): what the hook saw.
+        static uint64_t last;
+        if (message != last) {
+            last = message;
+            size_t np;
+            { std::lock_guard<std::mutex> lk(g_patches_mu); np = g_patches.size(); }
+            vp_log("menu: collect pairs=%zu mains=%d layout=%d ctx=%p message=%llu patches=%zu extra=%zu",
+                   n, mains, (int)g_layout_ok, ctx, (unsigned long long)message, np, extra);
+        }
+    }
     if (!extra) return g_collect_orig(vec, iter);
     if (extra > kMaxExtra) extra = kMaxExtra;
     for (size_t i = 0; i < extra; i++) { pairs[2 * (n + i)] = (uint8_t)(kExtraKind + i); pairs[2 * (n + i) + 1] = 0; }
