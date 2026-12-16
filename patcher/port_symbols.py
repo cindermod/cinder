@@ -210,6 +210,62 @@ def align_calls(a, b):
     return [(t, cb[pos[i]]) for i, t in a["calls"] if i in pos and pos[i] in cb]
 
 
+def verify(old, new, known, result, olds):
+    """Two checks per found pair, independent of the forward ranking:
+    - reverse: candidates for the new function on the old build (functions sharing its
+      references, callers of its callees, callees of its callers) must rank the old one first,
+      or an identical copy of it;
+    - callers: the old function's callers whose new addresses are known must call the new one.
+    A pair failing either becomes "doubtful"."""
+    inv = {}
+    for a_, b_ in known.items():
+        inv.setdefault(b_, a_)
+    found = {k: v for k, v in result.items() if not k.startswith("_") and v["status"] == "found"}
+    ns = {int(v["new"], 16) for v in found.values()}
+    new.fetch(callers=ns)
+    refs = {r for n in ns if new.feat(n) for r in new.feat(n)["refs"]}
+    callees = {inv[t] for n in ns if new.feat(n) for _, t in new.feat(n)["calls"] if t in inv}
+    old.fetch(callers=callees, by_ref=refs, funcs={inv[c] for n in ns for c in (new.callers(n) or []) if c in inv})
+    for name, v in found.items():
+        o, n = int(v["old"], 16), int(v["new"], 16)
+        fn = new.feat(n)
+        sources = []
+        for r in fn["refs"]:
+            s = old.by_ref(r)
+            if s:
+                sources.append(set(s))
+        for _, t in fn["calls"]:
+            if t in inv:
+                s = old.callers(inv[t])
+                if s and len(s) <= MAX_SOURCE:
+                    sources.append(set(s))
+        for c in new.callers(n) or []:
+            if c in inv and old.feat(inv[c]):
+                s = {t for _, t in old.feat(inv[c])["calls"]}
+                if 0 < len(s) <= MAX_SOURCE:
+                    sources.append(s)
+        votes = {}
+        for s_ in sources:
+            for c in s_:
+                votes[c] = votes.get(c, 0) + 1
+        top = sorted(votes, key=lambda c: -votes[c])[:60]
+        old.fetch(funcs=top)
+        ranked = sorted(((score(old.feat(c), fn, known), c) for c in top), reverse=True)
+        fo = old.feat(o)
+        if not ranked:
+            v["reverse"] = "no candidates"
+        else:
+            best = ranked[0][1]
+            same = best == o or (old.feat(best) and fo and old.feat(best)["ops"] == fo["ops"])
+            v["reverse"] = "ok" if same else f"prefers {best:#x} ({ranked[0][0]:.2f})"
+        callers = [c for c in (old.callers(o) or []) if c in known and new.feat(known[c])]
+        new.fetch(funcs=[known[c] for c in callers])
+        hit = [c for c in callers if new.feat(known[c]) and n in {t for _, t in new.feat(known[c])["calls"]}]
+        v["callers"] = f"{len(hit)}/{len(callers)}"
+        if (v["reverse"] not in ("ok", "no candidates")) or (callers and not hit):
+            v["status"] = "doubtful"
+
+
 def load_map(path):
     return {k: v["rva"] if isinstance(v["rva"], int) else int(v["rva"], 16)
             for k, v in json.load(open(path))["symbols"].items()}
@@ -219,6 +275,12 @@ def main(old_exe, old_map, new_exe, new_map, out_path, names_path=None):
     cache = os.path.dirname(os.path.abspath(out_path))
     old, new = Side(old_exe, cache), Side(new_exe, cache)
     olds, news = load_map(old_map), load_map(new_map)
+    # The map can name an identical copy of a helper; gen_native_patterns.FUNCS has the copy
+    # Phoenix calls (and hooks must sit on). Data symbols score nothing and are left out.
+    import gen_native_patterns as G
+    olds.update({k: v for k, v in G.FUNCS.items() if k in olds})
+    for k in ("icon_names", "settings_page_icons", "theme_tokens_json", "chat_pane_type_id", "modal_opts_vtable_lea"):
+        olds.pop(k, None)
     want = set(json.load(open(names_path))) if names_path else set(olds)
     pairs = {olds[k]: news[k] for k in olds if k in news}
     todo = {k: olds[k] for k in sorted(want) if k in olds and k not in news}
@@ -351,6 +413,7 @@ def main(old_exe, old_map, new_exe, new_map, out_path, names_path=None):
         print(f"round {rnd + 1}: {found} found, {len(todo)} left, {len(known)} addresses known", flush=True)
         if not found:
             break
+    verify(old, new, known, result, olds)
     json.dump(result, open(out_path, "w"), indent=2)
     counts = {}
     for k, v in result.items():
