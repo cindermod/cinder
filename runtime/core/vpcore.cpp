@@ -445,6 +445,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
+    // channel, text, len) and its send-path caller handles the outcome the same way.
+    { extern bool composer_install(); composer_install(); }
     if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
@@ -465,7 +468,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
         (void)any;
     }
     { extern bool click_actions_install(); click_actions_install(); }
-    { extern bool composer_install(); composer_install(); }
     { extern bool nav_menus_install(); nav_menus_install(); }
     { extern bool modal_install(); modal_install(); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
