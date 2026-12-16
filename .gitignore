@@ -20,7 +20,7 @@ runtime/test/*.jsonl
 runtime/test/settings_ui_test.json*
 sandbox-online/
 build-sbx/
-sandbox-phx/
+sandbox-phx*/
 .claude/
 /msglog_test.jsonl
 /settings_test.json

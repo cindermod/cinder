@@ -133,19 +133,48 @@ def patch_crash_reports_off(img):
     crash reports off and never uploads (panic, WER and game-hook minidumps
     all honour this switch).
     """
+    nodsn = [s for s in img.strings("no DSN in this build")]
+    enable_ops = ("0x8000000000000000", "0x8000000000000001")
     cands = (funcs_referencing(img, "no DSN in this build")
              & funcs_referencing(img, "debug build")
              & funcs_referencing(img, "local stack (LIBDISCORD_ENV=local)"))
-    if len(cands) != 1:
-        raise PatchError(f"crash gate: expected 1 function, found {len(cands)}")
-    beg, end = cands.pop()
-    ins = img.disasm(beg, end)
-    nodsn = [s for s in img.strings("no DSN in this build")]
-    lea = [x for x in ins if x.mnemonic == "lea" and rip_target(x) in nodsn]
-    if len(lea) != 1:
-        raise PatchError(f"crash gate: expected 1 'no DSN' lea, found {len(lea)}")
-    target = lea[0].address
-    enables = [x for x in ins if x.mnemonic == "movabs" and x.op_str.endswith(("0x8000000000000000", "0x8000000000000001"))]
+    if len(cands) == 1:
+        beg, end = cands.pop()
+        ins = img.disasm(beg, end)
+        lea = [x for x in ins if x.mnemonic == "lea" and rip_target(x) in nodsn]
+        if len(lea) != 1:
+            raise PatchError(f"crash gate: expected 1 'no DSN' lea, found {len(lea)}")
+        target = lea[0].address
+    else:
+        # 2.0.101652 builds the reason strings inline: "debug build" is an immediate and "no DSN in
+        # this build" is copied with movups. The gate still references the strings stored next to
+        # it (the env switch's "turned off (" message); its no-DSN branch is the block that copies
+        # the string, entered by a jump: the target is the last branch target before the copy.
+        near = set()
+        for at in nodsn:
+            for a in range(at - 0x60, at + 0x20):   # the strings around it, referenced by lea
+                for r in img.refs(a):
+                    try:
+                        near.add(img.func_of(r))
+                    except PatchError:
+                        pass
+        found = []
+        for beg, end in near:
+            ins = img.disasm(beg, end)
+            if len([x for x in ins if x.mnemonic == "movabs" and x.op_str.endswith(enable_ops)]) != 2:
+                continue
+            loads = [x for x in ins if rip_target(x) in nodsn]
+            if len(loads) != 1:
+                continue
+            targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+            before = [t for t in targets if beg <= t <= loads[0].address]
+            if before:
+                found.append((beg, end, max(before)))
+        if len(found) != 1:
+            raise PatchError(f"crash gate: expected 1 function, found {len(cands)} (by strings) / {len(found)} (by shape)")
+        beg, end, target = found[0]
+        ins = img.disasm(beg, end)
+    enables = [x for x in ins if x.mnemonic == "movabs" and x.op_str.endswith(enable_ops)]
     if len(enables) != 2:
         raise PatchError(f"crash gate: expected 2 enable returns, found {len(enables)}")
     edits = []
@@ -466,34 +495,65 @@ def sym_message_menu_item(img):
     return funcs.pop()
 
 
-def sym_message_menu_next(img):
-    """fn(out, iter) -> out: Iterator::next over the menu's (kind, flag) byte pairs. Reads [r15] and
-    [r15 + 1], passes iter + 0x20 (a &ctx) to a thunk `mov rdx, [rdx]; jmp message_menu_item`
-    (2.0.101652: reads them through r13 and calls message_menu_item itself)."""
+def _message_menu_loops(img):
+    """Functions that walk the menu's (kind, flag) byte pairs and build an item for each: they read
+    [r] and [r + 1] and pass iter + 0x20 (a &ctx) on, to a thunk `mov rdx, [rdx]; jmp
+    message_menu_item` (2.0.101321) or to message_menu_item itself (2.0.101652).
+    Returns {function: (instructions as (mnemonic, operands), calls the item builder directly)}."""
+    import re
     item = sym_message_menu_item(img)
     thunks = []
     for j in _jmp_sites(img, item):
         off = img.rva_to_off(j - 3)
         if bytes(img.data[off:off + 3]) == bytes.fromhex("488b12"):   # mov rdx, qword ptr [rdx]
             thunks.append(j - 3)
-    # 2.0.101652 inlines the thunk: there the iterator calls message_menu_item directly (and keeps
-    # the pairs pointer in r13 instead of r15).
-    import re
     pair = re.compile(r"^r9b, byte ptr \[r\w+ \+ 1\]$")
-    out = set()
-    for c in [c for t in thunks for c in _call_sites(img, t)] + _call_sites(img, item):
+    out = {}
+    for c, direct in [(c, False) for t in thunks for c in _call_sites(img, t)] + [(c, True) for c in _call_sites(img, item)]:
         try:
             b, e = img.func_of(c)
         except PatchError:
             continue
-        if e - b > 0x100:
+        if e - b > 0x200:
             continue
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
         if any(m == "mov" and pair.match(o) for m, o in ops) and ("lea", "rdi, [rdx + 0x20]") in ops:
-            out.add(b)
+            out[b] = (ops, direct)
+    return out
+
+
+def sym_message_menu_next(img):
+    """fn(out, iter) -> out: Iterator::next over the menu's (kind, flag) pairs. Only the shape that
+    returns one item through the thunk: 2.0.101652 has no such function (the loop is inlined into
+    Vec::from_iter and Vec::extend, whose first argument is a Vec; see message_menu_collect), and
+    a next() hook on one of those would write over the Vec."""
+    out = [f for f, (ops, direct) in _message_menu_loops(img).items() if not direct]
     if len(out) != 1:
         raise PatchError(f"message_menu_next: expected 1 (kind, flag) iterator over message_menu_item, found {len(out)}")
-    return out.pop()
+    return out[0]
+
+
+def sym_message_menu_collect(img):
+    """fn(out: *mut Vec<Item>, iter) -> out: collects one menu group (2.0.101652). Checked here, so
+    the runtime can rely on it: the pairs are at [iter + 8] up to [iter + 0x18], &ctx is iter + 0x20,
+    the empty case writes Vec { 0, dangling 8, 0 }, and message_menu_item takes a pointer to the ctx
+    pointer (`mov r, [rdx]` before its jump table)."""
+    import re
+    out = []
+    for f, (ops, direct) in _message_menu_loops(img).items():
+        has = lambda pat: any(m == "mov" and re.match(pat, o) for m, o in ops)
+        if (direct and has(r"^r\w+, qword ptr \[rdx \+ 8\]$") and has(r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
+                and has(r"^qword ptr \[r\w+ \+ 8\], 8$")):
+            out.append(f)
+    if len(out) != 1:
+        raise PatchError(f"message_menu_collect: expected 1 Vec::from_iter over message_menu_item, found {len(out)}")
+    b, e = img.func_of(sym_message_menu_item(img))
+    for x in img.disasm(b, min(e, b + 0x80)):
+        if x.mnemonic == "jmp":
+            break
+        if x.mnemonic == "mov" and re.match(r"^r\w+, qword ptr \[rdx\]$", x.op_str):
+            return out[0]
+    raise PatchError("message_menu_collect: message_menu_item does not take a pointer to the ctx pointer")
 
 
 def sym_icon_names(img):
@@ -903,6 +963,7 @@ SYMBOLS = [
     ("gateway_ws_next", sym_gateway_ws_next, "discord.exe"),
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
+    ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
     ("icon_names", sym_icon_names, "discord.exe"),
     ("ws_buffer_frame_a", lambda img: _ws_buffer_frames(img)[0], "discord.exe"),
     ("ws_buffer_frame_b", lambda img: _ws_buffer_frames(img)[1], "discord.exe"),
@@ -931,7 +992,9 @@ SYMBOLS = [
 OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icons", "settings_page_title",
                     "settings_set_page", "settings_page_changed", "settings_page_visible",
                     "settings_category_header", "settings_page_dispatch",
-                    "tokio_try_current", "tokio_enter", "rust_dealloc"}
+                    "tokio_try_current", "tokio_enter", "rust_dealloc",
+                    # a build has one of the two, see the finders
+                    "message_menu_next", "message_menu_collect"}
 
 
 def func_refs(img, func):
@@ -1527,7 +1590,10 @@ def patch_app_access(img):
         for site in img.refs(slot):
             funcs.add(_leaf_bounds(img, site))
     if not funcs:
-        raise PatchError("app-access experiment definitions found but nothing reads them")
+        # 2.0.101652 no longer keeps the experiment in a definition slot: it is evaluated inside an
+        # async state machine and only the name is referenced, for the exposure log. Not ported.
+        raise PatchError("app-access experiment definitions found but nothing reads them "
+                         "(read inline on this build; not ported)")
     edits = []
     for beg, end in sorted(funcs):
         if end - beg < 3:

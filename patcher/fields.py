@@ -27,7 +27,10 @@ sys.path.insert(0, HERE)
 import capstone  # noqa: E402
 
 # name: (function symbol, instruction RVA on the baseline build, "disp" | "imm")
-ANCHORS = {}
+ANCHORS = {
+    # message context menu: the menu context's message pointer
+    "menu_ctx_message": ("message_menu_item", 0x6c5c160, "disp"),       # mov rax, [rdi + 0x38]
+}
 
 MAX_WINDOW = 12
 

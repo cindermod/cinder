@@ -18,6 +18,10 @@
 // turns it into ours: new label/id/icon, and the click closure keeps its allocation but gets our
 // vtable, whose call slots dispatch to the plugin. Drop/size/align stay the donor's, so Phoenix frees
 // the closure exactly as before.
+// 2.0.101652 has no message_menu_next: the loop is inlined into message_menu_collect(out_vec, iter),
+// which gathers one group into a Vec. There the hook gives the iterator a longer list of pairs, with
+// reserved kinds (kExtraKind + n) at the end that the builder hook answers with our items; Phoenix
+// grows its own Vec. The builder takes &ctx there (one more pointer), and an item is 0x218 bytes.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
 // stock reply and report items; anything that does not match turns that part off.
 #include "core/context_menu.h"
@@ -41,14 +45,25 @@ using build_t = uint8_t*(__fastcall*)(uint8_t* out, uint8_t* ctx, uint8_t kind, 
 using next_t = uint8_t*(__fastcall*)(uint8_t* out, uint8_t* iter);
 
 constexpr uint64_t kNone = ~0ull;
-constexpr size_t kData = 0x10, kVtable = 0x18, kLabel = 0xb0, kId = 0xc8, kIcon = 0x1e8, kVariant = 0x1fd;
-constexpr size_t kIterCtx = 0x20, kCtxMessage = 0x38;
+constexpr size_t kData = 0x10, kVtable = 0x18;
+// Item layout and context offsets: the 2.0.101321 values on that build; on any other build the
+// item fields are learned from the first built items (discover) and the context offsets come from
+// the patcher (cinder_field). 0 = not known yet.
+size_t kLabel = 0, kId = 0, kIcon = 0, kVariant = 0;
+size_t kCtxMessage = 0;
+// Both fixed by the patcher's finders for message_menu_next and message_menu_collect.
+constexpr size_t kIterPtr = 0x8, kIterEnd = 0x18, kIterCtx = 0x20;
+constexpr uint8_t kExtraKind = 0xc0;   // Phoenix's kinds stay below kKinds
+constexpr size_t kMaxExtra = 0x100 - kExtraKind;
+bool g_ctx_indirect = false;           // the builder gets &ctx instead of ctx
+constexpr size_t kScan = 0x210;   // bytes of a built item searched for its fields
 constexpr uint8_t kSmolStatic = 24, kSmolInlineMax = 23;
 constexpr int kKinds = 64;
-const uint8_t kDonors[] = {3, 6, 17, 19, 28, 25};   // reply, copy-text, copy-link, tts, copy-id, report
+const char* const kDonors[] = {"reply", "copy-text", "copy-link", "tts", "copy-id", "report"};
 
 build_t g_build_orig = nullptr;
 next_t g_next_orig = nullptr;
+next_t g_collect_orig = nullptr;   // same signature, `out` is a Vec
 
 struct Patch { std::string plugin; std::string source; MessageMenuPatch fn; };
 std::mutex g_patches_mu;
@@ -56,13 +71,17 @@ std::vector<Patch> g_patches;
 
 // kind = position in Phoenix's item-id list + 1 (kind 0 is the quick reaction row). Used for kinds whose
 // items cannot be read (submenus such as reminder/apps); trusted only while every id learned from a
-// built item agrees with it.
-const char* const kKindTable[] = {"", "add-reaction", "edit", "reply", "forward", "thread", "copy-text", "pin",
-    "guild-official-set", "guild-official-unset", "publish", "bookmark", "reminder", "apps", "resend", "mark-unread",
+// built item agrees with it, and on a build other than the baseline only once kTableProof ids did.
+// "" = not known (7 and 9: the guild-official items are in there).
+const char* const kKindTable[] = {"", "add-reaction", "edit", "reply", "forward", "thread", "copy-text", "",
+    "pin", "", "publish", "bookmark", "reminder", "apps", "resend", "mark-unread",
     "configure", "copy-link", "share-link", "tts", "end-poll-early", "view-interaction-info", "remove-emoji-reactions",
     "remove-reactions", "delete", "report", "staff-test-message-report", "report-to-mod", "copy-id"};
 constexpr int kKindTableSize = sizeof(kKindTable) / sizeof(kKindTable[0]);
-std::atomic<bool> g_table_ok{true};
+std::atomic<bool> g_table_ok{false};
+bool g_table_bad = false;
+int g_table_agreed = 0;
+constexpr int kTableProof = 5;
 // Our items go at the end of the section holding these (Phoenix's main group).
 const char* const kMainSection[] = {"copy-text", "copy-link", "share-link", "tts", "mark-unread", "bookmark"};
 
@@ -70,7 +89,7 @@ const char* const kMainSection[] = {"copy-text", "copy-link", "share-link", "tts
 std::string g_kind_id[kKinds];
 uint32_t g_kind_flag[kKinds];
 bool g_kind_seen[kKinds];
-std::atomic<bool> g_layout_ok{true};
+std::atomic<bool> g_layout_ok{false};   // set once kLabel and kId are known
 int g_icons = 0;     // 0 unchecked, 1 ok, -1 off
 int g_danger = 0;    // same
 
@@ -216,9 +235,102 @@ bool hidden(uint8_t* ctx, const std::string& id) {
     return m && menu_for(m).hide.count(id);
 }
 
+// ---- learning the item layout on a build other than the baseline
+// An item's id is an inline SmolStr ("reply": length byte, then the text, rest zero) and its
+// label a static SmolStr (tag 24, then &str pointer and length); both sit at 8-aligned offsets.
+// Offsets that hold such values in every item seen so far, with different ids, are the fields.
+std::set<size_t> g_id_cand, g_label_cand;
+int g_items_seen = 0;
+std::string g_first_id;
+uint8_t g_reply_item[kScan], g_report_item[kScan];
+bool g_have_reply = false, g_have_report = false;
+uint8_t* g_exe_lo_cm = nullptr; uint8_t* g_exe_hi_cm = nullptr;
+
+bool copy_item(const uint8_t* out, uint8_t* buf) {
+    __try { memcpy(buf, out, kScan); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool id_at(const uint8_t* it, size_t o, std::string* id) {
+    uint8_t n = it[o];
+    if (n < 3 || n > kSmolInlineMax) return false;
+    for (uint8_t i = 0; i < n; i++) {
+        char c = (char)it[o + 1 + i];
+        if (!((c >= 'a' && c <= 'z') || c == '-')) return false;
+    }
+    for (size_t i = n + 1; i < 24; i++) if (it[o + i]) return false;
+    if (id) id->assign((const char*)it + o + 1, n);
+    return true;
+}
+
+bool label_at(const uint8_t* it, size_t o) {
+    if (it[o] != kSmolStatic) return false;
+    uint8_t* p = *(uint8_t* const*)(it + o + 8);
+    uint64_t n = *(const uint64_t*)(it + o + 16);
+    return p >= g_exe_lo_cm && p + n <= g_exe_hi_cm && n >= 1 && n <= 64;
+}
+
+void discover(const uint8_t* out, uint8_t kind) {
+    uint8_t it[kScan];
+    if (!copy_item(out, it)) return;
+    std::set<size_t> ids, labels;
+    std::string id;
+    for (size_t o = 0x20; o + 24 <= kScan; o += 8) {
+        if (id_at(it, o, nullptr)) ids.insert(o);
+        if (label_at(it, o)) labels.insert(o);
+    }
+    if (g_items_seen++ == 0) { g_id_cand = ids; g_label_cand = labels; }
+    else {
+        std::set<size_t> a, b;
+        for (size_t o : g_id_cand) if (ids.count(o)) a.insert(o);
+        for (size_t o : g_label_cand) if (labels.count(o)) b.insert(o);
+        g_id_cand = a; g_label_cand = b;
+    }
+    if (g_id_cand.size() == 1 && g_items_seen == 1) id_at(it, *g_id_cand.begin(), &g_first_id);
+    if (g_id_cand.empty() || g_label_cand.empty()) {
+        vp_log("menu: item layout not recognised (kind %u), menu patches off", kind);
+        g_items_seen = -1000000;   // stop trying
+        return;
+    }
+    if (g_id_cand.size() == 1 && g_label_cand.size() == 1 && g_items_seen >= 2) {
+        std::string cur;
+        id_at(it, *g_id_cand.begin(), &cur);
+        if (cur == g_first_id) return;   // the same id twice proves nothing; wait for another
+        kId = *g_id_cand.begin();
+        kLabel = *g_label_cand.begin();
+        g_layout_ok = true;
+        vp_log("menu: item layout learned: label +%#zx, id +%#zx", kLabel, kId);
+    }
+}
+
+// Icon and danger variant: the u16 that holds the expected icon in both "reply" and "report", and
+// after it the byte that is 0 in reply and 2 in report (0x15 bytes after the icon on 2.0.101321).
+void discover_style(const uint8_t* out, const char* id) {
+    if (!strcmp(id, "reply") && !g_have_reply) g_have_reply = copy_item(out, g_reply_item);
+    if (!strcmp(id, "report") && !g_have_report) g_have_report = copy_item(out, g_report_item);
+    if (!g_have_reply || !g_have_report || kIcon) return;
+    std::call_once(g_icon_once, load_icon_names);
+    int ri = phoenix_icon("ArrowAngleLeftUp"), fi = phoenix_icon("Flag");
+    std::vector<size_t> icons;
+    for (size_t o = kId + 24; o + 2 <= kScan; o += 2)
+        if (ri >= 0 && fi >= 0 && *(uint16_t*)(g_reply_item + o) == ri && *(uint16_t*)(g_report_item + o) == fi)
+            icons.push_back(o);
+    if (icons.size() != 1) { g_icons = g_danger = -1; vp_log("menu: icon field not found (%zu candidates), custom icons and danger style off", icons.size()); return; }
+    kIcon = icons[0];
+    size_t best = 0;
+    for (size_t o = kIcon + 2; o < kScan && o < kIcon + 0x40; o++)
+        if (g_reply_item[o] == 0 && g_report_item[o] == 2 && (!best || (o > kIcon + 0x15 ? o - kIcon - 0x15 : kIcon + 0x15 - o) < (best > kIcon + 0x15 ? best - kIcon - 0x15 : kIcon + 0x15 - best)))
+            best = o;
+    if (best) kVariant = best; else g_danger = -1;
+    vp_log("menu: icon +%#zx, variant %s", kIcon, best ? "found" : "not found");
+}
+
 // Called after the stock builder produced an item: learn its id, check the layout.
 void learn(uint8_t* out, uint8_t kind) {
     if (*(uint64_t*)out != 2) return;
+    if (!g_layout_ok) {
+        if (g_items_seen >= 0) discover(out, kind);
+        if (!g_layout_ok) return;
+    }
     char id[24];
     if (!read_inline_id(out, id)) {
         if (g_layout_ok.exchange(false)) vp_log("menu: item id of kind %u is not an inline SmolStr, menu patches off", kind);
@@ -232,9 +344,15 @@ void learn(uint8_t* out, uint8_t kind) {
         g_kind_seen[kind] = true;
         g_kind_id[kind] = id;
         vp_log("menu: kind %u = %s", kind, id);
-        if (kind < kKindTableSize && strcmp(kKindTable[kind], id) && g_table_ok.exchange(false))
-            vp_log("menu: kind table disagrees (%u is %s, not %s), only learned ids are used", kind, id, kKindTable[kind]);
+        const char* expected = kind < kKindTableSize ? kKindTable[kind] : "";
+        if (!*expected) {   // the table makes no claim about this one
+        } else if (strcmp(expected, id)) {
+            g_table_ok = false;
+            if (!g_table_bad) vp_log("menu: kind table disagrees (%u is %s, not %s), only learned ids are used", kind, id, expected);
+            g_table_bad = true;
+        } else if (!g_table_bad && ++g_table_agreed >= kTableProof) g_table_ok = true;
     }
+    if (!kIcon) { discover_style(out, id); if (!kIcon) return; }
     uint16_t icon = *(uint16_t*)(out + kIcon);
     if (!strcmp(id, "reply") || !strcmp(id, "report")) {
         std::call_once(g_icon_once, load_icon_names);
@@ -243,7 +361,7 @@ void learn(uint8_t* out, uint8_t kind) {
             g_icons = (want >= 0 && icon == want) ? 1 : -1;
             if (g_icons < 0) vp_log("menu: %s icon %u != %d, custom icons off", id, icon, want);
         }
-        uint8_t variant = out[kVariant];
+        uint8_t variant = kVariant ? out[kVariant] : 0xff;
         if (g_danger >= 0) {
             bool okv = !strcmp(id, "reply") ? variant == 0 : variant == 2;
             if (!okv) { g_danger = -1; vp_log("menu: %s variant byte %u unexpected, danger style off", id, variant); }
@@ -260,7 +378,21 @@ const char* kind_id(uint8_t kind) {
 
 thread_local uint8_t t_last_kind = 0xff;   // kind of the last item the builder produced
 
-uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* ctx, uint8_t kind, uint32_t flag) {
+bool build_extra(uint8_t* out, uint8_t* arg, size_t n);
+
+// `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
+uint8_t* ctx_of(uint8_t* arg) {
+    if (!g_ctx_indirect) return arg;
+    __try { return *(uint8_t**)arg; } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
+    if (kind >= kExtraKind) {   // ours (collect_hook); Phoenix's jump table has no such kind
+        if (!build_extra(out, arg, kind - kExtraKind)) *(uint64_t*)out = kNone;
+        return out;
+    }
+    uint8_t* ctx = ctx_of(arg);
+    if (!ctx) return g_build_orig(out, arg, kind, flag);
     click_actions_note_menu(ctx);
     if (kind < kKinds) {
         g_kind_flag[kind] = flag;
@@ -269,7 +401,7 @@ uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* ctx, uint8_t kind, uint32_
             return out;
         }
     }
-    uint8_t* r = g_build_orig(out, ctx, kind, flag);
+    uint8_t* r = g_build_orig(out, arg, kind, flag);
     if (*(uint64_t*)out != kNone) t_last_kind = kind;
     if (kind < kKinds && !g_kind_seen[kind]) {
         learn(out, kind);
@@ -296,11 +428,11 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     out[kId] = (uint8_t)n;
     memcpy(out + kId + 1, item.id.data(), n);
 
-    if ((g_icons == 1 || layout_known) && !item.icon.empty()) {
+    if (kIcon && (g_icons == 1 || layout_known) && !item.icon.empty()) {
         int icon = phoenix_icon(item.icon);
         if (icon >= 0) *(uint16_t*)(out + kIcon) = (uint16_t)icon;
     }
-    if (g_danger == 1 || layout_known) out[kVariant] = item.danger ? 2 : 0;
+    if (kVariant && (g_danger == 1 || layout_known)) out[kVariant] = item.danger ? 2 : 0;
 
     const uint64_t* donor_vt = *(const uint64_t**)(out + kVtable);
     uint8_t* data = *(uint8_t**)(out + kData);
@@ -310,10 +442,12 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     c = Click{data, donor_vt, std::make_shared<std::function<void(uint64_t)>>(item.action), message, item.id};
 }
 
-bool build_donor(uint8_t* out, uint8_t* ctx) {
-    for (uint8_t k : kDonors) {
-        if (!g_kind_seen[k]) continue;
-        g_build_orig(out, ctx, k, g_kind_flag[k]);
+bool build_donor(uint8_t* out, uint8_t* arg) {
+    for (const char* id : kDonors) {
+        int k = 0;
+        while (k < kKinds && !(g_kind_seen[k] && g_kind_id[k] == id)) k++;
+        if (k == kKinds) continue;
+        g_build_orig(out, arg, (uint8_t)k, g_kind_flag[k]);
         if (*(uint64_t*)out == 2) return true;
         // tag 1 (row/submenu) items are not donors; leave none and try the next kind
         *(uint64_t*)out = kNone;
@@ -373,6 +507,57 @@ uint8_t* __fastcall next_hook(uint8_t* out, uint8_t* iter) {
     return r;
 }
 
+// ---- message_menu_collect: one call gathers one group, so the group is known from its kinds.
+struct Extra { uint64_t message = 0; size_t count = 0; };
+thread_local Extra t_extra;
+
+bool build_extra(uint8_t* out, uint8_t* arg, size_t n) {
+    if (!t_extra.message || n >= t_extra.count) return false;
+    const MenuCache& mc = menu_for(t_extra.message);
+    if (n >= mc.menu.add.size()) return false;
+    const MenuItem& item = mc.menu.add[n];
+    if (!build_donor(out, arg)) { vp_log("menu: no donor item for %s", item.id.c_str()); return false; }
+    convert(out, item, t_extra.message);
+    return true;
+}
+
+constexpr size_t kMaxPairs = kKinds;
+
+// Copies the iterator's pairs; returns their number, 0 if they are not as expected.
+size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
+    __try {
+        const uint8_t* p = *(const uint8_t* const*)(iter + kIterPtr);
+        const uint8_t* e = *(const uint8_t* const*)(iter + kIterEnd);
+        if (!p || e <= p || (e - p) % 2 || (size_t)(e - p) > 2 * kMaxPairs) return 0;
+        size_t n = (e - p) / 2;
+        memcpy(buf, p, 2 * n);
+        for (size_t i = 0; i < n; i++) if (buf[2 * i] >= kKinds) return 0;
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
+    // Must live until the original returns. The iterator frees its own buffer (start and capacity,
+    // which stay as they are), not the range it walks.
+    uint8_t pairs[2 * (kMaxPairs + kMaxExtra)];
+    size_t n = read_pairs(iter, pairs);
+    int mains = 0;
+    for (size_t i = 0; i < n; i++) mains += is_main_kind(pairs[2 * i]);
+    uint8_t* ctx = mains >= 2 && g_layout_ok ? read_iter_ctx(iter) : nullptr;
+    uint64_t message = ctx ? read_message_id(ctx) : 0;
+    size_t extra = message ? menu_for(message).menu.add.size() : 0;
+    if (!extra) return g_collect_orig(vec, iter);
+    if (extra > kMaxExtra) extra = kMaxExtra;
+    for (size_t i = 0; i < extra; i++) { pairs[2 * (n + i)] = (uint8_t)(kExtraKind + i); pairs[2 * (n + i) + 1] = 0; }
+    *(uint8_t**)(iter + kIterPtr) = pairs;
+    *(uint8_t**)(iter + kIterEnd) = pairs + 2 * (n + extra);
+    Extra saved = t_extra;
+    t_extra = Extra{message, extra};
+    uint8_t* r = g_collect_orig(vec, iter);
+    t_extra = saved;
+    return r;
+}
+
 } // namespace
 
 int phoenix_icon(const std::string& name) {
@@ -388,8 +573,11 @@ bool context_menu_click_args(void* args[3]) {
 }
 
 void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
+    if (!kLabel || !kId) return;   // layout not known on this build yet
     convert(out, item, 0, true);
 }
+
+bool context_menu_layout_known() { return kLabel && kId; }
 
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source) {
     std::lock_guard<std::mutex> lk(g_patches_mu);
@@ -401,8 +589,25 @@ void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, 
 }
 
 bool context_menu_install() {
+    {
+        HMODULE exe = GetModuleHandleW(nullptr);
+        auto* nt = (IMAGE_NT_HEADERS*)((uint8_t*)exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
+        g_exe_lo_cm = (uint8_t*)exe; g_exe_hi_cm = (uint8_t*)exe + nt->OptionalHeader.SizeOfImage;
+    }
+    int64_t cm = cinder_field("menu_ctx_message", 0x38);
+    if (cm == kNoField) { vp_log("menu: message offset unknown on this build, plugin menu items off"); return false; }
+    kCtxMessage = (size_t)cm;
+    if (cinder_is_baseline()) {
+        // checked on this build; learning would find the same (and logs if it does not)
+        kLabel = 0xb0; kId = 0xc8; kIcon = 0x1e8; kVariant = 0x1fd;
+        g_layout_ok = true;
+        g_table_ok = true;
+    }
+    const bool collect = !cinder_symbol_opt("message_menu_next") && cinder_symbol_opt("message_menu_collect");
+    g_ctx_indirect = collect;
     bool a = cinder_hook("message_menu_item", (void*)&build_hook, (void**)&g_build_orig);
-    bool b = a && cinder_hook("message_menu_next", (void*)&next_hook, (void**)&g_next_orig);
+    bool b = a && (collect ? cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig)
+                           : cinder_hook("message_menu_next", (void*)&next_hook, (void**)&g_next_orig));
     if (!b) vp_log("menu: message context menu hooks missing, plugin menu items off");
     return b;
 }
