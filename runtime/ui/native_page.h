@@ -13,6 +13,9 @@ void native_page_request_redraw();
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
 void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// Same for an absolutely positioned element: the wrapper is absolute at the bottom of the parent,
+// full width and `height` tall (see native_page.cpp).
+bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.
 // click(div, id) is called for every box with an onClick, to add its listener.
