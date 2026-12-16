@@ -7,3 +7,18 @@ uint8_t* cinder_symbol(const char* name);
 uint8_t* cinder_symbol_opt(const char* name);   // no log when absent
 // MinHook detour on a verified symbol. Logs the outcome; false if missing or not installed.
 bool cinder_hook(const char* name, void* detour, void** orig);
+
+// The build Cinder's fixed struct offsets were checked on. On any other build a subsystem that
+// still uses fixed offsets stays off (see cinder_offsets_checked), so a Discord update cannot
+// make Cinder read or write the wrong fields.
+constexpr const char* kCinderBaseline = "phoenix-2.0.101321";
+// The Phoenix version of the symbol map ("phoenix-2.0.101321"), "" if unknown.
+const char* cinder_build();
+bool cinder_is_baseline();
+// True on the baseline build. Elsewhere logs "<what> off: ..." once and returns false.
+bool cinder_offsets_checked(const char* what);
+// A struct offset found by the patcher for this build (patcher/fields.py). On the baseline build
+// without a found value it is `baseline`. Unknown: kNoField, and the caller must turn its
+// feature off.
+constexpr int64_t kNoField = INT64_MIN;
+int64_t cinder_field(const char* name, int64_t baseline);

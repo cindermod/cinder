@@ -85,6 +85,11 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             json.dump(cache, open(cache_path, "w"))
         except OSError as e:
             print(f"symbol cache not saved: {e}")
+    # Struct offsets for this build (fields.py); a field not found turns its feature off.
+    import fields as fieldmod
+    flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
+    for n, e in fld_errors:
+        print(f"[field {n}] not found, feature off: {e}")
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
     for n, e in warnings:
@@ -143,7 +148,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         open(os.path.join(tmp, rel), "wb").write(data)
     if not no_runtime:
         shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
-        json.dump({"version": name, "symbols": syms}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
+        json.dump({"version": name, "symbols": syms, "fields": flds}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
     step(98, "Switching to the new build")
     # Swap in the new build. Move the old one aside first: if it is running
