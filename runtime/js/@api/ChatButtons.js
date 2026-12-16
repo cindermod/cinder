@@ -2,11 +2,12 @@
 // sticker, emoji, apps), where Vencord unshifts them.
 // On Phoenix they are drawn by Cinder's UI slot "chatbar-buttons" (cinder/ui.js,
 // ui/ui_inject.cpp), which only the main message box has (not the edit box), so isMainChat and
-// isAnyChat are always true. Not on Cinder: tooltips (ChatBarButton's tooltip is not shown).
+// isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
 import { ChannelStore, DraftStore, DraftType, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
 import { Settings } from "@api/Settings";
+import { Tooltip } from "@webpack/common";
 
 const C = globalThis.__cinder;
 
@@ -15,19 +16,21 @@ export const ChatBarButtonMap = new Map();   // id -> { render, icon }
 export const addChatBarButton = (id, render, icon) => { ChatBarButtonMap.set(id, { render, icon }); sync(); };
 export const removeChatBarButton = id => { ChatBarButtonMap.delete(id); sync(); };
 
-// Vencord's ChatBarButton: an icon button. Right-click calls onContextMenu.
+// Vencord's ChatBarButton: an icon button with a tooltip. Right-click calls onContextMenu.
 export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAuxClick, buttonProps }) {
-    return {
+    return C.h(Tooltip, { text: tooltip }, tp => ({
         type: "div",
         props: {
             ...buttonProps,
             "aria-label": tooltip,
             style: { padding: 4, borderRadius: 4, color: "#b5bac1", ...buttonProps?.style },
-            onClick,
-            onContextMenu: onContextMenu ?? onAuxClick,
+            onMouseEnter: tp.onMouseEnter,
+            onMouseLeave: tp.onMouseLeave,
+            onClick: e => { tp.onClick(); onClick?.(e); },
+            onContextMenu: e => { tp.onContextMenu(); (onContextMenu ?? onAuxClick)?.(e); },
             children,
         },
-    };
+    }));
 }
 
 // The message box's props, as far as Cinder knows them (Vencord's ChatBarProps).

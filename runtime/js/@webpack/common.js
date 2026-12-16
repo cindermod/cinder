@@ -110,11 +110,41 @@ export function TextArea(props) { return TextInput({ ...props, type: "text" }); 
 export const moment = undefined;
 // No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
 export const useStateFromStores = (stores, getState) => getState();
-// Phoenix draws no tooltip for plugin output yet: only the children are shown. A render-function
-// child gets empty tooltip props, as Discord's Tooltip passes them.
-export function Tooltip({ children }) { return typeof children === "function" ? children({}) : children ?? null; }
-Tooltip.Colors = {}; Tooltip.Positions = {};
-export const TooltipContainer = ({ children }) => children ?? null;
+// Discord's Tooltip: children is a function given the props to put on the hovered element
+// (onMouseEnter / onMouseLeave ...). While hovered, the child is wrapped in a column whose first (or,
+// for "bottom", last) child is a zero-size zIndex layer at its centre holding the bubble, lifted off
+// it by a margin: the bubble overflows the layer, so it floats over what is around without moving
+// or widening anything. "left" / "right" are drawn
+// as "top".
+const TIP_H = 32, TIP_GAP = 8;
+export function Tooltip({ children, text, position = "top", shouldShow = true, forceOpen = false, spacing = TIP_GAP }) {
+    const [shown, setShown] = C.useState(false);
+    const tipProps = {
+        onMouseEnter: () => setShown(true),
+        onMouseLeave: () => setShown(false),
+        onClick: () => setShown(false),
+        onContextMenu: () => setShown(false),
+        onFocus() {}, onBlur() {},
+        "aria-label": typeof text === "string" ? text : undefined,
+    };
+    const child = typeof children === "function" ? children(tipProps) : children ?? null;
+    if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
+    const below = position === "bottom";
+    const bubble = C.h("div", {
+        style: {
+            background: "#111214", color: "#dbdee1", fontSize: 14, fontWeight: 500, borderRadius: 4,
+            padding: "7px 12px", height: TIP_H,
+            ...(below ? { marginTop: spacing } : { marginTop: -(TIP_H + spacing) }),
+        },
+    }, text);
+    const layer = C.h("div", { style: { display: "flex", justifyContent: "center", height: 0, width: 0, zIndex: 1000 } }, bubble);
+    return C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
+}
+Tooltip.Colors = { PRIMARY: "primary", BLACK: "black", GREY: "grey", BRAND: "brand", GREEN: "green", YELLOW: "yellow", RED: "red", CUSTOM: "custom", PREMIUM: "premium" };
+Tooltip.Positions = { TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", CENTER: "center", WINDOW_CENTER: "window_center" };
+// Vencord's TooltipContainer: its children in a div that shows the tooltip on hover.
+export const TooltipContainer = ({ children, text, element = "div", className, ...rest }) =>
+    C.h(Tooltip, { text, ...rest }, p => C.h("div", { className, ...p }, children));
 // Discord's status colours (its useStatusFillColor hook, found by Vencord with mapMangledModule).
 const STATUS_COLORS = { online: "#23a55a", idle: "#f0b232", dnd: "#f23f43", streaming: "#593695", offline: "#80848e", invisible: "#80848e" };
 export const useStatusFillColor = status => STATUS_COLORS[status] ?? STATUS_COLORS.offline;
