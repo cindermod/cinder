@@ -474,8 +474,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         (void)any;
     }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
-    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
+    // Message clicks: handlers and the row's message id found per build (patcher, fields); where
+    // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); click_actions_install(); }
+    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     { extern bool nav_menus_install(); nav_menus_install(); }
     { extern bool modal_install(); modal_install(); }
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }

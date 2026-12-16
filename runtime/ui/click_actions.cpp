@@ -50,7 +50,8 @@ const Spec kSpecs[S_COUNT] = {
 constexpr uint32_t kEditVtable = 0x142f00b8, kReplyVtable = 0x142f00e0;
 constexpr uint32_t kPaneTypeIdRva = 0x142dc4b0;   // ChatPaneView's TypeId; its type name follows at +0x10
 const char kPaneName[] = "discord_desktop_chat::chat::pane::ChatPaneView";
-constexpr size_t kRowId = 0x7d0;                   // message id in the row
+constexpr size_t kRowIdBaseline = 0x7d0;           // message id in the row (2.0.101652: 0x7e0, from fields)
+constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier byte, when the wrapper is inlined
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
@@ -69,6 +70,31 @@ row_render_t g_row_orig = nullptr;
 uint8_t g_pane_type[16];
 bool g_have_type = false;
 size_t g_shift_off = 0;                    // Window: the Shift modifier byte
+size_t g_row_id = kRowIdBaseline;
+
+// gpui's listener lists are Vec<Box<dyn Fn>> ({cap, ptr, len}, 16-byte items). Phoenix's own push is
+// used when found; 2.0.101652 inlines it everywhere, so then Cinder pushes itself with Phoenix's
+// allocator (alloc_or_oom(align, size), rust_dealloc(ptr, size, align)), growing as RawVec does.
+using alloc_t = void*(__fastcall*)(size_t align, size_t size);
+using dealloc_t = void(__fastcall*)(void* ptr, size_t size, size_t align);
+alloc_t g_alloc = nullptr;
+dealloc_t g_dealloc = nullptr;
+void __fastcall own_push(void* vec, void* data, const void* vtable) {
+    uint64_t* v = (uint64_t*)vec;   // cap, ptr, len
+    if (v[2] == v[0]) {
+        uint64_t cap = v[0] ? v[0] * 2 : 4;
+        void* p = g_alloc(8, cap * 16);
+        if (v[2]) memcpy(p, (void*)v[1], v[2] * 16);
+        if (v[0]) g_dealloc((void*)v[1], v[0] * 16, 8);
+        v[0] = cap;
+        v[1] = (uint64_t)p;
+    }
+    void** slot = (void**)(v[1] + v[2] * 16);
+    slot[0] = data;
+    slot[1] = (void*)vtable;
+    v[2]++;
+}
+push_t g_push = nullptr;
 std::atomic<bool> g_on{false};             // hooks installed and every check passed
 std::atomic<bool> g_failed{false};         // a fault happened: off for the session
 std::atomic<int> g_logs{0};
@@ -256,13 +282,13 @@ void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbo
 const void* const kUiCtxPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_ctx_press, (void*)&ui_ctx_press, (void*)&ui_ctx_press};
 void add_ctx_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
+    g_push(inter + kMouseDownList, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
 }
 
 struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
+    g_push(inter + kMouseDownList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
 }
 bool wrap_guarded(void* sret, uint64_t id) {
     __try {
@@ -285,7 +311,7 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
                                  uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
     void* r = g_row_orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
     if (!g_on || g_failed || !native_page_ready()) return r;
-    uint64_t id = read_u64(row + kRowId);
+    uint64_t id = read_u64(row + g_row_id);
     if (!id) return r;
     ui_inject_message(sret, id);   // message accessories, under the row's content
     if (!wanted()) return r;
@@ -322,35 +348,53 @@ bool click_actions_install() {
         }
     }
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
+    bool fixed[S_COUNT] = {};
     for (int i = 0; i < S_COUNT; i++) {
         char sym[64];
         snprintf(sym, sizeof sym, "click_%s", kSpecs[i].name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && memcmp(exe + kSpecs[i].rva, kSpecs[i].head, 16) == 0) p = exe + kSpecs[i].rva;
+        if (!p && memcmp(exe + kSpecs[i].rva, kSpecs[i].head, 16) == 0) { p = exe + kSpecs[i].rva; fixed[i] = true; }
+        if (!p && (i == S_PUSH || i == S_MODS)) continue;   // inlined on 2.0.101652: handled below
         if (!p) { vp_log("clicks: %s not found on this build, message clicks off", kSpecs[i].name); return false; }
         g_fn[i] = p;
     }
-    if (!loads(exe, g_fn[S_EDIT], 0x130, kEditVtable) || !loads(exe, g_fn[S_REPLY], 0x130, kReplyVtable)) {
+    // The fixed addresses are 2 of 52 look-alike handlers: they must load their own closure vtables.
+    // (The patcher finds them by what their closures call and checks that itself.)
+    if ((fixed[S_EDIT] && !loads(exe, g_fn[S_EDIT], 0x130, kEditVtable)) ||
+        (fixed[S_REPLY] && !loads(exe, g_fn[S_REPLY], 0x130, kReplyVtable))) {
         vp_log("clicks: edit/reply handlers do not load their command vtables, message clicks off");
         return false;
     }
+    if (g_fn[S_PUSH]) {
+        g_push = (push_t)g_fn[S_PUSH];
+    } else {
+        g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
+        g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
+        if (!g_alloc || !g_dealloc) { vp_log("clicks: listeners_push and the allocator not found, message clicks off"); return false; }
+        g_push = &own_push;
+        vp_log("clicks: listener push inlined on this build, Cinder pushes itself");
+    }
     // msg_command_mods starts with `mov eax, [r9 + disp32]` (the modifier block); Shift is 2 bytes in.
-    g_shift_off = *(const uint32_t*)(g_fn[S_MODS] + 12) + 2;
+    // 2.0.101652 inlines it (the block is still at window+0x413e there).
+    g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : kShiftBaseline;
+    int64_t row_id = cinder_field("row_message_id", kRowIdBaseline);
+    if (row_id < 0) { vp_log("clicks: the row's message id offset is unknown on this build, message clicks off"); return false; }
+    g_row_id = (size_t)row_id;
     MH_STATUS st = MH_CreateHook(g_fn[S_ROW], (void*)&row_render_hook, (void**)&g_row_orig);
     if (st == MH_OK) st = MH_EnableHook(g_fn[S_ROW]);
-    vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx)", (unsigned long long)(g_fn[S_ROW] - exe),
-           MH_StatusToString(st), g_shift_off);
+    vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx, message id at row+%#zx)",
+           (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;
     return g_on;
 }
 
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
-    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    if (!g_push || !g_fn[S_HOVERED]) return false;
     g_ui_press = handler;
     __try {
         uint8_t* inter = *(uint8_t**)(div + 8);
-        ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
+        g_push(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -359,11 +403,11 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
-    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    if (!g_push || !g_fn[S_HOVERED]) return false;
     g_ui_hover = handler;
     __try {
         uint8_t* inter = *(uint8_t**)(div + 8);
-        ((push_t)g_fn[S_PUSH])(inter + kMouseMoveList, (void*)(uintptr_t)id, kUiMoveVtable);
+        g_push(inter + kMouseMoveList, (void*)(uintptr_t)id, kUiMoveVtable);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -382,7 +426,7 @@ bool click_actions_last_press(float* x, float* y) {
 // Wraps Phoenix's absolutely positioned element in sret (`height` tall, at the bottom of its parent)
 // in a Div whose right-click is reported as click id `id`, button 2.
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
-    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    if (!g_push || !g_fn[S_HOVERED]) return false;
     g_ui_press = handler;
     __try {
         return native_page_wrap_bottom(sret, height, &add_ctx_listener, &id);
