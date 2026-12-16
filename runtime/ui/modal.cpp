@@ -89,6 +89,7 @@ std::atomic<bool> g_ws_ok{false};
 constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x68, kSlot = 24;
 uint8_t g_ws_type[16];
 bool g_ws_type_ok = false;
+bool g_ws_found = false;   // g_ws came from find_workspace (not yet confirmed by the lookup)
 using TypeIdFn = void (*)(uint8_t* out16, const void* self);
 
 void find_ws_type(const uint8_t* lookup) {
@@ -122,6 +123,10 @@ bool find_workspace(uint8_t (&out)[0x20]) {
             const void* data = *(const void* const*)(slot + 8);
             void* const* vt = *(void* const* const*)(slot + 16);
             if (!data || (uint8_t*)vt < exe || (uint8_t*)vt >= end) continue;
+            // A Box<dyn Any> vtable is {drop, size, align, type_id}: check its shape before calling
+            // type_id, in case an update moved these App fields to something else.
+            uintptr_t size = (uintptr_t)vt[1], align = (uintptr_t)vt[2];
+            if (size == 0 || size > (1u << 20) || align == 0 || align > 4096 || (align & (align - 1))) continue;
             uint8_t* f = (uint8_t*)vt[3];
             if (f < exe || f >= end) continue;
             uint8_t tid[16];
@@ -152,6 +157,7 @@ bool ensure_ws() {
     if (!g_ws_ok) {
         memcpy(g_ws, h, sizeof g_ws);
         g_ws_ok = true;
+        g_ws_found = true;
         vp_log("modal: workspace handle found in the app's entities");
     }
     return true;
@@ -162,6 +168,11 @@ void* lookup_hook(void* out, const void* handle) {
     if (out && handle && *(const uint32_t*)out != 0) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_ws_ok) vp_log("modal: workspace handle captured");
+        else if (g_ws_found && memcmp(g_ws, handle, sizeof g_ws) != 0) {
+            // The handle found in App's entities was not this one: those offsets are off on this build.
+            vp_log("modal: the workspace handle found at start differs from Phoenix's, using Phoenix's");
+        }
+        g_ws_found = false;
         memcpy(g_ws, handle, sizeof g_ws);
         g_ws_ok = true;
     }
