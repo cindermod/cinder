@@ -4,39 +4,55 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Cinder port of Vencord's AccountPanelServerProfile (Devs.Nuckyz, Devs.relitrix).
- * Vencord adds a right-click menu to the account panel. Phoenix's account panel has no menu, but
- * the popout it opens has a "..." menu (Share Profile, Copy User Info): "View Server Profile" goes
- * there, and opens Phoenix's own profile of you in the server you are in, the way the user
- * menu's "Profile" item does in a server.
+ * As in Vencord, right-click your account panel (bottom left) for "View Server Profile": Phoenix's
+ * own profile of you in the server you are in, the way the user menu's "Profile" item opens it.
+ * The same item is also in the account popout's "..." menu. Not ported: "Prioritize Server
+ * Profile" (it would replace the panel's left click).
  */
 
 import { Devs } from "@utils/constants";
 import { getCurrentChannel } from "@utils/discord";
 import definePlugin from "@utils/types";
-import { Menu, UserStore } from "@webpack/common";
+import { ContextMenuApi, Menu, UserStore } from "@webpack/common";
+import { addElementContextMenu, removeElementContextMenu } from "cinder/ui";
+
+function viewServerProfileItem() {
+    const me = UserStore.getCurrentUser();
+    const channel = getCurrentChannel();
+    const guildId = channel?.guild_id ?? channel?.getGuildId?.();
+    if (!me || !guildId) return null;
+    return (
+        <Menu.MenuItem
+            id="vc-ap-view-alternate-popout"
+            label="View Server Profile"
+            // Run by Cinder inside the click: Phoenix's profile view of you in that server.
+            phoenixAction={{ type: "openUserProfile", userId: me.id, guildId, channelId: channel.id }}
+            action={() => { }}
+        />
+    );
+}
+
+function openAccountPanelContextMenu(event: any) {
+    const item = viewServerProfileItem();
+    if (!item) return;   // not in a server: Vencord shows the item disabled
+    ContextMenuApi.openContextMenu(event, () => <Menu.Menu navId="vc-ap-server-profile" onClose={() => { }}>{item}</Menu.Menu>);
+}
 
 export default definePlugin({
     name: "AccountPanelServerProfile",
-    description: "View your profile in the current server from your account panel's popout (its ... menu)",
+    description: "Right click your account panel in the bottom left to view your profile in the current server",
     tags: ["Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.relitrix],
+
+    start() { addElementContextMenu("account-panel", openAccountPanelContextMenu); },
+    stop() { removeElementContextMenu("account-panel", openAccountPanelContextMenu); },
 
     contextMenus: {
         "user-profile-actions"(children, { user }) {
             const me = UserStore.getCurrentUser();
             if (!user || !me || user.id !== me.id) return;
-            const channel = getCurrentChannel();
-            const guildId = channel?.guild_id ?? channel?.getGuildId?.();
-            if (!guildId) return;
-            children.push(
-                <Menu.MenuItem
-                    id="vc-ap-view-alternate-popout"
-                    label="View Server Profile"
-                    // Run by Cinder inside the click: Phoenix's profile view of this user in that server.
-                    phoenixAction={{ type: "openUserProfile", userId: me.id, guildId, channelId: channel.id }}
-                    action={() => { }}
-                />
-            );
+            const item = viewServerProfileItem();
+            if (item) children.push(item);
         },
     },
 });

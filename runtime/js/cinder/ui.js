@@ -63,6 +63,12 @@ function styleOf(type, p) {
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    // position: absolute|relative with top/right/bottom/left in px (others stay auto)
+    if (s.position === "absolute" || s.position === "relative") {
+        st.pos = s.position === "absolute" ? 1 : 0;
+        const inset = ["top", "right", "bottom", "left"].map(k => px(s[k]) ?? null);
+        if (inset.some(v => v !== null)) st.inset = inset;
+    }
     const ov = s.overflowY ?? s.overflow;
     if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
     else if (ov === "hidden" || ov === "clip") st.clip = 1;
@@ -214,6 +220,30 @@ export function describe(tree, clicks = [], prefix = "") {
 // slot -> { renderers: Set<() => tree>, last: string, clicks: number[], epoch: number }
 const slots = new Map();
 let epochs = 0;
+
+// Right-clicks on Phoenix's own elements: addElementContextMenu("account-panel", e => ...) gets a
+// right-click on the account panel (bottom left) as an event, where Vencord patches in
+// onContextMenu; ContextMenuApi.openContextMenu(e, ...) in it opens a menu there. The click ids are
+// ui/ui_inject.cpp's kElementIdBase + the site's index.
+const ELEMENT_IDS = { "account-panel": 0x7fff0001 };
+const elementMenus = new Map();   // name -> Set of handlers
+export function addElementContextMenu(name, fn) {
+    const id = ELEMENT_IDS[name];
+    if (id === undefined) throw new Error(`Cinder has no element "${name}" (known: ${Object.keys(ELEMENT_IDS).join(", ")})`);
+    if (!elementMenus.has(name)) {
+        elementMenus.set(name, new Set());
+        clickFns.set(id, { menu: e => { for (const f of [...elementMenus.get(name) ?? []]) f(e); } });
+        N.uiSet?.(`${name}:context`, "{}");
+    }
+    elementMenus.get(name).add(fn);
+}
+export function removeElementContextMenu(name, fn) {
+    const set = elementMenus.get(name);
+    if (!set?.delete(fn) || set.size) return;
+    elementMenus.delete(name);
+    clickFns.delete(ELEMENT_IDS[name]);
+    N.uiSet?.(`${name}:context`, "");
+}
 
 export function addSlotRenderer(slot, fn) {
     if (!slots.has(slot)) slots.set(slot, { renderers: new Set(), last: "", clicks: [], epoch: ++epochs });

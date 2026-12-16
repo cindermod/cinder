@@ -243,6 +243,22 @@ void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
 }
 const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_press, (void*)&ui_press, (void*)&ui_press};
 
+// A right-click listener on one of Phoenix's own elements (ui_inject's element context menus): a
+// right press is reported like a plugin element's (button 2) and stops there; others go on to Phoenix.
+void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_ui_press || phase != kPhaseBubble) return;
+    Press p = read_press(ev, hitbox, window);
+    if (!p.ok || !p.hovered || p.button == kButtonLeft) return;
+    __try { g_last_press = *(const uint64_t*)(ev + kEvPosition); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    g_ui_press((uint64_t)(uintptr_t)data, 2, p.clicks);
+    stop_guarded(app);
+}
+const void* const kUiCtxPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_ctx_press, (void*)&ui_ctx_press, (void*)&ui_ctx_press};
+void add_ctx_listener(uint8_t* div, void* ctx) {
+    uint8_t* inter = *(uint8_t**)(div + 8);
+    ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
+}
+
 struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
@@ -357,4 +373,16 @@ bool click_actions_last_press(float* x, float* y) {
     memcpy(x, &v, 4);
     memcpy(y, (const uint8_t*)&v + 4, 4);
     return true;
+}
+
+// Wraps Phoenix's absolutely positioned element in sret (`height` tall, at the bottom of its parent)
+// in a Div whose right-click is reported as click id `id`, button 2.
+bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
+    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    g_ui_press = handler;
+    __try {
+        return native_page_wrap_bottom(sret, height, &add_ctx_listener, &id);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }

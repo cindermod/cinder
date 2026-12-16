@@ -354,7 +354,26 @@ window holds a handle at [Window+0x6a0]+0x370 once a server is open, but on the 
 slot holds something else, so it is not a startup source. Untried: find the Workspace in the App's
 entity map by its Box<dyn Any> vtable.
 
-## Right-clicks on Phoenix's own elements (tried: the account panel)
+## Right-clicks on Phoenix's own elements (implemented: the account panel)
+
+Done for the account panel (`addElementContextMenu("account-panel", ...)` in cinder/ui, used by
+AccountPanelServerProfile; checked live: menu on right-click, left click still opens the popout,
+nothing under the profile modal, nothing with the plugin off). How it works, in
+native_page_wrap_bottom: the panel's element (ui_site_account_panel's sret) goes into a wrapper
+Div that is itself absolute (right/bottom/left 0, 64 px high), so it covers the same box; after the
+panel comes an overlay Div, absolute with inset 0, which holds the mouse-down listener. The overlay
+is painted last, so its hitbox is the topmost there and is "hovered" whenever the panel is visible
+under the mouse; it does not occlude, so the panel keeps its own hover and clicks, and a modal or
+popout over it (which occludes) makes it not hovered. A first try with a plain bounds check on the
+wrapper's hitbox also fired under the profile modal, hence the overlay.
+
+StyleRefinement offsets this needed (2.0.101321), from diffing a fresh column's style box against
+the panel subtree's and then confirmed by the wrapper's live bounds (origin (0, 711), 375 x 64):
+`position` Option<Position> at 0x275 (Relative 0, Absolute 1, None 2) and `inset`
+Edges<Option<Length>> at 0x1c8 (top, right, bottom, left; {u32 tag, f32}, tag 0 = px, 0xfffffffe =
+None). Plugin elements get CSS `position` and `top`/`right`/`bottom`/`left` from these too.
+
+### Earlier attempt
 
 Wrapping the account panel's element (ui_site_account_panel) in a Div with a mouse-down listener
 does deliver the right press, but never as hovered: the panel is absolutely positioned, so the

@@ -23,6 +23,7 @@
 #include "ui/ui_inject.h"
 extern void vp_log(const char* fmt, ...);
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
+bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 
 namespace {
@@ -81,7 +82,13 @@ struct Site {
     const char* before;    // slot drawn above the element, or nullptr
     const char* after;     // slot drawn below it
     bool (*only)(void* a1, void* a2);   // nullptr: always; else only when it returns true
+    // Right-clicks on the element itself go to JS (cinder/ui addElementContextMenu) while the
+    // pseudo-slot "<context>:context" is set, as click id kElementIdBase + the site's index. The
+    // element is absolutely positioned at the bottom of its parent, context_height tall.
+    const char* context = nullptr;
+    float context_height = 0;
 };
+constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 // Server list (rail.rs): one item per call, (out, RailView*, index, ...). Items are a slice at
@@ -104,7 +111,7 @@ const Site kSites[] = {
      nullptr, "serverlist-above", &rail_home},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
     {"account_panel", 0x663d229, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x19,0x00},
-     "accountpanel-above", nullptr, nullptr},
+     "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", 0x6e6d3e8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8},
      "typing-above", "typing-below", nullptr},
@@ -120,6 +127,11 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
     t_site = kSites[I].name;
     void* r = g_orig[I](sret, a1, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
     t_site = outer;
+    if (kSites[I].context && !g_failed && native_page_ready() && slot((std::string(kSites[I].context) + ":context").c_str())) {
+        // Before the slots, so the listener covers Phoenix's element only.
+        if (!click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press))
+            vp_log("ui: wrapping %s for its context menu failed", kSites[I].name);
+    }
     if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }

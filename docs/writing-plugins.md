@@ -127,7 +127,8 @@ so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cind
 row when their children flow inline and a column when they stack (`display: flex` with
 `flexDirection` picks it explicitly). Supported style: `justifyContent`, `alignItems`, `color`, `background(Color)`, `fontSize`,
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
-`height`, `maxHeight`, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
+`height`, `maxHeight`, `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
+in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
 offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
@@ -197,6 +198,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   (an item, a click elsewhere, Esc). It needs a click on a plugin element first (the position) and
   Phoenix's workspace handle, which it learns at the first navigation (opening a server, channel
   or DM); a menu asked for before that is dropped.
+- Right-clicks on Phoenix's own elements, where Vencord patches an `onContextMenu` into Discord's
+  component: `addElementContextMenu(name, handler)` / `removeElementContextMenu(name, handler)`
+  from `cinder/ui` (in `start`/`stop`). The handler gets the right-click as an event, so
+  `ContextMenuApi.openContextMenu(e, ...)` opens a menu there. Elements: `"account-panel"` (your
+  name and avatar bottom left; AccountPanelServerProfile uses it). Left clicks still go to Phoenix,
+  and a right-click under a modal or popout does not count.
   `"dev-context"` is Phoenix's role menu (right-click a role in a profile), with `{ id }` = the role id.
   Here `children` starts empty: these menus can only take additions, which go at the end of the
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu

@@ -1004,6 +1004,46 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+// Like native_page_wrap, for an element that is absolutely positioned (a plain wrapper would lay
+// out at 0 x 0 and the element be placed against it): the wrapper is absolute too, at the bottom of
+// the same parent, full width and `height` tall. `decorate` gets an overlay over the element (also
+// absolute, inset 0) rather than the wrapper: painted after the element, its hitbox is the topmost
+// one there, so it is "hovered" whenever the element is visible under the mouse (it does not
+// occlude, so the element keeps its own hover and clicks), and not under a modal or popout.
+// StyleRefinement on 2.0.101321 (see tree_style): position Option<Position> at 0x275 (Relative 0,
+// Absolute 1, None 2), inset Edges<Option<Length>> at 0x1c8 (top, right, bottom, left; {u32 tag,
+// f32}, tag 0 = px, 0xfffffffe = None), height at 0x1f0.
+bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !any) return false;
+    DivBuf d, t;
+    column(d, 0);
+    uint8_t* inter = *(uint8_t**)(d.b + 8);
+    uint8_t* S = inter ? *(uint8_t**)(inter + 0x410) : nullptr;
+    if (!S) return false;
+    auto len = [&](size_t off, float v) { uint32_t tag = 0; memcpy(S + off, &tag, 4); memcpy(S + off + 4, &v, 4); };
+    S[0x275] = 1;
+    len(0x1c8 + 8, 0);    // right
+    len(0x1c8 + 16, 0);   // bottom
+    len(0x1c8 + 24, 0);   // left
+    len(0x1f0, height);
+    fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
+    if (decorate) {
+        DivBuf o;
+        column(o, 0);
+        uint8_t* oi = *(uint8_t**)(o.b + 8);
+        uint8_t* O = oi ? *(uint8_t**)(oi + 0x410) : nullptr;
+        if (O) {
+            S = O;
+            S[0x275] = 1;
+            for (int e = 0; e < 4; e++) len(0x1c8 + 8 * e, 0);
+            decorate(o.b, ctx);
+            add_div(t, o);
+        }
+    }
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return true;
+}
+
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
 void* native_alloc(size_t align, size_t size) {
     if (!g_ready) return nullptr;
@@ -1193,6 +1233,10 @@ constexpr size_t kStyleBox = 0x410;
 constexpr size_t kTextColor = 0x88, kFontWeight = 0x30, kFontSize = 0x38, kPadding = 0x198, kMargin = 0x218,
                  kWidth = 0x1e8, kHeight = 0x1f0, kBackground = 0x150, kRadius = 0x130, kJustify = 0x27c,
                  kAlignItems = 0x279, kCursor = 0x27d, kOverflowX = 0x270, kOverflowY = 0x271, kMaxHeight = 0x210;
+// position: Option<Position> (taffy: Relative 0, Absolute 1; 2 = None); inset: Edges<Option<Length>>
+// top, right, bottom, left (unset sides keep their None). Found by native_page_wrap_bottom's test:
+// an absolute box with right/bottom/left 0 spans its parent's width at the bottom.
+constexpr size_t kPosition = 0x275, kInset = 0x1c8;
 // Interactivity: element_id (Option<ElementId>; tag byte 0xff = None, 2 = Name with a SmolStr at +8),
 // seen in mana's Scroll component (0x98d8050), which gives its div the id "mana-scroll" when it has
 // none. gpui keeps a scrolled element's offset in element state, which needs an id.
@@ -1252,6 +1296,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
     if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
+    if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
+        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
     if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
     // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
     // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
