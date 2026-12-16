@@ -436,6 +436,15 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // DM rows: the render (dms.rs) reads its row struct at +0x48/+0x58/+0x78 and its view at
     // +0x198/+0x1b8/+0x1c8 on both builds; the hook checks the ids it reads.
     { extern bool dm_row_install(); dm_row_install(); }
+    // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
+    // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
+    { extern bool member_row_install(); member_row_install(); }
+    // Voice name colours: the voice user row still takes 9 arguments with the user id at
+    // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
+    { extern bool role_colors_install(); role_colors_install(); }
+    // Channel list names: the text row builder takes 7 arguments on both builds; its item's
+    // name and id offsets are read per build (fields channel_item_name/channel_item_id).
+    { extern bool channel_list_install(); channel_list_install(); }
     if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
@@ -457,10 +466,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     { extern bool click_actions_install(); click_actions_install(); }
     { extern bool composer_install(); composer_install(); }
-    { extern bool role_colors_install(); role_colors_install(); }
     { extern bool nav_menus_install(); nav_menus_install(); }
-    { extern bool channel_list_install(); channel_list_install(); }
-    { extern bool member_row_install(); member_row_install(); }
     { extern bool modal_install(); modal_install(); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
     { extern bool notice_install(uint8_t*); notice_install(exe); }
