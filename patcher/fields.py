@@ -45,7 +45,9 @@ ALT_WINDOWS = {
     "channel_item_id": [{"pattern": ["mov r, r", "mov r, qword ptr m", "mov qword ptr m, r", "mov byte ptr m, i"],
                          "at": 1, "what": "disp"}],
     # 2.0.101652: the name SmolStr cloned inline: `xor edi, edi; lea rdx, [rbx + 0x68]; cmp byte ptr [rbx + 0x68], 0x19`
-    "channel_item_name": [{"pattern": ["xor r, r", "lea r, m", "cmp byte ptr m, i"], "at": 1, "what": "disp"}],
+    # (7 instructions: the 3 around the lea alone also match an unrelated site on 2.0.101321)
+    "channel_item_name": [{"pattern": ["mov r, i", "jmp i", "xor r, r", "lea r, m", "cmp byte ptr m, i", "je i",
+                                       "mov r, qword ptr m"], "at": 3, "what": "disp"}],
 }
 
 _MEM = re.compile(r"\[[^\]]*\]")
