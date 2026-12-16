@@ -23,6 +23,7 @@
 #include "ui/ui_inject.h"
 extern void vp_log(const char* fmt, ...);
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
+bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 
 namespace {
 
@@ -43,6 +44,9 @@ void on_press(uint64_t id, int button, uint64_t) {
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
+    if (g_click) g_click(id, on ? 3 : 4);
+}
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
     __try {
@@ -338,6 +342,7 @@ void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
+void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 

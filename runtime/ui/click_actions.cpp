@@ -19,6 +19,7 @@
 #include <cstring>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include "MinHook.h"
 #include "core/settings.h"
@@ -51,6 +52,7 @@ constexpr uint32_t kPaneTypeIdRva = 0x142dc4b0;   // ChatPaneView's TypeId; its 
 const char kPaneName[] = "discord_desktop_chat::chat::pane::ChatPaneView";
 constexpr size_t kRowId = 0x7d0;                   // message id in the row
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
+constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10;
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
@@ -203,6 +205,30 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
 void __fastcall noop_drop(void*) {}
 const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&row_press, (void*)&row_press, (void*)&row_press};
 
+// Plugin elements with onMouseEnter / onMouseLeave: a mouse-move listener (it sees every move in the
+// window) that reports when the element's hitbox starts or stops being hovered.
+void (*g_ui_hover)(uint64_t id, bool on) = nullptr;
+std::unordered_map<uint64_t, bool> g_hovered;   // id -> hovered as last reported (UI thread only)
+std::atomic<int> g_move_logs{0};
+int hovered_guarded(const void* hitbox, void* window) {
+    __try { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    uint64_t id = (uint64_t)(uintptr_t)data;
+    if (!g_ui_hover || phase != kPhaseBubble) return;
+    int h = hovered_guarded(hitbox, window);
+    if (g_move_logs.load() < 2) { g_move_logs++; vp_log("ui hover: first move event (id %llu, hovered %d)", (unsigned long long)id, h); }
+    if (h < 0) return;
+    // Ids are new with each render of the tree, so the first state seen for an id is always
+    // reported; the JS side keeps the hovered state under a key that outlives renders.
+    auto it = g_hovered.find(id);
+    if (it != g_hovered.end() && it->second == (h == 1)) return;
+    if (g_hovered.size() > 4096) g_hovered.clear();
+    g_hovered[id] = h == 1;
+    g_ui_hover(id, h == 1);
+}
+const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_move, (void*)&ui_move, (void*)&ui_move};
+
 // Plugin elements with onClick (ui/ui_inject.cpp): the closure data is the click id.
 void (*g_ui_press)(uint64_t id, int button, uint64_t clicks) = nullptr;
 void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
@@ -302,6 +328,19 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
     __try {
         uint8_t* inter = *(uint8_t**)(div + 8);
         ((push_t)g_fn[S_PUSH])(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
+bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
+    if (!g_fn[S_PUSH] || !g_fn[S_HOVERED]) return false;
+    g_ui_hover = handler;
+    __try {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        ((push_t)g_fn[S_PUSH])(inter + kMouseMoveList, (void*)(uintptr_t)id, kUiMoveVtable);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

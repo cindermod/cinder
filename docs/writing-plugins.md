@@ -140,7 +140,8 @@ with no token, so only public images work (Discord's CDN, Spotify covers, ...); 
 frame) and BMP decode, and Discord CDN `.webp` links are asked for as PNG. Until it loads the box is
 empty. `onClick` works on it. `openImageModal({ url, width, height })` from `@utils/discord` shows a picture in a
 modal (fitted into 800 x 560) with Discord's "Open in Browser" link.
-`onClick` works on any element (left and right button, `event.button` 0 or 2). `<input>` (text
+`onClick` (left button), `onContextMenu` (right button), `onMouseEnter` and `onMouseLeave` work on
+any element, as in the browser (a hover style is done with state set in the last two). `<input>` (text
 types) and `<textarea>` are Phoenix's own text fields: `value`, `defaultValue`, `placeholder`,
 `onChange`/`onInput` (the event's `currentTarget.value`), and `width` in `style`; `TextInput` and
 `TextArea` from `@webpack/common` work as in Discord (`onChange(value, name)`). A field keeps its

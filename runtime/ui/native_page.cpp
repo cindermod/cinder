@@ -39,6 +39,7 @@ extern int cinder_import_vencord(const std::string& text);   // core/import_venc
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 
 namespace {
 
@@ -1172,10 +1173,16 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
     uint64_t id = n.value("click", (uint64_t)0);
     tree_style(out, st);
     if (id && click) {
-        click(out.b, id);
-        uint8_t* inter = *(uint8_t**)(out.b + 8);
-        uint8_t* S = inter ? *(uint8_t**)(inter + 0x410) : nullptr;   // kStyleBox
-        if (S) S[0x27d] = 5;   // kCursor: pointer
+        // "ptr": onClick / onContextMenu (pointer cursor, mouse-down listener); "hv": onMouseEnter /
+        // onMouseLeave (mouse-move listener). Older descriptions have neither: a click.
+        bool ptr = n.value("ptr", 1) != 0, hv = n.value("hv", 0) != 0;
+        if (ptr) {
+            click(out.b, id);
+            uint8_t* inter = *(uint8_t**)(out.b + 8);
+            uint8_t* S = inter ? *(uint8_t**)(inter + 0x410) : nullptr;   // kStyleBox
+            if (S) S[0x27d] = 5;   // kCursor: pointer
+        }
+        if (hv) ui_inject_add_hover(out.b, id);
     }
 }
 
