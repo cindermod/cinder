@@ -1,69 +1,101 @@
 # When Discord updates
 
-Cinder hooks and calls Phoenix's own (Rust, stripped) functions. Their addresses move with every
-build, so nothing in the runtime should depend on a fixed address alone. This is how the addresses
-are found, what is still fixed, and what to do when a new Phoenix build comes out.
+Cinder hooks and calls Phoenix's own (Rust, stripped) functions and reads its structs. Function
+addresses move with every build, and struct fields move with many. This is how both are found,
+what happened on the first real update (2.0.101321 to 2.0.101652, December 2026), and what to do
+when a new Phoenix build comes out.
 
 ## How addresses are found
 
 `patcher/update.py` copies the newest installed Phoenix build, patches it, and writes
-`vp-symbols.json` next to `vpcore.dll`: every function and data address the runtime asks for
-(`cinder_symbol` / `cinder_symbol_opt`), each with the first 16 bytes found there. The runtime
-checks those bytes before it uses an address, so a wrong or stale entry is skipped, never called.
+`vp-symbols.json` next to `vpcore.dll`: the build's version, every function and data address the
+runtime asks for (`cinder_symbol` / `cinder_symbol_opt`, each with the first 16 bytes found there),
+and the struct offsets found for that build (`"fields"`). The runtime checks a function's bytes
+before it uses the address, so a wrong or stale entry is skipped, never called.
 
 The addresses come from `patcher/phxpatch.py`:
 
 - **Scans** (`sym_*` finders): string references, call graphs and instruction shapes, for the
-  gateway, REST client, text painting, settings sidebar and similar. Slow (minutes), but they do
-  not depend on the exact bytes of a function.
-- **Patterns** (`patcher/native_patterns.py`, made by `patcher/gen_native_patterns.py`): the start of
-  each function with everything that moves between builds masked out (call targets, RIP-relative
-  displacements), long enough to fit one function only. When a pattern also fits other functions,
-  it is pinned: a call in it must land on another symbol, the data an operand points at must hold
-  given bytes, or the function must sit at a fixed distance from a sibling. Identical copies of a
-  function (Rust emits many) count as one; such a symbol is only ever called, never hooked.
-- **Derived symbols**, checked two ways where a wrong answer would be called:
-  - `modal_open`, `modal_close`, `context_menu_open`: each function's own pattern, and it must be
-    stored in Phoenix's workspace hook table by the one function that fills it (a run of
-    `lea r11, [rip+fn]; mov [rcx+slot], r11`).
-  - `modal_opts_vtable_lea`: the `lea` that passes the modal options vtable to the opener (the
-    runtime reads its target; a vtable's own bytes are relocated pointers and cannot be checked).
-  - `chat_pane_type_id`: ChatPaneView's TypeId, found by its type name; every copy must agree.
-  - `theme_tokens_json`: Phoenix's built-in theme file in `.rdata`.
+  gateway, REST client, text painting, settings sidebar and similar. They describe the shape of
+  the code, not its bytes, but compiler changes still break some (see below).
+- **Patterns** (`patcher/native_patterns.py`, made by `patcher/gen_native_patterns.py`): the start
+  of each function with everything that moves between builds masked out, long enough to fit one
+  function only, pinned by calls, data or a neighbour when it also fits others. Each pattern also
+  carries what the function references (`refs`: the Discord source files named by its panic
+  Locations, the start of its string literals); a hit must share one of them, so a short prologue
+  cannot land on an unrelated function.
+- **Derived symbols**, checked two ways where a wrong answer would be called (`modal_open`,
+  `modal_close`, `context_menu_open` through Phoenix's workspace hook table;
+  `modal_opts_vtable_lea`; `chat_pane_type_id`; `theme_tokens_json`).
+- **Detection check** `client_mods_false`: not used by the runtime. It confirms that Phoenix still
+  sets SuperProperties' `has_client_mods` to a constant false; update.py prints a WARNING if not
+  (see `docs/detections.md`).
 
-On the build the patterns were made from (`GENERATED_FOR`), the patterns alone are used for the
-symbols that also have a scan (about 25 s for all of them). On any other build the scan decides
-and a pattern that disagrees is reported as stale.
+## Struct offsets
 
-## What is still fixed
+The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
+moved many of them: message menu items grew from 0x210 to 0x218 bytes, the message pointer in the
+menu context went from +0x38 to +0x40, settings window fields moved (+0x65c to +0x614), the gateway
+transport grew by 0x10, the app state's DM list moved (+0x4d90 to +0x4800).
 
-Each of these is checked before use (bytes, or a type name) and switches its feature off when the
-check fails; none of them is used blindly.
+So the runtime knows which build its constants were checked on (`kCinderBaseline` in
+`runtime/core/symbols.h`). On any other build every subsystem that still uses fixed offsets stays
+off and says so in the log (`... off: its struct offsets are checked on phoenix-2.0.101321, not on
+...`); the Cinder settings window still opens. A subsystem comes back on a new build once its
+offsets come from `cinder_field(name, baseline)` instead of constants.
 
-- The 2.0.101321 addresses kept in the runtime as fallbacks (`k...Rva` constants and the `{name, rva,
-  head}` tables): used only when the symbol is missing from the map.
-- `msg_edit_handler`, `msg_reply_handler` (2 of 52 identical-looking command handlers) and
-  `listeners_push` (2 copies) in `runtime/ui/click_actions.cpp`: no pattern can tell them apart.
-- `volume_slider_call_ret` (VolumeBooster): a return address inside the volume menu.
-- Struct offsets (GPUI's `StyleRefinement`, `Window`, `App` fields, Phoenix's view structs). These
-  cannot be anchored by a pattern; the code reading them checks what it reads (sizes, ranges, type
-  ids) and logs and stops when it does not fit.
+`patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
+that uses the offset; it becomes a window of instructions around it with registers,
+displacements and immediates dropped, grown until it is unique in that function. On another build
+the same window is found in the same (matched) function and the operand is read there. Fields
+that live only in stack-built values (for example the menu item's label and id) have no such
+instruction; the runtime learns those from the values themselves (a known id such as "reply" is
+an inline SmolStr, a label is a static SmolStr) and stops when they do not fit.
+
+## Finding functions on a new build
+
+`patcher/port_symbols.py old.exe old-map.json new.exe new-map.json out.json [names.json]` finds
+the functions the new build's map lacks:
+
+- candidates from independent sources (functions referencing the same source files or strings,
+  callers of known callees, callees of known callers; a source naming more than 50 functions is
+  dropped), ranked by how many sources name them, then by a score (instruction sequences with
+  registers and offsets dropped, shared references, size, constants, and whether the known
+  callees are called at their new addresses);
+- the bar is calibrated on the pairs both maps already have; callee pairs of matched functions
+  (aligned call sites, scored themselves) feed the next round;
+- each match is then checked independently: run in reverse (the new function's candidates on the
+  old build must rank the old one first) and the old callers whose new addresses are known must
+  call the new one; a match failing either is "doubtful".
+
+It is a ranker for review, not an auto-porter: "found" pairs still go through the generator's
+own check before they ship.
+
+## What happened on 2.0.101652
+
+- 13 scans failed, each for a compiler or code change: an extra wrapper above the REST future,
+  a moved field the gateway scan keyed on (+0x338 to +0x348), the tokio context getter and the
+  menu iterator thunk inlined into their callers, `and [rcx+0x18], 0` becoming `mov`, the menu
+  item-id list gaining "edit", the settings gate byte moving (`shr rdx, 0x30` to `0x38`). All 13
+  now describe a shape that holds on both builds.
+- 87 of 197 symbols resolved before those fixes, 100 after. Two pattern hits were wrong
+  (dm_row_render on the Nitro trial upsell, ui_site_chatbar_emoji on a devtools panel); the
+  `refs` check removes both.
+- port_symbols.py found 31 of the 51 functions the runtime uses that were still missing, every
+  one passing both checks; 8 more are ranked but undecided and 12 have no candidates (mostly small
+  helpers inlined or merged on the new build).
 
 ## On a new Phoenix build
 
-1. Run `python patcher/update.py`. It lists every symbol it could not find; optional ones only
-   switch their feature off (`[name] not found, feature off: ...`).
-2. A pattern that no longer fits: open the old and new exe side by side, find the function again
-   (its callers, strings, or the scan that finds its neighbours), put its new address in `FUNCS`
-   in `gen_native_patterns.py` (or the runtime table it comes from) and run
-   `python patcher/gen_native_patterns.py <new Discord.exe> <old vp-symbols.json>`. The generator
-   checks its own output: every pattern must resolve to the address it was made from
-   (`CHECK FAILED` otherwise).
-3. Read the runtime log (`%LOCALAPPDATA%\Cinder\vpcore.log`) after a start: lines such as
-   `... not found on this build`, `... not as expected`, `bytes ... do not match this build` name
-   what is off. `modal: hooks from the symbol map` / `from the fixed table` says which path the
-   modal hooks took.
-
-Only one Phoenix build (2.0.101321) has been available so far, so the patterns and derived
-symbols are checked on that build only: every one resolves to the address it was made from. How
-many survive the next build is untested.
+1. Copy the new `Discord.exe` next to the old one under `_ref/` (gitignored) and run the symbol
+   finders on both (`phxpatch.symbols`). On the old build they must still give the old map.
+2. Fix failing scans one root cause at a time; keep each finder correct on both builds.
+3. Run `port_symbols.py` for what is still missing; check every "found" by hand where it is a
+   hook target (a hook must sit on the copy Phoenix calls, not an identical twin).
+4. Put the confirmed addresses into the generator's per-build function list and regenerate
+   `native_patterns.py`; each pattern must resolve on both builds.
+5. Compare struct offsets: align each matched function pair and list the displacements that
+   changed; port the fields each runtime subsystem uses (`fields.py` anchors or runtime
+   learning), then let that subsystem start on the new build.
+6. Check the runtime log after a start: `... off: its struct offsets are checked on ...`,
+   `field ...: not found`, `bytes ... do not match this build` name what is still off.
