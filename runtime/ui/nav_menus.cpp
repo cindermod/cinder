@@ -34,6 +34,8 @@
 
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
+void* modal_key_new();   // ui/modal.cpp
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
@@ -248,6 +250,39 @@ void append_a(void* vec, const Ctx& c) {
         ((push_t)g_fn[PUSH_A])(vec, buf);   // moves the item into the Vec
     }
 }
+
+// ---- menus opened by plugins (ContextMenuApi.openContextMenu)
+// Phoenix's hook table (the one modals use, ui/modal.cpp) has the context menu opener at +0x6c8:
+// open(&WeakEntity<Workspace>, SmolStr* key, f32 x, f32 y, Vec<item 0x210>* items, App*); the role
+// menu (role_open) is one caller, with the key "pb-role-menu-<id>". Key and items are moved in.
+// The items are the user menu's 0x210-byte items, made by append_a from the plugin's menu (nav
+// "cinder-open:<n>", which the JS side serves); it runs on the UI thread between frames.
+constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenCtxSlot = 0x6c8, kOpenCtxRva = 0x649b810;
+using open_ctx_t = void(__fastcall*)(const void* ws, void* key, float x, float y, void* items, void* app);
+using smol_new_t = void(__fastcall*)(void* out, const char* p, size_t n);
+
+}  // namespace
+
+bool nav_menu_open(const std::string& nav, float x, float y) {
+    if (!g_fn[ITEM_NEW] || !g_fn[PUSH_A]) return false;
+    return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
+        uint8_t* exe = cinder_exe_base();
+        void* fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
+        if (fn != exe + kOpenCtxRva) { vp_log("menus: the context menu opener is not as expected, openContextMenu off"); return; }
+        if (g_failed_a) { vp_log("menus: user menu items are off, openContextMenu off"); return; }
+        alignas(8) u64 items[3] = {0, 0x10, 0};   // an empty Vec (dangling pointer; push allocates)
+        append_a(items, Ctx{intern(nav), 0, 0});
+        if (!items[2]) { vp_log("menus: %s has no items", nav.c_str()); return; }
+        auto smol_new = (smol_new_t)modal_key_new();   // the SmolStr constructor modal keys use
+        if (!smol_new) { vp_log("menus: no SmolStr constructor, openContextMenu off"); return; }
+        alignas(8) uint8_t key[0x18];
+        std::string k = "cinder-" + nav;
+        smol_new(key, k.data(), k.size());
+        ((open_ctx_t)fn)(ws, key, x, y, items, app);
+    });
+}
+
+namespace {
 
 template <int I>
 u64 __fastcall build_hook(ARGS20) {

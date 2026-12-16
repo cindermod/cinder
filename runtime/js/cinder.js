@@ -654,7 +654,34 @@
         "user-context": props => props.channel ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
         "gdm-context": () => ["mark-channel-read", "leave-channel"],
     };
+    // ContextMenuApi.openContextMenu: the menu is rendered once, kept under its own navId and opened
+    // by the native side as a Phoenix menu at the last press on a plugin element, which asks
+    // navMenu for its items like any other menu.
+    const openMenus = new Map();   // "cinder-open:<n>" -> rendered menu
+    let openSeq = 0;
+    function openContextMenu(event, render) {
+        const navId = `cinder-open:${++openSeq}`;
+        let tree;
+        try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
+        catch (e) { report("openContextMenu", e); return; }
+        openMenus.set(navId, tree);
+        for (const k of openMenus.keys()) { if (openMenus.size <= 8) break; openMenus.delete(k); }
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (no click on a plugin element yet)");
+    }
+
     function navMenu(navId, a, b) {
+        if (navId.startsWith("cinder-open:")) {
+            const stock = new Set(), added = [], out = [];
+            collect(openMenus.get(navId), stock, added);
+            for (const it of added) {
+                actions.set(`Cinder\0${navId}|${it.id}`, it.action);
+                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger" });
+            }
+            return JSON.stringify(out);
+        }
         const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
         const out = [];
         for (const p of plugins) {
@@ -982,7 +1009,7 @@
             return parts.join("  ·  ");
         },
 
-        messageMenu, menuAction, navMenu,
+        messageMenu, menuAction, navMenu, openContextMenu,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),

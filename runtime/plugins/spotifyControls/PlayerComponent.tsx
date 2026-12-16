@@ -8,7 +8,8 @@
 // album (click opens them in Spotify), a seek bar made of clickable segments, and the five buttons.
 
 import { openImageModal } from "@utils/discord";
-import { useState } from "@webpack/common";
+import { copyWithToast } from "@utils/clipboard";
+import { ContextMenuApi, Menu, useState } from "@webpack/common";
 
 import { settings } from ".";
 import { SpotifyStore } from "./SpotifyStore";
@@ -92,6 +93,36 @@ function SeekBar() {
     );
 }
 
+// Vencord's menus (right-click on a link or the cover). The cover menu's volume slider is left out:
+// Phoenix menus made by Cinder have plain items only.
+function CopyContextMenu({ type, name, path }: { type: string; name: string; path: string; }) {
+    return (
+        <Menu.Menu navId="spotify-copy-menu" onClose={() => { }} aria-label={`Spotify ${type} Menu`}>
+            <Menu.MenuItem id="vc-spotify-copy-name" label={`Copy ${type} Name`} action={() => copyWithToast(name)} />
+            <Menu.MenuItem id="vc-spotify-copy-link" label={`Copy ${type} Link`} action={() => copyWithToast("https://open.spotify.com" + path)} />
+            <Menu.MenuItem id="vc-spotify-open" label={`Open ${type} in Spotify`} action={() => SpotifyStore.openExternal(path)} />
+        </Menu.Menu>
+    );
+}
+
+function AlbumContextMenu({ track }: { track: any; }) {
+    return (
+        <Menu.Menu navId="spotify-album-menu" onClose={() => { }} aria-label="Spotify Album Menu">
+            <Menu.MenuItem id="open-album" label="Open Album" action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
+            <Menu.MenuItem id="view-cover" label="View Album Cover" action={() => openImageModal(track.album.image)} />
+        </Menu.Menu>
+    );
+}
+
+// Vencord's makeLinkProps: a click opens it in Spotify, a right-click opens the copy menu.
+function linkProps(type: "Song" | "Artist" | "Album", condition: unknown, name: string, path: string) {
+    if (!condition) return {};
+    return {
+        onClick: () => SpotifyStore.openExternal(path),
+        onContextMenu: (e: any) => ContextMenuApi.openContextMenu(e, () => <CopyContextMenu type={type} name={name} path={path} />),
+    };
+}
+
 function Info() {
     const track = SpotifyStore.track!;
     const artists = track.artists.filter(a => a.name);
@@ -101,17 +132,17 @@ function Info() {
         if (room <= 0) return;
         const name = clip(a.name, room);
         room -= name.length + 2;
-        parts.push(<span style={{ color: WHITE }} onClick={a.id ? () => SpotifyStore.openExternal(`/artist/${a.id}`) : undefined}>{name}</span>);
+        parts.push(<span style={{ color: WHITE }} {...linkProps("Artist", a.id, a.name, `/artist/${a.id}`)}>{name}</span>);
         if (i !== artists.length - 1 && room > 0) parts.push(", ");
     });
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <span style={{ color: WHITE, fontWeight: 600 }} onClick={track.id ? () => SpotifyStore.openExternal(`/track/${track.id}`) : undefined}>{clip(track.name, 30)}</span>
+            <span style={{ color: WHITE, fontWeight: 600 }} {...linkProps("Song", track.id, track.name, `/track/${track.id}`)}>{clip(track.name, 30)}</span>
             {artists.length > 0 && <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>{"by "}{parts}</div>}
             {track.album.name && (
                 <div style={{ display: "flex", flexDirection: "row", color: MUTED, fontSize: 13 }}>
                     {"on "}
-                    <span style={{ color: WHITE }} onClick={track.album.id ? () => SpotifyStore.openExternal(`/album/${track.album.id}`) : undefined}>{clip(track.album.name, 34)}</span>
+                    <span style={{ color: WHITE }} {...linkProps("Album", track.album.id, track.album.name, `/album/${track.album.id}`)}>{clip(track.album.name, 34)}</span>
                 </div>
             )}
         </div>
@@ -139,7 +170,8 @@ export function Player() {
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)} />}
+                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}
+                    onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => <AlbumContextMenu track={track} />)} />}
                 <Info />
             </div>
             <SeekBar />

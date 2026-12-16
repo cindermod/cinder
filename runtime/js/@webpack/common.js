@@ -3,6 +3,9 @@ const C = globalThis.__cinder;
 const N = globalThis.__native;
 
 export const Menu = C.Menu;
+// Vencord's ContextMenuApi: openContextMenu(event, render) opens the rendered Menu as a Phoenix menu
+// where the plugin element was clicked; Phoenix closes it (an item click, a click elsewhere, Esc).
+export const ContextMenuApi = { openContextMenu: (event, render) => C.openContextMenu(event, render), closeContextMenu() {} };
 export const React = {
     createElement: C.h, Fragment: C.Fragment, useState: C.useState, useEffect: C.useEffect, useLayoutEffect: C.useEffect,
     useMemo: C.useMemo, useCallback: C.useCallback, useRef: C.useRef, useReducer: C.useReducer,

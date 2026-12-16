@@ -19,11 +19,11 @@ for /d %%p in (plugins\*) do call :compile %%p || exit /b 1
 mkdir out\obj\gen
 cl %CF% out\gen\js_bundle.cpp /Fo:out\obj\gen\ >out\obj\cl.log 2>&1 || (type out\obj\cl.log & exit /b 1)
 mkdir out\obj\minhook
-cl %CF% %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c /Fo:out\obj\minhook\ >nul || exit /b 1
+cl %CF% %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c /Fo:out\obj\minhook\ >out\obj\minhook.log 2>&1 || (type out\obj\minhook.log & exit /b 1)
 set OBJS=
 for /r out\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
 for %%f in (out\qjs\*.obj) do call set OBJS=%%OBJS%% "%%f"
-link /nologo /DLL /MAP:out\vpcore.map /OUT:out\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >nul || exit /b 1
+link /nologo /DLL /MAP:out\vpcore.map /OUT:out\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >out\link.log 2>&1 || (type out\link.log & exit /b 1)
 echo built out\vpcore.dll
 exit /b 0
 
