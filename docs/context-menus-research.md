@@ -328,3 +328,22 @@ menu; they are probably the server settings role list and mention menus.
 - The message record passed to the builder: id at `+0x1e8`, channel `+0x1f0`, guild `+0x2b8`.
 - Cinder hooks the builder as `menu_search_result_build` and appends the message menu's plugin items after
   it returns (only while FullSearchContext is on).
+
+## Menus opened by plugins (ContextMenuApi.openContextMenu)
+
+Seen live (role menu, 2.0.101321): `role_open` `0x10c058c` gets the table from `0x8353a74(App)` and
+calls its entry at `+0x6c8`, which is `0x649b810` in the same static hook table as the modal
+open/close (RVA `0x1c6d73d8`, `+0x658` / `+0x698`):
+`open(&WeakEntity<Workspace>, SmolStr* key, f32 x, f32 y, Vec<item 0x210>* items, App*)`.
+- The first argument was byte-for-byte the Workspace handle `ui/modal.cpp` captures.
+- The key was `"pb-role-menu-<role id>"`; `role_open` turns its `String` into the SmolStr with
+  `0x18425` = `0xaefc9a9(out, ptr, len)` plus dropping the String, so Cinder calls `0xaefc9a9` itself.
+- x, y: window coordinates of the click (776, 600 for a click at the role).
+- Key and items are moved in. The items are the user menu's 0x210-byte items; Cinder fills an
+  empty Vec `{0, dangling, 0}` with them through Phoenix's own push (`append_a`).
+
+The search result menu goes through another opener (`0x9ef66f` -> `0x678b8d9`), not this one; the
+role menu's path was the one that could be called from outside a closure.
+
+Cinder runs the call on the UI thread between frames (the modal message window), at the window
+position of the last press on a plugin element (the mouse-down event's position, at +0x00).

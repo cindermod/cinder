@@ -53,7 +53,7 @@ const char kPaneName[] = "discord_desktop_chat::chat::pane::ChatPaneView";
 constexpr size_t kRowId = 0x7d0;                   // message id in the row
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
-constexpr size_t kEvClicks = 0x08, kEvButton = 0x10;
+constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 
@@ -231,10 +231,13 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 
 // Plugin elements with onClick (ui/ui_inject.cpp): the closure data is the click id.
 void (*g_ui_press)(uint64_t id, int button, uint64_t clicks) = nullptr;
+// Where the last press on a plugin element was (window coordinates): openContextMenu opens there.
+std::atomic<uint64_t> g_last_press{0};
 void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
     if (!p.ok || !p.hovered) return;
+    __try { g_last_press = *(const uint64_t*)(ev + kEvPosition); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, p.button == kButtonLeft ? 0 : 2, p.clicks);
     stop_guarded(app);
 }
@@ -345,4 +348,13 @@ bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// The window position of the last press on a plugin element (false before the first).
+bool click_actions_last_press(float* x, float* y) {
+    uint64_t v = g_last_press.load();
+    if (!v) return false;
+    memcpy(x, &v, 4);
+    memcpy(y, (const uint8_t*)&v + 4, 4);
+    return true;
 }

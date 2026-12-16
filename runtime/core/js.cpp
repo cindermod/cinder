@@ -47,6 +47,8 @@ void vp_log(const char* fmt, ...);
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
+bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 
@@ -210,6 +212,13 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, !work.empty());
 }
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)GetTickCount64()); }
+// contextMenuOpen(navId): opens the plugin menu navId (served by navMenu) at the last press on a
+// plugin element. False when there was none or menus are off.
+JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    float x, y;
+    if (argc < 1 || !click_actions_last_press(&x, &y)) return JS_FALSE;
+    return JS_NewBool(ctx, nav_menu_open(arg_str(ctx, argv[0]), x, y));
+}
 // Whether the pointer is over a window of this process (hover: see js/cinder/ui.js watchLeave).
 JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     POINT p;
@@ -626,7 +635,7 @@ void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},

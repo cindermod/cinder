@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -36,7 +37,7 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -60,7 +61,7 @@ HWND g_msg_hwnd = nullptr;
 void (*g_closed_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
-struct Request { bool open; std::string key; };
+struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
 struct Open { std::string key; uint8_t entity[0x20]; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
@@ -190,10 +191,28 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
             std::lock_guard<std::mutex> lk(g_mu);
             todo.swap(g_requests);
         }
-        for (auto& r : todo) r.open ? open_now(r.key) : close_now(r.key);
+        for (auto& r : todo) {
+            if (r.fn) {
+                void* w = g_window.load();
+                void* app = g_app.load();
+                if (!w || !app || !g_ws_ok) {
+                    // The Workspace handle comes with Phoenix's next workspace action: wait for it a bit.
+                    if (GetTickCount64() < r.until) {
+                        std::lock_guard<std::mutex> lk(g_mu);
+                        g_requests.push_back(std::move(r));
+                        SetTimer(hwnd, kRetryTimer, 100, nullptr);
+                    } else vp_log("modal: UI request dropped (no workspace handle yet)");
+                    continue;
+                }
+                alignas(8) uint8_t ws[0x20];
+                workspace(ws);
+                r.fn(ws, app, w);
+            } else r.open ? open_now(r.key) : close_now(r.key);
+        }
         return 0;
     }
     if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
+    if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
 }
 
@@ -201,7 +220,7 @@ bool request(bool open, const std::string& key) {
     if (!g_msg_hwnd || key.empty()) return false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_requests.push_back({open, key});
+        g_requests.push_back({open, key, nullptr});
     }
     return PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0;
 }
@@ -241,6 +260,19 @@ bool modal_ready() { return g_msg_hwnd && g_ws_ok; }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
+// The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
+void* modal_key_new() { return (void*)g_key_new; }
+
+// Runs fn on the UI thread between frames (like modal open/close: not inside a render), with the
+// window's Workspace handle (borrowed), the App and the Window.
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {
+    if (!g_msg_hwnd || !fn) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_requests.push_back({false, std::string(), std::move(fn), GetTickCount64() + 2000});
+    }
+    return PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0;
+}
 
 // Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws).
 bool modal_install() {
