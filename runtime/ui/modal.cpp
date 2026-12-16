@@ -333,15 +333,29 @@ void modal_capture(void* window, void* app) {
     if (checked) return;
     checked = true;   // the hook table is filled after Cinder installs: check it at the first render
     uint8_t* exe = cinder_exe_base();
-    void* open = exe ? *(void**)(exe + kHooksRva + kOpenSlot) : nullptr;
-    void* close = exe ? *(void**)(exe + kHooksRva + kCloseSlot) : nullptr;
-    if (!exe || open != exe + kOpenFnRva || close != exe + kCloseFnRva) {
-        vp_log("modal: modal hooks not as expected on this build, modals off");
-        return;
+    // The patcher finds the hooks by pattern and confirms them in Phoenix's hook table; without
+    // those symbols, the fixed table address of 2.0.101321 is checked instead.
+    void* open = cinder_symbol_opt("modal_open");
+    void* close = cinder_symbol_opt("modal_close");
+    const void* vt = nullptr;
+    if (uint8_t* lea = cinder_symbol_opt("modal_opts_vtable_lea")) vt = lea + 7 + *(const int32_t*)(lea + 3);   // lea rcx, [rip+vt]
+    if (open && close && vt) {
+        vp_log("modal: hooks from the symbol map (open +%#llx, close +%#llx, options vtable +%#llx)",
+               (unsigned long long)((uint8_t*)open - exe), (unsigned long long)((uint8_t*)close - exe),
+               (unsigned long long)((const uint8_t*)vt - exe));
+    } else {
+        open = exe ? *(void**)(exe + kHooksRva + kOpenSlot) : nullptr;
+        close = exe ? *(void**)(exe + kHooksRva + kCloseSlot) : nullptr;
+        if (!exe || open != exe + kOpenFnRva || close != exe + kCloseFnRva) {
+            vp_log("modal: modal hooks not as expected on this build, modals off");
+            return;
+        }
+        vt = exe + kOptsVtRva;
+        vp_log("modal: hooks from the fixed table");
     }
     g_open = (OpenFn)open;
     g_close = (CloseFn)close;
-    g_opts_vt = exe + kOptsVtRva;
+    g_opts_vt = vt;
     WNDCLASSW wc{};
     wc.lpfnWndProc = msg_proc;
     wc.hInstance = GetModuleHandleW(nullptr);

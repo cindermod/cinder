@@ -315,8 +315,12 @@ bool click_actions_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     char name[sizeof kPaneName - 1];
-    if (read_bytes(exe + kPaneTypeIdRva + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0)
-        g_have_type = read_bytes(exe + kPaneTypeIdRva, g_pane_type, 16);
+    for (uint8_t* id : {cinder_symbol_opt("chat_pane_type_id"), exe + kPaneTypeIdRva}) {
+        if (id && read_bytes(id + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0) {
+            g_have_type = read_bytes(id, g_pane_type, 16);
+            break;
+        }
+    }
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
     for (int i = 0; i < S_COUNT; i++) {
         char sym[64];

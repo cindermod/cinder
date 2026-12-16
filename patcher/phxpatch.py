@@ -1146,6 +1146,92 @@ def _theme_tokens_json(img):
 
 SYMBOLS.append(("theme_tokens_json", _theme_tokens_json, "discord.exe"))
 OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
+
+
+def _workspace_hooks(img):
+    """Phoenix's workspace hook table (open modal, close modal, open context menu, ...) is filled
+    by one function: a run of `lea r11, [rip+fn]; mov [rcx+slot], r11`. Returns {fn: slot}.
+    Found from the modal opener's pattern: the one function that takes its address."""
+    cache = img.__dict__.setdefault("_hooks_cache", {})
+    if "map" in cache:
+        return cache["map"]
+    opener = pattern_copies(img, "modal_open_fn")
+    if len(opener) != 1:
+        raise PatchError(f"modal opener pattern fits {len(opener)} functions")
+    writers = {img.func_of(site)[0] for site in img.refs(opener[0])}
+    if len(writers) != 1:
+        raise PatchError(f"modal opener's address is taken in {len(writers)} functions")
+    beg, end = img.func_of(writers.pop())
+    out, ins = {}, img.disasm(beg, end)
+    for a, b in zip(ins, ins[1:]):
+        if a.mnemonic == "lea" and a.op_str.startswith("r11, [rip") and b.mnemonic == "mov" \
+                and b.op_str.startswith("qword ptr [rcx + ") and b.op_str.endswith("], r11"):
+            out[rip_target(a)] = int(b.op_str.split("+ ")[1].split("]")[0], 16)
+    if len(out) < 8:
+        raise PatchError(f"hook table writer stores {len(out)} hooks")
+    cache["map"] = out
+    return out
+
+
+def _hook(pattern_name):
+    """A workspace hook: its own pattern, confirmed by being stored in the hook table (two keys:
+    a short pattern alone could fit another function on a new build, and these are called)."""
+    def find(img):
+        hits = pattern_copies(img, pattern_name)
+        hooks = _workspace_hooks(img)
+        stored = [h for h in hits if h in hooks]
+        if len(stored) != 1:
+            raise PatchError(f"{pattern_name}: {len(stored)} of its {len(hits)} matches are hooks")
+        return stored[0]
+    return find
+
+
+def _modal_opts_vtable_lea(img):
+    """The vtable of the options a modal opens with: modal_opts_user passes it to the opener as
+    the fifth argument (`lea rcx, [rip+vt]; mov [rsp+0x20], rcx`). The symbol is that lea (the
+    runtime reads its target): a vtable's own bytes are pointers, moved by relocation, so they
+    cannot serve as the symbol's head check."""
+    fn = pattern_copies(img, "modal_opts_user")
+    targets = set()
+    for f in fn:
+        ins = img.disasm(f, img.func_of(f)[1])
+        for a, b in zip(ins, ins[1:]):
+            if a.mnemonic == "lea" and a.op_str.startswith("rcx, [rip") and b.mnemonic == "mov" \
+                    and b.op_str == "qword ptr [rsp + 0x20], rcx":
+                targets.add((rip_target(a), a.address))
+    if len({t for t, _ in targets}) != 1:
+        raise PatchError(f"modal options vtable: {len(targets)} candidates")
+    return min(targets)[1]
+
+
+def _chat_pane_type_id(img):
+    """ChatPaneView's TypeId: 16 hash bytes followed by the type name (the runtime checks the
+    name). The name is also in panic paths and next to vtable pointers: keep the entries whose
+    16 bytes before are neither text nor two image pointers, and whose name ends there. Copies
+    carry the same id, so they must all agree."""
+    name = "discord_desktop_chat::chat::pane::ChatPaneView"
+    base = img.pe.OPTIONAL_HEADER.ImageBase
+    size = img.pe.OPTIONAL_HEADER.SizeOfImage
+    ids = {}
+    for h in img.strings(name):
+        o = img.rva_to_off(h)
+        before, after = bytes(img.data[o - 16:o]), bytes(img.data[o + len(name):o + len(name) + 2])
+        if after != b"\0\0" or sum(32 <= c < 127 for c in before) > 10:
+            continue
+        q = [int.from_bytes(before[i:i + 8], "little") for i in (0, 8)]
+        if all(base <= v < base + size for v in q):
+            continue
+        ids.setdefault(before, h - 0x10)
+    if len(ids) != 1:
+        raise PatchError(f"ChatPaneView type id: {len(ids)} candidates")
+    return ids.popitem()[1]
+
+
+for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook("modal_close_fn")),
+                   ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
+                   ("chat_pane_type_id", _chat_pane_type_id)):
+    SYMBOLS.append((_name, _fn, "discord.exe"))
+    OPTIONAL_SYMBOLS.add(_name)
 OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
 
 
