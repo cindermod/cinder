@@ -4,4 +4,6 @@ GENERATED_FOR = 'fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1b
 
 FIELDS = {
     'menu_ctx_message': {'pattern': ['mov r, qword ptr m', 'movaps r, xmmword ptr m'], 'at': 0, 'what': 'disp', 'value': 56, 'func': 'message_menu_item'},
+    'channel_item_id': {'pattern': ['mov qword ptr m, r', 'mov qword ptr m, r', 'mov r, qword ptr m', 'mov qword ptr m, r', 'mov byte ptr m, i', 'mov qword ptr m, r'], 'at': 2, 'what': 'disp', 'value': 112, 'func': 'channel_list_item'},
+    'channel_item_name': {'pattern': ['xor r, r', 'lea r, m', 'mov byte ptr m, i'], 'at': 1, 'what': 'disp', 'value': 40, 'func': 'channel_list_item'},
 }

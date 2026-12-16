@@ -30,9 +30,23 @@ import capstone  # noqa: E402
 ANCHORS = {
     # message context menu: the menu context's message pointer
     "menu_ctx_message": ("message_menu_item", 0x6c5c160, "disp"),       # mov rax, [rdi + 0x38]
+    # channel list text rows: the sidebar item's channel id and its name (SmolStr); 101652 grew it
+    "channel_item_id": ("channel_list_item", 0xffb9697, "disp"),        # mov rax, [rcx + 0x70]
+    "channel_item_name": ("channel_list_item", 0xffb9a89, "disp"),      # lea rdx, [rbx + 0x28]
 }
 
 MAX_WINDOW = 12
+
+# Windows taken by hand from later builds, for fields whose baseline window no longer matches
+# because the code around it changed. Tried in order after the generated one; the first that
+# matches exactly once gives the value.
+ALT_WINDOWS = {
+    # 2.0.101652: `mov rbx, rcx; mov rax, [rcx + 0xc8]; ...` at the builder's start
+    "channel_item_id": [{"pattern": ["mov r, r", "mov r, qword ptr m", "mov qword ptr m, r", "mov byte ptr m, i"],
+                         "at": 1, "what": "disp"}],
+    # 2.0.101652: the name SmolStr cloned inline: `xor edi, edi; lea rdx, [rbx + 0x68]; cmp byte ptr [rbx + 0x68], 0x19`
+    "channel_item_name": [{"pattern": ["xor r, r", "lea r, m", "cmp byte ptr m, i"], "at": 1, "what": "disp"}],
+}
 
 _MEM = re.compile(r"\[[^\]]*\]")
 _IMM = re.compile(r"\b0x[0-9a-f]+\b|\b\d+\b")
@@ -135,10 +149,15 @@ def fields(img, syms):
         if not s:
             errors.append((name, f"function {spec['func']} not found"))
             continue
-        try:
-            out[name] = find(img, P, s["rva"], spec)
-        except P.PatchError as e:
-            errors.append((name, str(e)))
+        why = None
+        for sp in [spec] + ALT_WINDOWS.get(name, []):
+            try:
+                out[name] = find(img, P, s["rva"], sp)
+                break
+            except P.PatchError as e:
+                why = why or str(e)
+        else:
+            errors.append((name, why))
     return out, errors
 
 
