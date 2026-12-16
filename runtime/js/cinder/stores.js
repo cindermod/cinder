@@ -57,6 +57,12 @@ function putChannel(c, guildId) {
         ch.recipients = c.recipient_ids;
     }
     ch.getRecipientId ??= () => ch.recipients?.[0];
+    // Discord's ChannelRecord: the recipients as user objects (RelationshipNotifier names group DMs by them)
+    if (!Object.hasOwn(ch, "rawRecipients"))
+        Object.defineProperty(ch, "rawRecipients", {
+            get: () => (ch.recipients ?? []).map(id => users.get(id) ?? { id, username: id }),
+            enumerable: false, configurable: true
+        });
     channels.set(c.id, ch);
     return ch;
 }
