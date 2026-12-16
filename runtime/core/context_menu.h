@@ -49,6 +49,8 @@ int phoenix_icon(const std::string& name);
 // item.action(0) instead of the stock closure. Used by ui/nav_menus.cpp, whose callers checked the
 // item layout.
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
+// Whether the menu item layout is known on this build (checked, or learned from built items).
+bool context_menu_layout_known();
 // Inside a menu item's action: the three arguments Phoenix passed to the click closure, so the
 // action can call Phoenix functions that need them. False outside a click.
 bool context_menu_click_args(void* args[3]);

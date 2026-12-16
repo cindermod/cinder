@@ -387,6 +387,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+    // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
+    // build; what comes after the check still uses fixed ones.
+    context_menu_install();
     if (!cinder_offsets_checked("gateway hooks")) goto checked_only;
     install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
@@ -422,7 +425,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
-    context_menu_install();
     { extern bool click_actions_install(); click_actions_install(); }
     { extern bool message_header_install(); message_header_install(); }
     { extern bool composer_install(); composer_install(); }
@@ -448,7 +450,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_js_start();
     if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
 checked_only:
-    // Parts whose offsets are found per build (cinder_field) start here too, once ported.
     return 0;
 }
 
