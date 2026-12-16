@@ -418,6 +418,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
             }
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
     }
+    // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
+    // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
+    gateway_out_install();
+    { extern void links_install(); links_install(); }
+    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
+    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    { extern bool themes_init(uint8_t*); themes_init(exe); }
+    // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
+    // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
+    // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
+    { extern bool toast_install(uint8_t*); toast_install(exe); }
     if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
@@ -446,10 +457,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool member_row_install(); member_row_install(); }
     { extern bool dm_row_install(); dm_row_install(); }
     { extern bool modal_install(); modal_install(); }
-    gateway_out_install();
-    { extern void links_install(); links_install(); }
-    { extern bool themes_init(uint8_t*); themes_init(exe); }
-    { extern bool toast_install(uint8_t*); toast_install(exe); }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
     { extern bool notice_install(uint8_t*); notice_install(exe); }
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }

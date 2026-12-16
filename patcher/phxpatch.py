@@ -1589,7 +1589,26 @@ def sym_ui_child_text_input(img):
 
 # Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
 # fits: the scan finds the function by what it does, so it survives codegen changes.
+def _dominant_copy(name, ratio=10):
+    """For a hot helper whose pattern also fits a rarely called function with the same prologue
+    (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
+    as often as every other hit."""
+    def find(img):
+        spec = PATTERNS[name]
+        pat = spec if isinstance(spec, str) else spec["pattern"]
+        hits = find_pattern(img, pat, limit=64)
+        counts = sorted(((len(_call_sites(img, h)), h) for h in hits), reverse=True)
+        if not counts or counts[0][0] == 0:
+            raise PatchError("no called hit")
+        if len(counts) > 1 and counts[0][0] < ratio * max(counts[1][0], 1):
+            raise PatchError(f"no dominant hit: {[(hex(h), n) for n, h in counts[:4]]}")
+        return counts[0][1]
+    return find
+
+
 NATIVE_FALLBACKS = {
+    "smolstr_new": _dominant_copy("smolstr_new"),
+    "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
     "ui_div_into_any": sym_ui_div_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
