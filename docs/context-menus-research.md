@@ -347,3 +347,9 @@ role menu's path was the one that could be called from outside a closure.
 
 Cinder runs the call on the UI thread between frames (the modal message window), at the window
 position of the last press on a plugin element (the mouse-down event's position, at +0x00).
+
+Before Phoenix's first workspace action (a navigation, Esc, a click on some panels) its lookup has
+not run, so Cinder has no Workspace handle and drops the request (modals the same). Tried: the
+window holds a handle at [Window+0x6a0]+0x370 once a server is open, but on the Friends page that
+slot holds something else, so it is not a startup source. Untried: find the Workspace in the App's
+entity map by its Box<dyn Any> vtable.
