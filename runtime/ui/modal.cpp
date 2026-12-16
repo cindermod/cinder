@@ -198,6 +198,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
                 if (!w || !app || !g_ws_ok) {
                     // The Workspace handle comes with Phoenix's next workspace action: wait for it a bit.
                     if (GetTickCount64() < r.until) {
+                        static bool told = false;
+                        if (!told) { told = true; vp_log("modal: UI request waits for the workspace handle (first navigation)"); }
                         std::lock_guard<std::mutex> lk(g_mu);
                         g_requests.push_back(std::move(r));
                         SetTimer(hwnd, kRetryTimer, 100, nullptr);
