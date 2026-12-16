@@ -1313,7 +1313,45 @@ def _chat_pane_type_id(img):
     return ids.popitem()[1]
 
 
+def _client_mods_false(img):
+    """Not used by the runtime: a detection check (docs/detections.md, row 4). Phoenix sends
+    SuperProperties with every request, and its has_client_mods field has always been set to a
+    constant false by the constructor: `mov byte [rsi+F], 0` right before `mov dword [rsi+F-4], 4`
+    (design_id). F comes from the serializers that write the "has_client_mods" key next to a field
+    at F-4 (SuperProperties, and one more struct set the same way); each must be constant false. Missing means Phoenix may have started filling it from a real check:
+    look before shipping."""
+    import re
+    fields = set()
+    for s in img.strings("has_client_mods"):
+        for r in img.refs(s):
+            try:
+                b, e = img.func_of(r)
+            except PatchError:
+                continue
+            lea = [x for x in img.disasm(b, e) if x.mnemonic == "lea" and r - 0x20 <= x.address < r + 0x40]
+            offs = [int(m.group(1), 16) for x in lea for m in [re.match(r"r9, \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str)] if m]
+            fields |= {f for f in offs if f - 4 in offs}
+    t = bytes(img.text)
+    found = {}
+    for f in sorted(fields):
+        for reg in range(8):
+            if reg == 4:
+                continue
+            pat = bytes([0xC6, 0x80 | reg]) + f.to_bytes(4, "little") + b"\0" + \
+                bytes([0xC7, 0x80 | reg]) + (f - 4).to_bytes(4, "little") + (4).to_bytes(4, "little")
+            i = t.find(pat)
+            if i >= 0:
+                found[f] = img.text_rva + i
+                break
+    missing = sorted(fields - set(found))
+    if not found or missing:
+        raise PatchError("has_client_mods is no longer set to a constant false (fields "
+                         f"{[hex(f) for f in missing] or 'none found'}): check docs/detections.md before shipping this build")
+    return found[max(found)]   # SuperProperties' field is the last one (0x214 on 2.0.101321 and 2.0.101652)
+
+
 for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook("modal_close_fn")),
+                   ("client_mods_false", _client_mods_false),
                    ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
