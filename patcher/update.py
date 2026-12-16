@@ -88,6 +88,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
     for n, e in warnings:
+        if n == "symbol:client_mods_false":
+            print(f"WARNING: {e}")
+            continue
         print(f"[{n}] not found, feature off: {e}")
     if not no_runtime and not os.path.isfile(runtime):
         errors.append(("runtime", f"missing {runtime} (run runtime/build.cmd)"))

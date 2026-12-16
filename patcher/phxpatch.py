@@ -1313,7 +1313,42 @@ def _chat_pane_type_id(img):
     return ids.popitem()[1]
 
 
+def _client_mods_false(img):
+    """A check for the release, not used by the runtime: a field that Phoenix's constructor sets to a
+    constant. F, its offset, comes from the serializers that write the key next to the field at F-4
+    (two structs set the same way). When it isn't found, look at the build before shipping."""
+    import re
+    fields = set()
+    for s in img.strings("has_client_mods"):
+        for r in img.refs(s):
+            try:
+                b, e = img.func_of(r)
+            except PatchError:
+                continue
+            lea = [x for x in img.disasm(b, e) if x.mnemonic == "lea" and r - 0x20 <= x.address < r + 0x40]
+            offs = [int(m.group(1), 16) for x in lea for m in [re.match(r"r9, \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str)] if m]
+            fields |= {f for f in offs if f - 4 in offs}
+    t = bytes(img.text)
+    found = {}
+    for f in sorted(fields):
+        for reg in range(8):
+            if reg == 4:
+                continue
+            pat = bytes([0xC6, 0x80 | reg]) + f.to_bytes(4, "little") + b"\0" + \
+                bytes([0xC7, 0x80 | reg]) + (f - 4).to_bytes(4, "little") + (4).to_bytes(4, "little")
+            i = t.find(pat)
+            if i >= 0:
+                found[f] = img.text_rva + i
+                break
+    missing = sorted(fields - set(found))
+    if not found or missing:
+        raise PatchError("client_mods_false: not the expected constant (fields "
+                         f"{[hex(f) for f in missing] or 'none found'}): check it before shipping this build")
+    return found[max(found)]   # the last one is the one wanted (0x214 on 2.0.101321 and 2.0.101652)
+
+
 for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook("modal_close_fn")),
+                   ("client_mods_false", _client_mods_false),
                    ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
