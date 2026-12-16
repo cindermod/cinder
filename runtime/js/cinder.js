@@ -657,15 +657,17 @@
     // ContextMenuApi.openContextMenu: the menu is rendered once, kept under its own navId and opened
     // by the native side as a Phoenix menu at the last press on a plugin element, which asks
     // navMenu for its items like any other menu.
+    // navIds come from a ring of 8 (one menu is open at a time), so actions and the native side's
+    // interned names stay bounded.
     const openMenus = new Map();   // "cinder-open:<n>" -> rendered menu
     let openSeq = 0;
     function openContextMenu(event, render) {
-        const navId = `cinder-open:${++openSeq}`;
+        const navId = `cinder-open:${openSeq++ % 8}`;
+        for (const k of actions.keys()) if (k.startsWith(`Cinder\0${navId}|`)) actions.delete(k);
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
         openMenus.set(navId, tree);
-        for (const k of openMenus.keys()) { if (openMenus.size <= 8) break; openMenus.delete(k); }
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (no click on a plugin element yet)");
@@ -678,7 +680,8 @@
             for (const it of added) {
                 actions.set(`Cinder\0${navId}|${it.id}`, it.action);
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger" });
+                const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", phoenixAction });
             }
             return JSON.stringify(out);
         }

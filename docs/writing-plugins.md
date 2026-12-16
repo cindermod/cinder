@@ -191,12 +191,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `{ target: { dataset: { type: "emoji", id, name, animated }, firstChild: { src } } }`, where `src`
   is the emoji's CDN URL; a standard emoji has an empty `id` and `name` (Phoenix does not say which).
 - `ContextMenuApi.openContextMenu(event, () => <Menu.Menu ...>...</Menu.Menu>)` (from `@webpack/common`),
-  in an element's `onContextMenu` or `onClick`: opens the menu as a Phoenix menu where the element
+  in an element's `onContextMenu`: opens the menu as a Phoenix menu where the element
   was clicked. Its `Menu.MenuItem`s (nested ones flattened as "Parent: Child") become plain items
   that run `action`; checkboxes, radios and controls (sliders) are not shown yet. Phoenix closes it
   (an item, a click elsewhere, Esc). It needs a click on a plugin element first (the position) and
-  Phoenix's workspace handle, which it learns from your first key press or navigation (a menu
-  asked for before that is dropped).
+  Phoenix's workspace handle, which it learns at the first navigation (opening a server, channel
+  or DM); a menu asked for before that is dropped.
   `"dev-context"` is Phoenix's role menu (right-click a role in a profile), with `{ id }` = the role id.
   Here `children` starts empty: these menus can only take additions, which go at the end of the
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu
