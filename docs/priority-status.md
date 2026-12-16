@@ -67,7 +67,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | NoticesAPI | core | `@api/Notices` in Phoenix's notice bar (`core/notice.cpp`): text, colour, button and close, queued like Vencord's |
 | OpenInApp | done | `runtime/plugins/openInApp` |
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
-| PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; role icons and member avatars in the list; no profile role-list button (popout) or permission descriptions yet |
+| PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; role icons and member avatars in the list; right-click a row for Vencord's role menu (Copy Role Color, View Role Icon, Copy Role ID; checked live) or user menu (Copy User ID); no "View As Role", no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers yet; "Add Category" opens Vencord's category modal, swatches and a hex field for the colour) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages, after the name in the server member list and in DM rows; tooltips and profile badges not on Phoenix yet |
