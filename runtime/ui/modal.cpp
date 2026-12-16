@@ -78,6 +78,85 @@ LookupFn g_lookup_orig = nullptr;
 alignas(8) uint8_t g_ws[0x20];
 std::atomic<bool> g_ws_ok{false};
 
+// Before Phoenix's first workspace action Cinder has no handle from the lookup, so it finds the
+// Workspace entity itself (on the UI thread, between frames). On 2.0.101321 App keeps its entities
+// as a slot vector at App+0x30 (ptr) / +0x38 (len), 24 bytes a slot: a word (0 for the Workspace),
+// then the Box<dyn Any> (data, vtable); App+0x68 is the entity ref-count map that handles point to. The
+// Workspace's TypeId is the constant Phoenix's lookup compares handles with (its pcmpeqb operand).
+// Found by matching a captured handle against App; checked live (a menu on the Friends page right
+// after start, before any navigation). Liveness comes from the ref-count slot, not the entity slot. The handle made here is borrowed
+// like a captured one: it is never dropped, so it takes no weak count.
+constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x68, kSlot = 24;
+uint8_t g_ws_type[16];
+bool g_ws_type_ok = false;
+using TypeIdFn = void (*)(uint8_t* out16, const void* self);
+
+void find_ws_type(const uint8_t* lookup) {
+    // lookup+0x37: 66 0f 74 05 <disp32>  pcmpeqb xmm0, [rip+disp]
+    for (int o = 0; o < 0x60; o++) {
+        if (memcmp(lookup + o, "\x66\x0f\x74\x05", 4) != 0) continue;
+        int32_t disp;
+        memcpy(&disp, lookup + o + 4, 4);
+        memcpy(g_ws_type, lookup + o + 8 + disp, 16);
+        g_ws_type_ok = true;
+        return;
+    }
+    vp_log("modal: Workspace type not found in the lookup, menus wait for the first navigation");
+}
+
+bool find_workspace(uint8_t (&out)[0x20]) {
+    uint8_t* app = (uint8_t*)g_app.load();
+    uint8_t* exe = cinder_exe_base();
+    if (!app || !exe || !g_ws_type_ok) return false;
+    __try {
+        auto* nt = (IMAGE_NT_HEADERS64*)(exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
+        uint8_t* end = exe + nt->OptionalHeader.SizeOfImage;
+        const uint8_t* ents = *(const uint8_t* const*)(app + kAppEntities);
+        uint64_t len = *(const uint64_t*)(app + kAppEntitiesLen);
+        uint8_t* refs = *(uint8_t* const*)(app + kAppRefCounts);
+        if (!ents || !refs || len == 0 || len > 10000000) return false;
+        const uint8_t* rslots = *(const uint8_t* const*)(refs + 0x20);
+        uint64_t rlen = *(const uint64_t*)(refs + 0x28);
+        for (uint64_t i = 0; i < len && i < rlen; i++) {
+            const uint8_t* slot = ents + i * kSlot;
+            const void* data = *(const void* const*)(slot + 8);
+            void* const* vt = *(void* const* const*)(slot + 16);
+            if (!data || (uint8_t*)vt < exe || (uint8_t*)vt >= end) continue;
+            uint8_t* f = (uint8_t*)vt[3];
+            if (f < exe || f >= end) continue;
+            uint8_t tid[16];
+            ((TypeIdFn)f)(tid, data);
+            if (memcmp(tid, g_ws_type, 16) != 0) continue;
+            const uint8_t* r = rslots + i * 16;
+            uint32_t gen = *(const uint32_t*)(r + 8);
+            if (*(const uint64_t*)r == 0) continue;   // no strong handle left: being released
+            uint32_t idx = (uint32_t)i;
+            memcpy(out, &gen, 4);
+            memcpy(out + 4, &idx, 4);
+            memcpy(out + 8, &refs, 8);
+            memcpy(out + 16, g_ws_type, 16);
+            return true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return false;
+}
+
+// Makes sure g_ws is set (UI thread only).
+bool ensure_ws() {
+    if (g_ws_ok) return true;
+    uint8_t h[0x20];
+    if (!find_workspace(h)) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_ws_ok) {
+        memcpy(g_ws, h, sizeof g_ws);
+        g_ws_ok = true;
+        vp_log("modal: workspace handle found in the app's entities");
+    }
+    return true;
+}
+
 void* lookup_hook(void* out, const void* handle) {
     void* r = g_lookup_orig(out, handle);
     if (out && handle && *(const uint32_t*)out != 0) {
@@ -195,7 +274,7 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
             if (r.fn) {
                 void* w = g_window.load();
                 void* app = g_app.load();
-                if (!w || !app || !g_ws_ok) {
+                if (!w || !app || !ensure_ws()) {
                     // The Workspace handle comes with Phoenix's next workspace action: wait for it a bit.
                     if (GetTickCount64() < r.until) {
                         static bool told = false;
@@ -209,7 +288,10 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
                 alignas(8) uint8_t ws[0x20];
                 workspace(ws);
                 r.fn(ws, app, w);
-            } else r.open ? open_now(r.key) : close_now(r.key);
+            } else {
+                ensure_ws();
+                r.open ? open_now(r.key) : close_now(r.key);
+            }
         }
         return 0;
     }
@@ -258,7 +340,7 @@ void modal_capture(void* window, void* app) {
     vp_log("modal: %s", g_msg_hwnd ? "ready" : "no message window, modals off");
 }
 
-bool modal_ready() { return g_msg_hwnd && g_ws_ok; }
+bool modal_ready() { return g_msg_hwnd && (g_ws_ok || g_ws_type_ok); }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
@@ -283,6 +365,7 @@ bool modal_install() {
     uint8_t* p = cinder_symbol_opt("workspace_lookup");
     if (!p && memcmp(exe + kLookupRva, kLookupHead, sizeof kLookupHead) == 0) p = exe + kLookupRva;
     if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
+    find_ws_type(p);
     MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));

@@ -348,11 +348,24 @@ role menu's path was the one that could be called from outside a closure.
 Cinder runs the call on the UI thread between frames (the modal message window), at the window
 position of the last press on a plugin element (the mouse-down event's position, at +0x00).
 
-Before Phoenix's first workspace action (a navigation; Esc or a click on some panels only sometimes) its lookup has
-not run, so Cinder has no Workspace handle and drops the request (modals the same). Tried: the
-window holds a handle at [Window+0x6a0]+0x370 once a server is open, but on the Friends page that
-slot holds something else, so it is not a startup source. Untried: find the Workspace in the App's
-entity map by its Box<dyn Any> vtable.
+Before Phoenix's first workspace action (a navigation; Esc or a click on some panels only
+sometimes) its lookup has not run, so there is no handle to capture. Cinder then finds the
+Workspace in the App's entities itself (`find_workspace` in ui/modal.cpp; works on the Friends page
+right after start, checked live):
+
+- The Workspace's TypeId is the 16-byte constant the lookup (0x697fcd6) compares a handle's TypeId
+  with: `pcmpeqb xmm0, [rip+disp]` at lookup+0x37 (RVA 0x115f7300 on 2.0.101321). Read from the
+  lookup's code at install, so it follows the lookup's symbol.
+- App+0x30 / +0x38: the entities, a slot vector (ptr, len) of 24-byte slots: a word, then the
+  `Box<dyn Any>` (data, vtable). The vtable's 4th entry is `type_id`, which returns the TypeId
+  through a hidden out pointer (rcx = out, rdx = self). Found by scanning App for a vector whose
+  slot at a captured handle's index gave the handle's TypeId (index 58, Workspace size 5448).
+- App+0x68: the ref-count map the handle's second word points to; its slot (+0x20 ptr, 16 bytes
+  each: count, generation) gives the generation and whether the entity is alive.
+- The handle is then {u32 generation, u32 index, ref-count map, TypeId}, borrowed (never dropped).
+
+Tried before that: the window holds a handle at [Window+0x6a0]+0x370 once a server is open, but on
+the Friends page that slot holds something else.
 
 ## Right-clicks on Phoenix's own elements (implemented: the account panel)
 
