@@ -1589,6 +1589,110 @@ def sym_ui_child_text_input(img):
 
 # Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
 # fits: the scan finds the function by what it does, so it survives codegen changes.
+def _stack_args(img, f):
+    """Highest argument number a function reads from its caller's frame (5 and up; 4 when it
+    reads none), from its `push`/`sub rsp`/`lea rbp, [rsp + X]` prologue. None if the prologue
+    has another shape."""
+    import re
+    b, e = img.func_of(f)
+    pushes, sub, rbp, top, n = 0, None, None, 4, 0
+    for ins in img.disasm(b, e):
+        n += 1
+        if n <= 16:
+            if ins.mnemonic == "push":
+                pushes += 1
+            elif ins.mnemonic == "sub" and ins.op_str.startswith("rsp, 0x"):
+                sub = int(ins.op_str[5:], 16)
+            elif ins.mnemonic == "mov" and ins.op_str.startswith("eax, 0x") and sub is None:
+                sub = int(ins.op_str[5:], 16)   # large frames: mov eax, size; call __chkstk; sub rsp, rax
+            elif ins.mnemonic == "lea" and ins.op_str.startswith("rbp, [rsp + 0x"):
+                rbp = int(ins.op_str[14:-1], 16)
+            continue
+        if sub is None or rbp is None:
+            return None
+        for m in re.finditer(r"\[rbp \+ 0x([0-9a-f]+)\]", ins.op_str):
+            d = int(m.group(1), 16) - (sub + 8 * pushes - rbp)
+            if 0x28 <= d <= 8 * 32 and d % 8 == 0:
+                top = max(top, d // 8)
+    return top
+
+
+def _time_text_funcs(img):
+    """The two message header builders that style the time ("message-time-text")."""
+    fs = sorted({b for b, _ in funcs_referencing(img, "message-time-text")})
+    if len(fs) != 2:
+        raise PatchError(f"expected 2 functions using message-time-text, found {len(fs)}")
+    return fs
+
+
+def sym_header_time_build(img):
+    """The header builder taking the visible time as argument 10: of the two message-time-text
+    builders, the one with more arguments (18 against 16 on 2.0.101321, 19 against 16 on
+    2.0.101652)."""
+    fs = _time_text_funcs(img)
+    n = [(_stack_args(img, f) or 0, f) for f in fs]
+    n.sort()
+    if n[0][0] == n[1][0]:
+        raise PatchError(f"message-time-text builders take as many arguments: {n}")
+    return n[1][1]
+
+
+def sym_header_author_name(img):
+    """The author name producer (message id, author name as Arc<str>, ...): of the functions both
+    message-time-text builders call and nothing else calls, the one without string or source
+    references that takes the most arguments (8 on 2.0.101321, 10 on 2.0.101652; the next has 5)."""
+    fs = _time_text_funcs(img)
+    common = set(_calls_in(img, *img.func_of(fs[0]))) & set(_calls_in(img, *img.func_of(fs[1])))
+    scored = []
+    for t in common:
+        try:
+            if img.func_of(t)[0] != t or func_refs(img, t):
+                continue
+        except PatchError:
+            continue
+        if {img.func_of(c)[0] for c in _call_sites(img, t)} != set(fs):
+            continue
+        scored.append((_stack_args(img, t) or 0, t))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] < 8 or (len(scored) > 1 and scored[1][0] >= scored[0][0]):
+        raise PatchError(f"no single author name producer among {[(hex(t), n) for n, t in scored]}")
+    return scored[0][1]
+
+
+def sym_dm_row_render(img):
+    """The DM list row render (dms.rs): the function with the DM row's wave button and its
+    Close DM menu item."""
+    a = {b for b, _ in funcs_referencing(img, "dm-wave-sending")}
+    c = {b for b, _ in funcs_referencing(img, "CLOSE_DM")}
+    hits = sorted(a & c)
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 DM row render, found {len(hits)}")
+    return hits[0]
+
+
+def _member_rows(img):
+    """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
+    that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
+    one caller, b two), c takes 6; the same on 2.0.101321 and 2.0.101652."""
+    cache = img.__dict__.setdefault("_member_rows", {})
+    if cache:
+        return cache
+    rows = {b for b, _ in funcs_referencing(img, "member-row")}
+    callers = {f: {img.func_of(c)[0] for c in _call_sites(img, f)} for f in rows}
+    helpers = [f for f in rows if len(callers[f]) == 3 and callers[f] <= rows]
+    builders = set.intersection(*(callers[h] for h in helpers)) if helpers else set()
+    if len(helpers) < 2 or len(builders) != 3:
+        raise PatchError(f"member rows: {len(helpers)} helpers, {len(builders)} builders")
+    five = [f for f in builders if _stack_args(img, f) == 5]
+    six = [f for f in builders if _stack_args(img, f) == 6]
+    one = [f for f in five if len(callers[f]) == 1]
+    two = [f for f in five if len(callers[f]) == 2]
+    if len(six) != 1 or len(one) != 1 or len(two) != 1:
+        raise PatchError("member rows: builders do not split into a, b and c")
+    cache.update(a=one[0], b=two[0], c=six[0])
+    return cache
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -1607,6 +1711,12 @@ def _dominant_copy(name, ratio=10):
 
 
 NATIVE_FALLBACKS = {
+    "member_row_a": lambda img: _member_rows(img)["a"],
+    "member_row_b": lambda img: _member_rows(img)["b"],
+    "member_row_c": lambda img: _member_rows(img)["c"],
+    "header_time_build": sym_header_time_build,
+    "header_author_name": sym_header_author_name,
+    "dm_row_render": sym_dm_row_render,
     "smolstr_new": _dominant_copy("smolstr_new"),
     "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
