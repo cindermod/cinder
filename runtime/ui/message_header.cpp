@@ -127,9 +127,12 @@ u64 __fastcall time_hook(ARGS20) {
 // the author name as an Arc<str> moved in: a2 = the ArcInner {strong, weak, bytes}, a3 = length.
 // A plugin's name goes in as a new Arc<str> from Phoenix's allocator (the producer releases it like
 // its own); the caller's reference is released here instead, as the producer would have.
-#define ARGS8 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8
-#define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
-using name_t = u64(__fastcall*)(ARGS8);
+// 8 arguments on 2.0.101321, 10 on 2.0.101652: the hook passes 16 through, so a producer that grew
+// more arguments still gets all of its own (a pass-through with too few crashed Phoenix).
+#define ARGS16 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, \
+               u64 a9, u64 a10, u64 a11, u64 a12, u64 a13, u64 a14, u64 a15, u64 a16
+#define PASS16 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16
+using name_t = u64(__fastcall*)(ARGS16);
 name_t g_name_orig = nullptr;
 std::atomic<bool> g_name_failed{false};
 std::unordered_map<std::string, Entry> g_names;   // "id:name" -> answer (under g_mu)
@@ -175,19 +178,19 @@ bool snowflake_like(u64 id) {
     return ms > 0 && ms < now + 86400000ull;
 }
 
-u64 __fastcall name_hook(ARGS8) {
-    if (g_name_failed || !snowflake_like(a1) || a2 < 0x10000 || !a3) return g_name_orig(PASS8);
+u64 __fastcall name_hook(ARGS16) {
+    if (g_name_failed || !snowflake_like(a1) || a2 < 0x10000 || !a3) return g_name_orig(PASS16);
     std::string name;
     if (!read_arc_str(a2, a3, &name)) {
         g_name_failed = true;
         vp_log("header: unexpected author name layout, plugin author names off");
-        return g_name_orig(PASS8);
+        return g_name_orig(PASS16);
     }
     std::string ours = author_name_for(a1, name);
-    if (ours.empty() || ours == name) return g_name_orig(PASS8);
+    if (ours.empty() || ours == name) return g_name_orig(PASS16);
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
     uint8_t* arc = (uint8_t*)native_alloc(8, size);
-    if (!arc) return g_name_orig(PASS8);
+    if (!arc) return g_name_orig(PASS16);
     ((u64*)arc)[0] = 1;
     ((u64*)arc)[1] = 1;
     memcpy(arc + 16, ours.data(), ours.size());
@@ -196,7 +199,7 @@ u64 __fastcall name_hook(ARGS8) {
         g_dealloc((void*)a2, (16 + a3 + 7) & ~7ull, 8);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("header: author name of %llu replaced (%zu bytes)", (unsigned long long)a1, ours.size());
-    return g_name_orig(a1, (u64)arc, ours.size(), a4, a5, a6, a7, a8);
+    return g_name_orig(a1, (u64)arc, ours.size(), a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16);
 }
 
 constexpr uintptr_t kNameRva = 0x6b620b8;
