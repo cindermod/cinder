@@ -1693,6 +1693,37 @@ def _member_rows(img):
     return cache
 
 
+def sym_voice_name_leaf(img):
+    """The voice user row's name leaf (Div* (Div* out, Div* in, Env* e)): the function only the
+    voice user row calls that styles the name with Div::text_color twice (theme or speaking colour)."""
+    row = pattern_copies(img, "voice_user_row")[0]
+    tc = set(pattern_copies(img, "role_text_color"))
+    hits = []
+    for t in set(_calls_in(img, *img.func_of(row))):
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if b != t or {img.func_of(c)[0] for c in _call_sites(img, t)} != {row}:
+            continue
+        if sum(1 for c in _calls_in(img, b, e) if c in tc) == 2:
+            hits.append(t)
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 voice name leaf, found {len(hits)}")
+    return hits[0]
+
+
+def sym_channel_list_item(img):
+    """The channel list's text row builder (&item, ...): of the two functions with the sidebar
+    channel row strings, the one taking 7 arguments (the other, the voice row, takes 4)."""
+    a = {b for b, _ in funcs_referencing(img, "sidebar-channel")}
+    b = {f for f, _ in funcs_referencing(img, "APP_CHANNEL_APP_RUNNING")}
+    hits = [f for f in a & b if _stack_args(img, f) == 7]
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 channel list item builder, found {len(hits)}")
+    return hits[0]
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -1711,6 +1742,8 @@ def _dominant_copy(name, ratio=10):
 
 
 NATIVE_FALLBACKS = {
+    "channel_list_item": sym_channel_list_item,
+    "voice_name_leaf": sym_voice_name_leaf,
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
