@@ -97,6 +97,7 @@ const FnSpec kFns[F_COUNT] = {
 
 void* g_fn[F_COUNT] = {};
 bool g_ready = false;
+bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
 
 // Sizes (bytes) of the values the builders move; buffers get slack on top.
@@ -666,7 +667,7 @@ void sstr_release(SStr& s) {
 }
 
 std::string search_text() {
-    if (!g_search_made || !g_app) return std::string();
+    if (!g_text_fields || !g_search_made || !g_app) return std::string();
     uint32_t id_lo, id_hi;
     memcpy(&id_lo, g_search, 4);
     memcpy(&id_hi, g_search + 4, 4);
@@ -723,7 +724,7 @@ std::string field_text(const StringField& f) {
 
 // Adds the option's text field; false when this build has no way to set a field's text.
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric) {
-    if (!g_set_value_vtable || !g_app || !g_window) return false;
+    if (!g_text_fields || !g_set_value_vtable || !g_app || !g_window) return false;
     auto stored_text = [&] {
         nlohmann::json v = option_value(p, o);
         return v.is_string() ? v.get<std::string>() : v.is_null() ? std::string() : v.dump();
@@ -766,6 +767,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
 }
 
 void add_search(DivBuf& root) {
+    if (!g_text_fields) return;
     if (!g_search_made) {
         fn<FieldNew>(F_FIELD_NEW)(g_search, g_app, g_window);
         g_search_made = true;
@@ -998,6 +1000,9 @@ bool native_page_init(uint8_t* exe) {
             vp_log("native page: deferred not found, zIndex ignored");
         } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
             vp_log("native page: %s not found, text options read-only", kFns[i].name);
+        } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
+                   i == F_CHILD_INPUT || i == F_ENTITY_GET) {
+            vp_log("native page: %s not found, no text fields (search, text options)", kFns[i].name);
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i].name);
             return false;
@@ -1005,6 +1010,8 @@ bool native_page_init(uint8_t* exe) {
         g_fn[i] = p;
     }
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
+    g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
+                    g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
     g_set_value_vtable = find_set_value_vtable(exe);
     if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
     g_token_off = find_token_offset((const uint8_t*)g_fn[F_WNDPROC]);
@@ -1163,7 +1170,7 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     bool has_v = n.contains("v") && n["v"].is_string();
     std::string v = has_v ? n["v"].get<std::string>() : std::string();
     void* app = g_tree_app;
-    if (id.empty() || !app || !g_tree_window || !g_fn[F_FIELD_NEW] || !g_fn[F_INPUT_NEW]) {
+    if (id.empty() || !app || !g_tree_window || !g_text_fields) {
         if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
         return;
     }
@@ -1342,7 +1349,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
 
 // A new FieldState entity (a private, otherwise unused entity: backs Cinder's modals).
 bool native_page_new_entity(void* out, void* app, void* window) {
-    if (!g_ready || !g_fn[F_FIELD_NEW] || !app || !window) return false;
+    if (!g_ready || !g_text_fields || !app || !window) return false;
     fn<FieldNew>(F_FIELD_NEW)(out, app, window);
     return true;
 }
