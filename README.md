@@ -6,7 +6,7 @@ Private, work in progress.
 
 ## Layout
 - `launcher/` – `cinder.py` day-to-day launcher: picks the current Phoenix install, rebuilds the patched copy when it is missing, failed or stale, starts it. `Cinder.cmd` runs it without a console.
-- `patcher/` – anchor-based patcher. `update.py` finds the newest installed Phoenix build, copies it to `build/<version>/`, applies patches located by string anchors (not fixed offsets, so they survive updates), adds the runtime loader and writes `vp-symbols.json`. The official install is never modified.
+- `patcher/` – anchor-based patcher. `update.py` finds the newest installed Phoenix build, copies it to `build/<version>/`, applies patches located by string anchors (not fixed offsets, so they survive updates), adds the runtime loader and writes `vp-symbols.json`. The official install is never modified. How addresses are found and what to do on a new Discord build: `docs/discord-updates.md`.
 - `runtime/` – `vpcore.dll` (C++/MSVC + MinHook). Loaded at startup, reads the symbol map, verifies function bytes against the build and installs hooks. Build with `runtime\build.cmd`. The "Cinder" row in Phoenix's User Settings (or Ctrl+Shift+F10) opens the Cinder Settings window (saved to `%LOCALAPPDATA%\Cinder\settings.json`). The Cinder page's Backup & Restore section exports them to a file and imports a Cinder or Vencord settings backup.
   - `core/` – loader and hook setup (`vpcore.cpp`), settings, plugin registry (`plugins.cpp`), probes
   - `ui/` – the Cinder Settings window

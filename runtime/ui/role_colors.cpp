@@ -133,8 +133,9 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
 bool role_colors_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    // Two identical copies of Div::text_color(u32) exist, so no pattern: the fixed address, checked.
-    uint8_t* tc = memcmp(exe + kTextColorRva, kTextColorHead, 16) == 0 ? exe + kTextColorRva : nullptr;
+    // Div::text_color(u32) has two identical copies; it is only called, so either will do.
+    uint8_t* tc = cinder_symbol_opt("role_text_color");
+    if (!tc && memcmp(exe + kTextColorRva, kTextColorHead, 16) == 0) tc = exe + kTextColorRva;
     if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
     g_text_color = (text_color_t)tc;
     // The leaf first, so the row hook never sets state that nothing reads.

@@ -1,0 +1,362 @@
+# When Discord updates
+
+Cinder hooks and calls Phoenix's own (Rust, stripped) functions and reads its structs. Function
+addresses move with every build, and struct fields move with many. This is how both are found,
+what happened on the first real update (2.0.101321 to 2.0.101652, December 2026), and what to do
+when a new Phoenix build comes out.
+
+## How addresses are found
+
+`patcher/update.py` copies the newest installed Phoenix build, patches it, and writes
+`vp-symbols.json` next to `vpcore.dll`: the build's version, every function and data address the
+runtime asks for (`cinder_symbol` / `cinder_symbol_opt`, each with the first 16 bytes found there),
+and the struct offsets found for that build (`"fields"`). The runtime checks a function's bytes
+before it uses the address, so a wrong or stale entry is skipped, never called.
+
+The addresses come from `patcher/phxpatch.py`:
+
+- **Scans** (`sym_*` finders): string references, call graphs and instruction shapes, for the
+  gateway, REST client, text painting, settings sidebar and similar. They describe the shape of
+  the code, not its bytes, but compiler changes still break some (see below).
+- **Patterns** (`patcher/native_patterns.py`, made by `patcher/gen_native_patterns.py`): the start
+  of each function with everything that moves between builds masked out, long enough to fit one
+  function only, pinned by calls, data or a neighbour when it also fits others. Each pattern also
+  carries what the function references (`refs`: the Discord source files named by its panic
+  Locations, the start of its string literals); a hit must share one of them, so a short prologue
+  cannot land on an unrelated function.
+- **Derived symbols**, checked two ways where a wrong answer would be called (`modal_open`,
+  `modal_close`, `context_menu_open` through Phoenix's workspace hook table;
+  `modal_opts_vtable_lea`; `chat_pane_type_id`; `theme_tokens_json`).
+- **A check only** `client_mods_false`: not used by the runtime. update.py prints a WARNING if it isn't found.
+
+## Adding a symbol
+
+Every symbol is declared once in `patcher/cinder_symbols.py`: its name, the platforms whose
+patcher finds it (`w`, `l`, `m`) and where a map without it is refused. The optional sets each
+platform uses (`phxpatch.OPTIONAL_SYMBOLS`, `LINUX_OPTIONAL_SYMBOLS`, `cinder_mac.REQUIRED`) come
+from there. To add one:
+
+1. A line in its feature's group in `cinder_symbols.py`.
+2. A finder in each platform's patcher, registered under the same name (`phxpatch.SYMBOLS`,
+   `LINUX_SYMBOLS`, `mac_ui_symbols.SYMBOLS` or `mac_symbols.build_map`).
+3. The runtime lookup (`cinder_symbol_opt("name")`, or a name table).
+4. `python patcher/tests/test_symbol_decls.py`. It checks that each registry holds exactly the
+   declared names, and that every name the runtime looks up is declared and not one typo away from
+   one.
+
+## Struct offsets
+
+The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
+moved many of them: message menu items grew from 0x210 to 0x218 bytes, the message pointer in the
+menu context went from +0x38 to +0x40, settings window fields moved (+0x65c to +0x614), the gateway
+transport grew by 0x10, the app state's DM list moved (+0x4d90 to +0x4800).
+
+So the runtime knows which build its constants were checked on (`kCinderBaseline` in
+`runtime/core/symbols.h`). On any other build every subsystem that still uses fixed offsets stays
+off and says so in the log (`... off: its struct offsets are checked on phoenix-2.0.101321, not on
+...`); the Cinder settings window still opens. A subsystem comes back on a new build once its
+offsets come from `cinder_field(name, baseline)` instead of constants.
+
+Plugins' native sides (`plugins/<name>/native.cpp`) do the same through `NativePatch`'s `portable`
+flag: a portable patch takes its offsets from `cinder_field` (off on `kNoField`) and starts on
+every build; the rest wait for the checked build, and the log names them (`native plugin hooks
+waiting for a checked build: ...`). On 2.0.101652 these start this way:
+
+- ReplyTimestamp (fields `reply_ref_id`, `reply_author_name_len`) and TypingTweaks (no offsets).
+- CallTimer: no offsets. Its `rtc_panel_text` pattern spells out a frame size that grew; the
+  finder takes the function in `voice\rtc_panel_text.rs` that calls `rtc_status_label` and is
+  called from the voice panel (`voice\panel.rs`; the overlay has a copy).
+- ShowAllMessageButtons: fields `hover_bar_extra_kinds`, `hover_bar_delete_only`. The finder takes
+  the "msg-bar-" render that tests the delete-only flag first (the "rule" string its pattern
+  referenced is merged into another literal on 2.0.101652).
+- CharacterCounter: fields `char_counter_*`. 2.0.101652 inlines `char_counter_state` into its
+  caller, `char_counter_props` (the chat composer's counter props, found there and on
+  2.0.101321), which the plugin hooks instead, counting the draft's UTF-16 units as Phoenix does.
+  The edit field and the forum and forward composers have their own copies there, left alone
+  (2.0.101321's `char_counter_state` served the chat composer only).
+- PinDMs: fields `dm_key_flag`, `dm_key_channel`, `dm_update_changed`. `dm_order_rebuild` is
+  `dm_order_update`'s first call; `dm_sort_key` is the key builder its `dm_order.rs` helper calls.
+
+- Styled display names (`ui/display_name.cpp`): no fields. The icons of a styled name painted in
+  its canvas are drawn under the content mask the effect painter was entered with: gpui Window's
+  mask stack (`Vec<Bounds<Pixels>>`, ptr +0x2cd0, len +0x2cd8, read by `Window::content_mask`) is
+  lowered for the draw and restored. Those offsets are checked on 2.0.101652 and 2.0.101321 only;
+  elsewhere the masks are left alone and an icon outside the painter's bounds stays clipped.
+- BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
+  into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
+  "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
+  jumps to it.
+- VolumeBooster: no offsets. Both its places are found from the user menu's volume item (the
+  function keying "user-volume"): `volume_to_slider_position` is its small callee with the
+  curve's constants (6.0, 20.0, cap 200.0; an extra `xorps` on 2.0.101652 broke the pattern), and
+  `volume_slider_call_ret` follows its one `slider_new` call with min 0 and max 200.0 (it was a
+  hard-coded 2.0.101321 address before).
+
+`patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
+that uses the offset; it becomes a window of instructions around it with registers,
+displacements and immediates dropped, grown until it is unique in that function. On another build
+the same window is found in the same (matched) function and the operand is read there. Fields
+that live only in stack-built values (for example the menu item's label and id) have no such
+instruction; the runtime learns those from the values themselves (a known id such as "reply" is
+an inline SmolStr, a label is a static SmolStr) and stops when they do not fit.
+
+## Finding functions on a new build
+
+`patcher/port_symbols.py old.exe old-map.json new.exe new-map.json out.json [names.json]` finds
+the functions the new build's map lacks:
+
+- candidates from independent sources (functions referencing the same source files or strings,
+  callers of known callees, callees of known callers; a source naming more than 50 functions is
+  dropped), ranked by how many sources name them, then by a score (instruction sequences with
+  registers and offsets dropped, shared references, size, constants, and whether the known
+  callees are called at their new addresses);
+- the bar is calibrated on the pairs both maps already have; callee pairs of matched functions
+  (aligned call sites, scored themselves) feed the next round;
+- each match is then checked independently: run in reverse (the new function's candidates on the
+  old build must rank the old one first) and the old callers whose new addresses are known must
+  call the new one; a match failing either is "doubtful".
+
+It is a ranker for review, not an auto-porter: "found" pairs still go through the generator's
+own check before they ship.
+
+## What happened on 2.0.101652
+
+- 13 scans failed, each for a compiler or code change: an extra wrapper above the REST future,
+  a moved field the gateway scan keyed on (+0x338 to +0x348), the tokio context getter and the
+  menu iterator thunk inlined into their callers, `and [rcx+0x18], 0` becoming `mov`, the menu
+  item-id list gaining "edit", the settings gate byte moving (`shr rdx, 0x30` to `0x38`). All 13
+  now describe a shape that holds on both builds.
+- 87 of 197 symbols resolved before those fixes, 100 after. Two pattern hits were wrong
+  (dm_row_render on the Nitro trial upsell, ui_site_chatbar_emoji on a devtools panel); the
+  `refs` check removes both.
+- port_symbols.py found 31 of the 51 functions the runtime uses that were still missing, every
+  one passing both checks; 8 more are ranked but undecided and 12 have no candidates (mostly small
+  helpers inlined or merged on the new build).
+- The user, channel, group DM and server menus changed shape: items grew (0x210 to 0x218, server
+  records 0x488 to 0x498), both Vec::push functions were inlined into the builders, and the u64
+  item constructor lost its (out, label, u64) wrapper. phxpatch now finds the finishing functions,
+  the user menu's collector, the server menu's record constructor and click dispatcher, each
+  list's grow_one and the constructor itself from the builders' code (same answers on 2.0.101321,
+  where the old map is unchanged). The runtime pushes as the builders do and reads back the label
+  and the captured u64 of every item it makes before using it; the emoji, role, profile and search
+  result menus stay baseline-only.
+
+## What happened on 2.0.101989
+
+- gpui was updated and moved from `vendor/gpui-pre` to `vendor/gpui`. Source paths are looked up
+  under both names (`SRC_RENAMES` in phxpatch.py and macho.py) and refs are compared under the old
+  one, so patterns and anchor rules made on older builds still match. gpui's line numbers moved,
+  so text_paint is now the text.rs function with the 0x38/0x5c strides, and paint_line (moved to
+  Discord's line_layout/discord_bidi.rs) is the callee of text_paint that both line wrappers call.
+  A pattern hit must share a Discord-specific ref when the function had one; gpui's app.rs alone
+  matched an unrelated function for click_row_render.
+- 7 required symbols failed at first; all resolve now. Windows: 132 of 219 symbols before the
+  fixes, 146 after (0 required missing). 2.0.101321 and 2.0.101652 give the same maps as before.
+- The gateway stream's item enum grew: its dispatch is `tag - 0x18` over 8 kinds (was `- 0x17`
+  over 7), so Ready(Message) is 27 (was 26). The patcher reads it from the case that reaches
+  gateway_decode_text (field `ws_message_tag`) and the runtime writes that tag when it injects.
+  The Message case itself is the same code: Pending -2, then a 3-entry `tag - 2` jump table whose
+  cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
+- RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
+  old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
+  rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
+- The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
+  &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
+  sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
+  (kind 0 is add-reaction). message_menu_item (the by-value builder) is refused there, and the
+  patcher finds this one as `message_menu_entry_item`: the one function calling the id leaf, which
+  sits right before the item-id blob. message_menu_collect is Vec::from_iter over the entries as on
+  2.0.101652 (`add r, 0x10` per entry), and the context is read as there (`menu_ctx_message`
+  +0x40, through fields.py FUNC_ALIASES). core/context_menu.cpp hooks the pair with 16-byte
+  entries: Phoenix's entries pass on as they are, Cinder's and the donors' as {kind, flag, 0...}.
+- The user menu is built from a list of 0x28-byte item kinds. menu_user_build (0x1264bc0) keeps
+  2.0.101652's arguments (out, user, Option<guild> as tag and id, &options of 0xb8 bytes, ...): it
+  builds its context, has the list builder (0x1264771) make the items, kind by kind with the
+  per-kind builder (0x1260b26), and hands the Vec to the collector 0xa0587cd(out, &Vec), the
+  menu_user_collect hook. With no server and a DM it takes a shortcut, dm_menu.rs (0x125d5f9), which
+  collects with the same function. The per-kind builder also collects its submenus with it, so
+  nav_menus.cpp counts the per-kind builder's depth (`menu_user_kind_build`) and adds plugin items
+  only at depth 0. Two more builders loop over the kinds themselves, (out, user, guild, ...):
+  `menu_user_build_guild` (0x1265530) and `menu_user_build_members` (0x1265cd2, the guild settings
+  members page); both are hooked as the user menu, with a context only when the user id is a
+  snowflake. Nothing calls menu_user_build_guild directly: it is the entry after menu_user_build in
+  an .rdata table of user menu builders (RVA 0x14260c20, registered by 0x14052a5 with `lea` at
+  0x140554a), which also holds 0x14d54a0, a `jmp` thunk to the members builder (0x14d4420 calls it
+  directly too). The patcher finds all of them from the per-kind builder (builders.rs, "Mark As
+  Read"), which calls the list builder and is called back by it; it takes the server builder only
+  where it stores {1, its r8} on its stack and hands that to the per-kind builder as r8. The field
+  `menu_user_by_kind` says which shape a build has (0 on 2.0.101321 and 2.0.101652, 1 here); off
+  the baseline nav_menus.cpp needs the per-kind builder unless it is 0. menu_item_new_u64,
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+- menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
+  naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
+  Vec of 0x220-byte items) are as there.
+- The channel, group DM and server menus' items grew (0x220, server 0x4b0): the item template only
+  grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18, server id +0x1a0 and label +0x1b8 as
+  before, and each item is read back off the baseline), so nav_menus.cpp takes those sizes, and
+  ContextMenuApi.openContextMenu (the same items) works. The disabled flag of a 0x220 item is
+  +0x203 (the template's `mov word [item+0x1e3], 0`, 8 bytes on from 2.0.101652's); a server
+  record's is +0x49e (the inverted flag is stored there before the 0x4b0-byte copy, at three sites,
+  as +0x486 of 0x498 at three sites on 2.0.101652).
+- The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
+  page through a conversion call (a navigation id at state + 0x3e0, then the page
+  at + 0x3e8) instead of one byte store. The sidebar, page list, icons, visibility, header
+  and title resolve; settings_set_page does not, so the patcher writes the page and previous-page
+  offsets as fields (`settings_page_off` 0x3e8 from the body dispatcher, `settings_prev_off` 0x1e0
+  from on_page_changed's compare of the page with the previous one), as on Linux and macOS.
+  The body dispatcher's empty case (Account) now returns on its own instead of jumping to a shared
+  tail; the runtime accepts it as the case several pages share.
+- The Switch, Button and Select grew: Switch 0x260 bytes (inner part 0x1f0, checked +0x258,
+  on_change +0x248), Button 0x360 (label +0x1e0, on_click +0x2e8, icon/scale/variant +0x33a/
+  +0x350/+0x357), Select 0x478 (label/value/options setters +0x300/+0x2a0/+0x1f8, on_change
+  +0x3a0; SelectOption still 0x138). The patcher finds the builders by shape (Switch::new by its
+  stores, Button::new by its label move, Select::new as the most called &str constructor of
+  hosted/select.rs with its setters after it, Button's and Select's into_any by their type names)
+  and writes the sizes and slots as fields (`ui_switch_size` ... `ui_select_option_size`,
+  `ui_button_icon/scale/variant`), read on every build: 2.0.101652 gives the constants the
+  runtime had (0x258/0x1e8/0x240, 0x330/0x2c0, 0x470/0x398, 0x138). With the widgets and
+  Div::child::<TextInput> found, the settings pages, text fields and plugin modals (whose backing
+  entity is a FieldState) are on again.
+- Plugin elements (chat bar buttons, the other ui_inject slots) need only the Div builders. Before
+  2.0.101989 they started with the settings entry; now vpcore starts them on their own. gpui moved
+  Interactivity's boxed style from +0x410 to +0x448 (field `ui_style_box`, from Div's style()); the
+  StyleRefinement inside is unchanged (every style() caller writes the same set of offsets on
+  2.0.101652 and 2.0.101989). Div::flex is found by its store (display +0x277 = 1); Div::flex_col and
+  alloc_or_oom were inlined everywhere, so Cinder writes flex_direction (+0x278 = 1) itself and
+  wraps `rust_alloc` (Div::new's allocation). Interactivity's element id (for scrolling) moved with it,
+  0x390 to 0x3c8 (field `ui_element_id`, from mana's Scroll as on Linux: the accessor's result is tested at +X against 0xff before it names its div "mana-scroll", the same accessor and X in
+  every such function); without it element trees neither scroll nor clip. Only the baseline keeps
+  0x390 when the map lacks the field; other builds then leave scrolling off.
+- Redraws (a wheel or a key over a Cinder modal, a click's settle frames): Cinder posts GPUI's
+  "force update window" message with the window's validation token, and that message moved from
+  WM_USER + 5 (0x405) to WM_USER + 4 (0x404). The token check also moved out of the window
+  procedure into the function that handles the validated WM_USER messages (`cmp r9, [rcx + T]`,
+  rcx the window inside its RcBox), and the token from RcBox+0x1ac8 to +0x1b20. The runtime's old
+  byte scan found nothing, so nothing redrew: a View Raw body clipped but did not move under the
+  wheel until something else drew. The patcher now reads both off the window procedure (fields
+  `ui_redraw_msg`, `ui_redraw_token`: the validated case that, before its first branch, calls the
+  draw with force set, the draw being the function the same code also calls unforced);
+  without them only the baseline scans for itself.
+- Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
+  its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
+  +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
+  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec is still +0x1e0
+  (field `listeners_mouse_move`, found as on macOS: the hovered listener reading the event's
+  position and no button is pushed to it and to +0x1f8, and it must be mouse-down + 0x48).
+  Plugin element clicks need only Hitbox::is_hovered and a push; message clicks, hover and
+  keybind commands each turn on only where their own symbols and fields are found (one log line
+  for each that is off). Window's modifier block moved from +0x413e to +0x43c8
+  (field `window_modifiers`: the offset every gpui Shift test `bt dword [r + M], 0x10` uses); Shift
+  is its third byte. The row hook (click_row_render), the row's message id (+0x7f8) and the
+  Reply/Edit handlers are found as on 2.0.101652; they run fault-guarded, and a fault turns message
+  clicks off.
+- The message body builder was split: the function using "age-verification-retry" is only the
+  second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
+  half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
+  message-top element row stay off.
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
+  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+  fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
+  (patcher/tests/test_build_scans.py checks them against the builds named in
+  CINDER_TEST_PHOENIX):
+  - char_counter_render (CharacterCounter): the render has six copies, one per composer kind, and
+    the "char-count-host" builders now reach it through the "char-count" builder and a small
+    wrapper; the scan follows each host's calls (up to four down) to its nearest render, and all
+    hosts agree (0x11f3ca32). It reads the kind and the remaining count before testing the kind,
+    so char_counter_remaining has a new window (ALT_WINDOWS); the other props offsets and
+    counter_props are unchanged, and the first SmolStr::new is still the number.
+  - dm_order_update (PinDMs, 0xbe12da0): the caller of the dm_order.rs sort helper that reports a
+    change with the values 0xff at +0 and 8 at +0x18. Same arguments, same rebuild
+    calls; dm_order_rebuild and dm_sort_key still fit their patterns (the _dm_order scan for the
+    key finds nothing on this build).
+  - profile_roles_section (AlwaysExpandRoles, 0x116921c): the call after the role-count helper's
+    to a function keying "pb-roles-last-"; the expanded byte is still the helper's 6th argument
+    and the toggle the section's 10th.
+  - rtc_panel_text (CallTimer, 0xa2da2d9): same code; the voice panel moved to its own crate
+    (discord-desktop-voice-view/src/voice_panel.rs), which the scan now accepts as the caller.
+  - spotify_auto_pause_poll (SpotifyCrack, 0x11d3e4e0): the future grew, its state byte moved
+    from +0x330 to +0x3f0. New field `spotify_poll_state` (from the poll's `movzx eax, byte ptr
+    [rcx + S]`); the runtime reads the same instruction itself when a symbol map lacks the field.
+- paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
+  8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
+  ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field
+  `text_run_size`. Linux's runs grew too (0x28 to 0x30, seen on Linux 2.0.101989): inline_icons.cpp
+  still uses 0x28 there. TextLayout::paint lost its App argument (paint(state, pass, window); r9 is
+  left over from the caller), and paint_svg needs the App: inline icons use the App Cinder
+  captured (modal_app) where field `text_paint_app` is 0. Passing the stale r9 crashed Discord in
+  its first icon paint.
+- RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
+  bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
+  patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
+  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
+  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
+  themes) and several plugin helpers have no finder on this build yet. The window's redraw token
+  is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
+- The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
+  reset_composer builds (it starts with the pane's Option<ChannelId> check). pane_composer is
+  +0x1aa8. The closure, Entity::read, the handle clone (TypeId at +0x10) and the weak drop are
+  the same instructions as on 2.0.101652, and set_text still reads the text String at +0x30, so
+  DraftStore, the chat pane's channel read and insertTextIntoChatInputBox can start (not
+  live-tested yet).
+- Unchanged and checked by code comparison: text paint (line 0x38, run 0x5c, ShapedLine +0xba0),
+  ThemeDef (0xc28, table +0x60), toast_show, the notice functions and MessageNotice,
+  submit_classify, header_time_build's arguments, the DM row's name Arc at row+0x48, the hover
+  bar's extra-kinds Vec (+0x18..+0x30), tungstenite's buffer_frame. Moved and read per build
+  (fields.py): channel_item_name/id +0x78/+0xd8, row_message_id +0x7f8, rail_items +0x380,
+  hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
+- macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
+  0x2a0 RequestOpts layout.
+- The account panel moved from discord-desktop's ui/user_panel.rs to discord-desktop-workspace's
+  frame_regions/user_panel.rs, as on Linux 2.0.101686: an absolutely placed frame region. A column
+  wrapped around it moved the panel up (about 65 px, leaving channel-list space under it) and drew
+  the accountpanel-above slot over the server list, so the patcher gives this build no
+  ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
+  player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
+  menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+- gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
+  tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
+  whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).
+  Without it the native page logged "deferred not found, zIndex ignored" and hover tooltips stayed
+  off ("no layers").
+- The guild being viewed comes as INITIAL_GUILD before READY, and READY then carries it without
+  its channels. A gateway handler that needs who you are (UserStore.getCurrentUser) has no user
+  yet for it, and Phoenix keeps what that frame carries: a channel update after READY doesn't
+  change it (live, 0.35.3). ShowHiddenChannels changes the frame itself as the account of the last
+  login (kept in its settings) when the guild's members include it, and otherwise hands that
+  guild's hidden channels over from the stores once READY is through (showhiddenchannels_test.mjs
+  covers both). Discord sends hidden channels obfuscated (channel flag 1 << 17). With the
+  overwrite alone (0.35.5) they stayed out of Phoenix's list, through READY too, so Phoenix
+  probably leaves obfuscated channels out whatever their overwrites say: ShowHiddenChannels passes
+  them on without the flag (live, 0.35.6: the channel shows). With two accounts signed in, each
+  sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
+
+## Discord's own updates
+
+Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
+host's updater does it; a copy outside that folder logs "updater: selected none ... This is the
+integrated build, which updates only inside an Electron install", so Cinder's patched copies never
+update themselves and never change the official install). Cinder follows Discord instead:
+
+- The launcher patches the newest installed build (the one `install-state` points at) on every
+  start, so an update can never leave Cinder running an old build or drop the user into stock.
+- The installer registers `Cinder.exe --watch` at sign-in (HKCU Run, value "Cinder"; removed on
+  uninstall). The watcher looks at the Discord folder every two minutes and patches a new build
+  as soon as Discord installs it, in a child launcher at below normal priority, so the next start
+  of Cinder is instant. A build that failed is retried only when the Discord build, the runtime or
+  the patcher changes.
+
+## On a new Phoenix build
+
+1. Copy the new `Discord.exe` next to the old one under `_ref/` (gitignored) and run the symbol
+   finders on both (`phxpatch.symbols`). On the old build they must still give the old map.
+2. Fix failing scans one root cause at a time; keep each finder correct on both builds.
+3. Run `port_symbols.py` for what is still missing; check every "found" by hand where it is a
+   hook target (a hook must sit on the copy Phoenix calls, not an identical twin).
+4. Put the confirmed addresses into the generator's per-build function list and regenerate
+   `native_patterns.py`; each pattern must resolve on both builds.
+5. Compare struct offsets: align each matched function pair and list the displacements that
+   changed; port the fields each runtime subsystem uses (`fields.py` anchors or runtime
+   learning), then let that subsystem start on the new build.
+6. Check the runtime log after a start: `... off: its struct offsets are checked on ...`,
+   `field ...: not found`, `bytes ... do not match this build` name what is still off.

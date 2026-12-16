@@ -56,6 +56,12 @@ FUNCS = {
     "menu_items_push": 0x403a8cb, "menu_guild_build": 0x740398b, "menu_guild_finish": 0x7402650,
     "menu_guild_click": 0x740290e, "menu_guild_item_new": 0x828488b, "menu_guild_items_push": 0x73fc2d0,
     # the emoji picker's menu, a builder-chain menu (runtime/ui/nav_menus.cpp)
+    # workspace hooks (runtime/ui/modal.cpp, nav_menus.cpp; phxpatch confirms them in the hook table)
+    "modal_open_fn": 0x649d330, "modal_close_fn": 0x649b6e0, "context_menu_open_fn": 0x649b810,
+    "modal_opts_user": 0x1cb074,
+    # VolumeBooster (runtime/plugins/volumeBooster), role text colour, native page spacing
+    "slider_new": 0x8aa4840, "volume_to_slider_position": 0x8380e5f, "role_text_color": 0x9648280,
+    "ui_spacing": 0xd90866c,
     "menu_emoji_build": 0x350bb0e, "menu_chain_item_new": 0x83e539d, "menu_chain_icon": 0x8875780,
     "menu_chain_set_click": 0x33df0ee, "menu_chain_push": 0x83e6031, "rc_alloc": 0x64345c,
     # the role menu (runtime/ui/nav_menus.cpp)
@@ -197,6 +203,20 @@ class Solver:
                 return self.pin(rva, pat, hits, n)
         return None
 
+    def resolve(self, name):
+        """Every address phxpatch.pattern_copies would give for name's spec (identical copies
+        included): a call pin on name accepts a call to any of them."""
+        spec = self.done[name]
+        if isinstance(spec, str):
+            spec = {"pattern": spec}
+        hits = find_pattern(self.img, spec["pattern"], limit=4096, leaf=spec.get("leaf", False))
+        for off, other in spec.get("calls", {}).items():
+            want = set(self.resolve(other))
+            hits = [h for h in hits if call_target(self.img, h + int(off)) in want]
+        for off, data in spec.get("data", {}).items():
+            hits = [h for h in hits if rip_data(self.img, h + int(off)) == data]
+        return hits
+
     def unique(self, rva, left):
         return rva in left and (left == [rva] or same_code(self.img, left))
 
@@ -211,11 +231,13 @@ class Solver:
             if self.unique(rva, left):
                 break
             t = diff[off]
-            narrowed = [h for h in left if call_target(img, h + off) == t]
-            if len(narrowed) == len(left):
-                continue
             other = self.name_for(t)
             if self.solve(other) is None:
+                continue
+            # The runtime accepts a call to any copy of `other`, so narrow the same way.
+            want = set(self.resolve(other))
+            narrowed = [h for h in left if call_target(img, h + off) in want]
+            if len(narrowed) == len(left):
                 continue
             calls[off], left = other, narrowed
         data = {}
@@ -316,6 +338,22 @@ def main():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native_patterns.py")
     open(path, "w", newline="\n").write("\n".join(lines) + "\n")
     print("wrote", path)
+    # Check the file as phxpatch reads it: every pattern must resolve to its function here.
+    import importlib
+    import native_patterns
+    importlib.reload(native_patterns)
+    phxpatch.PATTERNS = native_patterns.PATTERNS
+    img.__dict__.pop("_native_cache", None)
+    bad = []
+    for name in native_patterns.PATTERNS:
+        try:
+            hits = phxpatch.pattern_copies(img, name)
+            if solver.funcs[name] not in hits:
+                bad.append(f"{name}: resolves to {hits[0]:#x}, not {solver.funcs[name]:#x}")
+        except phxpatch.PatchError as e:
+            bad.append(f"{name}: {e}")
+    for line in bad:
+        print("CHECK FAILED", line)
     if missing:
         print(f"{len(missing)} without a pattern:", ", ".join(missing))
 

@@ -267,8 +267,13 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
     if (!g_fn[ITEM_NEW] || !g_fn[PUSH_A]) return false;
     return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
         uint8_t* exe = cinder_exe_base();
-        void* fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
-        if (fn != exe + kOpenCtxRva) { vp_log("menus: the context menu opener is not as expected, openContextMenu off"); return; }
+        void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table
+        static bool told = false;
+        if (fn && !told) { told = true; vp_log("menus: context menu opener from the symbol map (+%#llx)", (unsigned long long)((uint8_t*)fn - exe)); }
+        if (!fn) {
+            fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
+            if (fn != exe + kOpenCtxRva) { vp_log("menus: the context menu opener is not as expected, openContextMenu off"); return; }
+        }
         if (g_failed_a) { vp_log("menus: user menu items are off, openContextMenu off"); return; }
         alignas(8) u64 items[3] = {0, 0x10, 0};   // an empty Vec (dangling pointer; push allocates)
         append_a(items, Ctx{intern(nav), 0, 0});
