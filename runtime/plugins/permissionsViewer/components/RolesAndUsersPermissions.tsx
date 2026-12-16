@@ -6,7 +6,9 @@
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Paragraph } from "@components/Paragraph";
-import { GuildRoleStore, Modal, openModal, PermissionsBits, UserStore, useState } from "@webpack/common";
+import { copyToClipboard } from "@utils/clipboard";
+import { openImageModal } from "@utils/discord";
+import { ContextMenuApi, GuildRoleStore, Menu, Modal, openModal, PermissionsBits, UserStore, useState } from "@webpack/common";
 
 import { PermissionOverwriteType } from "..";
 
@@ -71,6 +73,12 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                     key={index}
                                     style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 4, background: active ? "#404249" : undefined }}
                                     onClick={() => selectItem(index)}
+                                    onContextMenu={(e: any) => {
+                                        if (permission.type === PermissionOverwriteType.ROLE)
+                                            ContextMenuApi.openContextMenu(e, () => <RoleContextMenu role={role} roleId={permission.id!} />);
+                                        else if (permission.type === PermissionOverwriteType.MEMBER)
+                                            ContextMenuApi.openContextMenu(e, () => <UserContextMenu userId={permission.id!} />);
+                                    }}
                                 >
                                     {(permission.type === PermissionOverwriteType.ROLE || permission.type === PermissionOverwriteType.OWNER) && (
                                         <span style={{ color: roleColor(role) }}>●</span>
@@ -148,4 +156,28 @@ export default function openRolesAndUsersPermissionsModal(permissions: any[], gu
             header={header}
         />
     ));
+}
+
+// Vencord's menus for a row (right-click). The role menu has BetterRoleContext's extra items (Copy
+// Role Color, View Role Icon) inline; "View As Role" (unsafeViewAsRole) is not ported.
+function RoleContextMenu({ role, roleId }: { role: any; roleId: string; }) {
+    return (
+        <Menu.Menu navId="vc-permviewer-role-context-menu" onClose={() => { }} aria-label="Role Options">
+            {role?.colorString && <Menu.MenuItem id="vc-copy-role-color" label="Copy Role Color" action={() => copyToClipboard(role.colorString)} />}
+            {role?.icon && (
+                <Menu.MenuItem id="vc-view-role-icon" label="View Role Icon" action={() => openImageModal({
+                    url: `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.png`, height: 128, width: 128,
+                })} />
+            )}
+            <Menu.MenuItem id="vc-permviewer-copy-role-id" label="Copy Role ID" action={() => copyToClipboard(roleId)} />
+        </Menu.Menu>
+    );
+}
+
+function UserContextMenu({ userId }: { userId: string; }) {
+    return (
+        <Menu.Menu navId="vc-permviewer-user-context-menu" onClose={() => { }} aria-label="User Options">
+            <Menu.MenuItem id="vc-permviewer-copy-user-id" label="Copy User ID" action={() => copyToClipboard(userId)} />
+        </Menu.Menu>
+    );
 }
