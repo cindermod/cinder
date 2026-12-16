@@ -1724,6 +1724,100 @@ def sym_channel_list_item(img):
     return hits[0]
 
 
+def _location_funcs_any(img, path):
+    """Functions that reference a panic Location for `path`, any line."""
+    out = set()
+    for srva in img.strings(path):
+        want = np.uint64(img.base + srva)
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q == want)[0]:
+                if i + 1 >= len(q) or int(q[i + 1]) != len(path):
+                    continue
+                for site in img.refs(sec_rva + int(i) * 8):
+                    try:
+                        out.add(img.func_of(site)[0])
+                    except PatchError:
+                        pass
+    return out
+
+
+_DESKTOP = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+
+
+def sym_shown_notice_clear(img):
+    """shown_notice_clear ({u32 1, a, b}*, u8, App*): the one function called both from the
+    workspace's shown_notice.rs and from platform/rpc_modals.rs (with at most 8 callers)."""
+    a = _location_funcs_any(img, _DESKTOP + "discord-desktop-workspace/src\\shown_notice.rs")
+    b = _location_funcs_any(img, _DESKTOP + "discord-desktop/src\\platform\\rpc_modals.rs")
+    ca, cb = set(), set()
+    for f in a:
+        ca |= set(_calls_in(img, *img.func_of(f)))
+    for f in b:
+        cb |= set(_calls_in(img, *img.func_of(f)))
+    hits = [t for t in ca & cb if len(_call_sites(img, t)) <= 8]
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 shown_notice_clear, found {len(hits)}")
+    return hits[0]
+
+
+def _notice_render(img):
+    """(renderer, shown_notice_get call site): the notice bar renderer is the caller of
+    shown_notice_get that uses the "shown-notice" element id."""
+    get = pattern_copies(img, "shown_notice_get")[0]
+    users = {b for b, _ in funcs_referencing(img, "shown-notice")}
+    sites = [c for c in _call_sites(img, get) if img.func_of(c)[0] in users]
+    if len(sites) != 1:
+        raise PatchError(f"expected 1 notice renderer call of shown_notice_get, found {len(sites)}")
+    return img.func_of(sites[0])[0], sites[0]
+
+
+def sym_shown_notice_render_ret(img):
+    """The return address of the notice renderer's shown_notice_get call (not a function: the
+    runtime compares it with the get hook's return address)."""
+    _, site = _notice_render(img)
+    return site + 5
+
+
+def sym_message_notice_new(img):
+    """message_notice_new (out 0x98, id, id_len, u8 colour, text, label): the notice renderer's
+    6-argument callee that only it calls."""
+    r, _ = _notice_render(img)
+    hits = []
+    for t in set(_calls_in(img, *img.func_of(r))):
+        try:
+            if img.func_of(t)[0] != t:
+                continue
+        except PatchError:
+            continue
+        if _stack_args(img, t) == 6 and {img.func_of(c)[0] for c in _call_sites(img, t)} == {r}:
+            hits.append(t)
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 message_notice_new, found {len(hits)}")
+    return hits[0]
+
+
+def sym_shown_notice_dismiss_click(img):
+    """The notice's Dismiss click closure (self {a, b}, event, window, App*): `mov r8, r9;
+    mov rax, [rcx]; mov rdx, [rcx + 8]; mov rcx, rax; jmp f` where f calls shown_notice_get."""
+    import struct
+    get = pattern_copies(img, "shown_notice_get")[0]
+    d = _text_bytes(img)
+    pre = bytes.fromhex("4d89c8488b01488b51084889c1e9")
+    hits, i = [], 0
+    while (i := d.find(pre, i)) >= 0:
+        rva = img.text_rva + i
+        tgt = rva + len(pre) + 4 + struct.unpack("<i", d[i + len(pre):i + len(pre) + 4])[0]
+        i += 1
+        try:
+            if get in _calls_in(img, *img.func_of(tgt)):
+                hits.append(rva)
+        except PatchError:
+            pass
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 notice dismiss closure, found {len(hits)}")
+    return hits[0]
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -1742,6 +1836,10 @@ def _dominant_copy(name, ratio=10):
 
 
 NATIVE_FALLBACKS = {
+    "shown_notice_clear": sym_shown_notice_clear,
+    "shown_notice_render_ret": sym_shown_notice_render_ret,
+    "message_notice_new": sym_message_notice_new,
+    "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
     "voice_name_leaf": sym_voice_name_leaf,
     "member_row_a": lambda img: _member_rows(img)["a"],
@@ -1832,6 +1930,9 @@ def _theme_tokens_json(img):
 
 SYMBOLS.append(("theme_tokens_json", _theme_tokens_json, "discord.exe"))
 OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
+# Not a function: the return address of the notice renderer's shown_notice_get call.
+SYMBOLS.append(("shown_notice_render_ret", sym_shown_notice_render_ret, "discord.exe"))
+OPTIONAL_SYMBOLS |= {"shown_notice_render_ret"}
 
 
 def _workspace_hooks(img):
