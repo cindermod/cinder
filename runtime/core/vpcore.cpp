@@ -448,7 +448,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
-    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
+    // Notices: shown_notice get/set/clear and String::clone are unchanged on 2.0.101652, and
+    // MessageNotice keeps its layout (second button +0x58, handler +0x70/+0x78, colour +0x90).
+    // The renderer's get return address is a per-build symbol.
+    { extern bool notice_install(uint8_t*); notice_install(exe); }
+    // Paint-time hooks: text_paint, the shaped/wrapped line paints, rich_text_glyph_runs and
+    // Window::paint_svg are gpui functions, identical on 2.0.101321 and 2.0.101652 but for
+    // register allocation (same struct offsets; the patcher checks the 0x38/0x5c strides).
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
@@ -467,11 +473,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
+    { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     { extern bool click_actions_install(); click_actions_install(); }
     { extern bool nav_menus_install(); nav_menus_install(); }
     { extern bool modal_install(); modal_install(); }
-    { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
-    { extern bool notice_install(uint8_t*); notice_install(exe); }
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag

@@ -43,7 +43,8 @@ const Fn kClear = {"shown_notice_clear", 0x72e10c0, {0x55,0x41,0x57,0x41,0x56,0x
 const Fn kClone = {"string_clone", 0x9cafef0, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x48,0x8d,0x6c,0x24,0x20,0x48}};
 const Fn kNew = {"message_notice_new", 0x64b5ede, {0x55,0x56,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00}};
 const Fn kDismiss = {"shown_notice_dismiss_click", 0x65d4660, {0x4d,0x89,0xc8,0x48,0x8b,0x01,0x48,0x8b,0x51,0x08,0x48,0x89,0xc1,0xe9,0x3a,0xc9}};
-constexpr uint32_t kRenderRet = 0x641b6ab;   // return address of the renderer's get call
+constexpr uint32_t kRenderRet = 0x641b6ab;   // return address of the renderer's get call (2.0.101321)
+const uint8_t* g_render_ret = nullptr;      // per build: symbol shown_notice_render_ret
 
 struct RString { uint64_t cap; const uint8_t* ptr; uint64_t len; };
 struct ShownNotice { RString text; RString key; };
@@ -135,7 +136,7 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         g_cur = 0;
         if (g_listener) g_listener(gone, "gone");
     }
-    if ((uint8_t*)_ReturnAddress() == g_exe + kRenderRet) t_rendering = id;
+    if ((uint8_t*)_ReturnAddress() == g_render_ret) t_rendering = id;
     return r;
 }
 
@@ -188,6 +189,8 @@ bool hook(uint8_t* target, void* detour, void** orig) {
 
 bool notice_install(uint8_t* exe) {
     g_exe = exe;
+    g_render_ret = cinder_symbol_opt("shown_notice_render_ret");
+    if (!g_render_ret) g_render_ret = exe + kRenderRet;
     uint8_t* get = resolve(kGet);
     g_set = (Set)resolve(kSet);
     g_clear = (Clear)resolve(kClear);
