@@ -360,5 +360,12 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
     `rsi+0xb0`, vtable at `rsi+0xb8`, method at vtable+0x28): most likely the list's render_item
     closure inside a view that is only rendered again when notified. That view's entity is the
     notify target still to find.
+  - `App::notify` (`0x9b8e350`, `(App*, u32, u32)`: the entity key; the App's per-entity window
+    invalidators are the hashmap at `App+0x578`) hooked for a run: ids 3:521 and 3:522 are notified
+    every ~32 ms, opening a server notifies ~100 ids at once, and hovering the `#general` text row
+    notified nothing else and did not run the builder (so hover does not rebuild text rows either;
+    the item builder ran only when the server's list was opened). Parked: the next step is to
+    find which entity's render reaches `0x8766175` (e.g. log App::notify ids alongside a backtrace
+    of the next text row build after opening a server).
 - The tag-25 (Arc) name path is safe: with a 26-byte plugin name, the Arc's strong count was 3 after
   the builder returned (the row took clones), so dropping our own reference is correct.
