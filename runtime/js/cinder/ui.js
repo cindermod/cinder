@@ -5,8 +5,8 @@
 // from (ui/ui_inject.cpp) at a slot, e.g. "serverlist-above". Text and icons (<svg>, PhoenixIcon)
 // become text runs, elements become boxes (a row when their children flow inline, a column when
 // they stack), and a subset of CSS is kept: color, fontSize, fontWeight, padding, margin, width,
-// textAlign, background, borderRadius, gap. onClick (left button) and onContextMenu (right button)
-// work on any element.
+// textAlign, background, borderRadius, gap. onClick (left button), onContextMenu (right button),
+// onMouseEnter and onMouseLeave work on any element.
 //
 // Slots are rendered again when something changes (any Flux event, at most every 250 ms, and once
 // a second), and sent to the native side only when the description changed.
@@ -86,7 +86,11 @@ let nextClick = 1;
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
-let inputPrefix = "", inputSeq = 0, scrollSeq = 0;
+let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
+// Hover: the native side reports the state it sees for each click id (ids are new each render), so
+// what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
+// run when that changes.
+const hovered = new Set();
 
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
@@ -97,6 +101,20 @@ function scrollId() {
     return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
+
+// Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
+// (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
+function handlers(p, clicks) {
+    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave };
+    const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
+    const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
+    if (!ptr && !hv) return null;
+    if (hv) fns.hkey = inputPrefix + "/" + hoverSeq++;
+    const click = nextClick++;
+    clickFns.set(click, fns);
+    clicks.push(click);
+    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+}
 
 function convert(node, out, clicks) {
     if (node == null || node === false || node === true) return;
@@ -125,12 +143,8 @@ function convert(node, out, clicks) {
     const st = styleOf(type, p);
     const kids = [];
     convert(p.children, kids, clicks);
-    let click = 0;
-    if (typeof p.onClick === "function" || typeof p.onContextMenu === "function") {
-        click = nextClick++;
-        clickFns.set(click, { click: p.onClick, menu: p.onContextMenu });
-        clicks.push(click);
-    }
+    const hd = handlers(p, clicks);
+    const click = hd?.click ?? 0;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
     if (INLINE.has(type) && !click && kids.every(k => k.t === "text")) {
         // One run of text, styled; nested runs keep their own style.
@@ -141,7 +155,7 @@ function convert(node, out, clicks) {
     const s = p.style ?? {};
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids ? "row" : "col";
-    out.push({ t: "div", dir, st, click, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
@@ -157,14 +171,9 @@ function convertImg(p, out, clicks) {
     const m = src ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
     const st = { ...styleOf("img", p), w, h };
     delete st.fullWidth;
-    let click = 0;
-    if (typeof p.onClick === "function" || typeof p.onContextMenu === "function") {
-        click = nextClick++;
-        clickFns.set(click, { click: p.onClick, menu: p.onContextMenu });
-        clicks.push(click);
-        if (p.onClick) st.pointer = 1;
-    }
-    out.push({ t: "div", dir: "col", st, click, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
+    const hd = handlers(p, clicks);
+    if (p.onClick) st.pointer = 1;
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
@@ -173,6 +182,7 @@ export function describe(tree, clicks = [], prefix = "") {
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
+    hoverSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
     if (!out.length) return null;
     return out.length === 1 && out[0].t === "div" ? out[0] : { t: "div", dir: "col", st: {}, c: out };
@@ -267,14 +277,18 @@ function schedule(soon) {
 }
 
 // From the native side: an element with onClick was clicked.
-// button: 0 left, 2 any other (right). As in the browser, onClick is the left button only and a
-// right-click goes to onContextMenu.
+// button: 0 left, 2 any other (right), 3 the pointer came in, 4 it left. As in the browser, onClick
+// is the left button only and a right-click goes to onContextMenu.
 C.uiClick = (id, button) => {
     const h = clickFns.get(+id);
-    const fn = +button === 2 ? h?.menu : h?.click;
+    if ((+button === 3 || +button === 4) && h?.hkey) {
+        if ((+button === 3) === hovered.has(h.hkey)) return;   // no change
+        if (+button === 3) hovered.add(h.hkey); else hovered.delete(h.hkey);
+    }
+    const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
     if (!fn) return;
     try {
-        fn({ button: +button || 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
+        fn({ button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);
 };

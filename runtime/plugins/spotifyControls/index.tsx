@@ -6,8 +6,8 @@
 
 // Cinder: Vencord's SpotifyControls. The player is drawn above Phoenix's account panel (Cinder's
 // "accountpanel-above" slot, where Vencord's PanelWrapper puts it); the state and commands go to
-// Spotify's Web API with your Spotify connection (SpotifyStore.ts). "Show controls on hover" is
-// not possible yet (the slot cannot tell hovering).
+// Spotify's Web API with your Spotify connection (SpotifyStore.ts). "Show controls on hover" uses
+// the player's onMouseEnter / onMouseLeave (Vencord does it with CSS :hover).
 
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -20,7 +20,7 @@ import { SpotifyStore } from "./SpotifyStore";
 
 export const settings = definePluginSettings({
     hoverControls: {
-        description: "Show controls on hover (not on Phoenix yet)",
+        description: "Show controls on hover",
         type: OptionType.BOOLEAN,
         default: false,
     },

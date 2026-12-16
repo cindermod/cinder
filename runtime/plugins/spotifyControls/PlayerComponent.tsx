@@ -8,6 +8,7 @@
 // album (click opens them in Spotify), a seek bar made of clickable segments, and the five buttons.
 
 import { openImageModal } from "@utils/discord";
+import { useState } from "@webpack/common";
 
 import { settings } from ".";
 import { SpotifyStore } from "./SpotifyStore";
@@ -120,6 +121,7 @@ function Info() {
 let pausedAt = 0;
 export function Player() {
     const { track, device, isPlaying } = SpotifyStore;
+    const [hovered, setHovered] = useState(false);
     // Hide the player after 5 minutes of inactivity
     if (isPlaying) pausedAt = 0;
     else if (!pausedAt) pausedAt = Date.now();
@@ -127,9 +129,11 @@ export function Player() {
 
     // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
     // the player is a card of the same look just above it, over the end of the channel list.
-    const height = track.album.name ? 146 : 128;
+    // hoverControls: the button row (32 px and its 6 px gap) only while the pointer is on the player.
+    const controls = !settings.store.hoverControls || hovered;
+    const height = (track.album.name ? 146 : 128) - (controls ? 0 : 38);
     return (
-        <div style={{
+        <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} style={{
             display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", background: "#24273a", borderRadius: 8,
             zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
@@ -139,7 +143,7 @@ export function Player() {
                 <Info />
             </div>
             <SeekBar />
-            <Controls />
+            {controls && <Controls />}
         </div>
     );
 }
