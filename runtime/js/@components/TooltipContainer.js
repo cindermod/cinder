@@ -1,2 +1,2 @@
-// Vencord: src/components/TooltipContainer.tsx. Phoenix draws no tooltip for plugin elements yet.
-export const TooltipContainer = ({ children }) => children ?? null;
+// Vencord: src/components/TooltipContainer.tsx (the tooltip is @webpack/common's Tooltip).
+export { TooltipContainer } from "@webpack/common";
