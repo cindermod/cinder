@@ -91,6 +91,24 @@ let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
 // what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
 // run when that changes.
 const hovered = new Set();
+const hoverFns = new Map();   // key -> the handlers from the latest render
+// Leaving the window in one jump sends no move event to see it by: while something is hovered,
+// ask every 200 ms whether the pointer is still over one of Phoenix's windows.
+let leaveTimer = null;
+function watchLeave() {
+    if (leaveTimer) return;
+    leaveTimer = setInterval(() => {
+        if (!hovered.size) { clearInterval(leaveTimer); leaveTimer = null; return; }
+        if (N.pointerInside?.() !== false) return;
+        const keys = [...hovered];
+        hovered.clear();
+        for (const k of keys) {
+            try { hoverFns.get(k)?.leave?.({ preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
+            catch (e) { C.report?.("ui hover", e); }
+        }
+        schedule(true);
+    }, 200);
+}
 
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
@@ -109,7 +127,7 @@ function handlers(p, clicks) {
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
     if (!ptr && !hv) return null;
-    if (hv) fns.hkey = inputPrefix + "/" + hoverSeq++;
+    if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
     const click = nextClick++;
     clickFns.set(click, fns);
     clicks.push(click);
@@ -184,6 +202,11 @@ export function describe(tree, clicks = [], prefix = "") {
     scrollSeq = 0;
     hoverSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
+    // Elements gone from this slot are not hovered any more (React gives an unmounted element no
+    // onMouseLeave either); forget them so one rendered there later starts unhovered.
+    for (const k of hoverFns.keys()) {
+        if (k.startsWith(prefix + "/") && +k.slice(prefix.length + 1) >= hoverSeq) { hoverFns.delete(k); hovered.delete(k); }
+    }
     if (!out.length) return null;
     return out.length === 1 && out[0].t === "div" ? out[0] : { t: "div", dir: "col", st: {}, c: out };
 }
@@ -283,7 +306,7 @@ C.uiClick = (id, button) => {
     const h = clickFns.get(+id);
     if ((+button === 3 || +button === 4) && h?.hkey) {
         if ((+button === 3) === hovered.has(h.hkey)) return;   // no change
-        if (+button === 3) hovered.add(h.hkey); else hovered.delete(h.hkey);
+        if (+button === 3) { hovered.add(h.hkey); watchLeave(); } else hovered.delete(h.hkey);
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
     if (!fn) return;
