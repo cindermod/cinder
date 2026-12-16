@@ -257,6 +257,8 @@ void run(Job& j) {
     }
     if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
+    vp_log("rest: method %d %.80s -> %d, %zu bytes%s%s", j.method, j.path.c_str(), status, body.size(),
+           error.empty() ? "" : ", ", error.c_str());
     finish(j, status, std::move(body), std::move(error));
 }
 
