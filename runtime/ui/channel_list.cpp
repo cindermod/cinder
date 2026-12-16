@@ -124,7 +124,7 @@ label_t g_item_orig = nullptr;
 constexpr uintptr_t kItemRva = 0xffb964e;
 const uint8_t kItemHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8,
                                0x05,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x0f,0x29,0xbd,0x60,0x05};
-constexpr size_t kItemName = 0x28, kItemId = 0x70;
+size_t g_item_name = 0x28, g_item_id = 0x70;   // set per build in channel_list_install
 
 // SmolStr (24 bytes): tag byte 0..23 = inline length with the bytes after it; 24 = &'static str
 // (ptr +8, len +16); 25 = Arc<str> (ArcInner ptr +8, len +16).
@@ -162,7 +162,7 @@ u64 __fastcall item_hook(ARGS8) {
     std::string name;
     u64 channel = 0;
     if (g_failed || a1 < 0x10000) return g_item_orig(PASS8);
-    if (!read_u64(item + kItemId, &channel) || channel < (1ull << 32) || !read_smol(item + kItemName, &name) || name.empty()) return g_item_orig(PASS8);
+    if (!read_u64(item + g_item_id, &channel) || channel < (1ull << 32) || !read_smol(item + g_item_name, &name) || name.empty()) return g_item_orig(PASS8);
     std::string ours = name_for(channel, name);
     if (ours.empty() || ours == name) return g_item_orig(PASS8);
 
@@ -182,10 +182,10 @@ u64 __fastcall item_hook(ARGS8) {
         *(u64*)(repl + 8) = (u64)arc;
         *(u64*)(repl + 16) = ours.size();
     }
-    memcpy(saved, item + kItemName, 24);
-    memcpy(item + kItemName, repl, 24);
+    memcpy(saved, item + g_item_name, 24);
+    memcpy(item + g_item_name, repl, 24);
     u64 r = g_item_orig(PASS8);
-    memcpy(item + kItemName, saved, 24);
+    memcpy(item + g_item_name, saved, 24);
     // Our reference; the row keeps its own clone if it took one.
     if (arc && InterlockedDecrement64((volatile LONG64*)arc) == 0 && InterlockedDecrement64((volatile LONG64*)(arc + 8)) == 0)
         g_dealloc(arc, (16 + ours.size() + 7) & ~(size_t)7, 8);
@@ -203,16 +203,24 @@ bool channel_list_install() {
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     uint8_t* target = cinder_symbol_opt("channel_list_label");
     if (!target && memcmp(exe + kLabelRva, kLabelHead, sizeof kLabelHead) == 0) target = exe + kLabelRva;
-    if (!target || !g_dealloc) { vp_log("channel list: name label not found on this build, plugin channel names off"); return false; }
-    MH_STATUS st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
-    vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    if (!g_dealloc) { vp_log("channel list: rust_dealloc not found, plugin channel names off"); return false; }
+    MH_STATUS st = MH_ERROR_NOT_INITIALIZED;
+    if (target) {
+        st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
+        if (st == MH_OK) st = MH_EnableHook(target);
+        vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
     uint8_t* item = cinder_symbol_opt("channel_list_item");
     if (!item && memcmp(exe + kItemRva, kItemHead, sizeof kItemHead) == 0) item = exe + kItemRva;
+    // The item's fields moved on 2.0.101652 (name +0x28 -> +0x68, id +0x70 -> +0xc8): read per build.
+    int64_t fname = cinder_field("channel_item_name", 0x28), fid = cinder_field("channel_item_id", 0x70);
+    if (item && (fname < 0 || fid < 0)) { vp_log("channel list: sidebar item fields unknown, text rows off"); item = nullptr; }
+    else if (item) { g_item_name = (size_t)fname; g_item_id = (size_t)fid; }
     if (item) {
         MH_STATUS si = MH_CreateHook(item, (void*)&item_hook, (void**)&g_item_orig);
         if (si == MH_OK) si = MH_EnableHook(item);
         vp_log("channel list: sidebar item hook @ +%#llx: %s", (unsigned long long)(item - exe), MH_StatusToString(si));
-    } else vp_log("channel list: sidebar item builder not found, plugin names on voice rows only");
+        if (si == MH_OK) return true;
+    } else vp_log("channel list: sidebar item builder not found, plugin names on text rows off");
     return st == MH_OK;
 }
