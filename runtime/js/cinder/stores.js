@@ -272,9 +272,16 @@ async function lookupSpotifyTrack(id) {
     }
 }
 
-// Who is typing where (Vencord's TypingStore): TYPING_START lasts 10 s or until that user's message.
+// Who is typing where (Vencord's TypingStore): TYPING_START lasts 9 s or until that user's message.
+// Flux events reach Cinder after Phoenix has handled them, so a channel list row Phoenix builds for
+// the same event would ask TypingIndicator too early. While anyone listens to TypingStore,
+// TYPING_START and MESSAGE_CREATE also go through gateway interceptors, which run before Phoenix
+// sees the event. Measured (Dec 16): voice rows are rebuilt every frame or so and show the dots
+// within ~60 ms of the event and drop them ~9 s later; text rows are only rebuilt on hover, channel
+// switch and Phoenix's own updates (ui/channel_list.cpp), so they still miss most typing changes.
 const typing = new Map();   // channelId -> Map(userId -> expires at, ms)
 const typingListeners = new Set();
+let typingEarly = null;   // the interceptors' remove functions
 let typingTimer = null;
 function typingChanged() {
     for (const fn of typingListeners) { try { fn(); } catch (e) { C.report("TypingStore listener", e); } }
@@ -318,11 +325,24 @@ export const EmojiStore = {
     getGuildEmoji: guildId => guilds.get(guildId)?.emojis ?? [],
 };
 
+function typingEarlyOn(on) {
+    if (on && !typingEarly) {
+        typingEarly = [
+            addGatewayInterceptor("TYPING_START", d => { handlers.TYPING_START(d); }),
+            addGatewayInterceptor("MESSAGE_CREATE", d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); }),
+        ];
+    } else if (!on && typingEarly) {
+        for (const off of typingEarly) off();
+        typingEarly = null;
+    }
+}
+
 export const TypingStore = {
-    addChangeListener: fn => typingListeners.add(fn),
-    removeChangeListener: fn => typingListeners.delete(fn),
-    getTypingUsers: channelId => Object.fromEntries(typing.get(channelId) ?? []),
-    isTyping: (channelId, userId) => typing.get(channelId)?.has(userId) ?? false,
+    addChangeListener: fn => { typingListeners.add(fn); typingEarlyOn(true); },
+    removeChangeListener: fn => { typingListeners.delete(fn); typingEarlyOn(typingListeners.size > 0); },
+    // Past deadlines count as stopped even before the 1 s sweep removes them.
+    getTypingUsers: channelId => { const now = N.now(); return Object.fromEntries([...typing.get(channelId) ?? []].filter(([, at]) => at > now)); },
+    isTyping: (channelId, userId) => (typing.get(channelId)?.get(userId) ?? 0) > N.now(),
     getName: () => "TypingStore",
 };
 
@@ -417,7 +437,7 @@ const handlers = {
         if (d.guild_id && d.member) putMember(d.guild_id, { ...d.member, user: d.member.user ?? { id: d.user_id } });
         if (!typing.has(d.channel_id)) typing.set(d.channel_id, new Map());
         const isNew = !typing.get(d.channel_id).has(d.user_id);
-        typing.get(d.channel_id).set(d.user_id, N.now() + 10000);
+        typing.get(d.channel_id).set(d.user_id, N.now() + 9000);
         typingTimer ??= setInterval(expireTyping, 1000);
         if (isNew) typingChanged();
     },
@@ -946,7 +966,7 @@ C.findMessage = id => {
 // (guilds without channels or roles, no private channels, only the read states that changed).
 // Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
 // would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
-import { addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
 import { RestAPI } from "cinder/rest";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;
