@@ -33,9 +33,6 @@ std::atomic<ULONGLONG> g_right_at{0};
 HHOOK g_mouse = nullptr;
 int g_logs = 0;
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[16]; };
-const Fn kPlus = {"composer_plus_clicked", 0x6e2a6a5, {0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x83,0x39,0x01,0x75,0x40}};
-const Fn kRender = {"composer_render", 0x6e371d5, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x38,0x2c,0x00}};
 constexpr size_t kBoundsCell = 0x410;
 
 bool enabled() {
@@ -96,17 +93,11 @@ u64 __fastcall plus_hook(void* view, u64 count, void* window, void* cx) {
     return g_plus_orig(view, count == 1 ? 2 : count, window, cx);
 }
 
-uint8_t* find(uint8_t* exe, const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.sym);
-    if (!p && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
-    return p;
-}
-
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    uint8_t* plus = find(exe, kPlus);
-    uint8_t* render = find(exe, kRender);
+    uint8_t* plus = cinder_symbol_opt("composer_plus_clicked");
+    uint8_t* render = cinder_symbol_opt("composer_render");
     if (!plus || !render) { vp_log("BetterUploadButton: the composer's + button not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
     if (st == MH_OK) st = MH_EnableHook(plus);

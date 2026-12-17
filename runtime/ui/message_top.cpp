@@ -25,6 +25,7 @@
 #include <string>
 #include "MinHook.h"
 #include "json.hpp"
+#include "core/seh.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "plugins/messageLogger/logger.h"
@@ -70,9 +71,9 @@ struct Env { u64 id; };
 struct RcEnv { u64 strong, weak; Env env; };   // RcBox: Phoenix frees it with size 0x18, align 8
 
 bool build_guarded(const nlohmann::json* node, void* out) {
-    __try {
+    SEH_TRY {
         return native_tree_build(*node, out, &ui_inject_add_press);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -119,24 +120,24 @@ u64 add_element(u64 parent, u64 id, u64 version) {
     struct { u64 cap; char* ptr; u64 len; } skey{(u64)n, kbuf, (u64)n};
     alignas(16) uint8_t out[0x400] = {};
     alignas(16) uint8_t placeholder[0x200] = {};   // 0xe0 bytes on 2.0.101321, 0xf8 on 2.0.101652
-    __try {
+    SEH_TRY {
         *box = g_new_node();
         ((u64*)placeholder)[0] = 5;   // the variant holding a boxed node, as the reaction bar's
         ((u64*)placeholder)[1] = (u64)box;
         g_keyed(out, &skey, rc, kClosureVtable, placeholder);
         return g_add_cached(parent, out);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
 }
 
 bool read_id(u64 env, u64* id) {
-    __try {
+    SEH_TRY {
         u64 props = *(const u64*)(env + 8);
         if (props < 0x10000) return false;
         *id = *(const u64*)(props + g_props_id);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -184,19 +185,17 @@ u64 __fastcall text_hook(u64 parent, u64 env, u64 a3, u64 a4) {
 
 bool message_top_install(uint8_t* exe) {
     if (!exe) return false;
-    // Fixed addresses are 2.0.101321's; other builds take every function from the symbol map.
-    struct Fn { const char* sym; uint32_t rva; uint8_t head[16]; void** out; };
+    // Every function comes from the symbol map (all four are Windows-only for now).
+    struct Fn { const char* sym; void** out; };
     Fn fns[] = {
-        {"msg_text_build", 0x6baa7f2, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x68}, nullptr},
-        {"ui_node_new_node", 0x226ae10, {0xe9,0x9b,0x9a,0x3e,0x06,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc}, (void**)&g_new_node},
-        {"ui_node_add_cached", 0x8197bb1, {0x55,0x56,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45,0x00,0xfe}, (void**)&g_add_cached},
-        {"ui_node_keyed_element", 0xa12d567, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0x48,0x01,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}, (void**)&g_keyed},
+        {"msg_text_build", nullptr},
+        {"ui_node_new_node", (void**)&g_new_node},
+        {"ui_node_add_cached", (void**)&g_add_cached},
+        {"ui_node_keyed_element", (void**)&g_keyed},
     };
-    const bool base = cinder_is_baseline();
     uint8_t* target = nullptr;
     for (Fn& f : fns) {
         uint8_t* p = cinder_symbol_opt(f.sym);
-        if (!p && base && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
         if (!p) { vp_log("message top: %s not found on this build, elements above messages off", f.sym); return false; }
         if (f.out) *f.out = p; else target = p;
     }

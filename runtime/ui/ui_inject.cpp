@@ -95,8 +95,6 @@ void decorate(void* sret, const char* before, const char* after) {
 // r9 and eight stack arguments unchanged.
 struct Site {
     const char* name;      // symbol name in vp-symbols.json: "ui_site_<name>"
-    uint32_t rva;
-    uint8_t head[16];
     const char* before;    // slot drawn above the element, or nullptr
     const char* after;     // slot drawn below it
     bool (*only)(void* a1, void* a2);   // nullptr: always; else only when it returns true
@@ -124,22 +122,17 @@ bool rail_home(void* rail, void* ix) {
     }
 }
 
-// Discord Phoenix 2.0.101321.
 const Site kSites[] = {
     // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
-    {"rail_item", 0x2a4ce1b, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x11,0x00},
-     nullptr, "serverlist-above", &rail_home},
+    {"rail_item", nullptr, "serverlist-above", &rail_home},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    {"account_panel", 0x663d229, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x19,0x00},
-     "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
+    {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
-    {"typing", 0x6e6d3e8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8},
-     "typing-above", "typing-below", nullptr},
+    {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
     // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,
     // where Vencord's info rows are.
-    {"settings_footer", 0x644d1c0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x18,0x18,0x00},
-     nullptr, "settings-footer", nullptr},
+    {"settings_footer", nullptr, "settings-footer", nullptr},
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
@@ -186,16 +179,14 @@ void* hook_for(int i) { return hooks_of(i, typename MakeSeq<kSiteCount>::type{})
 // always called first, so its hook starts a new pass.
 struct ChatKind {
     const char* name;   // "ui_site_chatbar_<name>"
-    uint32_t rva;
-    uint8_t head[16];
 };
 const ChatKind kChatKinds[] = {
-    {"gift", 0x1d26520, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x18}},
-    {"gif", 0x3507e60, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xe8}},
-    {"sticker", 0x3509810, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x0e,0x00,0x00,0x48,0x8d,0xac}},
-    {"emoji", 0x3508a20, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x88,0x1e,0x00}},
-    {"apps", 0x495bd40, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x0e,0x00}},
-    {"send", 0x6984930, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xb8}},
+    {"gift"},
+    {"gif"},
+    {"sticker"},
+    {"emoji"},
+    {"apps"},
+    {"send"},
 };
 constexpr int kChatKindCount = sizeof kChatKinds / sizeof kChatKinds[0];
 using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
@@ -583,8 +574,6 @@ std::string ui_inject_draft() {
 
 bool ui_inject_install(uint8_t* exe) {
     int on = 0;
-    // The fixed addresses below are 2.0.101321's: other builds take every function from the map.
-    const bool base = cinder_is_baseline();
     g_rail_items = cinder_field("rail_items", 0x348);
     int64_t composer = cinder_field("pane_composer", 0x1830);
     for (int i = 0; i < kSiteCount; i++) {
@@ -594,7 +583,6 @@ bool ui_inject_install(uint8_t* exe) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_%s", s.name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && base && memcmp(exe + s.rva, s.head, 16) == 0) p = exe + s.rva;
         if (!p) { vp_log("ui: site %s not found on this build", s.name); continue; }
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
@@ -608,7 +596,6 @@ bool ui_inject_install(uint8_t* exe) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_chatbar_%s", k.name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && base && memcmp(exe + k.rva, k.head, 16) == 0) p = exe + k.rva;
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
@@ -619,7 +606,6 @@ bool ui_inject_install(uint8_t* exe) {
     {
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
-        if (!p && base && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
         // Entity::read(&handle, &App) starts the same on 2.0.101321 and 2.0.101652 (id from the
         // handle in rcx, entity map at App+0x28). A copy that starts otherwise takes other
         // arguments: calling it with ours read the wrong entity and panicked Phoenix.
@@ -636,16 +622,15 @@ bool ui_inject_install(uint8_t* exe) {
         if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
     }
     {
-        struct Fn { const char* sym; uint32_t rva; uint8_t head[16]; void** out; };
+        struct Fn { const char* sym; void** out; };
         Fn fns[] = {
-            {"ui_update_entity", 0x9b8cef0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x68}, (void**)&g_update_entity},
-            {"rich_text_set_text", 0x6690f59, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0xc8,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80}, (void**)&g_set_text},
-            {"entity_handle_clone", 0x9b656e0, {0xf2,0x0f,0x10,0x02,0x48,0x8b,0x42,0x08,0x48,0x83,0xf8,0xff,0x74,0x07,0xf0,0x48}, (void**)&g_handle_clone},
-            {"entity_weak_drop", 0x1596910, {0x48,0x8b,0x09,0x48,0x83,0xf9,0xff,0x74,0x17,0xf0,0x48,0xff,0x49,0x08,0x75,0x10}, (void**)&g_weak_drop},
+            {"ui_update_entity", (void**)&g_update_entity},
+            {"rich_text_set_text", (void**)&g_set_text},
+            {"entity_handle_clone", (void**)&g_handle_clone},
+            {"entity_weak_drop", (void**)&g_weak_drop},
         };
         for (Fn& f : fns) {
             uint8_t* p = cinder_symbol_opt(f.sym);
-            if (!p && base && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
             *f.out = p;
             if (!p) vp_log("ui: %s not found on this build, insertTextIntoChatInputBox uses the clipboard", f.sym);
         }

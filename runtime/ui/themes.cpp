@@ -25,17 +25,10 @@ namespace {
 
 // ------------------------------------------------------------------ Phoenix functions
 
-struct Fn { const char* name; uint32_t rva; uint8_t head[16]; };
 enum { T_CURRENT, T_RESOLVE, T_REBUILD, T_REFRESH, T_BUILTIN, T_TOKENS, T_COUNT };
-// Discord Phoenix 2.0.101321; used when the symbol map (patcher) has no entry.
-const Fn kFns[T_COUNT] = {
-    {"theme_current", 0x9570d30, {0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x89,0xce,0xe8,0x0e,0x52}},
-    {"theme_resolve", 0x9570220, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x48}},
-    {"theme_rebuild_derived", 0x95b9940, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x78}},
-    {"app_refresh_windows", 0x9b8b9f0, {0x55,0x56,0x48,0x83,0xec,0x68,0x48,0x8d,0x6c,0x24,0x60,0x48,0xc7,0x45,0x00,0xfe}},
-    {"theme_builtin", 0xc0555f3, {0x53,0x48,0x83,0xec,0x20,0x89,0xcb,0x8b,0x05,0xf8,0x38,0x6d,0x10,0x85,0xc0,0x75}},
-    {"theme_tokens_json", 0x15cb6fd0, {'{','\n',' ',' ','"','n','a','m','e','"',':',' ','"','M','a','n'}},
-};
+// Symbol names (vp-symbols.json).
+const char* const kFns[T_COUNT] = {"theme_current", "theme_resolve", "theme_rebuild_derived", "app_refresh_windows",
+                                   "theme_builtin", "theme_tokens_json"};
 uint8_t* g_fn[T_COUNT];
 
 using Current = uint8_t* (*)(void* app);                    // cx.theme() -> &ManaTheme
@@ -579,24 +572,14 @@ bool repaint(void* app) {
     }
 }
 
-uint8_t* resolve_fn(int i, uint8_t* exe) {
-    uint8_t* p = cinder_symbol_opt(kFns[i].name);
-#ifdef _WIN32   // the fixed table holds Windows RVAs; Linux takes only the patcher's symbols
-    if (!p && memcmp(exe + kFns[i].rva, kFns[i].head, 16) == 0) p = exe + kFns[i].rva;
-#else
-    (void)exe;
-#endif
-    return p;
-}
-
 }  // namespace
 
 std::wstring themes_dir() { return native_page_cinder_dir() + L"\\themes"; }
 
-bool themes_init(uint8_t* exe) {
+bool themes_init(uint8_t* /*exe*/) {
     for (int i = 0; i < T_COUNT; i++) {
-        g_fn[i] = resolve_fn(i, exe);
-        if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i].name); return false; }
+        g_fn[i] = cinder_symbol_opt(kFns[i]);
+        if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i]); return false; }
     }
     if (!read_tokens((const char*)g_fn[T_TOKENS])) { vp_log("themes: token names not readable, themes off"); return false; }
     load_all();

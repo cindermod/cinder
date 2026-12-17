@@ -37,18 +37,10 @@ namespace {
 using json = nlohmann::json;
 
 // ---- Phoenix functions and offsets (2.0.101321), each checked against its first bytes
-struct Spec { const char* name; uint32_t rva; uint8_t head[16]; };
 enum { S_ROW, S_PUSH, S_HOVERED, S_EDIT, S_REPLY, S_MODS, S_COUNT };
-const Spec kSpecs[S_COUNT] = {
-    {"row_render", 0xe464865, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0xe8,0x48,0x00}},
-    {"listeners_push", 0x147c39, {0x55,0x56,0x57,0x48,0x83,0xec,0x50,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45,0xf8}},
-    {"hitbox_is_hovered", 0x9b92300, {0x56,0x48,0x83,0xec,0x30,0x48,0x8b,0x09,0x83,0xba,0x00,0x1c,0x00,0x00,0x01,0x75}},
-    {"msg_edit_handler", 0x6ab84fb, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xa0,0x00,0x00}},
-    {"msg_reply_handler", 0x6ab865e, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xa0,0x00,0x00}},
-    {"msg_command_mods", 0x6d811c5, {0x48,0x83,0xec,0x38,0x4c,0x8b,0x54,0x24,0x60,0x41,0x8b,0x81,0x3e,0x41,0x00,0x00}},
-};
-// Edit and reply share their first bytes; each loads its own closure vtable, which tells them apart.
-constexpr uint32_t kEditVtable = 0x142f00b8, kReplyVtable = 0x142f00e0;
+// Symbol names (vp-symbols.json): "click_<name>".
+const char* const kSpecs[S_COUNT] = {"row_render", "listeners_push", "hitbox_is_hovered", "msg_edit_handler",
+                                     "msg_reply_handler", "msg_command_mods"};
 constexpr uint32_t kPaneTypeIdRva = 0x142dc4b0;   // ChatPaneView's TypeId; its type name follows at +0x10
 const char kPaneName[] = "discord_desktop_chat::chat::pane::ChatPaneView";
 constexpr size_t kRowIdBaseline = 0x7d0;           // message id in the row (2.0.101652: 0x7e0, from fields)
@@ -135,18 +127,6 @@ void note_pane(const uint8_t h[0x20], const char* from) {
     g_have_pane = true;
     if (changed && g_logs.fetch_add(1) < 40)
         vp_log("clicks: pane handle from %s (slot %u gen %u)", from, *(const uint32_t*)h, *(const uint32_t*)(h + 4));
-}
-
-// The rip-relative lea targets in [fn, fn+len) include `want` (rva).
-bool loads(const uint8_t* exe, const uint8_t* fn, size_t len, uint32_t want) {
-    for (size_t i = 0; i + 7 <= len; i++) {
-        uint8_t rex = fn[i], op = fn[i + 1], modrm = fn[i + 2];
-        if ((rex == 0x48 || rex == 0x4c) && op == 0x8d && (modrm & 0xc7) == 0x05) {
-            int32_t disp = *(const int32_t*)(fn + i + 3);
-            if (fn + i + 7 + disp == exe + want) return true;
-        }
-    }
-    return false;
 }
 
 // ---- running a command (Phoenix's own Edit / Reply), inside the listener
@@ -384,22 +364,13 @@ bool click_actions_install() {
         }
     }
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
-    bool fixed[S_COUNT] = {};
     for (int i = 0; i < S_COUNT; i++) {
         char sym[64];
-        snprintf(sym, sizeof sym, "click_%s", kSpecs[i].name);
+        snprintf(sym, sizeof sym, "click_%s", kSpecs[i]);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && memcmp(exe + kSpecs[i].rva, kSpecs[i].head, 16) == 0) { p = exe + kSpecs[i].rva; fixed[i] = true; }
-        if (!p && (i == S_PUSH || i == S_MODS)) continue;   // inlined on 2.0.101652: handled below
-        if (!p) { vp_log("clicks: %s not found on this build, message clicks off", kSpecs[i].name); return false; }
+        if (!p && (i == S_PUSH || i == S_MODS)) continue;   // inlined since 2.0.101652: handled below
+        if (!p) { vp_log("clicks: %s not found on this build, message clicks off", kSpecs[i]); return false; }
         g_fn[i] = p;
-    }
-    // The fixed addresses are 2 of 52 look-alike handlers: they must load their own closure vtables.
-    // (The patcher finds them by what their closures call and checks that itself.)
-    if ((fixed[S_EDIT] && !loads(exe, g_fn[S_EDIT], 0x130, kEditVtable)) ||
-        (fixed[S_REPLY] && !loads(exe, g_fn[S_REPLY], 0x130, kReplyVtable))) {
-        vp_log("clicks: edit/reply handlers do not load their command vtables, message clicks off");
-        return false;
     }
     if (g_fn[S_PUSH]) {
         g_push = (push_t)g_fn[S_PUSH];

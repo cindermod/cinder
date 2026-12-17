@@ -53,37 +53,22 @@ using fn20 = u64(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD, kFns };
-struct Def { const char* name; uintptr_t rva; const char* head; };   // 32-byte head
-const Def kDef[kFns] = {
-    {"menu_user_build", 0x152e280, "554157415641554154565753b868160000e8ca92950f4829c4488dac24800000"},
-    {"menu_channel_build", 0x40485e5, "554157415641554154565753b8b8170000e865efe30c4829c4488dac24800000"},
-    {"menu_gdm_build", 0x2f63540, "554157415641554154565753b818110000e80a40f20d4829c4488dac24800000"},
-    {"menu_finish", 0x71ec47d, "5541574156415541545657534881eca8060000488dac248000000048c7852006"},
-    {"menu_guild_build", 0x740398b, "554157415641554154565753b8e8120000e8bf3ba8094829c4488dac24800000"},
-    {"menu_guild_finish", 0x7402650, "5541574156415541545657534881ec080e0000488dac248000000048c785800d"},
-    {"menu_guild_click", 0x740290e, "5541574156415541545657534881ec28030000488dac248000000048c785a002"},
-    {"menu_item_new_u64", 0x4005850, "564883ec304889ce4c894424204531c0e86fc000004889f04883c4305ec35648"},
-    {"menu_items_push", 0x403a8cb, "5541565657534883ec30488d6c243048c745f8feffffff488955f04889cb4c8b"},
-    {"menu_guild_item_new", 0x828488b, "55564883ec48488d6c244048c74500feffffff4c894df84889ce488d4de0e8fb"},
-    {"menu_guild_items_push", 0x73fc2d0, "5541565657534883ec30488d6c243048c745f8feffffff488955f04889cb4c8b"},
-    {"menu_user_collect", 0x152dd21, "55564881ec98000000488dac248000000048c74510feffffff488955004889ce"},
-    {"menu_emoji_build", 0x350bb0e, "5541574156415541545657534881eca8040000488dac248000000048c7852004"},
-    {"menu_chain_item_new", 0x83e539d, "564883ec204889ce4883c130e822adfe004883662000c6868000000000c64618"},
-    {"menu_chain_icon", 0x8875780, "55564881eca8000000488dac248000000048c74520feffffff4889ce488b4260"},
-    {"menu_chain_set_click", 0x33df0ee, "55564883ec58488d6c245048c74500feffffff4889ce4c8945d04c894dd8803a"},
-    {"menu_chain_push", 0x83e6031, "55415741565657534881ec18010000488dac248000000048c78590000000feff"},
-    {"rc_alloc", 0x64345c, "56574883ec284889ce4885d2741d4889d74889f1e82bbff3ff4885c075104889"},
-    {"menu_role_item", 0x13d0c9a, "5556574881ec80000000488dac248000000048c745f8feffffff4889ce488d7d"},
-    {"menu_role_open", 0x10c058c, "5541565657534881ecb0000000488dac24800000000f297d200f29751048c745"},
+// Symbol names (vp-symbols.json), indexed by Fn.
+const char* const kDef[kFns] = {
+    "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
+    "menu_guild_finish", "menu_guild_click", "menu_item_new_u64", "menu_items_push", "menu_guild_item_new",
+    "menu_guild_items_push", "menu_user_collect", "menu_emoji_build", "menu_chain_item_new",
+    "menu_chain_icon", "menu_chain_set_click", "menu_chain_push", "rc_alloc", "menu_role_item",
+    "menu_role_open",
     // (out Vec<MenuItem>, user, Option<GuildId> tag, id, ...): a profile's "..." menu (Share Profile,
     // Copy User Info; on others: View Full Profile, Report)
-    {"menu_profile_actions_build", 0x151bde0, "5541574156415541545657534881ec58080000488dac248000000048c785d007"},
+    "menu_profile_actions_build",
     // (a1, &request, a2, a3) with the click's three arguments: the user menu's "Profile" item (its
     // overlay variant, 0x145bae0) opens Phoenix's full profile through this
-    {"user_profile_open", 0x8355bfe, "55415741565657534881eca8000000488dac248000000048c74520feffffff4c"},
+    "user_profile_open",
     // (out Vec<MenuItem>, &message, ...): a search result's menu (Pin, Mark Unread, Copy Message Link,
     // Delete, Copy Message ID, Copy Author ID); called by the result's right-click handler 0xa05940
-    {"menu_search_result_build", 0xa8c180, "5541574156415541545657534881ec880a0000488dac248000000048c785000a"},
+    "menu_search_result_build",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -579,13 +564,6 @@ u64 __fastcall role_open_hook(u64 a1, u64 a2, float x, float y, u64 a5, u64 a6, 
 }
 
 // ---- install
-uint8_t* resolve(Fn f, uint8_t* exe) {
-    if (uint8_t* p = cinder_symbol_opt(kDef[f].name)) return p;
-    uint8_t head[32];
-    for (int k = 0; k < 32; k++) { unsigned v = 0; sscanf_s(kDef[f].head + 2 * k, "%2x", &v); head[k] = (uint8_t)v; }
-    return memcmp(exe + kDef[f].rva, head, 32) == 0 ? exe + kDef[f].rva : nullptr;
-}
-
 // The element size a Vec::push multiplies by: the first `imul r64, r/m64, imm32` (REX.W 69 /r with
 // a register operand) in its first 0x80 bytes; 0 if there is none or it is out of range. The two
 // push copies share their head, so this also tells them apart.
@@ -615,7 +593,7 @@ bool learn_stride(const uint8_t* fn, size_t& size, const char* what) {
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
     if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
-    if (st != MH_OK) vp_log("menus: hook %s: %s", kDef[f].name, MH_StatusToString(st));
+    if (st != MH_OK) vp_log("menus: hook %s: %s", kDef[f], MH_StatusToString(st));
     return st == MH_OK;
 }
 
@@ -633,9 +611,9 @@ bool nav_menus_install() {
     if (!exe) return false;
     int found = 0;
     for (int f = 0; f < kFns; f++) {
-        g_fn[f] = resolve((Fn)f, exe);
+        g_fn[f] = cinder_symbol_opt(kDef[f]);
         if (g_fn[f]) found++;
-        else vp_log("menus: %s not found on this build", kDef[f].name);
+        else vp_log("menus: %s not found on this build", kDef[f]);
     }
     bool a = g_fn[ITEM_NEW] && g_fn[PUSH_A] && g_fn[FINISH_A] && learn_stride(g_fn[PUSH_A], g_item_a, "user/channel");
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] && g_fn[PUSH_B] &&

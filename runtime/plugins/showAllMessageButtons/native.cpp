@@ -28,9 +28,6 @@ using u64 = uint64_t;
 using fn8_t = u64(__fastcall*)(ARGS8);
 fn8_t g_orig = nullptr;
 
-constexpr uintptr_t kRenderRva = 0xa11fd35;
-const uint8_t kRenderHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x08,
-                                 0x01,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x85,0x80,0x00};
 
 bool enabled() { return cinder_plugin_enabled("ShowAllMessageButtons", false); }
 
@@ -92,7 +89,6 @@ void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* p = cinder_symbol_opt("hover_bar_render");
-    if (!p && memcmp(exe + kRenderRva, kRenderHead, 32) == 0) p = exe + kRenderRva;
     if (!p) { vp_log("ShowAllMessageButtons: hover bar not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&render_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
