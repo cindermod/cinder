@@ -87,7 +87,11 @@ const Def kDef[kFns] = {
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
 
-constexpr size_t kItemA = 0x210, kItemB = 0x488;
+// Item sizes: read from the Vec::push each kind of menu uses (its `imul reg, reg, size`), so a
+// build whose items grew (2.0.101652's message menu items did, 0x210 to 0x218) still pushes whole
+// items. 0x210 and 0x488 on 2.0.101321. The buffers below hold up to kItemMax.
+size_t g_item_a = 0x210, g_item_b = 0x488;
+constexpr size_t kItemMax = 0x800;
 constexpr size_t kAId = 0xc8, kAVtable = 0x18;
 constexpr size_t kBId = 0x1a0, kBLabel = 0x1b8;
 const char kGuildPrefix[] = "cinder:";
@@ -220,7 +224,7 @@ void append_a(void* vec, const Ctx& c) {
     if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     for (const Item& it : items) {
-        alignas(16) uint8_t buf[kItemA];
+        alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
         uint8_t label[24] = {};
         label[0] = 24;   // SmolStr: &'static str (convert() sets the real label)
@@ -327,7 +331,7 @@ u64 read_u64_guarded(u64 p) {
 void append_message_items(void* vec, u64 message) {
     if (!plausible_vec(vec)) { vp_log("menus: search result: unexpected item list, no plugin items"); return; }
     for (const MenuItem& src : context_menu_message_items(message)) {
-        alignas(16) uint8_t buf[kItemA];
+        alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
         uint8_t label[24] = {};
         label[0] = 24;
@@ -388,7 +392,7 @@ void append_b(void* vec, const Ctx& c) {
         const char* text = intern(it.label);
         *(const char**)(label + 8) = text;
         *(u64*)(label + 16) = strlen(text);
-        alignas(16) uint8_t buf[kItemB];
+        alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
         ((guild_item_new_t)g_fn[GUILD_ITEM_NEW])(buf, id.data(), id.size(), label);
         if (*(u64*)buf != ~0ull || buf[kBLabel] != 24) {
@@ -581,11 +585,30 @@ uint8_t* resolve(Fn f, uint8_t* exe) {
     return memcmp(exe + kDef[f].rva, head, 32) == 0 ? exe + kDef[f].rva : nullptr;
 }
 
-// The two Vec::push copies share their head; tell them apart by the element size they multiply by
-// (`imul rdi, r14, size` at +0x30).
-bool push_stride_ok(const uint8_t* fn, uint32_t size) {
-    const uint8_t want[3] = {0x49, 0x69, 0xfe};
-    return memcmp(fn + 0x30, want, 3) == 0 && *(const uint32_t*)(fn + 0x33) == size;
+// The element size a Vec::push multiplies by: the first `imul r64, r/m64, imm32` (REX.W 69 /r with
+// a register operand) in its first 0x80 bytes; 0 if there is none or it is out of range. The two
+// push copies share their head, so this also tells them apart.
+size_t push_stride(const uint8_t* fn) {
+    uint8_t code[0x88];
+    if (!fn || !read_bytes(fn, code, sizeof code)) return 0;
+    for (size_t i = 0; i + 7 <= 0x80; i++)
+        if ((code[i] & 0xf8) == 0x48 && code[i + 1] == 0x69 && (code[i + 2] & 0xc0) == 0xc0) {
+            uint32_t v = *(const uint32_t*)(code + i + 3);
+            return v >= 0x40 && v <= kItemMax ? v : 0;
+        }
+    return 0;
+}
+
+// The stride on this build, checked against the baseline's on 2.0.101321.
+bool learn_stride(const uint8_t* fn, size_t& size, const char* what) {
+    size_t v = push_stride(fn);
+    if (!v || (cinder_is_baseline() && v != size)) {
+        vp_log("menus: %s: no item size in its push function, those menus off", what);
+        return false;
+    }
+    if (v != size) vp_log("menus: %s items are %#zx bytes on this build (%#zx on the baseline)", what, v, size);
+    size = v;
+    return true;
 }
 
 bool hook(Fn f, void* detour) {
@@ -613,9 +636,9 @@ bool nav_menus_install() {
         if (g_fn[f]) found++;
         else vp_log("menus: %s not found on this build", kDef[f].name);
     }
-    bool a = g_fn[ITEM_NEW] && g_fn[PUSH_A] && g_fn[FINISH_A] && push_stride_ok(g_fn[PUSH_A], kItemA);
+    bool a = g_fn[ITEM_NEW] && g_fn[PUSH_A] && g_fn[FINISH_A] && learn_stride(g_fn[PUSH_A], g_item_a, "user/channel");
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] && g_fn[PUSH_B] &&
-             push_stride_ok(g_fn[PUSH_B], kItemB);
+             learn_stride(g_fn[PUSH_B], g_item_b, "server");
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&

@@ -18,6 +18,19 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
                 p = os.path.join(d, n)
                 files.append((os.path.relpath(p, base).replace("\\", "/"), open(p, "rb").read()))
 
+# js/cinder/version.js: Cinder's version and the commit it was built from (the settings footer's
+# "Cinder <version> (<hash>)" line, as Vencord's).
+import subprocess
+try:
+    _hash = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                           check=True).stdout.strip()
+    if subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", "."]).returncode:
+        _hash += "-dirty"
+except (OSError, subprocess.CalledProcessError):
+    _hash = "unknown"
+files.append(("js/cinder/version.js",
+              f'export const version = "0.1.0";\nexport const gitHash = "{_hash}";\n'.encode()))
+
 out = os.path.join(root, "out", "gen")
 os.makedirs(out, exist_ok=True)
 lines = ['#include <cstddef>', '#include "core/js_bundle.h"', '']

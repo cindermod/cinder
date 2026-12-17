@@ -1,0 +1,37 @@
+/*
+ * Cinder port of Vencord's Settings plugin (src/plugins/_core/settings.tsx, Devs.Ven,
+ * Devs.Megu): its info rows. Vencord adds "Vencord <hash>" (and the Electron and Chromium
+ * versions) under Discord's build info at the bottom of the User Settings sidebar; Cinder adds
+ * "Cinder <version> (<hash>)" there, through the "settings-footer" slot that ui/ui_inject.cpp
+ * draws under Phoenix's footer (nav/settings/user/footer.rs). The settings pages themselves are
+ * Cinder's native ones (ui/native_page.cpp).
+ */
+
+import { Devs } from "@utils/constants";
+import definePlugin from "@utils/types";
+import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
+import { gitHash, version } from "cinder/version";
+
+function InfoRows() {
+    return (
+        <div style={{ paddingLeft: "8px", paddingTop: "4px" }}>
+            <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                {`Cinder ${version} (${gitHash})`}
+            </span>
+        </div>
+    );
+}
+
+export default definePlugin({
+    name: "Settings",
+    description: "Adds Settings UI and debug info",
+    authors: [Devs.Ven, Devs.Megu],
+    required: true,
+
+    start() {
+        addSlotRenderer("settings-footer", InfoRows);
+    },
+    stop() {
+        removeSlotRenderer("settings-footer", InfoRows);
+    },
+});

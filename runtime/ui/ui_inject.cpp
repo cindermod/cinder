@@ -117,6 +117,11 @@ const Site kSites[] = {
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", 0x6e6d3e8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8},
      "typing-above", "typing-below", nullptr},
+    // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
+    // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,
+    // where Vencord's info rows are.
+    {"settings_footer", 0x644d1c0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0x18,0x18,0x00},
+     nullptr, "settings-footer", nullptr},
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 SiteFn g_orig[kSiteCount] = {};

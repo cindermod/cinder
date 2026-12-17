@@ -1,6 +1,6 @@
 #pragma once
-#include <windows.h>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -10,7 +10,7 @@ struct MsgLogStats {
            frames_rewritten = 0;
 };
 
-void msglog_open(const std::wstring& path);
+void msglog_open(const std::filesystem::path& path);
 bool msglog_wants(const std::string& t);
 // t = gateway event name, p/n = raw JSON of the whole frame.
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.

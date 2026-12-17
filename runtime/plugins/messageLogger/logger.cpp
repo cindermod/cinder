@@ -6,7 +6,12 @@
 // Everything happens on frames Discord already sent us; nothing is sent back.
 #include "plugins/messageLogger/logger.h"
 #include "core/settings.h"
+#include <chrono>
 #include <cstdio>
+#include <ctime>
+#ifdef _WIN32
+#include <share.h>
+#endif
 #include <deque>
 #include <list>
 #include <mutex>
@@ -91,9 +96,17 @@ void emit(const json& rec) {
 }
 
 std::string now_iso() {
-    SYSTEMTIME t; GetSystemTime(&t);
+    auto now = std::chrono::system_clock::now();
+    time_t secs = std::chrono::system_clock::to_time_t(now);
+    int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
+    struct tm t{};
+#ifdef _WIN32
+    gmtime_s(&t, &secs);
+#else
+    gmtime_r(&secs, &t);
+#endif
     char b[32];
-    snprintf(b, sizeof b, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    snprintf(b, sizeof b, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, ms);
     return b;
 }
 
@@ -348,9 +361,13 @@ std::string process(const std::string& t, const json& frame) {
 
 } // namespace
 
-void msglog_open(const std::wstring& path) {
+void msglog_open(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lk(g_mu);
+#ifdef _WIN32
     if (!g_out) g_out = _wfsopen(path.c_str(), L"ab", _SH_DENYNO);
+#else
+    if (!g_out) g_out = fopen(path.c_str(), "ab");
+#endif
 }
 
 bool msglog_wants(const std::string& t) {
