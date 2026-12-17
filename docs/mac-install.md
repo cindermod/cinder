@@ -183,7 +183,7 @@ Cinder uses the last two together:
      (`--start-minimized`). The original is backed up to `Cinder/takeover/`. The watcher checks
      every minute in case Discord writes it again.
 2. **The backstop:** the redirect watcher, a LaunchAgent
-   (`~/Library/LaunchAgents/dev.inimi.cinder.redirect.plist`: `Cinder --redirect-watch`,
+   (`~/Library/LaunchAgents/dev.inimi.cinder.redirect.plist`: `Cinder --redirect-watch --app <Cinder.app>`,
    `RunAtLoad`, restarted if it crashes, `LimitLoadToSessionType Aqua`,
    `AssociatedBundleIdentifiers dev.inimi.cinder`).
    - Every 0.25 s it lists processes (libproc through ctypes; no `ps`, no permission needed). It
@@ -264,9 +264,13 @@ The installer's Uninstall runs `Cinder --takeover off` first (it also works on i
   uninstall then removes Cinder's tiles). Nothing changes if Discord's tile is already back;
 - Discord's login item is restored from the backup, but only if it still points at Cinder (if
   Discord rewrote or removed it, that stays);
-- `takeover.json`, the backups and `stock-allowed` are removed.
+- `takeover.json` then only records `"enabled": false`, so Repair / Update keeps it off. The
+  installer's Uninstall deletes it, the backups and `stock-allowed`.
 
-Unticking the option and clicking Repair / Update does the same and keeps Cinder installed. If
+Unticking the option and clicking Repair / Update does the same and keeps Cinder installed. The
+checkbox is ticked unless the user switched the option off before, also when Repair / Update
+replaces a Cinder from before the option. On the command line, `--install` without `--takeover` /
+`--no-takeover` keeps whatever was chosen and does not switch it on. If
 Cinder.app is deleted without uninstalling, the watcher removes its own LaunchAgent the next time it
 starts or checks. The Dock tile and link handler then point at a missing app until Discord's tile
 is put back (LaunchServices falls back to Discord for links).
