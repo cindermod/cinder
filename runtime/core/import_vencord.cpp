@@ -2,7 +2,7 @@
 // every Cinder plugin with the same name gets Vencord's enabled state and the option values
 // whose type matches. Drop the file at %LOCALAPPDATA%\Cinder\import-vencord.json; Cinder imports
 // it at startup and renames it to import-vencord.imported.json.
-#include <windows.h>
+#include "core/platform.h"
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -48,13 +48,14 @@ int cinder_import_vencord(const std::string& text) {
     return n;
 }
 
-void cinder_import_vencord_file(const std::wstring& dir) {
-    std::wstring path = dir + L"\\import-vencord.json";
+void cinder_import_vencord_file(const std::filesystem::path& dir) {
+    std::filesystem::path path = dir / "import-vencord.json";
     std::ifstream f(path, std::ios::binary);
     if (!f) return;
     std::stringstream ss;
     ss << f.rdbuf();
     f.close();
     if (cinder_import_vencord(ss.str()) < 0) vp_log("import: import-vencord.json is not a Vencord settings backup");
-    MoveFileExW(path.c_str(), (dir + L"\\import-vencord.imported.json").c_str(), MOVEFILE_REPLACE_EXISTING);
+    std::error_code ec;
+    std::filesystem::rename(path, dir / "import-vencord.imported.json", ec);
 }

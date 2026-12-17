@@ -23,6 +23,7 @@
 #include "core/plugins.h"
 #include "core/js.h"
 #include "core/symbols.h"
+#include "core/gateway_events.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
@@ -41,83 +42,14 @@ static std::wstring module_dir(HMODULE m) {
     std::wstring s(buf); return s.substr(0, s.find_last_of(L"\\/"));
 }
 
-// --- tiny lookup in our own generated JSON: "name": {"rva": N, "head": "hex"}
-struct Symbol { uintptr_t rva = 0; std::string head; };
-
-static bool find_symbol(const std::string& json, const char* name, Symbol& out) {
-    std::string key = std::string("\"") + name + "\"";
-    size_t at = json.find(key);
-    if (at == std::string::npos) return false;
-    size_t r = json.find("\"rva\"", at), h = json.find("\"head\"", at);
-    if (r == std::string::npos || h == std::string::npos) return false;
-    out.rva = strtoull(json.c_str() + json.find(':', r) + 1, nullptr, 10);
-    size_t q1 = json.find('"', json.find(':', h) + 1), q2 = json.find('"', q1 + 1);
-    out.head = json.substr(q1 + 1, q2 - q1 - 1);
-    return out.rva != 0 && !out.head.empty();
-}
-
-static bool head_matches(const uint8_t* p, const std::string& hex) {
-    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
-        unsigned v; sscanf_s(hex.c_str() + i, "%2x", &v);
-        if (p[i / 2] != (uint8_t)v) return false;
-    }
-    return true;
-}
-
 // --- gateway parsers: fn(out, ptr, len) that deserialize one inbound gateway text frame.
 // Hooking them lets a plugin hand Phoenix a different frame (e.g. MESSAGE_DELETE -> MESSAGE_UPDATE).
 // The parsed value can borrow from the input slice, so replacement buffers are kept alive in a ring.
 using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t len);
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
-static std::unordered_map<std::string, unsigned> g_event_counts;
-static std::mutex g_events_mu;
-static std::deque<std::string> g_kept;   // replacement frames, newest at the back
-static std::mutex g_kept_mu;
-constexpr size_t kKeptFrames = 4096;
-
-static std::string event_name(const uint8_t* p, size_t len) {
-    static const char key[] = "\"t\":\"";
-    size_t lim = len < 4096 ? len : 4096;
-    const char* s = (const char*)p;
-    for (size_t i = 0; i + sizeof(key) - 1 < lim; i++) {
-        if (memcmp(s + i, key, sizeof(key) - 1) == 0) {
-            size_t b = i + sizeof(key) - 1, e = b;
-            while (e < lim && s[e] != '"' && e - b < 64) e++;
-            return std::string(s + b, e - b);
-        }
-    }
-    return "(no t)";
-}
-
-// Returns a replacement frame (stable pointer) or nullptr.
-static thread_local bool g_injecting = false;
-
-static const std::string* on_gateway_message(const uint8_t* ptr, size_t len) {
-    if (g_injecting) return nullptr;   // our own frame: already in its final form
-    std::string name = event_name(ptr, len);
-    unsigned n;
-    { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
-    if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
-        vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
-    std::string js = cinder_js_gateway_rewrite(name, ptr, len);
-    if (!js.empty()) {
-        ptr = (const uint8_t*)js.data(); len = js.size();
-        name = event_name(ptr, len);
-    }
-    cinder_js_gateway_event(name, ptr, len);
-    std::string repl = msglog_on_event(name, ptr, len);
-    if (repl.empty()) repl = std::move(js);
-    if (repl.empty()) return nullptr;
-    vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
-    std::lock_guard<std::mutex> lk(g_kept_mu);
-    g_kept.push_back(std::move(repl));
-    if (g_kept.size() > kKeptFrames) g_kept.pop_front();   // deque keeps element addresses stable on push/pop at the ends
-    return &g_kept.back();
-}
-
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    __try { return on_gateway_message(ptr, len); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    __try { return cinder_gateway_frame(ptr, len); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
 static void* __fastcall parse_a_hook(void* out, const uint8_t* ptr, size_t len) {
@@ -151,11 +83,11 @@ void gateway_inject(std::string frame) {
 
 static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint64_t a6) {
     alignas(16) uint8_t out[0x100] = {};
-    g_injecting = true;
+    cinder_gateway_set_injecting(true);
     bool ok = true;
     __try { g_decode_text(out, transport, (const uint8_t*)f->data(), f->size(), a5, a6); }
     __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-    g_injecting = false;
+    cinder_gateway_set_injecting(false);
     return ok;
 }
 
@@ -165,13 +97,10 @@ static void drain_injected(void* transport, uint64_t a5, uint64_t a6) {
     for (std::string& f : q) {
         const std::string* kept;
         {   // the decoded event may borrow from the text, so it lives in the same ring as rewrites
-            std::lock_guard<std::mutex> lk(g_kept_mu);
-            g_kept.push_back(std::move(f));
-            if (g_kept.size() > kKeptFrames) g_kept.pop_front();
-            kept = &g_kept.back();
+            kept = cinder_gateway_keep(std::move(f));
         }
         bool ok = decode_one(transport, kept, a5, a6);
-        vp_log("inject: %s %zu bytes%s", event_name((const uint8_t*)kept->data(), kept->size()).c_str(), kept->size(), ok ? "" : " FAULTED");
+        vp_log("inject: %s %zu bytes%s", cinder_gateway_event_name((const uint8_t*)kept->data(), kept->size()).c_str(), kept->size(), ok ? "" : " FAULTED");
     }
 }
 
@@ -271,83 +200,6 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 }
 
 
-static std::string g_symbols_json;
-static uint8_t* g_exe = nullptr;
-uint8_t* cinder_exe_base() { return g_exe; }
-
-uint8_t* cinder_symbol(const char* name) {
-    Symbol s;
-    if (!g_exe || !find_symbol(g_symbols_json, name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
-    if (!head_matches(g_exe + s.rva, s.head)) { vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva); return nullptr; }
-    return g_exe + s.rva;
-}
-
-// Like cinder_symbol, but silent when the name is not in the map (optional symbols).
-uint8_t* cinder_symbol_opt(const char* name) {
-    Symbol s;
-    if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
-    return cinder_symbol(name);
-}
-
-static std::string g_build;
-
-const char* cinder_build() {
-    if (g_build.empty() && !g_symbols_json.empty()) {
-        size_t k = g_symbols_json.find("\"version\"");
-        size_t q1 = k == std::string::npos ? k : g_symbols_json.find('"', g_symbols_json.find(':', k) + 1);
-        size_t q2 = q1 == std::string::npos ? q1 : g_symbols_json.find('"', q1 + 1);
-        if (q2 != std::string::npos) g_build = g_symbols_json.substr(q1 + 1, q2 - q1 - 1);
-    }
-    return g_build.c_str();
-}
-
-bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
-
-bool cinder_offsets_checked(const char* what) {
-    if (cinder_is_baseline()) return true;
-    vp_log("%s off: its struct offsets are checked on %s, not on %s", what, kCinderBaseline,
-           *cinder_build() ? cinder_build() : "this build");
-    return false;
-}
-
-int64_t cinder_field(const char* name, int64_t baseline) {
-    size_t at = g_symbols_json.find("\"fields\"");
-    if (at != std::string::npos) {
-        std::string key = std::string("\"") + name + "\":";
-        size_t k = g_symbols_json.find(key, at);
-        if (k != std::string::npos) {
-            const char* p = g_symbols_json.c_str() + k + key.size();
-            while (*p == ' ') p++;
-            char* end = nullptr;
-            long long v = strtoll(p, &end, 10);
-            if (end != p) return v;
-        }
-    }
-    if (cinder_is_baseline()) return baseline;
-    vp_log("field %s: not found for %s", name, *cinder_build() ? cinder_build() : "this build");
-    return kNoField;
-}
-
-bool cinder_hook(const char* name, void* detour, void** orig) {
-    uint8_t* target = cinder_symbol(name);
-    if (!target) return false;
-    MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
-    vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st));
-    return st == MH_OK;
-}
-
-static bool install(const std::string& json, uint8_t* base, const char* name, void* detour, void** orig) {
-    Symbol s;
-    if (!find_symbol(json, name, s)) { vp_log("hook %s: not in symbol map", name); return false; }
-    uint8_t* target = base + s.rva;
-    if (!head_matches(target, s.head)) { vp_log("hook %s: bytes at +%#llx do not match this build, skipped", name, (unsigned long long)s.rva); return false; }
-    MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
-    vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)s.rva, MH_StatusToString(st));
-    return st == MH_OK;
-}
-
 static DWORD WINAPI vp_main(LPVOID self) {
     wchar_t* local = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
@@ -369,7 +221,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_settings_init(g_dir + L"\\settings.json");
         msglog_open(g_dir + L"\\msglog.jsonl");
         if (!cinder_js_init(g_dir + L"\\userplugins")) vp_log("js: runtime failed to start, JS plugins off");
-        { extern void cinder_import_vencord_file(const std::wstring&); cinder_import_vencord_file(g_dir); }
+        { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
     { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
@@ -382,8 +234,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
     fclose(f);
 
-    g_symbols_json = json;
-    g_exe = exe;
+    cinder_symbols_load(std::move(json), exe);
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
@@ -395,8 +246,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern void settings_entry_install(); settings_entry_install(); }
     // The gateway parsers take (out, text, len): plugins see and rewrite events as JSON, whatever
     // the build's structs look like.
-    install(json, exe, "gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
-    install(json, exe, "gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
+    cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
     // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
     // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
     http_install();
@@ -405,10 +256,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // (Pending -2, Message 26, Binary 3) and on_message's None are the same on 2.0.101321 and
     // 2.0.101652 (only the transport's own fields moved, which we pass through untouched).
     {
-        Symbol s;
-        if (find_symbol(json, "gateway_decode_text", s) && head_matches(exe + s.rva, s.head)) {
-            if (install(json, exe, "gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
-                g_decode_text = (decode_text_t)(exe + s.rva);
+        if (uint8_t* decode_text = cinder_symbol_opt("gateway_decode_text")) {
+            if (cinder_hook("gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
+                g_decode_text = (decode_text_t)decode_text;
             {
                 auto* nt = (IMAGE_NT_HEADERS*)(exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
                 g_exe_lo = exe; g_exe_hi = exe + nt->OptionalHeader.SizeOfImage;
@@ -462,10 +312,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
                                 "rich_text_glyph_runs"};
         bool any = false, body = false;
         for (int k = 0; k < 5; k++) {
-            Symbol s;
-            if (!find_symbol(json, names[k], s)) { vp_log("hook %s: not in symbol map", names[k]); continue; }
-            if (!head_matches(exe + s.rva, s.head)) { vp_log("hook %s: bytes do not match this build, skipped", names[k]); continue; }
-            bool ok = render_install(k, names[k], exe + s.rva);
+            uint8_t* at = cinder_symbol(names[k]);
+            if (!at) continue;
+            bool ok = render_install(k, names[k], at);
             any |= ok;
             if (k == 1) body = ok;
         }

@@ -1,11 +1,18 @@
 #pragma once
 // Symbols from vp-symbols.json (written by the patcher's locators for this exact Discord build).
 #include <cstdint>
+#include <string>
+
+// Installs the map (its JSON text) for the image loaded at image_base; symbol rvas are relative
+// to it. Call once, before any lookup.
+void cinder_symbols_load(std::string json, uint8_t* image_base);
+// The image base given to cinder_symbols_load.
+uint8_t* cinder_exe_base();
 
 // Address of a symbol whose first bytes still match this build, nullptr otherwise (logged).
 uint8_t* cinder_symbol(const char* name);
 uint8_t* cinder_symbol_opt(const char* name);   // no log when absent
-// MinHook detour on a verified symbol. Logs the outcome; false if missing or not installed.
+// Detour (MinHook API) on a verified symbol. Logs the outcome; false if missing or not installed.
 bool cinder_hook(const char* name, void* detour, void** orig);
 
 // The build Cinder's fixed struct offsets were checked on. On any other build a subsystem that

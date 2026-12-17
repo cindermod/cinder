@@ -1,6 +1,7 @@
 // Links Phoenix opens (ShellExecuteW / ShellExecuteExW with an http(s) URL) go past the JS
 // plugins first: plugin `onOpenLink(url)` can return another URL to open instead (OpenInApp),
 // or false to not open it at all (NoF1).
+#include "core/platform.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
@@ -162,8 +163,8 @@ void links_install() {
 }
 
 // For Cinder's own opens (__native.openUrl): straight to Windows, no plugins.
-void cinder_open_url_direct(const std::wstring& url) {
+void cinder_open_url_direct(const std::string& url) {
     t_inside = true;
-    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    plat::open_url(url);
     t_inside = false;
 }

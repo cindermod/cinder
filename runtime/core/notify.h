@@ -2,6 +2,7 @@
 #include <functional>
 #include <string>
 
-// Windows notification (tray balloon, shown as a toast on Windows 10/11) from Phoenix's process.
+// A system notification from Phoenix's process (Windows: tray balloon, shown as a toast on 10/11).
 // on_click runs on the notification thread when the user clicks it.
-void cinder_notify(const std::wstring& title, const std::wstring& body, std::function<void()> on_click);
+// title and body are UTF-8.
+void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click);

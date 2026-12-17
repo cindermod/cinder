@@ -30,10 +30,7 @@ bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "quickjs.h"
-#include <windows.h>
-#include <shellapi.h>
-#include <shobjidl.h>
-#include <wincodec.h>
+#include "core/platform.h"
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -58,34 +55,19 @@ namespace {
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
 std::recursive_mutex g_mu;
-std::wstring g_user_dir;
-std::atomic<ULONGLONG> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
+std::filesystem::path g_user_dir;
+std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
 std::mutex g_q_mu;
 std::condition_variable g_q_cv;
 std::deque<std::function<void()>> g_queue;
 bool g_wake = false;
 
-std::string narrow(const std::wstring& w) {
-    std::string s(WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), (int)s.size(), nullptr, nullptr);
-    return s;
-}
-std::wstring widen(const std::string& s) {
-    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), (int)w.size());
-    return w;
-}
+// UTF-8 text <-> path (std::filesystem::path(std::string) would use the ANSI code page on Windows).
+std::filesystem::path upath(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+std::string ustr(const std::filesystem::path& p) { auto u = p.generic_u8string(); return std::string(u.begin(), u.end()); }
 
-bool read_file(const std::wstring& path, std::string& out) {
-    FILE* f = _wfopen(path.c_str(), L"rb");
-    if (!f) return false;
-    char b[8192]; size_t n;
-    out.clear();
-    while ((n = fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
-    fclose(f);
-    return true;
-}
+bool read_file(const std::filesystem::path& path, std::string& out) { return plat::read_file(path, out); }
 
 const EmbeddedJs* embedded(const std::string& path) {
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
@@ -125,18 +107,18 @@ void run_jobs() {
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
     std::lock_guard<std::recursive_mutex> lk{g_mu};
-    ULONGLONG saved;
-    explicit JsScope(DWORD budget_ms) {
+    uint64_t saved;
+    explicit JsScope(uint32_t budget_ms) {
         JS_UpdateStackTop(g_rt);
         saved = g_deadline;
-        g_deadline = GetTickCount64() + budget_ms;
+        g_deadline = plat::now_ms() + budget_ms;
     }
     ~JsScope() { run_jobs(); g_deadline = saved; }
 };
 
 int interrupt_handler(JSRuntime*, void*) {
-    ULONGLONG d = g_deadline;
-    return d && GetTickCount64() > d;
+    uint64_t d = g_deadline;
+    return d && plat::now_ms() > d;
 }
 
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
@@ -200,7 +182,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
     if (ms < 0) ms = 0;
     if (ms > 1000) ms = 1000;
-    ULONGLONG want = GetTickCount64() + ms + 100;
+    uint64_t want = plat::now_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
     std::deque<std::function<void()>> work;
     {
@@ -212,7 +194,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     run_jobs();
     return JS_NewBool(ctx, !work.empty());
 }
-JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)GetTickCount64()); }
+JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)plat::now_ms()); }
 // contextMenuOpen(navId): opens the plugin menu navId (served by navMenu) at the last press on a
 // plugin element. False when there was none or menus are off.
 JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -222,12 +204,8 @@ JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst
 }
 // Whether the pointer is over a window of this process (hover: see js/cinder/ui.js watchLeave).
 JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    POINT p;
-    if (!GetCursorPos(&p)) return JS_UNDEFINED;
-    HWND w = WindowFromPoint(p);
-    DWORD pid = 0;
-    if (w) GetWindowThreadProcessId(w, &pid);
-    return JS_NewBool(ctx, pid == GetCurrentProcessId());
+    int in = plat::pointer_inside();
+    return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
     { std::lock_guard<std::mutex> lk(g_q_mu); g_wake = true; }
@@ -370,10 +348,7 @@ JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     return JS_UNDEFINED;
 }
 JSValue n_app_focused(JSContext*, JSValueConst, int, JSValueConst*) {
-    HWND w = GetForegroundWindow();
-    DWORD pid = 0;
-    if (w) GetWindowThreadProcessId(w, &pid);
-    return pid == GetCurrentProcessId() ? JS_TRUE : JS_FALSE;
+    return plat::app_focused() ? JS_TRUE : JS_FALSE;
 }
 JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 4) return JS_NewString(ctx, "");
@@ -403,42 +378,25 @@ JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
-    std::wstring w = widen(arg_str(ctx, argv[0]));
-    bool ok = false;
-    if (OpenClipboard(nullptr)) {
-        EmptyClipboard();
-        if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
-            memcpy(GlobalLock(h), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
-            GlobalUnlock(h);
-            ok = SetClipboardData(CF_UNICODETEXT, h) != nullptr;
-            if (!ok) GlobalFree(h);
-        }
-        CloseClipboard();
-    }
+    bool ok = plat::clipboard_set(arg_str(ctx, argv[0]));
     return JS_NewBool(ctx, ok);
 }
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s;
-    if (!read_file(g_user_dir + L"\\..\\datastore.json", s)) return JS_NULL;
+    if (!read_file(g_user_dir.parent_path() / "datastore.json", s)) return JS_NULL;
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string s = arg_str(ctx, argv[0]);
-    std::wstring path = g_user_dir + L"\\..\\datastore.json", tmp = path + L".tmp";
-    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return JS_FALSE;
-    DWORD n = 0;
-    bool ok = WriteFile(f, s.data(), (DWORD)s.size(), &n, nullptr) && n == s.size();
-    CloseHandle(f);
-    ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    bool ok = plat::write_file_atomic(g_user_dir.parent_path() / "datastore.json", s);
     return JS_NewBool(ctx, ok);
 }
 // notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
 JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
-    std::wstring title = widen(arg_str(ctx, argv[0])), body = widen(arg_str(ctx, argv[1]));
+    std::string title = arg_str(ctx, argv[0]), body = arg_str(ctx, argv[1]);
     std::string id = arg_str(ctx, argv[2]);
     cinder_notify(title, body, [id] { post([id] { call_cinder("notificationClick", {id}); }); });
     return JS_TRUE;
@@ -502,32 +460,13 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (argc < 1) return JS_NULL;
     std::string bytes = arg_bytes(ctx, argv[0]);
     if (bytes.empty() || bytes.size() > (64u << 20)) return JS_NULL;
-    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    IWICImagingFactory* f = nullptr;
-    IWICStream* st = nullptr;
-    IWICBitmapDecoder* dec = nullptr;
-    IWICBitmapFrameDecode* frame = nullptr;
-    IWICFormatConverter* conv = nullptr;
-    JSValue out = JS_NULL;
-    UINT w = 0, h = 0;
-    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
-        SUCCEEDED(f->CreateStream(&st)) &&
-        SUCCEEDED(st->InitializeFromMemory((BYTE*)bytes.data(), (DWORD)bytes.size())) &&
-        SUCCEEDED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &frame)) &&
-        SUCCEEDED(frame->GetSize(&w, &h)) && w && h && w <= 4096 && h <= 4096 &&
-        SUCCEEDED(f->CreateFormatConverter(&conv)) &&
-        SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
-        std::string px((size_t)w * h * 4, '\0');
-        if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), (BYTE*)px.data()))) {
-            out = JS_NewObject(ctx);
-            JS_SetPropertyStr(ctx, out, "width", JS_NewInt32(ctx, (int)w));
-            JS_SetPropertyStr(ctx, out, "height", JS_NewInt32(ctx, (int)h));
-            JS_SetPropertyStr(ctx, out, "data", JS_NewArrayBufferCopy(ctx, (const uint8_t*)px.data(), px.size()));
-        }
-    }
-    for (IUnknown* u : {(IUnknown*)conv, (IUnknown*)frame, (IUnknown*)dec, (IUnknown*)st, (IUnknown*)f}) if (u) u->Release();
-    if (SUCCEEDED(co)) CoUninitialize();
+    uint32_t w = 0, h = 0;
+    std::string px;
+    if (!plat::decode_image(bytes, w, h, px)) return JS_NULL;
+    JSValue out = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, out, "width", JS_NewInt32(ctx, (int)w));
+    JS_SetPropertyStr(ctx, out, "height", JS_NewInt32(ctx, (int)h));
+    JS_SetPropertyStr(ctx, out, "data", JS_NewArrayBufferCopy(ctx, (const uint8_t*)px.data(), px.size()));
     return out;
 }
 
@@ -541,7 +480,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
     if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return JS_FALSE;   // links only
-    cinder_open_url_direct(widen(url));
+    cinder_open_url_direct(url);
     return JS_TRUE;
 }
 
@@ -555,82 +494,17 @@ JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueCons
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
-// openFile(id, title): the Windows "Open" dialog on a worker thread, then
+// openFile(id, title): the system "Open" dialog on a worker thread, then
 // __cinder.fileDone(id, name, error, bytes) on the JS thread (name "" when cancelled).
-// Phoenix's main window: the largest visible top-level window of this process. (The foreground
-// window at click time is usually the popup menu, which closes right away.)
-HWND main_window() {
-    struct Best { HWND h = nullptr; long long area = 0; } best;
-    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(h, &pid);
-        if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
-        RECT r;
-        GetWindowRect(h, &r);
-        long long a = (long long)(r.right - r.left) * (r.bottom - r.top);
-        Best* b = (Best*)lp;
-        if (a > b->area) { b->area = a; b->h = h; }
-        return TRUE;
-    }, (LPARAM)&best);
-    return best.h;
-}
-
 JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string id = argc > 0 ? arg_str(ctx, argv[0]) : "";
-    std::wstring title = widen(argc > 1 ? arg_str(ctx, argv[1]) : std::string("Choose a file"));
-    std::thread([id, title] {
-        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        bool co = SUCCEEDED(hr);
-        std::string name, error, bytes;
-        std::wstring path;
-        HWND owner = main_window();
-        IFileOpenDialog* dlg = nullptr;
-        hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
-        if (SUCCEEDED(hr)) {
-            DWORD opts = 0;
-            dlg->GetOptions(&opts);
-            dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
-            dlg->SetTitle(title.c_str());
-            hr = dlg->Show(owner);
-            if (SUCCEEDED(hr)) {
-                IShellItem* item = nullptr;
-                if (SUCCEEDED(hr = dlg->GetResult(&item))) {
-                    PWSTR p = nullptr;
-                    if (SUCCEEDED(hr = item->GetDisplayName(SIGDN_FILESYSPATH, &p))) { path = p; CoTaskMemFree(p); }
-                    item->Release();
-                }
-            }
-            dlg->Release();
-        }
-        if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) hr = S_OK;   // closed without a file
-        if (FAILED(hr)) {
-            char buf[16]; snprintf(buf, sizeof buf, "%08lx", (unsigned long)hr);
-            error = std::string("the file dialog failed (0x") + buf + ")";
-            vp_log("openFile: dialog failed, hr 0x%08lx (owner %p)", (unsigned long)hr, (void*)owner);
-        }
-        if (!path.empty()) {
-            std::wstring base = path.substr(path.find_last_of(L"\\/") + 1);
-            int n = WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), nullptr, 0, nullptr, nullptr);
-            name.assign(n, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, base.c_str(), (int)base.size(), name.data(), n, nullptr, nullptr);
-            HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-            LARGE_INTEGER size{};
-            if (f == INVALID_HANDLE_VALUE || !GetFileSizeEx(f, &size)) error = "could not open the file";
-            else if (size.QuadPart > (500ll << 20)) error = "the file is larger than 500 MB";
-            else {
-                bytes.resize((size_t)size.QuadPart);
-                DWORD got = 0;
-                if (!ReadFile(f, bytes.data(), (DWORD)bytes.size(), &got, nullptr) || got != bytes.size()) error = "could not read the file";
-            }
-            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-            if (!error.empty()) bytes.clear();
-        }
-        if (co) CoUninitialize();
+    std::string title = argc > 1 ? arg_str(ctx, argv[1]) : std::string("Choose a file");
+    plat::pick_file(title, [id](std::string name, std::string error, std::string bytes) {
         vp_log("openFile: dialog closed (%s, %zu bytes%s%s)", name.empty() ? "no file" : "a file", bytes.size(), error.empty() ? "" : ", ", error.c_str());
         post([id, name = std::move(name), error = std::move(error), bytes = std::move(bytes)] {
             call_cinder_bin("fileDone", {id, name, error}, bytes);
         });
-    }).detach();
+    });
     return JS_UNDEFINED;
 }
 
@@ -694,7 +568,7 @@ JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
     if (n.rfind("user:", 0) == 0) {
-        if (!read_file(widen(n.substr(5)), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
+        if (!read_file(upath(n.substr(5)), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
     } else if (const EmbeddedJs* e = embedded(n)) {
         src.assign(e->data, e->size);
     } else {
@@ -793,9 +667,9 @@ void register_plugins() {
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
-DWORD WINAPI js_thread(LPVOID) {
+void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
-    DWORD wait = 1000;
+    uint32_t wait = 1000;
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(g_q_mu);
@@ -812,14 +686,14 @@ DWORD WINAPI js_thread(LPVOID) {
         if (gen != seen_gen) { seen_gen = gen; call_cinder("sync", {}); }
         std::string next = call_cinder("tick", {});
         double ms = next.empty() ? -1 : atof(next.c_str());
-        wait = ms < 0 ? 1000 : (DWORD)(ms < 1000 ? ms : 1000);
+        wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
     }
 }
 
 } // namespace
 
 // ---- public ------------------------------------------------------------------------------------------
-bool cinder_js_init(const std::wstring& user_dir) {
+bool cinder_js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
     g_rt = JS_NewRuntime();
     if (!g_rt) return false;
@@ -851,22 +725,14 @@ bool cinder_js_init(const std::wstring& user_dir) {
         (eval_entry(p, std::string(e->data, e->size)) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((user_dir + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            std::wstring n = fd.cFileName;
-            if (n == L"." || n == L"..") continue;
-            std::wstring path = user_dir + L"\\" + n;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) path += L"\\index.js";
-            else if (n.size() < 3 || n.compare(n.size() - 3, 3, L".js") != 0) continue;
-            std::string src;
-            if (!read_file(path, src)) continue;
-            std::string name = "user:" + narrow(path);
-            for (char& c : name) if (c == '\\') c = '/';
-            (eval_entry(name, src) ? loaded : failed)++;
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(user_dir, ec)) {
+        std::filesystem::path path = e.path();
+        if (e.is_directory(ec)) path /= "index.js";
+        else if (path.extension() != ".js") continue;
+        std::string src;
+        if (!read_file(path, src)) continue;
+        (eval_entry("user:" + ustr(path), src) ? loaded : failed)++;
     }
     register_plugins();
     {
@@ -916,7 +782,7 @@ void cinder_js_start() {
         JsScope js(10000);
         call_cinder("sync", {});
     }
-    CreateThread(nullptr, 1 << 20, js_thread, nullptr, 0, nullptr);
+    plat::start_thread(1 << 20, js_thread);
 }
 
 // The items plugins add to a menu Phoenix builds natively (ui/nav_menus.cpp), by Vencord navId:

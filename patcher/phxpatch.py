@@ -1944,6 +1944,7 @@ _UI_SITES = {
     "ui_site_chatbar_sticker": ([("discord-desktop-expressions", "chat/composer_buttons.rs")], "Open sticker picker"),
     "ui_site_chatbar_apps": ([("discord-desktop-apps", "chat/composer_apps_button.rs")], "apps-button"),
     "ui_site_chatbar_send": ([("discord-desktop-chat", "chat/composer_buttons.rs")], "SEND_MESSAGE"),
+    "ui_site_settings_footer": ([("discord-desktop", "nav/settings/user/footer.rs")], "settings-footer-version"),
 }
 
 
@@ -2522,6 +2523,23 @@ def symbols(img, progress=None):
                 continue
         off = img.rva_to_off(rva)
         out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
+    # Helpers with no strings of their own: through the call windows of callers found above (or
+    # found by their own reference rules), until nothing more turns up.
+    todo = {n for n, _ in errors if n in VIA}
+    progress = True
+    while todo and progress:
+        progress = False
+        known = {k: v["rva"] for k, v in out.items()}
+        for name in sorted(todo):
+            import anchor_rules
+            rva, _ = anchor_rules.resolve_via(img, VIA[name], known)
+            if rva is not None:
+                off = img.rva_to_off(rva)
+                out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
+                known[name] = rva
+                todo.discard(name)
+                progress = True
+    errors = [(n, e) for n, e in errors if n not in out]
     return out, errors
 
 
@@ -2529,11 +2547,11 @@ def _load_anchors():
     try:
         import native_anchors as m
     except ImportError:
-        return {}
-    return m.ANCHORS
+        return {}, {}
+    return m.ANCHORS, getattr(m, "VIA", {})
 
 
-ANCHORS = _load_anchors()
+ANCHORS, VIA = _load_anchors()
 
 
 def _anchor(img, name):

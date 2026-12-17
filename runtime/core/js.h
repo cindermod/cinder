@@ -1,11 +1,12 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 // JS plugin runtime (core/js.cpp). Plugins are Vencord-style ES modules; see js/cinder.js.
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
 // them to the plugin registry. Call before the settings window starts (it lists the registry).
-bool cinder_js_init(const std::wstring& user_dir);
+bool cinder_js_init(const std::filesystem::path& user_dir);
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it.
@@ -13,7 +14,7 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).
 bool cinder_js_wants(const std::string& key);
 // Opens a link with no plugins in between (core/links.cpp).
-void cinder_open_url_direct(const std::wstring& url);
+void cinder_open_url_direct(const std::string& url);   // UTF-8
 // True if the key is held, or was pressed in Phoenix's window within the last `ms` (core/links.cpp).
 bool cinder_key_pressed_within(int vk, unsigned ms);
 // A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.

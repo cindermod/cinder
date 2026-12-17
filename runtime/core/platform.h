@@ -1,0 +1,46 @@
+#pragma once
+// What Cinder needs from the operating system, behind one interface. Windows: core/platform_win.cpp.
+// macOS: platform/mac/platform_mac.mm. Text is UTF-8 everywhere; paths are std::filesystem::path.
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+
+namespace plat {
+namespace fs = std::filesystem;
+
+// Milliseconds on a monotonic clock (GetTickCount64 on Windows).
+uint64_t now_ms();
+
+// Cinder's own folder: %LOCALAPPDATA%\Cinder, ~/Library/Application Support/Cinder. Created if
+// missing; empty when it could not be found or made.
+fs::path data_dir();
+
+// Whole file into out; false if it cannot be read.
+bool read_file(const fs::path& path, std::string& out);
+// Atomic replace (temp file + rename, flushed first): readers see the old or the new file, never
+// half of one. On success mtime (if given) gets the new file's modification time.
+bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime = nullptr);
+// Modification time, opaque but comparable for equality; false if the file does not exist.
+bool file_mtime(const fs::path& path, int64_t& mtime);
+
+// Text onto the system clipboard.
+bool clipboard_set(const std::string& text);
+// Whether one of this process's windows is the active one.
+bool app_focused();
+// Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown.
+int pointer_inside();
+
+// PNG, JPEG, GIF (first frame), BMP, TIFF... to straight-alpha RGBA, at most 4096x4096.
+bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::string& rgba);
+
+// The system "Open" dialog, on its own thread; done(name, error, bytes) runs on that thread with
+// name "" when cancelled. Files over 500 MB are refused.
+void pick_file(const std::string& title, std::function<void(std::string name, std::string error, std::string bytes)> done);
+
+// Runs fn on a new detached thread with at least `stack` bytes of stack.
+void start_thread(size_t stack, std::function<void()> fn);
+
+// Opens an http(s) link in the default browser.
+bool open_url(const std::string& url);
+}  // namespace plat

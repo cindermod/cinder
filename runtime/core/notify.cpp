@@ -89,7 +89,13 @@ DWORD WINAPI notify_thread(void*) {
 
 }  // namespace
 
-void cinder_notify(const std::wstring& title, const std::wstring& body, std::function<void()> on_click) {
+void cinder_notify(const std::string& title_utf8, const std::string& body_utf8, std::function<void()> on_click) {
+    auto widen = [](const std::string& s) {
+        std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), (int)w.size());
+        return w;
+    };
+    std::wstring title = widen(title_utf8), body = widen(body_utf8);
     static std::once_flag once;
     std::call_once(once, [] {
         g_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);

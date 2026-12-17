@@ -1,12 +1,13 @@
 #pragma once
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include "json.hpp"
 
 // %LOCALAPPDATA%\Cinder\settings.json:
 // { "plugins": { "<Plugin>": { "enabled": true, "<option>": <value>, ... } } }
 // Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes.
-void cinder_settings_init(const std::wstring& path);
+void cinder_settings_init(const std::filesystem::path& path);
 bool cinder_plugin_enabled(const char* plugin, bool def);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // Raw value of plugins.<plugin>.<key>, null when unset.
@@ -14,7 +15,7 @@ nlohmann::json cinder_setting(const char* plugin, const char* key);
 // The whole plugins.<plugin> object (null when there is none).
 nlohmann::json cinder_plugin_settings(const char* plugin);
 
-// Sets plugins.<plugin>.<key> and writes settings.json at once (temp file + MoveFileExW).
+// Sets plugins.<plugin>.<key> and writes settings.json at once (temp file + rename).
 // The in-memory copy changes immediately; returns false if the file could not be written.
 bool cinder_setting_set(const char* plugin, const char* key, const nlohmann::json& value);
 inline bool cinder_setting_set_bool(const char* plugin, const char* key, bool value) {

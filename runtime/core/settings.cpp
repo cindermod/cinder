@@ -1,6 +1,6 @@
 #include "core/settings.h"
 #include "core/plugins.h"
-#include <windows.h>
+#include "core/platform.h"
 #include <cstdio>
 #include <mutex>
 
@@ -9,48 +9,33 @@ using json = nlohmann::json;
 namespace {
 std::mutex g_mu;         // guards the cache; readers run on Phoenix's threads, so no disk writes under it
 std::mutex g_write_mu;   // serializes cinder_setting_set
-std::wstring g_path;
+std::filesystem::path g_path;
 json g_settings = json::object();
-FILETIME g_mtime{};
-ULONGLONG g_last_check = 0;
+int64_t g_mtime = 0;
+uint64_t g_last_check = 0;
 unsigned g_generation = 0;
 
 // Atomic replace: readers see either the old or the new file, never a half-written one.
-bool write_file(const std::wstring& path, const std::string& s, FILETIME& mtime) {
-    std::wstring tmp = path + L".tmp";
-    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD w = 0;
-    bool ok = WriteFile(h, s.data(), (DWORD)s.size(), &w, nullptr) && w == s.size() && FlushFileBuffers(h);
-    CloseHandle(h);
-    if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) mtime = a.ftLastWriteTime;
-    return true;
+bool write_file(const std::filesystem::path& path, const std::string& s, int64_t& mtime) {
+    return plat::write_file_atomic(path, s, &mtime);
 }
 
 std::string serialized() { return g_settings.dump(2) + "\n"; }
 
 void reload_locked(bool force = false) {
-    ULONGLONG now = GetTickCount64();
+    uint64_t now = plat::now_ms();
     if (!force && now - g_last_check < 1000) return;   // at most once a second
     g_last_check = now;
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a)) {
+    int64_t mtime = 0;
+    if (!plat::file_mtime(g_path, mtime)) {
         if (g_generation == 0) { g_settings = cinder_default_settings(); g_generation++; }   // first run: defaults
         write_file(g_path, serialized(), g_mtime);   // (re)create the file from what we have (rare)
         return;
     }
-    if (CompareFileTime(&a.ftLastWriteTime, &g_mtime) == 0) return;
-    g_mtime = a.ftLastWriteTime;
-    FILE* f = _wfopen(g_path.c_str(), L"rb");
-    if (!f) return;
-    std::string s; char buf[4096]; size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) s.append(buf, n);
-    fclose(f);
+    if (mtime == g_mtime) return;
+    g_mtime = mtime;
+    std::string s;
+    if (!plat::read_file(g_path, s)) return;
     json j = json::parse(s, nullptr, false);
     if (!j.is_discarded() && j.is_object()) { g_settings = j; g_generation++; }   // keep the old settings on a bad edit
 }
@@ -64,7 +49,7 @@ const json* plugin(const char* name) {
 }
 } // namespace
 
-void cinder_settings_init(const std::wstring& path) {
+void cinder_settings_init(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_path = path;
     reload_locked(true);
@@ -97,7 +82,7 @@ bool cinder_plugin_enabled(const char* name, bool def) {
 
 bool cinder_setting_set(const char* name, const char* key, const json& value) {
     std::lock_guard<std::mutex> wl(g_write_mu);
-    std::wstring path;
+    std::filesystem::path path;
     std::string text;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -112,7 +97,7 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
         path = g_path;
         text = serialized();
     }
-    FILETIME mtime{};
+    int64_t mtime = 0;
     if (!write_file(path, text, mtime)) return false;
     std::lock_guard<std::mutex> lk(g_mu);
     g_mtime = mtime;   // our own write is already in the cache; don't re-read it
