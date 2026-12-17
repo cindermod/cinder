@@ -86,11 +86,10 @@ int icon_index(const char* name) {
 
 void decide(bool real_visible) {
     int expect = 0;
-    if (!g_mode.compare_exchange_strong(expect, real_visible ? 2 : 1)) return;
-    if (real_visible) {
-        vp_log("settings entry: this account sees the staff pages, no Cinder category");
-        return;
-    }
+    // An account that already sees the borrowed pages (staff, or a build/experiment that shows
+    // them) still gets the Cinder category: otherwise Cinder has no settings UI at all there.
+    if (!g_mode.compare_exchange_strong(expect, 1)) return;
+    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
     uint16_t* icons = (uint16_t*)cinder_symbol("settings_page_icons");
     for (int i = 0; i < g_npages; i++) {
         int icon = icon_index(kIcons[i]);

@@ -7,7 +7,8 @@
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
 //     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself.
-// Staff accounts (the real pages are visible to them) are left alone. Everything stays off unless
+// Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
+// in their place too, or Cinder would have no settings UI there. Everything stays off unless
 // every piece is found. See docs/settings-injection-research.md.
 #include <windows.h>
 #include <atomic>
@@ -74,11 +75,10 @@ bool patch_rel32(int32_t* at, int32_t v) {
 // First time a borrowed page's visibility is asked: decide whether this account is staff.
 void decide(bool real_visible) {
     int expect = 0;
-    if (!g_mode.compare_exchange_strong(expect, real_visible ? 2 : 1)) return;
-    if (real_visible) {
-        vp_log("settings entry: this account sees the staff pages, no Cinder category");
-        return;
-    }
+    // An account that already sees the borrowed pages (staff, or a build/experiment that shows
+    // them) still gets the Cinder category: otherwise Cinder has no settings UI at all there.
+    if (!g_mode.compare_exchange_strong(expect, 1)) return;
+    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
     uint16_t* icons = (uint16_t*)cinder_symbol("settings_page_icons");
     for (int i = 0; i < g_npages; i++) {
         int icon = phoenix_icon(kIcons[i]);
