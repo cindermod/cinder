@@ -334,3 +334,30 @@ the Rust signatures suggest:
 
 Passing `&data` to drop (as bytes' source reads) corrupted the heap: a SHARED body's drop then
 decremented a "ref count" inside our own struct and freed garbage.
+
+## macOS arm64 (mac-2.0.101652, verified live 2026-12-17)
+
+The same hooks and Cinder REST run on the Mac build (`platform/mac/http_mac.cpp`,
+`rest_mac.cpp`, `guard_mac.cpp`; locators in `patcher/mac_symbols.py`). Layouts match Windows;
+the calling conventions do not:
+
+| symbol | arm64 call | Windows |
+|---|---|---|
+| `rest_future_poll` | `poll(self x0, cx x1)`, 0x88-byte result through x8 | `poll(out, self, cx)` |
+| `rest_encode_body` | `encode(json x0, opts x1)`, result through x8 | `encode(out, json, opts)` |
+| `rest_request` | `(client, &method, path, len, json, opts)` -> `Pin<Box<dyn>>` in x0:x1 | same, rax:rdx |
+| `tokio_try_current` | `try_current()`, 16-byte `{tag, arc}` / `{2, kind}` **through x8** (not x0:x1) | `try_current(out)` |
+| `tokio_enter` | `enter(&Handle x0)`, 24-byte guard through x8 | `enter(guard, h)` |
+| `rust_dealloc` | `(ptr, size, align)` | same |
+| Bytes drop (vtable slot 4) | `drop(data word, ptr, len)` (callers do `ldr x0, [&data]` first) | same |
+| waker `clone` | returns RawWaker in x0:x1: a plain C function | needs a generated `mov rax, rcx; mov rdx, rcx` stub |
+
+Checked from mac code: future vtable `{drop, 0x3138, 8, poll}`, state byte at +0x3130 (rest_request's
+`mov w8, #0x3130; strb wzr, [sp, x8]`, drop's first instruction); Method/&Client/path at
++0x00/+0x18/+0x20/+0x28; RequestOpts defaults field for field (typing route); encode result
+`{-1, kind 1, Bytes at +0x10}`; Bytes `{vtable, ptr, len, data}` at response +0x68 (a route's
+drop sequence). Live: response status at +0x60 (200 for `GET /users/@me`), the Err payload
+(variant 1, code +0x10, message +0x18, status +0x78) on a 403. Phoenix catches crashes with
+signal handlers on an alternate stack (SEGV, BUS, ILL, TRAP, ABRT); its only task exception port
+is EXC_RESOURCE. Cinder's REST thread has a thread-level Mach exception port that recovers faults
+inside guarded calls (tested: bad access and `brk` caught) and passes all others on.

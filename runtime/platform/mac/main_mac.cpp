@@ -27,6 +27,8 @@
 void vp_log(const char* fmt, ...);
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
+void http_mac_install();                                             // platform/mac/http_mac.cpp
+void rest_mac_install();                                             // platform/mac/rest_mac.cpp
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
 namespace {
@@ -130,6 +132,8 @@ void install_hooks() {
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return; }
     vp_log("cinder: Phoenix %s, image %p", *cinder_build() ? cinder_build() : "(unknown version)", (void*)exe);
     gateway_mac_install();
+    http_mac_install();
+    rest_mac_install();
 }
 
 void cinder_main() {
