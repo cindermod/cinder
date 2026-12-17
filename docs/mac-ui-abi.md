@@ -331,6 +331,25 @@ message header reads "12/15/26, 5:18 PM · [desktop icon]" and the member list r
 icon]", both icons tinted the idle colour; no faults or crashes. Not ported yet:
 `header_author_name` (plugin author names), role colours, the user popout, inline images.
 
+## Message rows (platform/mac/ui_inject_mac.cpp)
+
+MessageAccessories: the slot "message:<id>" is drawn under a message row's content, as on Windows
+(ui_inject_message from click_actions.cpp's row hook).
+
+| symbol / field | mac | how it was checked |
+|---|---|---|
+| `click_row_render` | 0x55fb4b0 | x8 = out element, x0 = &row, x1..x7, s0 (`mov v8.16b, v0.16b`), one stack argument (`ldr x8, [x29, #0x10]`). The largest function (0xf74c bytes) with a panic Location in discord-desktop-message-row's `chat/row_body.rs`, the file of the Windows anchor; the anchor rule in the map gives the same address. One caller (0x5616d90), which sets x8 = out, x0..x7, s0 and one stack slot. |
+| `row_message_id` (field) | 0x7e0 | The render keeps x0 at sp+0x230 (`str x0, [sp, #0x230]`, before x0 is reused) and reads `ldr x8, [sp, #0x230]; ldr x1, [x8, #0x7e0]`, passing the id on; 0x7e0 is also the Windows value on 2.0.101652. Run-time check: the value is a snowflake. |
+
+The row is too wide for mac_sret_entry (8 register arguments and a stack one), so its entry stub
+calls the original with every register and the caller's first four stack slots copied below its
+own frame, then `cinder_row_post(out, row)`, which wraps the element with the slot
+(`native_tree_wrap`, after) when there is one, under mac_guarded. **Checked live** in cinder forge
+#general with a local test plugin (an accessory under the message "nine"): the text is drawn under
+the message, lined up with its text; when the plugin changed the accessory every 15 s, the row
+showed the new text 0.2 s later without any input (ui_inject_set's forced frames rebuild the row:
+no cached-row staleness).
+
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
 Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:
