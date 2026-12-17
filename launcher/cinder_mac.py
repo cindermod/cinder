@@ -1,0 +1,559 @@
+"""Cinder launcher for macOS: start Discord Phoenix with Cinder, rebuilding after Discord updates.
+
+Where Discord keeps Phoenix on a Mac: /Applications/Discord.app is only the small Electron host
+(the "launcher"); the Phoenix app itself is installed per user, like on Windows, as
+  ~/Library/Application Support/discord/phoenix-<ver>/Discord.app
+with install-state/phoenix.toml naming the current one. Phoenix running from there ("integrated")
+updates itself by installing phoenix-<new> next to the old folder. A copy anywhere else runs
+"standalone": its updater is off ("updater: selected none") and it keeps its data in
+~/Library/Application Support/libdiscord, never touching the official install.
+
+1. Pick the current official Phoenix (read only: never modified, re-signed or written into).
+2. If ~/Library/Application Support/Cinder/builds/phoenix-<ver> is missing, failed or stale
+   (official binary, libcinder.dylib or the map finders changed), rebuild it:
+   APFS clone of Discord.app, ad-hoc re-sign (no hardened runtime, no entitlements, so
+   DYLD_INSERT_LIBRARIES works), quarantine stripped, libcinder.dylib + vp-symbols.json beside
+   the copy. Built as phoenix-<ver>.partial and renamed when complete. The newest 2 are kept.
+3. Start the copy with `open -n --env DYLD_INSERT_LIBRARIES=...` (LaunchServices: Dock icon and
+   notifications work) and exit.
+
+If the symbol map lacks what the runtime needs to run safely (the crash-report gate, the
+gateway), the patched copy is NOT started: a dialog offers stock Discord instead.
+Details go to ~/Library/Application Support/Cinder/launcher.log.
+
+Usage:
+  python3 launcher/cinder_mac.py [--source DIR] [--out DIR] [--force] [--build-only] [-- discord args]
+Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
+CINDER_REST_GET_ONLY=1); nothing is set by default.
+"""
+import argparse, contextlib, hashlib, io, json, logging, logging.handlers, os, plistlib, re, shutil
+import subprocess, sys, threading, time, traceback
+
+FROZEN = bool(getattr(sys, "frozen", False))
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+PATCHER_DIR = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.join(REPO, "patcher")
+if not FROZEN:
+    sys.path.insert(0, os.path.join(REPO, "patcher"))
+import buildinfo  # noqa: E402  (light: no numpy)
+
+HOME = os.path.expanduser("~")
+DEFAULT_SOURCE = os.path.join(HOME, "Library", "Application Support", "discord")
+STOCK_HOSTS = ("/Applications/Discord.app", os.path.join(HOME, "Applications", "Discord.app"))
+CINDER_HOME = os.path.join(HOME, "Library", "Application Support", "Cinder")
+DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
+LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
+PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")   # "<percent>\t<text>", read by the installer
+RESULT_PATH = os.path.join(CINDER_HOME, "build-result.txt")  # "<ok|failed|blocked|nodiscord>\t<text>", same
+SAVED_STATE = os.path.join(HOME, "Library", "Saved Application State", "com.hnc.Discord.savedState")
+if FROZEN:   # Cinder.app/Contents/MacOS/Cinder; the runtime and the UI helper ship in the bundle
+    CONTENTS = os.path.dirname(os.path.dirname(sys.executable))
+    DEFAULT_RUNTIME = os.path.join(CONTENTS, "Resources", "libcinder.dylib")
+    UI_HELPER = os.path.join(CONTENTS, "MacOS", "CinderUI")
+else:
+    DEFAULT_RUNTIME = os.path.join(REPO, "runtime", "out", "mac", "libcinder.dylib")
+    UI_HELPER = os.path.join(REPO, "installer", "out", "mac", "CinderUI")
+
+APP = "Discord.app"
+BINARY = os.path.join("Contents", "MacOS", "Discord")
+KEEP = 2
+# The map finders: a change to any of them makes every build stale. mac_ui_symbols is optional.
+MAP_FILES = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
+# Bump when the build steps below change in a way old builds lack.
+BUILD_RECIPE = 1
+# Without these the runtime cannot run safely (crash reports would stay on) or does nothing.
+REQUIRED = ("crash_reports_gate_branch", "gateway_peek", "gateway_parse_a", "gateway_parse_b")
+
+log = logging.getLogger("cinder")
+
+
+class Blocked(Exception):
+    """macOS refuses to let this app read Discord's folder (privacy: "data from other apps")."""
+
+
+BLOCKED_TEXT = ("macOS does not let Cinder read Discord's files yet.\n\nOpen System Settings > Privacy & "
+                "Security and allow Cinder to access data from other apps (Full Disk Access for Cinder works "
+                "too), then start Cinder again. The official Discord app stays unchanged: Cinder only reads it "
+                "to make its own copy.")
+PRIVACY_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+
+
+def report_result(code, text=""):
+    """For the installer: how the last --build-only run ended."""
+    with contextlib.suppress(OSError):
+        os.makedirs(CINDER_HOME, exist_ok=True)
+        with open(RESULT_PATH, "w", encoding="utf-8") as f:
+            f.write(f"{code}\t{text}")
+
+
+def report_progress(pct, text):
+    """Best effort: a missed update only means the installer shows the previous step a bit longer."""
+    try:
+        tmp = PROGRESS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(f"{int(pct)}\t{text}")
+        os.replace(tmp, PROGRESS_PATH)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- decisions (unit tested)
+
+def plist_version(app):
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            return str(plistlib.load(f).get("CFBundleShortVersionString") or "")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return ""
+
+
+def find_source(source=DEFAULT_SOURCE, standalone=STOCK_HOSTS):
+    """(folder name 'phoenix-<ver>', path of its Discord.app), or (None, None).
+
+    Discord's own layout first (install-state's current build when complete, else the newest).
+    Failing that, a standalone Phoenix Discord.app (version 2 or later; the 0.0.x Electron host
+    is not Phoenix). Raises Blocked when macOS privacy protection refuses the reads (stat still
+    works there, listing and reading do not)."""
+    vs = []
+    try:
+        names = os.listdir(source)
+    except PermissionError as e:
+        raise Blocked(str(e))
+    except OSError:
+        names = []
+    for name in names:
+        v = buildinfo.parse_version(name)
+        if v and os.path.isfile(os.path.join(source, name, APP, BINARY)):
+            vs.append((v, name))
+    if vs:
+        vs.sort()
+        names = {n for _, n in vs}
+        try:
+            with open(os.path.join(source, "install-state", "phoenix.toml"), "rb"):
+                pass
+        except PermissionError as e:
+            raise Blocked(str(e))
+        except OSError:
+            pass
+        c = buildinfo.committed_version(source)
+        name = buildinfo.folder_name(c) if c and buildinfo.folder_name(c) in names else vs[-1][1]
+        return name, os.path.join(source, name, APP)
+    for app in standalone:
+        ver = plist_version(app)
+        v = buildinfo.parse_version("phoenix-" + ver)
+        if v and v[0] >= 2 and os.path.isfile(os.path.join(app, BINARY)):
+            return "phoenix-" + ver, app
+    return None, None
+
+
+def map_hash(root=PATCHER_DIR):
+    """One hash over the map finders (and the build recipe): a change means builds are stale."""
+    h = hashlib.sha256(f"recipe {BUILD_RECIPE}\0".encode())
+    for name in MAP_FILES:
+        p = os.path.join(root, name)
+        if os.path.isfile(p):
+            h.update(name.encode() + b"\0")
+            with open(p, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()
+
+
+def check_build(build_dir, src_app, *, runtime, patcher_hash):
+    """None if build_dir is a usable, current build of src_app; else why it must be rebuilt."""
+    manifest = os.path.join(build_dir, "build.json")
+    if not os.path.isfile(manifest):
+        return "not built yet"
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError) as e:
+        return f"unreadable build.json ({e})"
+    if not isinstance(info, dict):
+        return "unreadable build.json"
+    if info.get("status") != "ok":
+        return f"previous build {info.get('status', 'incomplete')}"
+    if info.get("version") != os.path.basename(build_dir):
+        return f"build.json is for {info.get('version')}"
+    for f in (os.path.join(APP, BINARY), "libcinder.dylib", "vp-symbols.json"):
+        if not os.path.isfile(os.path.join(build_dir, f)):
+            return f"{f} missing from build"
+    if info.get("patcher_sha256") != patcher_hash:
+        return "symbol finders changed"
+    if os.path.isfile(runtime) and info.get("runtime_sha256") != buildinfo.sha256_file(runtime):
+        return "libcinder.dylib changed"
+    if info.get("source") != src_app:
+        return "official Discord moved"
+    if info.get("source_sha256") != buildinfo.sha256_file(os.path.join(src_app, BINARY)):
+        return "official Discord binary changed"
+    return None
+
+
+def builds_to_prune(out, keep=KEEP, protect=()):
+    """Folders under out to delete: all but the newest `keep` builds, plus leftovers
+    (phoenix-<ver>.partial / .old-<n>). Only folders with our build.json count as builds."""
+    try:
+        names = os.listdir(out)
+    except OSError:
+        return []
+    leftover = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+)")
+    builds, junk, protected = [], [], 0
+    for name in names:
+        path = os.path.join(out, name)
+        if not os.path.isdir(path):
+            continue
+        is_build = buildinfo.parse_version(name) and os.path.isfile(os.path.join(path, "build.json"))
+        if name in protect:
+            protected += bool(is_build)
+            continue
+        if leftover.fullmatch(name):
+            junk.append(path)
+        elif is_build:
+            builds.append((buildinfo.parse_version(name), path))
+    builds.sort(reverse=True)
+    return [p for _, p in builds[max(keep - protected, 0):]] + sorted(junk)
+
+
+def missing_required(symbols):
+    return [n for n in REQUIRED if n not in symbols]
+
+
+def launch_command(app, dylib, env, discord_args=()):
+    """The `open` command that starts the patched copy. Only CINDER_* variables are passed on."""
+    cmd = ["/usr/bin/open", "-n", "--env", f"DYLD_INSERT_LIBRARIES={dylib}"]
+    for k in sorted(env):
+        if k.startswith("CINDER_"):
+            cmd += ["--env", f"{k}={env[k]}"]
+    return cmd + [app, "--args", "-ApplePersistenceIgnoreState", "YES", *discord_args]
+
+
+# ---------------------------------------------------------------- side effects
+
+def setup_logging(path=LOG_PATH):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    log.setLevel(logging.INFO)
+    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(h)
+    if sys.stderr is not None and sys.stderr.isatty():
+        log.addHandler(logging.StreamHandler(sys.stderr))
+
+
+@contextlib.contextmanager
+def single_instance(path, timeout=900):
+    """Serialise launchers (a second start while building waits, then just starts)."""
+    import fcntl
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    f = open(path, "a+")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                f.close()
+                raise TimeoutError("another Cinder launcher is still running")
+            time.sleep(0.5)
+    try:
+        yield
+    finally:
+        f.close()
+
+
+def run(cmd, **kw):
+    log.info("run: %s", " ".join(cmd))
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kw)
+    for line in (r.stdout + r.stderr).splitlines()[:20]:
+        log.info("  %s", line)
+    return r
+
+
+def ask(text, ok=None, cancel=None, error=False):
+    """A dialog. With `ok` and `cancel`: True if the user picked `ok`. Never raises."""
+    buttons = [b for b in (ok or "OK", cancel) if b]
+    try:
+        if os.access(UI_HELPER, os.X_OK):
+            cmd = [UI_HELPER, "--alert", "--text", text, "--ok", buttons[0]]
+            if cancel:
+                cmd += ["--cancel", cancel]
+            if error:
+                cmd += ["--error"]
+            return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode == 0
+        script = ('on run argv\n display dialog (item 1 of argv) with title "Cinder" buttons '
+                  + ("{(item 3 of argv), (item 2 of argv)}" if cancel else "{(item 2 of argv)}")
+                  + " default button (item 2 of argv)" + (" with icon caution" if error else "")
+                  + "\n return button returned of result\nend run")
+        r = subprocess.run(["/usr/bin/osascript", "-e", script, text, buttons[0], *(buttons[1:])],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        return r.returncode == 0 and r.stdout.strip() == buttons[0]
+    except Exception:
+        print(text, file=sys.stderr or sys.__stderr__)
+        return False
+
+
+def with_progress(text, fn):
+    """Run fn() while the Cinder UI helper shows a progress window (it reads progress.txt)."""
+    with contextlib.suppress(OSError):
+        os.remove(PROGRESS_PATH)
+    ui = None
+    if os.access(UI_HELPER, os.X_OK):
+        with contextlib.suppress(OSError):
+            ui = subprocess.Popen([UI_HELPER, "--progress", "--pid", str(os.getpid()), "--text", text],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return fn()
+    finally:
+        if ui:
+            ui.terminate()
+
+
+def clone_tree(src, dst):
+    """APFS clone (copy-on-write: instant, no extra space) when possible, else a real copy."""
+    if run(["/bin/cp", "-cR", src, dst]).returncode == 0:
+        return "clone"
+    shutil.rmtree(dst, ignore_errors=True)
+    r = run(["/usr/bin/ditto", src, dst])
+    if r.returncode != 0:
+        raise RuntimeError(f"could not copy Discord.app: {r.stderr.strip()[:300]}")
+    return "copy"
+
+
+def build_symbol_map(app):
+    """(map dict, problems). mac_ui_symbols (UI finders, optional) is merged when present."""
+    import mac_symbols
+    m, problems = mac_symbols.build_map(app)
+    try:
+        import mac_ui_symbols
+    except ImportError:
+        return m, problems
+    try:
+        fn = getattr(mac_ui_symbols, "build_map", None)
+        res = fn(app) if fn else None
+        extra, more = (res if isinstance(res, tuple) else (res, []))
+        extra = extra or {}
+        syms = extra.get("symbols", extra) if isinstance(extra, dict) else {}
+        img = None
+        for name, v in syms.items():
+            if name in m["symbols"] or name in ("version", "fields"):
+                continue
+            if isinstance(v, int):   # a bare rva: add the head bytes the runtime checks
+                if img is None:
+                    import macho
+                    img = macho.MachOImage(os.path.join(app, BINARY))
+                off = img.rva_to_off(v)
+                v = {"rva": int(v), "head": bytes(img.data[off:off + mac_symbols.HEAD]).hex()}
+            if isinstance(v, dict) and "rva" in v and "head" in v:
+                m["symbols"][name] = v
+        if isinstance(extra, dict) and isinstance(extra.get("fields"), dict):
+            for k, v in extra["fields"].items():
+                m["fields"].setdefault(k, v)
+        problems += [f"ui: {p}" for p in (more or [])]
+    except Exception as e:   # the UI map is extra: never let it break the build
+        log.error("mac_ui_symbols failed:\n%s", traceback.format_exc())
+        problems.append(f"ui map failed: {type(e).__name__}: {e}")
+    return m, problems
+
+
+def build(name, src_app, out, runtime, phash):
+    """Builds out/<name> atomically. Returns (ok, short reason). Never raises."""
+    final = os.path.join(out, name)
+    partial = final + ".partial"
+    try:
+        if not os.path.isfile(runtime):
+            return False, f"libcinder.dylib missing ({runtime})"
+        os.makedirs(out, exist_ok=True)
+        shutil.rmtree(partial, ignore_errors=True)
+        os.makedirs(partial)
+        app = os.path.join(partial, APP)
+        report_progress(3, "Copying Discord")
+        how = clone_tree(src_app, app)
+        report_progress(15, "Preparing the copy")
+        run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app])
+        report_progress(20, "Signing the copy")
+        # Ad-hoc signature, no --options runtime and no entitlements: the official restricted
+        # entitlements (team id, keychain groups) cannot be kept without Discord's certificate,
+        # and without the hardened runtime dyld honours DYLD_INSERT_LIBRARIES.
+        r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
+        if r.returncode != 0:
+            return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
+        report_progress(45, "Finding Discord's functions")
+        m, problems = build_symbol_map(app)
+        for p in problems:
+            log.info("map: %s", p)
+        miss = missing_required(m["symbols"])
+        if miss:
+            return False, ("this Discord version is not supported yet: could not find "
+                           + ", ".join(miss))
+        report_progress(85, "Adding Cinder")
+        with open(os.path.join(partial, "vp-symbols.json"), "w") as f:
+            json.dump(m, f, indent=2)
+        shutil.copy2(runtime, os.path.join(partial, "libcinder.dylib"))
+        info = {"version": name, "status": "ok", "source": src_app,
+                "source_version": plist_version(src_app),
+                "source_sha256": buildinfo.sha256_file(os.path.join(src_app, BINARY)),
+                "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": phash,
+                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems,
+                "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        with open(os.path.join(partial, "build.json"), "w") as f:
+            json.dump(info, f, indent=2)
+        report_progress(95, "Finishing")
+        if os.path.exists(final):
+            old = f"{final}.old-{int(time.time())}"
+            os.rename(final, old)
+            shutil.rmtree(old, ignore_errors=True)
+        os.rename(partial, final)
+        log.info("built %s (%s, %d symbols, %d map problems)", final, how, len(m["symbols"]), len(problems))
+        report_progress(100, "Done")
+        return True, ""
+    except Exception as e:
+        log.error("build crashed:\n%s", traceback.format_exc())
+        return False, f"{type(e).__name__}: {e}"
+    finally:
+        if os.path.exists(partial):
+            shutil.rmtree(partial, ignore_errors=True)
+
+
+def prune(out, keep, protect):
+    for path in builds_to_prune(out, keep, protect):
+        log.info("removing old build %s", path)
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def running_copies(out):
+    """pids of patched Discord processes (any build under `out`) owned by this user."""
+    prefix = os.path.realpath(out) + "/"
+    r = subprocess.run(["/bin/ps", "-axo", "pid=,uid=,comm="], capture_output=True, text=True)
+    pids = []
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[1] == str(os.getuid()) and parts[2].startswith(prefix) \
+                and parts[2].endswith("/" + BINARY):
+            pids.append(int(parts[0]))
+    return pids
+
+
+def start_patched(build_dir, discord_args):
+    app = os.path.join(build_dir, APP)
+    dylib = os.path.join(build_dir, "libcinder.dylib")
+    if not running_copies(os.path.dirname(build_dir)):
+        # Window state from an earlier run: Phoenix restores it badly when started this way.
+        shutil.rmtree(SAVED_STATE, ignore_errors=True)
+    cmd = launch_command(app, dylib, os.environ, discord_args)
+    r = run(cmd)
+    if r.returncode != 0:
+        raise RuntimeError(f"open failed: {(r.stderr or r.stdout).strip()[:300]}")
+
+
+def start_stock():
+    host = next((a for a in STOCK_HOSTS if os.path.isdir(a)), None)
+    if host:
+        run(["/usr/bin/open", host])
+
+
+# ---------------------------------------------------------------- main flow
+
+def launch(a):
+    """Returns the process exit code. Never starts a build that check_build rejects."""
+    try:
+        return launch_checked(a)
+    except Blocked as e:
+        # Not "Discord is missing": the folder is there, macOS refuses the reads. Only the user can
+        # allow it (System Settings); Cinder does not work around the protection.
+        log.error("blocked by macOS privacy protection: %s", e)
+        report_result("blocked", BLOCKED_TEXT)
+        if not a.build_only and ask(BLOCKED_TEXT, ok="Open Privacy Settings", cancel="Cancel", error=True):
+            run(["/usr/bin/open", PRIVACY_URL])
+        return 3
+
+
+def launch_checked(a):
+    gui = not a.build_only
+    name, src_app = find_source(a.source)
+    if not name:
+        host = next((h for h in STOCK_HOSTS if os.path.isdir(h)), None)
+        msg = ("Discord has not set up its new app for this Mac user yet.\n\nOpen Discord once, wait until "
+               "it has started, then start Cinder again." if host else
+               "Discord is not installed.\n\nInstall Discord from discord.com, open it once, then start Cinder.")
+        log.error(msg.replace("\n", " "))
+        report_result("nodiscord", msg)
+        if gui:
+            if host and ask(msg, ok="Open Discord", cancel="Cancel"):
+                start_stock()
+            elif not host:
+                ask(msg, error=True)
+        return 1
+    dst = os.path.join(a.out, name)
+    phash = map_hash()
+    try:
+        reason = "--force" if a.force else check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)
+    except PermissionError as e:
+        raise Blocked(str(e))
+    log.info("current Phoenix: %s (%s); build %s: %s; finders: %s", name, src_app, dst, reason or "up to date",
+             ", ".join(f for f in MAP_FILES if os.path.isfile(os.path.join(PATCHER_DIR, f))) or "NONE FOUND")
+
+    if reason:
+        ver = name[len("phoenix-"):]
+        job = lambda: build(name, src_app, a.out, a.runtime, phash)
+        res = with_progress(f"Preparing Discord {ver} for Cinder", job) if gui else job()
+        ok, why = res or (False, "the build did not finish")
+        if ok:   # re-check with the same rules: never start something the checker would reject
+            why = check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)
+            ok = why is None
+            why = why and f"the new build is not usable: {why}"
+        if not ok:
+            log.error("build of %s failed: %s", name, why)
+            report_result("failed", why)
+            if gui and ask(f"Cinder could not prepare Discord {ver}.\n\n{why}\n\nThe modded client was not "
+                           f"started. Start Discord without Cinder instead?\n\nDetails: {LOG_PATH}",
+                           ok="Start Discord", cancel="Cancel", error=True):
+                start_stock()
+            return 1
+        prune(a.out, a.keep, protect=(name,))
+
+    report_result("ok", name)
+    if a.build_only:
+        return 0
+    start_patched(dst, a.discord_args)
+    return 0
+
+
+def parse_args(argv):
+    argv = list(argv)
+    extra = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, extra = argv[:i], argv[i + 1:]
+    # LaunchServices may add -psn_0_12345 when starting the app from Finder.
+    argv = [x for x in argv if not x.startswith("-psn_")]
+    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
+    ap.add_argument("--source", default=DEFAULT_SOURCE, help="Discord's per-user folder (read only)")
+    ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
+    ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="libcinder.dylib to bundle")
+    ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
+    ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
+    ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
+    a = ap.parse_args(argv)
+    a.discord_args = extra
+    return a
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    a = parse_args(argv)
+    setup_logging()
+    log.info("cinder launcher (macOS): %s", " ".join(argv))
+    passed = sorted(k for k in os.environ if k.startswith("CINDER_"))
+    if passed:
+        log.info("passing on to Discord: %s", ", ".join(f"{k}={os.environ[k]}" for k in passed))
+    try:
+        with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
+            return launch(a)
+    except Exception as e:
+        log.error("launcher crashed:\n%s", traceback.format_exc())
+        if not a.build_only:
+            ask(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", error=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

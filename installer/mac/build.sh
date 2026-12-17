@@ -1,0 +1,104 @@
+#!/bin/bash
+# Builds the macOS installer: installer/out/mac/CinderInstaller.dmg (and .zip), holding
+# "Cinder Installer.app", which carries Cinder.app (the frozen launcher + libcinder.dylib).
+#
+#   bash runtime/platform/mac/build.sh        # first: runtime/out/mac/libcinder.dylib
+#   PYTHON=~/venv/bin/python bash installer/mac/build.sh
+#
+# Steps: compile CinderInstaller.swift (the installer window, also the launcher's dialogs as
+# CinderUI), draw the icon, freeze launcher/cinder_mac.py with the map finders into Cinder.app
+# (PyInstaller, arm64), add libcinder.dylib and CinderUI, ad-hoc sign, wrap in the installer app,
+# ad-hoc sign that, then hdiutil / ditto. Needs: Xcode command line tools (swiftc), a Python
+# with numpy, capstone and pyinstaller.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+REPO=$PWD
+PY=${PYTHON:-python3}
+OUT=$REPO/installer/out/mac
+DYLIB=$REPO/runtime/out/mac/libcinder.dylib
+[ -f "$DYLIB" ] || { echo "missing $DYLIB: run runtime/platform/mac/build.sh first" >&2; exit 1; }
+"$PY" -c "import numpy, capstone, PyInstaller" || { echo "$PY needs numpy, capstone and pyinstaller" >&2; exit 1; }
+
+VERSION="0.1.0"
+if HASH=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null); then VERSION="$VERSION+$HASH"; fi
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+echo "== CinderUI (installer window / launcher dialogs)"
+swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$OUT/CinderUI" installer/mac/CinderInstaller.swift \
+    -framework AppKit 2>&1 | grep -v "warning:" || true
+[ -x "$OUT/CinderUI" ] || { echo "swiftc failed" >&2; exit 1; }
+
+echo "== icon"
+"$OUT/CinderUI" --render-icon "$OUT/icon_1024.png"
+ICONSET=$OUT/cinder.iconset
+mkdir -p "$ICONSET"
+for s in 16 32 128 256 512; do
+    sips -z $s $s "$OUT/icon_1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) "$OUT/icon_1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$OUT/cinder.icns"
+
+echo "== Cinder.app (PyInstaller)"
+PYI=$OUT/pyi
+HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors)
+DATA=()
+for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py; do
+    [ -f "patcher/$f" ] || continue          # mac_ui_symbols.py is optional
+    DATA+=(--add-data "$REPO/patcher/$f:patcher")
+    [ "$f" = mac_ui_symbols.py ] && HIDDEN+=(--hidden-import mac_ui_symbols)
+done
+"$PY" -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name Cinder --target-arch arm64 \
+    --osx-bundle-identifier dev.inimi.cinder --icon "$OUT/cinder.icns" \
+    --distpath "$PYI/dist" --workpath "$PYI/build" --specpath "$PYI" \
+    --paths "$REPO/patcher" "${HIDDEN[@]}" "${DATA[@]}" \
+    --exclude-module tkinter --exclude-module matplotlib \
+    "$REPO/launcher/cinder_mac.py"
+APP=$OUT/Cinder.app
+ditto "$PYI/dist/Cinder.app" "$APP"
+cp "$DYLIB" "$APP/Contents/Resources/libcinder.dylib"
+cp "$OUT/CinderUI" "$APP/Contents/MacOS/CinderUI"
+P=$APP/Contents/Info.plist
+plutil -replace CFBundleName -string Cinder "$P"
+plutil -replace CFBundleDisplayName -string Cinder "$P"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$P"
+plutil -replace CFBundleVersion -string "$VERSION" "$P"
+plutil -replace LSMinimumSystemVersion -string 13.0 "$P"
+plutil -replace NSHumanReadableCopyright -string "Cinder: plugins for Discord's new desktop app" "$P"
+codesign --force --deep --sign - "$APP"
+
+echo "== Cinder Installer.app"
+INST="$OUT/Cinder Installer.app"
+mkdir -p "$INST/Contents/MacOS" "$INST/Contents/Resources"
+cp "$OUT/CinderUI" "$INST/Contents/MacOS/CinderInstaller"
+cp "$OUT/cinder.icns" "$INST/Contents/Resources/cinder.icns"
+ditto "$APP" "$INST/Contents/Resources/Cinder.app"
+cat > "$INST/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>CinderInstaller</string>
+  <key>CFBundleIdentifier</key><string>dev.inimi.cinder.installer</string>
+  <key>CFBundleName</key><string>Cinder Installer</string>
+  <key>CFBundleDisplayName</key><string>Cinder Installer</string>
+  <key>CFBundleIconFile</key><string>cinder.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
+EOF
+codesign --force --deep --sign - "$INST"
+codesign --verify --deep --strict "$INST"
+
+echo "== packages"
+STAGE=$OUT/dmg
+mkdir -p "$STAGE"
+ditto "$INST" "$STAGE/Cinder Installer.app"
+hdiutil create -quiet -volname "Cinder Installer" -srcfolder "$STAGE" -ov -format UDZO "$OUT/CinderInstaller.dmg"
+(cd "$OUT" && ditto -c -k --keepParent "Cinder Installer.app" CinderInstaller.zip)
+rm -rf "$STAGE" "$ICONSET"
+ls -la "$OUT/CinderInstaller.dmg" "$OUT/CinderInstaller.zip"
+echo "built $OUT/CinderInstaller.dmg (version $VERSION)"
