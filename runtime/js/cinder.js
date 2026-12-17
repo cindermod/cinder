@@ -261,7 +261,13 @@
                 ownKeys: () => Object.keys(def),
                 getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
             }),
-            get plain() { return Object.fromEntries(Object.keys(def).map(k => [k, s.store[k]])); },
+            // Vencord: the plugin's whole stored settings, private ones (withPrivateSettings) included.
+            get plain() {
+                const keys = new Set(Object.keys(def));
+                const raw = s.pluginName && N.pluginSettings(s.pluginName);
+                if (raw) try { for (const k of Object.keys(JSON.parse(raw))) keys.add(k); } catch { }
+                return Object.fromEntries([...keys].map(k => [k, s.store[k]]));
+            },
             use() { return s.store; },   // React hook in Vencord; here just the store
             withPrivateSettings() { return s; },
         };
