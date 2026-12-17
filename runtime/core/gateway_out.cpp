@@ -7,6 +7,7 @@
 // FrameCodec::buffer_frame copies the payload into its out buffer before it returns, so the buffer
 // is freed right after the original call.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -34,12 +35,12 @@ int op_of(const uint8_t* p, size_t n) {
 }
 
 bool read_payload(const uint64_t* frame, const uint8_t** ptr, size_t* len, int* op) {
-    __try {
+    SEH_TRY {
         *ptr = (const uint8_t*)frame[1];
         *len = (size_t)frame[2];
         *op = op_of(*ptr, *len);
         return *op >= 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* frame) {

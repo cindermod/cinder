@@ -10,6 +10,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include <windows.h>
+#include "core/seh.h"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <dwmapi.h>
@@ -479,8 +480,8 @@ LRESULT edit_proc(HWND e, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT CALLBACK edit_proc_safe(HWND e, UINT m, WPARAM wp, LPARAM lp) {
-    __try { return edit_proc(e, m, wp, lp); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    SEH_TRY { return edit_proc(e, m, wp, lp); }
+    SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 void begin_edit(HWND w, const Hit& h) {
@@ -693,8 +694,8 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT CALLBACK wnd_proc_safe(HWND w, UINT m, WPARAM wp, LPARAM lp) {
-    __try { return wnd_proc(w, m, wp, lp); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
+    SEH_TRY { return wnd_proc(w, m, wp, lp); }
+    SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (m == WM_PAINT) ValidateRect(w, nullptr);
         return 0;
     }
@@ -747,7 +748,7 @@ LRESULT host_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT CALLBACK host_proc_safe(HWND w, UINT m, WPARAM wp, LPARAM lp) {
-    __try { return host_proc(w, m, wp, lp); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    SEH_TRY { return host_proc(w, m, wp, lp); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 DWORD ui_thread_body() {
@@ -791,8 +792,8 @@ DWORD ui_thread_body() {
 }
 
 DWORD WINAPI ui_thread(LPVOID) {
-    __try { return ui_thread_body(); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { vp_log("settings ui: crashed (%#lx), disabled", GetExceptionCode()); return 1; }
+    SEH_TRY { return ui_thread_body(); }
+    SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { vp_log("settings ui: crashed (%#lx), disabled", GetExceptionCode()); return 1; }
 }
 
 void start_unsafe() {
@@ -819,9 +820,9 @@ void show_unsafe(const char* expand_plugin) {
 } // namespace
 
 void settings_ui_start() {
-    __try { start_unsafe(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { start_unsafe(); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 void settings_ui_show(const char* expand_plugin) {
-    __try { show_unsafe(expand_plugin); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { show_unsafe(expand_plugin); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
 }

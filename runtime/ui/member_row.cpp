@@ -58,7 +58,7 @@ u64 owner_of(u64 guild) {
     std::lock_guard<std::mutex> lk(g_owner_mu);
     auto it = g_owners.find(guild);
     if (it != g_owners.end() && it->second.id && now - it->second.at < 60000) return it->second.id;
-    u64 o = 0;
+    unsigned long long o = 0;
     if (cinder_js_guild_owner(guild, o) && o) g_owners[guild] = {o, now};
     return o ? o : (it != g_owners.end() ? it->second.id : 0);
 }

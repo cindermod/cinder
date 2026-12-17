@@ -16,6 +16,7 @@
 // Rows are rebuilt when Phoenix redraws the list; plugins call N.requestRedraw() when their answer
 // changes. Answers are cached briefly per channel; the JS runtime is only asked when it is free.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -52,24 +53,24 @@ std::unordered_map<std::string, Entry> g_cache;   // "id:name" -> answer
 
 // The ElementId's key is the static SmolStr "ch-name" (tag 24: ptr at +0x18, len at +0x20).
 bool channel_row(u64 id_ptr, u64* channel, const char* key = "ch-name") {
-    __try {
+    SEH_TRY {
         const uint8_t* e = (const uint8_t*)id_ptr;
         size_t klen = strlen(key);
         if (e[0x10] != 24 || *(const u64*)(e + 0x20) != klen) return false;
         if (memcmp(*(const char* const*)(e + 0x18), key, klen) != 0) return false;
         *channel = *(const u64*)(e + 8);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool read_arc_str(u64 arc, u64 len, std::string* out) {
-    __try {
+    SEH_TRY {
         if (len > 512) return false;
         u64 strong = *(const u64*)arc;
         if (strong == 0 || strong > (1ull << 40)) return false;
         out->assign((const char*)(arc + 16), (size_t)len);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 std::string name_for(u64 channel, const std::string& name) {
@@ -128,9 +129,9 @@ size_t g_item_name = 0x28, g_item_id = 0x70;   // set per build in channel_list_
 
 // SmolStr (24 bytes): tag byte 0..23 = inline length with the bytes after it; 24 = &'static str
 // (ptr +8, len +16); 25 = Arc<str> (ArcInner ptr +8, len +16).
-// The bytes of a SmolStr, without touching std::string inside __try.
+// The bytes of a SmolStr, without touching std::string inside SEH_TRY.
 bool smol_bytes(const uint8_t* p, const char** data, size_t* len) {
-    __try {
+    SEH_TRY {
         uint8_t tag = p[0];
         if (tag <= 23) { *data = (const char*)p + 1; *len = tag; return true; }
         u64 ptr = *(const u64*)(p + 8), n = *(const u64*)(p + 16);
@@ -142,11 +143,11 @@ bool smol_bytes(const uint8_t* p, const char** data, size_t* len) {
             *data = (const char*)(ptr + 16); *len = (size_t)n; return true;
         }
         return false;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool read_u64(const uint8_t* p, u64* out) {
-    __try { *out = *(const u64*)p; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { *out = *(const u64*)p; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool read_smol(const uint8_t* p, std::string* out) {

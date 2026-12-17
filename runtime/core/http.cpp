@@ -9,6 +9,7 @@
 // Routes are matched as "METHOD /path" with every all-digit segment written as ":id" (and an
 // invite code, the segment after /invites/, as ":code").
 #include <windows.h>
+#include "core/seh.h"
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -77,7 +78,7 @@ bool set_bytes(uint64_t* b, const std::string& s) {
 }
 
 bool read_req(const uint8_t* self, Req* r) {
-    __try {
+    SEH_TRY {
         uint8_t tag = self[0];
         const char* p = *(const char* const*)(self + 0x20);
         size_t n = *(const size_t*)(self + 0x28);
@@ -85,14 +86,14 @@ bool read_req(const uint8_t* self, Req* r) {
         r->method = kMethods[tag];
         r->path.assign(p, n);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool copy_bytes(const uint64_t* b, std::string* s) {
-    __try {
+    SEH_TRY {
         s->assign((const char*)b[1], (size_t)b[2]);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {

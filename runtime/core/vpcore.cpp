@@ -1,18 +1,33 @@
 // vpcore.dll - Vencord Phoenix runtime.
-// Loaded by a stub the patcher adds to Discord.exe's startup code
-// (LoadLibraryExW from the app folder). Reads vp-symbols.json, verifies each
-// symbol's first bytes against this build, then installs hooks with MinHook.
+// Windows: loaded by a stub the patcher adds to Discord.exe's startup code (LoadLibraryExW from the
+// app folder). Linux: libcinder.so, preloaded into Phoenix by the launcher (LD_PRELOAD).
+// Reads vp-symbols.json, verifies each symbol's first bytes against this build, then installs
+// hooks with MinHook (platform/linux/minhook.cpp on Linux).
 #include <windows.h>
+#include "core/seh.h"
+#ifdef _WIN32
 #include <shlobj.h>
+#include <intrin.h>
+#else
+#include <dlfcn.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include "core/platform.h"
+#endif
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <mutex>
 #include <atomic>
-#include <intrin.h>
+#include <thread>
 #include <unordered_map>
 #include "MinHook.h"
 #include <deque>
+#include <vector>
+#include <algorithm>
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
@@ -37,10 +52,20 @@ void vp_log(const char* fmt, ...) {
     fputc('\n', g_log); fflush(g_log);
 }
 
+#ifdef _WIN32
 static std::wstring module_dir(HMODULE m) {
     wchar_t buf[MAX_PATH]; GetModuleFileNameW(m, buf, MAX_PATH);
     std::wstring s(buf); return s.substr(0, s.find_last_of(L"\\/"));
 }
+#else
+static std::wstring module_dir(HMODULE) {
+    Dl_info info{};
+    if (!dladdr((void*)&module_dir, &info) || !info.dli_fname) return L".";
+    std::string s(info.dli_fname);
+    size_t k = s.find_last_of('/');
+    return cinder_wide(k == std::string::npos ? "." : s.substr(0, k));
+}
+#endif
 
 // --- gateway parsers: fn(out, ptr, len) that deserialize one inbound gateway text frame.
 // Hooking them lets a plugin hand Phoenix a different frame (e.g. MESSAGE_DELETE -> MESSAGE_UPDATE).
@@ -49,10 +74,17 @@ using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    __try { return cinder_gateway_frame(ptr, len); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
+// CINDER_DIAG=1: count how often each gateway hook runs (logged every 20 s) and, on Linux, log
+// each from_utf8 call site that sees a gateway-shaped frame. For finding the parse path on a new build.
+static bool g_diag = false;
+static std::atomic<unsigned> g_n_parse_a{0}, g_n_on_message{0}, g_n_utf8_ab{0};
+static std::atomic<unsigned long long> g_n_utf8_all{0};
+
 static void* __fastcall parse_a_hook(void* out, const uint8_t* ptr, size_t len) {
+    g_n_parse_a.fetch_add(1, std::memory_order_relaxed);
     if (const std::string* r = on_gateway_message_safe(ptr, len)) return g_parse_a_orig(out, (const uint8_t*)r->data(), r->size());
     return g_parse_a_orig(out, ptr, len);
 }
@@ -60,6 +92,70 @@ static void* __fastcall parse_b_hook(void* out, const uint8_t* ptr, size_t len) 
     if (const std::string* r = on_gateway_message_safe(ptr, len)) return g_parse_b_orig(out, (const uint8_t*)r->data(), r->size());
     return g_parse_b_orig(out, ptr, len);
 }
+
+#ifndef _WIN32
+// Linux: the second parser is inlined into gateway_decode, so both parse paths are reached through
+// the GOT slot of core::str::from_utf8(out, ptr, len) -> Result<&str, Utf8Error> { u32 tag (0 Ok),
+// ptr +8, len +16 }, which each calls on the frame right before peeking it. The slot serves every
+// from_utf8 call through the GOT in Phoenix; only the two gateway call sites (by return address)
+// are looked at. A replacement frame is checked by from_utf8 itself, so Phoenix gets a real Ok.
+static gateway_parse_t g_utf8_orig = nullptr;
+static uint8_t* g_utf8_ret_a = nullptr;
+static uint8_t* g_utf8_ret_b = nullptr;
+// Logs where a gateway-like frame was parsed, its op and its length; never its text (an outgoing
+// IDENTIFY carries the account token).
+static void diag_utf8_site(uint8_t* ret, const uint8_t* ptr, size_t len) {
+    static std::mutex mu;
+    static std::vector<uint8_t*> seen;
+    if (len < 16 || ptr[0] != '{') return;
+    const uint8_t* op = (const uint8_t*)memmem(ptr, len < 96 ? len : 96, "\"op\":", 5);
+    if (!op) return;
+    int opn = -1;
+    if (op + 5 < ptr + len && op[5] >= '0' && op[5] <= '9') {
+        opn = op[5] - '0';
+        if (op + 6 < ptr + len && op[6] >= '0' && op[6] <= '9') opn = opn * 10 + (op[6] - '0');
+    }
+    std::lock_guard<std::mutex> lk(mu);
+    if (std::find(seen.begin(), seen.end(), ret) != seen.end() || seen.size() > 64) return;
+    seen.push_back(ret);
+    vp_log("diag: gateway-like frame via from_utf8, return address +0x%llx (op %d, %zu bytes)",
+           (unsigned long long)(ret - (uint8_t*)cinder_exe_lo()), opn, len);
+}
+
+static void* utf8_hook(void* out, const uint8_t* ptr, size_t len) {
+    void* r = g_utf8_orig(out, ptr, len);
+    uint8_t* ret = (uint8_t*)__builtin_return_address(0);
+    if (g_diag) { g_n_utf8_all.fetch_add(1, std::memory_order_relaxed); if (*(uint32_t*)out == 0) diag_utf8_site(ret, ptr, len); }
+    if (ret != g_utf8_ret_a && ret != g_utf8_ret_b) return r;
+    g_n_utf8_ab.fetch_add(1, std::memory_order_relaxed);
+    if (*(uint32_t*)out != 0) return r;   // not UTF-8: Phoenix reports it as before
+    if (const std::string* rep = on_gateway_message_safe(ptr, len)) {
+        alignas(16) uint8_t res[24];
+        g_utf8_orig(res, (const uint8_t*)rep->data(), rep->size());
+        if (*(uint32_t*)res == 0) memcpy(out, res, sizeof res);
+        else vp_log("rewrite: replacement frame is not UTF-8, original kept");
+    }
+    return r;
+}
+
+// Both gateway parse paths through from_utf8's GOT slot (symbol gateway_utf8_got: the slot, its
+// "head" the bytes it holds, i.e. from_utf8's rva) and the two call sites' return addresses.
+static void utf8_install(uint8_t* exe) {
+    uint8_t* slot = cinder_symbol_unchecked("gateway_utf8_got");
+    uint8_t* ra = cinder_symbol_opt("gateway_utf8_ret_a");
+    uint8_t* rb = cinder_symbol_opt("gateway_utf8_ret_b");
+    std::string head = cinder_symbol_head("gateway_utf8_got");
+    if (!slot || !ra || !rb || head.size() < 16) { vp_log("hook gateway_utf8: not in symbol map or bytes changed"); return; }
+    uint64_t want = __builtin_bswap64(strtoull(head.substr(0, 16).c_str(), nullptr, 16));   // little-endian rva
+    void** p = (void**)slot;
+    if ((uint8_t*)*p != exe + want) { vp_log("hook gateway_utf8: GOT slot does not hold from_utf8, skipped"); return; }
+    extern bool cinder_got_swap(void** slot, void* value, void** old);
+    g_utf8_ret_a = ra; g_utf8_ret_b = rb;
+    g_utf8_orig = (gateway_parse_t)*p;
+    bool ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
+    vp_log("hook gateway_utf8 (GOT +%#llx): %s", (unsigned long long)(slot - exe), ok ? "MH_OK" : "FAILED");
+}
+#endif
 
 // --- frame injection. gateway_on_message(out, transport, ptr, len, a5, a6) runs on the gateway
 // task for every inbound websocket message; gateway_decode_text(out, transport, ptr, len, a5, a6)
@@ -85,8 +181,8 @@ static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint6
     alignas(16) uint8_t out[0x100] = {};
     cinder_gateway_set_injecting(true);
     bool ok = true;
-    __try { g_decode_text(out, transport, (const uint8_t*)f->data(), f->size(), a5, a6); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    SEH_TRY { g_decode_text(out, transport, (const uint8_t*)f->data(), f->size(), a5, a6); }
+    SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
     cinder_gateway_set_injecting(false);
     return ok;
 }
@@ -132,20 +228,20 @@ static void* g_wake_data = nullptr;
 static void** g_wake_vt = nullptr;
 
 static bool clone_waker(void** vt, void* data) {
-    __try { return ((void**(*)(void*))vt[0])(data) == vt; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { return ((void**(*)(void*))vt[0])(data) == vt; }
+    SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 static void drop_waker(void** vt, void* data) {
-    __try { ((void(*)(void*))vt[3])(data); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { ((void(*)(void*))vt[3])(data); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
 }
 static bool read_waker(void* cx, void*& data, void**& vt) {
-    __try {
+    SEH_TRY {
         void** waker = *(void***)cx;              // &Waker = RawWaker { data, vtable } in some order
         void* a = waker[0]; void* b = waker[1];
         auto in_exe = [](void* p) { return (uint8_t*)p >= g_exe_lo && (uint8_t*)p < g_exe_hi; };
         if (in_exe(b) && !in_exe(a)) { data = a; vt = (void**)b; return true; }
         if (in_exe(a) && !in_exe(b)) { data = b; vt = (void**)a; return true; }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return false;
 }
 
@@ -165,7 +261,7 @@ static void capture_waker(void* cx) {
 }
 
 static void wake_by_ref(void** vt, void* data) {
-    __try { ((void(*)(void*))vt[2])(data); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { ((void(*)(void*))vt[2])(data); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
 }
 static void wake_gateway() {
     std::lock_guard<std::mutex> lk(g_wake_mu);
@@ -176,7 +272,11 @@ static bool inject_pending() { std::lock_guard<std::mutex> lk(g_inject_mu); retu
 
 static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
     void* r = g_ws_next_orig(out, stream, cx);
+#ifdef _WIN32
     uint8_t* ret = (uint8_t*)_ReturnAddress();
+#else
+    uint8_t* ret = (uint8_t*)__builtin_return_address(0);
+#endif
     if (!g_gw_poll || ret < g_gw_poll || ret > g_gw_poll + 0x20000) return r;   // another stream
     capture_waker(cx);
     int64_t* q = (int64_t*)out;
@@ -190,6 +290,7 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
 
 
 static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6) {
+    g_n_on_message.fetch_add(1, std::memory_order_relaxed);
     if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
     if (r8 == (void*)kEmptyMessage) {   // ours (see ws_next_hook): nothing of its own to decode
         g_empty_sent = false;
@@ -200,7 +301,65 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 }
 
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+static bool g_map_early = false, g_crash_off = false;
+
+// Writes over Phoenix's code (constructor time: no other thread runs it yet).
+static bool patch_code(uint8_t* at, const uint8_t* bytes, size_t n) {
+    long pg = sysconf(_SC_PAGESIZE);
+    uint8_t* lo = (uint8_t*)((uintptr_t)at & ~(uintptr_t)(pg - 1));
+    size_t len = (size_t)(at + n - lo);
+    if (mprotect(lo, len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
+    memcpy(at, bytes, n);
+    mprotect(lo, len, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache((char*)at, (char*)at + n);
+    return true;
+}
+
+// Phoenix's crash reporter uploads to Sentry with every loaded library listed, Cinder's included.
+// Its gate has a "no DSN in this build" outcome: the DSN checks into it (crash_reports_gate_branch,
+// _2..., one per path through CRASH_REPORTS; phxpatch _lx_crash_gate) become unconditional, so
+// Phoenix logs "crash reports off". cinder_symbol has already checked each site's bytes.
+static bool crash_reports_off() {
+    int patched = 0;
+    for (int i = 0; i < 4; i++) {
+        std::string name = i ? "crash_reports_gate_branch_" + std::to_string(i + 1) : "crash_reports_gate_branch";
+        uint8_t* at = i ? cinder_symbol_opt(name.c_str()) : cinder_symbol(name.c_str());
+        if (!at) break;
+        uint8_t b[6];
+        size_t n;
+        if (at[0] == 0x0f && at[1] == 0x84) {   // je rel32 -> jmp rel32; nop
+            int32_t rel;
+            memcpy(&rel, at + 2, 4);
+            int32_t to = rel + 1;   // same target from an instruction one byte shorter
+            b[0] = 0xe9; memcpy(b + 1, &to, 4); b[5] = 0x90; n = 6;
+        } else if (at[0] == 0x74) {             // je rel8 -> jmp rel8
+            b[0] = 0xeb; b[1] = at[1]; n = 2;
+        } else {
+            return false;
+        }
+        if (!patch_code(at, b, n)) return false;
+        patched++;
+    }
+    return patched > 0;
+}
+
+// Constructor time: the symbol map (beside libcinder.so), then the crash-report gate.
+static void load_map_early() {
+    std::string path = cinder_utf8(module_dir(nullptr) + L"/vp-symbols.json");
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return;
+    std::string json; char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
+    fclose(f);
+    cinder_symbols_load(std::move(json), cinder_exe_lo());
+    g_map_early = true;
+    g_crash_off = crash_reports_off();
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
+#ifdef _WIN32
     wchar_t* local = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
         std::wstring dir = std::wstring(local) + L"\\Cinder";
@@ -217,17 +376,42 @@ static DWORD WINAPI vp_main(LPVOID self) {
         vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
         return 0;
     }
+#else
+    // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
+    g_dir = plat::data_dir().wstring();
+    if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    uint8_t* exe = cinder_exe_lo();
+    // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
+    // arguments to the running client and exits. The lock goes with the process.
+    {
+        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+            vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
+            close(fd);
+            return 0;
+        }
+    }
+#endif
     if (!g_dir.empty()) {
-        cinder_settings_init(g_dir + L"\\settings.json");
-        msglog_open(g_dir + L"\\msglog.jsonl");
-        if (!cinder_js_init(g_dir + L"\\userplugins")) vp_log("js: runtime failed to start, JS plugins off");
+        const std::filesystem::path dir(g_dir);
+        cinder_settings_init(dir / "settings.json");
+        msglog_open(dir / "msglog.jsonl");
+        if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
     { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
 
-    std::wstring map = module_dir((HMODULE)self) + L"\\vp-symbols.json";
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
+    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
+    // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
+    // reporter is off (as on Windows and macOS).
+    if (!g_crash_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return 0; }
+#else
+    std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
     FILE* f = _wfopen(map.c_str(), L"rb");
     if (!f) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
     std::string json; char buf[4096]; size_t n;
@@ -235,6 +419,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     fclose(f);
 
     cinder_symbols_load(std::move(json), exe);
+#endif
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
@@ -246,12 +431,30 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern void settings_entry_install(); settings_entry_install(); }
     // The gateway parsers take (out, text, len): plugins see and rewrite events as JSON, whatever
     // the build's structs look like.
+#ifdef _WIN32
     cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
     cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+#else
+    // Linux: the from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so
+    // hooking parse_a as well would hand every ordinary frame to the plugins twice.
+    utf8_install(exe);
+#endif
     // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
     // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
     http_install();
     { extern void rest_install(); rest_install(); }
+    if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') {
+        g_diag = true;
+        cinder_gateway_diag(true);
+        std::thread([] {
+            for (;;) {
+                Sleep(20000);
+                vp_log("diag: on_message=%u parse_a=%u utf8_gateway_sites=%u from_utf8_calls=%llu", g_n_on_message.load(),
+                       g_n_parse_a.load(), g_n_utf8_ab.load(), g_n_utf8_all.load());
+                cinder_gateway_diag_report();
+            }
+        }).detach();
+    }
     // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
     // (Pending -2, Message 26, Binary 3) and on_message's None are the same on 2.0.101321 and
     // 2.0.101652 (only the transport's own fields moved, which we pass through untouched).
@@ -260,8 +463,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
             if (cinder_hook("gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
                 g_decode_text = (decode_text_t)decode_text;
             {
-                auto* nt = (IMAGE_NT_HEADERS*)(exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
-                g_exe_lo = exe; g_exe_hi = exe + nt->OptionalHeader.SizeOfImage;
+                g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
                 if (!g_gw_poll || !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
                     vp_log("inject: no instant delivery, injected events wait for the next gateway message");
@@ -271,7 +473,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
-    { extern void links_install(); links_install(); }
+    { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
     // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
     // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
@@ -340,7 +542,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
     cinder_js_start();
-    if (!g_dir.empty()) probes_install(g_dir + L"\\probes.txt", exe);
+    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
     return 0;
 checked_only:
     // JS plugins start on every build: what they reach natively is gated part by part (REST, inject,
@@ -352,6 +554,7 @@ checked_only:
 
 extern "C" __declspec(dllexport) int vp_init() { return 1; }
 
+#ifdef _WIN32
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
@@ -360,3 +563,36 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     }
     return TRUE;
 }
+#else
+// Preloaded into every process started from Phoenix's environment too (its crash handler,
+// media helpers, xdg-open for links): only Phoenix itself, the program the launcher named in
+// CINDER_TARGET, gets the runtime, and LD_PRELOAD is taken out of the environment so the
+// processes Phoenix starts never load it.
+__attribute__((constructor)) static void cinder_linux_init() {
+    const char* target = getenv("CINDER_TARGET");
+    char exe[4096] = {};
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    bool ours = target && *target && n > 0 && strcmp(exe, target) == 0;
+    // Children (helpers, the crash reporter, xdg-open) must not load Cinder: drop our entry from
+    // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces).
+    if (const char* pre = getenv("LD_PRELOAD"); pre && strstr(pre, "libcinder")) {
+        std::string kept, item;
+        for (const char* p = pre;; ++p) {
+            if (*p && *p != ':' && *p != ' ') { item += *p; continue; }
+            if (!item.empty() && item.find("libcinder") == std::string::npos) kept += (kept.empty() ? "" : ":") + item;
+            item.clear();
+            if (!*p) break;
+        }
+        if (kept.empty()) unsetenv("LD_PRELOAD");
+        else setenv("LD_PRELOAD", kept.c_str(), 1);
+    }
+    unsetenv("CINDER_TARGET");
+    if (!ours) return;
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
+        g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    load_map_early();
+    cinder_fault_handler_install();
+    HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+}
+#endif

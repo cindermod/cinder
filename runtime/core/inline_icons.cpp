@@ -26,7 +26,10 @@
 #include "core/fetch.h"
 #include "ui/native_page.h"
 #include <windows.h>
+#include "core/seh.h"
+#ifdef _WIN32
 #include <wincodec.h>
+#endif
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -236,7 +239,7 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
 
 int collect(uint8_t* st, Draw* out, int cap) {
     int got = 0;
-    __try {
+    SEH_TRY {
         if (!(*(uint8_t*)(st + 0x7c) & 1)) return 0;
         float x = *(float*)(st + 0x80), y = *(float*)(st + 0x84), lh = *(float*)(st + 0x90);
         if (!(lh > 1 && lh < 500)) return 0;
@@ -253,7 +256,7 @@ int collect(uint8_t* st, Draw* out, int cap) {
             if (wl) { size_t c = *(size_t*)(wl + 0x30); wraps = c < 2 ? c : *(size_t*)(wl + 0x28); }
             y += (float)(wraps + 1) * lh;
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a text layout (ignored)");
         return 0;
     }
@@ -355,6 +358,10 @@ namespace {
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
 uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id) {
+#ifndef _WIN32
+    (void)bytes; (void)max_w; (void)max_h; (void)id;
+    return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
+#else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     uint8_t* arc = nullptr;
     IWICImagingFactory* f = nullptr;
@@ -411,6 +418,7 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
     if (f) f->Release();
     if (SUCCEEDED(co)) CoUninitialize();
     return arc;
+#endif
 }
 
 // Discord's CDN serves .webp by default, which WIC may lack: ask for PNG instead.
