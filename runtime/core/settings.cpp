@@ -79,6 +79,31 @@ void writer() {
     }
 }
 
+// Writes what is not on disk yet; lk holds g_mu. Bounded: at exit on Windows the writer thread is
+// already gone (ExitProcess ends the other threads before a DLL's atexit runs), and one ended
+// mid-write never clears g_writing.
+bool flush_locked(std::unique_lock<std::mutex>& lk) {
+    if (!g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) {
+        g_writing = false;
+        g_dirty = true;   // that write may not have finished: write the cache again
+    }
+    if (g_dirty) write_pending(lk);
+    return !g_write_failed;
+}
+
+// atexit: never blocks on g_mu. A thread ended while holding it (ExitProcess on Windows) never
+// lets it go, and a Discord that cannot exit is worse than losing the last change: try for 2 s,
+// then give up (the writer has almost always written by then).
+void flush_at_exit() {
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!g_mu.try_lock()) {
+        if (std::chrono::steady_clock::now() >= until) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::unique_lock<std::mutex> lk(g_mu, std::adopt_lock);
+    flush_locked(lk);
+}
+
 const json* plugin(const char* name) {
     reload_locked();
     auto p = g_settings.find("plugins");
@@ -133,7 +158,7 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
     if (!g_writer) {
         g_writer = true;
         std::thread(writer).detach();
-        atexit([] { cinder_settings_flush(); });   // a change made just before Discord quits
+        atexit(flush_at_exit);   // a change made just before Discord quits
     }
     g_cv->notify_all();
     return !g_write_failed;
@@ -141,14 +166,7 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
 
 bool cinder_settings_flush() {
     std::unique_lock<std::mutex> lk(g_mu);
-    // Bounded: at exit on Windows the writer thread is already gone (ExitProcess ends the other
-    // threads before a DLL's atexit runs), and one killed mid-write never clears g_writing.
-    if (!g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) {
-        g_writing = false;
-        g_dirty = true;   // that write may not have finished: write the cache again
-    }
-    if (g_dirty) write_pending(lk);
-    return !g_write_failed;
+    return flush_locked(lk);
 }
 
 unsigned cinder_settings_generation() {
