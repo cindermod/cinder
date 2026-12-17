@@ -42,8 +42,6 @@ extern void vp_log(const char* fmt, ...);
 
 namespace {
 
-constexpr uint32_t kPaintSvgRva = 0x9bd7970;
-const uint8_t kPaintSvgHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xd0,0x01,0x00};
 using PaintSvg = void* (*)(void* window, const float* bounds, void* path, const uint8_t* svg, size_t len,
                            const float* transform, const float* hsla, void* app);
 PaintSvg g_paint = nullptr;
@@ -117,8 +115,6 @@ struct Draw { float b[4]; int slot; float hsla[4]; bool img; };
 //     normal path, +0xf0 ImageId (the sprite atlas key), +0xf8 frame count (SmallVec, inline when 1),
 //     +0x100 Frame (0x38): Vec<u8> {cap, ptr, len} of BGRA pixels (straight alpha), u32 width,
 //     u32 height, then 0x10d01 and Ratio {0, 1} as Phoenix's decoder leaves them.
-constexpr uint32_t kPaintImageRva = 0x9bbbfd0;
-const uint8_t kPaintImageHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x18};
 using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
                              size_t frame, uint8_t grayscale);
 PaintImage g_paint_image = nullptr;
@@ -267,11 +263,9 @@ int collect(uint8_t* st, Draw* out, int cap) {
 
 bool inline_icons_init(uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt("paint_svg");
-    if (!p && memcmp(exe + kPaintSvgRva, kPaintSvgHead, sizeof kPaintSvgHead) == 0) p = exe + kPaintSvgRva;
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
     uint8_t* pi = cinder_symbol_opt("paint_image");
-    if (!pi && memcmp(exe + kPaintImageRva, kPaintImageHead, sizeof kPaintImageHead) == 0) pi = exe + kPaintImageRva;
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
     return p != nullptr;

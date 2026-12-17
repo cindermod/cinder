@@ -33,9 +33,7 @@ slider_t g_slider = nullptr;
 curve_t g_curve = nullptr;
 uint8_t* g_volume_slider_ret = nullptr;   // return address of the volume slider's constructor call
 
-constexpr uintptr_t kSliderRva = 0x8aa4840, kCurveRva = 0x8380e5f, kVolumeSliderRetRva = 0x50eda50;
-const uint8_t kSliderHead[20] = {0x48,0x83,0xec,0x48,0x0f,0x28,0xc1,0xf3,0x0f,0xc2,0xc1,0x03,0x0f,0x28,0xe0,0x0f,0x54,0xe2,0xf3,0x0f};
-const uint8_t kCurveHead[20] = {0x48,0x83,0xec,0x28,0x0f,0x28,0xc8,0x0f,0x57,0xc0,0x0f,0x2e,0xc1,0x73,0x5a,0xf3,0x0f,0x5a,0xc1,0xf2};
+constexpr uintptr_t kVolumeSliderRetRva = 0x50eda50;   // 2.0.101321 (no Windows finder yet)
 // The call site: movss xmm2, [rip+...] (the 200); xorps xmm1, xmm1; call rel32.
 const uint8_t kCallSite[16] = {0xf3,0x0f,0x10,0x15,0x88,0xc5,0x50,0x0c,0x0f,0x57,0xc9,0xe8,0xf0,0x6d,0x9b,0x03};
 
@@ -77,9 +75,7 @@ void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* slider = cinder_symbol_opt("slider_new");
-    if (!slider && memcmp(exe + kSliderRva, kSliderHead, sizeof kSliderHead) == 0) slider = exe + kSliderRva;
     uint8_t* curve = cinder_symbol_opt("volume_to_slider_position");
-    if (!curve && memcmp(exe + kCurveRva, kCurveHead, sizeof kCurveHead) == 0) curve = exe + kCurveRva;
     uint8_t* ret = cinder_symbol_opt("volume_slider_call_ret");
     if (!ret && memcmp(exe + kVolumeSliderRetRva - sizeof kCallSite, kCallSite, sizeof kCallSite) == 0)
         ret = exe + kVolumeSliderRetRva;

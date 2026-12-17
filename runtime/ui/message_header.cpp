@@ -32,8 +32,6 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 
 namespace {
 
-constexpr uint32_t kTimeBodyRva = 0x6b6c75e;
-const uint8_t kTimeBodyHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x18};
 constexpr ULONGLONG kTtlMs = 3000;
 constexpr size_t kMaxCache = 4000;
 
@@ -203,8 +201,6 @@ u64 __fastcall name_hook(ARGS16) {
     return g_name_orig(a1, (u64)arc, ours.size(), a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16);
 }
 
-constexpr uintptr_t kNameRva = 0x6b620b8;
-const uint8_t kNameHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xb8};
 
 }  // namespace
 
@@ -215,7 +211,6 @@ bool message_author_name_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
-    if (!target && memcmp(exe + kNameRva, kNameHead, 16) == 0) target = exe + kNameRva;
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
@@ -227,7 +222,6 @@ bool message_header_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     uint8_t* target = cinder_symbol_opt("header_time_build");
-    if (!target && memcmp(exe + kTimeBodyRva, kTimeBodyHead, 16) == 0) target = exe + kTimeBodyRva;
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!g_dealloc) { vp_log("header: rust_dealloc not found, message decorations off"); return false; }
     if (!target) { vp_log("header: time body not found on this build, message decorations off"); return false; }

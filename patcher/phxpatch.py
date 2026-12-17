@@ -2681,6 +2681,10 @@ SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))
 for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 OPTIONAL_SYMBOLS |= {"msg_text_build", "ui_node_new_node", "ui_node_add_cached", "ui_node_keyed_element"}
+# The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
+# set (gen_native_patterns FUNCS): found by its scan, like on Linux.
+SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
+OPTIONAL_SYMBOLS |= {"ui_site_settings_footer"}
 
 
 def _workspace_hooks(img):

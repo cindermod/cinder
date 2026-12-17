@@ -33,11 +33,6 @@ using u64 = uint64_t;
 using fn8_t = u64(__fastcall*)(ARGS8);
 fn8_t g_state_orig = nullptr, g_render_orig = nullptr;
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[32]; };
-const Fn kState = {"char_counter_state", 0xbdc9d4d,
-    {0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0x4c,0x89,0xc3,0x48,0x89,0xd7,0x48,0x89,0xce,0x4c,0x8d,0x74,0x24,0x20,0x4c,0x89,0xf1,0xe8,0x5c,0xe0,0x00,0x00,0x49}};
-const Fn kRender = {"char_counter_render", 0x670234f,
-    {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x00,0x01,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x45,0x78,0xfe,0xff,0xff}};
 
 thread_local char t_text[48];
 thread_local bool t_armed = false;
@@ -80,12 +75,6 @@ bool smol_filter(const char*, size_t, std::string& out) {
     return true;
 }
 
-uint8_t* find(uint8_t* exe, const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.sym);
-    if (!p && memcmp(exe + f.rva, f.head, 32) == 0) p = exe + f.rva;
-    return p;
-}
-
 bool hook(uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_OK) st = MH_EnableHook(target);
@@ -95,8 +84,8 @@ bool hook(uint8_t* target, void* detour, void** orig) {
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    uint8_t* state = find(exe, kState);
-    uint8_t* render = find(exe, kRender);
+    uint8_t* state = cinder_symbol_opt("char_counter_state");
+    uint8_t* render = cinder_symbol_opt("char_counter_render");
     if (!state || !render) { vp_log("CharacterCounter: composer counter not found on this build"); return; }
     bool ok = hook(state, (void*)&state_hook, (void**)&g_state_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.

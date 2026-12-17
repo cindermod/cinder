@@ -38,9 +38,6 @@ fn_t g_orig = nullptr;
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 
-constexpr uintptr_t kRva = 0xad3f4b3;
-const uint8_t kHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8,
-                           0x07,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x85,0x70,0x07};
 
 constexpr size_t kRefId = 0x18, kName = 0x110, kBaseId = 0x1e8;
 constexpr u64 kEpoch = 1420070400000ull;
@@ -135,7 +132,6 @@ void start() {
     if (!exe) return;
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     uint8_t* p = cinder_symbol_opt("reply_quote");
-    if (!p && memcmp(exe + kRva, kHead, sizeof kHead) == 0) p = exe + kRva;
     if (!p || !g_dealloc) { vp_log("ReplyTimestamp: reply preview not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);

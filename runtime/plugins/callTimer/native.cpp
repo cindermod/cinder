@@ -33,11 +33,6 @@ fn8_t g_panel_orig = nullptr, g_label_orig = nullptr;
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[32]; };
-const Fn kPanel = {"rtc_panel_text", 0x82506fe,
-    {0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x78,0x48,0x8d,0x6c,0x24,0x70,0x48,0xc7,0x45,0x00,0xfe,0xff,0xff,0xff,0x48,0x89,0xd7,0x48,0x89,0xce,0x48}};
-const Fn kLabel = {"rtc_status_label", 0xc1b1b80,
-    {0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x58,0x48,0x8d,0x6c,0x24,0x50,0x48,0xc7,0x45,0x00,0xfe,0xff,0xff,0xff,0x48,0x89,0xce,0x0f,0xb6,0xc2,0x48}};
 
 thread_local bool t_in_panel = false;
 std::atomic<ULONGLONG> g_start{0};       // GetTickCount64 when connected, 0 when not
@@ -112,18 +107,12 @@ DWORD WINAPI ticker(void*) {
     }
 }
 
-uint8_t* find(uint8_t* exe, const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.sym);
-    if (!p && memcmp(exe + f.rva, f.head, 32) == 0) p = exe + f.rva;
-    return p;
-}
-
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
-    uint8_t* panel = find(exe, kPanel);
-    uint8_t* label = find(exe, kLabel);
+    uint8_t* panel = cinder_symbol_opt("rtc_panel_text");
+    uint8_t* label = cinder_symbol_opt("rtc_status_label");
     if (!panel || !label || !g_dealloc) { vp_log("CallTimer: voice panel not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(label, (void*)&label_hook, (void**)&g_label_orig);
     if (st == MH_OK) st = MH_EnableHook(label);

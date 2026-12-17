@@ -29,11 +29,6 @@ using fn_t = u64(__fastcall*)(ARGS12);
 fn_t g_count_orig = nullptr, g_section_orig = nullptr;
 thread_local bool t_armed = false;
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[32]; };
-const Fn kCount = {"profile_roles_count", 0xcb11fce,
-    {0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x89,0xce,0x8a,0x84,0x24,0xc8,0x00,0x00,0x00,0xf3,0x0f,0x10,0x84,0x24,0xc0,0x00,0x00,0x00,0x48,0x8d,0x4c}};
-const Fn kSection = {"profile_roles_section", 0x12033fd,
-    {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8,0x06,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x85,0x70,0x06}};
 
 bool enabled() { return cinder_plugin_enabled("AlwaysExpandRoles", false); }
 
@@ -54,17 +49,11 @@ u64 __fastcall section_hook(ARGS12) {
     return g_section_orig(PASS12);
 }
 
-uint8_t* find(uint8_t* exe, const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.sym);
-    if (!p && memcmp(exe + f.rva, f.head, 32) == 0) p = exe + f.rva;
-    return p;
-}
-
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    uint8_t* count = find(exe, kCount);
-    uint8_t* section = find(exe, kSection);
+    uint8_t* count = cinder_symbol_opt("profile_roles_count");
+    uint8_t* section = cinder_symbol_opt("profile_roles_section");
     if (!count || !section) { vp_log("AlwaysExpandRoles: profile roles not found on this build"); return; }
     // The section hook first, so the helper never arms a flag nobody clears.
     MH_STATUS st = MH_CreateHook(section, (void*)&section_hook, (void**)&g_section_orig);

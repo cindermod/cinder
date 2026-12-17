@@ -29,10 +29,6 @@ bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rg
 namespace {
 using u64 = uint64_t;
 
-constexpr uintptr_t kRowRva = 0x543b515, kLeafRva = 0x512b016, kTextColorRva = 0x9648280;
-const uint8_t kRowHead[16] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x48};
-const uint8_t kLeafHead[16] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00, 0x4c, 0x89, 0xc7, 0x48};
-const uint8_t kTextColorHead[16] = {0x55, 0x56, 0x57, 0x48, 0x81, 0xec, 0xd0, 0x00, 0x00, 0x00, 0x48, 0x8d, 0xac, 0x24, 0x80, 0x00};
 constexpr size_t kDivSize = 0x88;   // the leaf's own temporary Div is 0x88 bytes
 
 #define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
@@ -101,9 +97,8 @@ void* __fastcall leaf_hook(void* out, void* in, void** env) {
     return r;
 }
 
-bool hook_at(uint8_t* exe, uintptr_t rva, const uint8_t* head, const char* sym, void* detour, void** orig) {
+bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
     uint8_t* target = cinder_symbol_opt(sym);
-    if (!target && memcmp(exe + rva, head, 16) == 0) target = exe + rva;
     if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_OK) st = MH_EnableHook(target);
@@ -136,10 +131,9 @@ bool role_colors_install() {
     if (!exe) return false;
     // Div::text_color(u32) has two identical copies; it is only called, so either will do.
     uint8_t* tc = cinder_symbol_opt("role_text_color");
-    if (!tc && memcmp(exe + kTextColorRva, kTextColorHead, 16) == 0) tc = exe + kTextColorRva;
     if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
     g_text_color = (text_color_t)tc;
     // The leaf first, so the row hook never sets state that nothing reads.
-    if (!hook_at(exe, kLeafRva, kLeafHead, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
-    return hook_at(exe, kRowRva, kRowHead, "voice_user_row", (void*)&row_hook, (void**)&g_row);
+    if (!hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
+    return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row);
 }

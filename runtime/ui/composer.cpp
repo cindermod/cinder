@@ -22,8 +22,6 @@ std::string ui_inject_draft();                                             // ui
 
 namespace {
 
-constexpr uintptr_t kClassifyRva = 0xf1349a4;
-const uint8_t kClassifyHead[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x58, 0x4c, 0x89, 0xce};
 constexpr uint64_t kOutcomeNothing = 4;
 constexpr size_t kOutcomeSize = 0x48;
 
@@ -61,8 +59,6 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
 // sending when that is true, so "/artist" became the picker's highlighted "/gif". When the message
 // box holds a Cinder command, the picker is skipped (false): pane_send goes on to submit, where
 // classify_hook runs the command and Phoenix clears the box (and closes the picker).
-constexpr uintptr_t kAutocompleteRva = 0x69a40a0;
-const uint8_t kAutocompleteHead[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88};
 using AutocompleteEnter = bool (__fastcall*)(void* handle, void* window, void* app);
 AutocompleteEnter g_orig_ac = nullptr;
 
@@ -83,14 +79,12 @@ bool composer_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     uint8_t* target = cinder_symbol_opt("submit_classify");
-    if (!target && memcmp(exe + kClassifyRva, kClassifyHead, 16) == 0) target = exe + kClassifyRva;
     if (!target) { vp_log("composer: submit_classify not found on this build, slash commands off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     if (st == MH_OK) {
         uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
-        if (!ac && memcmp(exe + kAutocompleteRva, kAutocompleteHead, 16) == 0) ac = exe + kAutocompleteRva;
         MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
         if (sa == MH_OK) sa = MH_EnableHook(ac);
         vp_log("composer: command picker hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
