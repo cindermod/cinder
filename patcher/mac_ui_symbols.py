@@ -1204,6 +1204,41 @@ def message_menu_collect(c):
     return _one(hits, "message_menu_collect")
 
 
+def _menu_ctx_message(c):
+    """Field: the menu context's message pointer offset (Windows fields.py "menu_ctx_message", 0x40 on
+    Windows 2.0.101652). message_menu_item loads the context with `ldr xR, [x0]` in its prologue; the
+    message pointer is the field it loads most often from xR (each item case reads it), and the
+    loaded pointer is dereferenced at +0 (the message id, its first field) in several cases.
+    Raises unless that offset is loaded at least twice as often as any other non-zero one."""
+    ins = c.ins(message_menu_item(c))
+    reg = None
+    for x in ins[:24]:
+        m = re.match(r"^(x\d+), \[x0\]$", x.op_str)
+        if x.mnemonic == "ldr" and m:
+            reg = m.group(1)
+            break
+    if reg is None:
+        raise M.MachOError("menu_ctx_message: no `ldr xR, [x0]` in message_menu_item's prologue")
+    loads, derefs = Counter(), Counter()
+    for k, x in enumerate(ins):
+        m = re.match(rf"^(x\d+), \[{reg}, #(0x[0-9a-f]+|\d+)\]$", x.op_str)
+        if x.mnemonic != "ldr" or not m:
+            continue
+        off = int(m.group(2), 0)
+        loads[off] += 1
+        for y in ins[k + 1:k + 4]:
+            if y.mnemonic == "ldr" and y.op_str.endswith(f", [{m.group(1)}]"):
+                derefs[off] += 1
+                break
+    top = loads.most_common(2)
+    if not top or (len(top) > 1 and top[0][1] < 2 * top[1][1]):
+        raise M.MachOError(f"menu_ctx_message: no dominant context field {top}")
+    off = top[0][0]
+    if derefs[off] < 3:
+        raise M.MachOError(f"menu_ctx_message: +{off:#x} is dereferenced at +0 only {derefs[off]} times")
+    return off
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1256,11 +1291,17 @@ def build(img, problems=None):
 
 
 def fields(img):
-    """Struct offsets read out of the code: {settings_page_off, settings_prev_off}."""
+    """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message}.
+    menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
     _, _, page, prev = _page_change(c)
-    return {"settings_page_off": page, "settings_prev_off": prev}
+    out = {"settings_page_off": page, "settings_prev_off": prev}
+    try:
+        out["menu_ctx_message"] = _menu_ctx_message(c)
+    except M.MachOError:
+        pass
+    return out
 
 
 def build_map(app):
@@ -1275,6 +1316,8 @@ def build_map(app):
     except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:
         flds = {}
         problems.append(f"fields: {e}")
+    if "menu_ctx_message" not in flds:
+        problems.append("field menu_ctx_message: not found (plugin message menu items stay off)")
     return {"symbols": syms, "fields": flds}, problems
 
 

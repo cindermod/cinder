@@ -18,8 +18,6 @@ void vp_log(const char* fmt, ...);
 // core/gateway.cpp
 void gateway_inject(std::string) {}
 bool gateway_can_inject() { return false; }
-// core/context_menu.cpp
-void context_menu_add_message_patch(const char*, MessageMenuPatch, const char*) {}
 // core/inline_icons.cpp
 std::string inline_icon_marker(const std::string&, const std::string&, uint32_t, float) { return {}; }
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
