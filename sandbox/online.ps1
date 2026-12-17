@@ -13,6 +13,8 @@ function Start-Cinder {
   Start-Process "$app\Discord.exe"
   "launched $(Get-Date -Format o)" | Out-File "$out\online-progress.txt" -Append
 }
+# The guest command queue (sandbox/cinder/runner.ps1) starts with the sandbox, so no typing is needed.
+Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-ExecutionPolicy","Bypass","-File","C:\script\cinder\runner.ps1"
 Start-Cinder
 while ($true) {
   Start-Sleep 2

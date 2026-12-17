@@ -46,6 +46,7 @@ constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x69
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
 constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2;
+constexpr UINT kMsgWheel = WM_APP + 78;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -345,8 +346,26 @@ void drain() {
 }
 
 #ifdef _WIN32
+// A wheel over an open modal moves its body's scroll offset, but Phoenix's settings views are
+// cached and nothing repaints them, so the body looks stuck until something else redraws. (Linux
+// sees the offset change from its frame hook, native_page_modal_scroll_stale; Windows has no
+// scroll handle symbols.) So while a modal is open, each wheel message on Phoenix's UI thread asks
+// for one redraw, coalesced: it is posted after the wheel, so gpui has moved the offset by then.
+std::atomic<bool> g_modal_open{false}, g_wheel_pending{false};
+HHOOK g_wheel_hook = nullptr;
+LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && wp == PM_REMOVE && g_modal_open.load(std::memory_order_relaxed)) {
+        UINT m = ((const MSG*)lp)->message;
+        if ((m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL || m == 0x024E /* WM_POINTERWHEEL */ ||
+             m == 0x024F /* WM_POINTERHWHEEL */) && !g_wheel_pending.exchange(true))
+            PostMessageW(g_msg_hwnd, kMsgWheel, 0, 0);
+    }
+    return CallNextHookEx(g_wheel_hook, code, wp, lp);
+}
+
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
+    if (m == kMsgWheel) { g_wheel_pending = false; native_page_request_redraw(); return 0; }
     if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
     if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
@@ -354,8 +373,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
 
 bool handoff_ok() { return g_msg_hwnd != nullptr; }
 bool wake() { return g_msg_hwnd && PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0; }
-void start_poll() { SetTimer(g_msg_hwnd, kPollTimer, 250, nullptr); }
-void stop_poll() { KillTimer(g_msg_hwnd, kPollTimer); }
+void start_poll() { g_modal_open = true; SetTimer(g_msg_hwnd, kPollTimer, 250, nullptr); }
+void stop_poll() { g_modal_open = false; KillTimer(g_msg_hwnd, kPollTimer); }
 void retry_soon() { SetTimer(g_msg_hwnd, kRetryTimer, 100, nullptr); }
 #else
 // GPUI's request-frame closure, FnMut::call_mut(self, &RequestFrameOptions): no entity is leased
@@ -522,6 +541,14 @@ void modal_capture(void* window, void* app) {
     RegisterClassW(&wc);
     g_msg_hwnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     vp_log("modal: %s", g_msg_hwnd ? "ready" : "no message window, modals off");
+    if (g_msg_hwnd) {
+        // On the thread that owns the message window: Phoenix's UI thread, where modals run.
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)&wheel_hook, &self);
+        g_wheel_hook = SetWindowsHookExW(WH_GETMESSAGE, wheel_hook, self, GetWindowThreadProcessId(g_msg_hwnd, nullptr));
+        if (!g_wheel_hook) vp_log("modal: no wheel hook (%lu), a modal's body may not repaint on scroll", GetLastError());
+    }
 #endif
 }
 
