@@ -76,6 +76,30 @@ def gateway_parsers(img):
     return peek, callers[0], callers[1]
 
 
+def crash_gate_branches(img):
+    """The crash-report gate's DSN-is-None checks (cmn xN, #1; b.eq) into its "no DSN in this
+    build" block, one per path through the CRASH_REPORTS variable. Cinder
+    makes it unconditional at startup: status Disabled, so no crash report (with Cinder's dylib
+    in its module list) ever leaves the machine. The macOS counterpart of phxpatch's
+    crash-reports-off patch."""
+    sites = [site for s in img.strings("no DSN in this build") for site in img.refs(s)]
+    if len(sites) != 1:
+        raise M.MachOError(f"crash_reports_gate_branch: {len(sites)} references to 'no DSN in this build'")
+    site = sites[0]
+    start, end = img.func_of(site)
+    ins = img.disasm(start, end)
+    hits = []
+    for i, y in enumerate(ins):
+        if y.mnemonic == "b.eq" and y.op_str.startswith("#") and i > 0:
+            to = int(y.op_str[1:], 16)
+            prev = ins[i - 1]
+            if to <= site < to + 0x40 and y.address < to and prev.mnemonic == "cmn" and prev.op_str.endswith("#1"):
+                hits.append(y.address)
+    if not 1 <= len(hits) <= 4:
+        raise M.MachOError(f"crash_reports_gate_branch: {len(hits)} DSN checks into the no-DSN block")
+    return hits
+
+
 def version_of(app):
     try:
         with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
@@ -89,6 +113,11 @@ def build_map(app):
     found, problems = {}, []
     try:
         found["gateway_peek"], found["gateway_parse_a"], found["gateway_parse_b"] = gateway_parsers(img)
+    except M.MachOError as e:
+        problems.append(str(e))
+    try:
+        for i, rva in enumerate(crash_gate_branches(img)):
+            found["crash_reports_gate_branch" + (f"_{i + 1}" if i else "")] = rva
     except M.MachOError as e:
         problems.append(str(e))
     try:

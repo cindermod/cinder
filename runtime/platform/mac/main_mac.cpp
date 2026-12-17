@@ -27,11 +27,17 @@
 void vp_log(const char* fmt, ...);
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
+extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
 namespace {
 FILE* g_log = nullptr;
 std::mutex g_log_mu;
-std::filesystem::path g_dir;
+// Function-local: the constructor runs before this file's dynamic initializers, which would
+// otherwise reset a global path after the constructor set it.
+std::filesystem::path& cinder_dir() {
+    static std::filesystem::path dir;
+    return dir;
+}
 
 std::string exe_path() {
     uint32_t n = 0;
@@ -72,38 +78,73 @@ std::string load_symbol_map() {
     if (dladdr((void*)&exe_image, &info) && info.dli_fname &&
         plat::read_file(std::filesystem::path(info.dli_fname).parent_path() / "vp-symbols.json", text))
         return text;
-    if (plat::read_file(g_dir / "vp-symbols.json", text)) return text;
+    if (plat::read_file(cinder_dir() / "vp-symbols.json", text)) return text;
     return {};
 }
 
-void install_hooks() {
+bool g_have_map = false;
+bool g_crash_reports_off = false;
+
+// Phoenix's crash reporter uploads to Sentry with every loaded image listed, Cinder's included.
+// Its gate (crash/mod.rs) has a "no DSN in this build" outcome: make the branch into it
+// unconditional, before Phoenix's main() reaches the gate. Same result as phxpatch's
+// crash-reports-off on Windows; Phoenix then logs "crash reports off".
+// One branch per path through the CRASH_REPORTS variable: crash_reports_gate_branch, _2, _3...
+bool crash_reports_off() {
+    int patched = 0;
+    for (int i = 0; i < 4; i++) {
+        std::string name = i ? "crash_reports_gate_branch_" + std::to_string(i + 1) : "crash_reports_gate_branch";
+        uint8_t* at = i ? cinder_symbol_opt(name.c_str()) : cinder_symbol(name.c_str());
+        if (!at) break;
+        uint32_t ins;
+        memcpy(&ins, at, 4);
+        if ((ins & 0xff00001fu) != 0x54000000u) return false;   // b.eq
+        int64_t off = (int64_t)((uint64_t)((ins >> 5) & 0x7ffff) << 45) >> 43;   // imm19 * 4, signed
+        uint32_t b = 0x14000000u | ((uint32_t)(off >> 2) & 0x3ffffffu);
+        if (!cinder_patch_code(at, &b, 4)) return false;
+        patched++;
+    }
+    return patched > 0;
+}
+
+// Runs in the constructor: the map, then the crash-report gate, before Phoenix starts.
+void load_map_early() {
     uint8_t* exe = exe_image();
     std::string map = load_symbol_map();
-    if (!exe || map.empty()) {
+    if (!exe || map.empty()) return;
+    cinder_symbols_load(std::move(map), exe);
+    g_have_map = true;
+    g_crash_reports_off = crash_reports_off();
+}
+
+void install_hooks() {
+    if (!g_have_map) {
         vp_log("cinder: no symbol map (vp-symbols.json), hooks off");
         return;
     }
-    cinder_symbols_load(std::move(map), exe);
+    vp_log("cinder: crash reports %s", g_crash_reports_off ? "off (gate patched)" : "NOT turned off");
+    // A crash in a hooked function would be reported with Cinder in it: no hooks unless the
+    // reporter is off.
+    if (!g_crash_reports_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return; }
+    uint8_t* exe = cinder_exe_base();
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return; }
     vp_log("cinder: Phoenix %s, image %p", *cinder_build() ? cinder_build() : "(unknown version)", (void*)exe);
     gateway_mac_install();
 }
 
 void cinder_main() {
-    g_dir = plat::data_dir();
-    if (g_dir.empty()) return;
-    g_log = fopen((g_dir / "cinder.log").c_str(), "a");
+    if (cinder_dir().empty()) return;
     // Phoenix is single-instance: a second process hands its arguments over and exits. Only the
     // first one gets Cinder (Windows: the Local\CinderCore mutex).
-    int lock = open((g_dir / "cinder.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    int lock = open((cinder_dir() / "cinder.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
         vp_log("cinder: another Cinder process holds the lock (pid=%d), staying inactive", (int)getpid());
         return;
     }
-    cinder_settings_init(g_dir / "settings.json");
-    msglog_open(g_dir / "msglog.jsonl");
-    if (!cinder_js_init(g_dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
-    cinder_import_vencord_file(g_dir);
+    cinder_settings_init(cinder_dir() / "settings.json");
+    msglog_open(cinder_dir() / "msglog.jsonl");
+    if (!cinder_js_init(cinder_dir() / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
+    cinder_import_vencord_file(cinder_dir());
     vp_log("cinder loaded (macOS): pid=%d exe=%s", (int)getpid(), exe_path().c_str());
     install_hooks();
     cinder_js_start();
@@ -113,6 +154,10 @@ __attribute__((constructor)) void cinder_ctor() {
     // Helpers Phoenix starts must not load Cinder: clear the variable before any of them exists.
     if (const char* v = getenv("DYLD_INSERT_LIBRARIES"); v && strstr(v, "libcinder")) unsetenv("DYLD_INSERT_LIBRARIES");
     if (!is_phoenix_main()) return;
+    cinder_dir() = plat::data_dir();
+    if (cinder_dir().empty()) return;
+    g_log = fopen((cinder_dir() / "cinder.log").c_str(), "a");
+    load_map_early();
     plat::start_thread(1 << 20, cinder_main);
 }
 }  // namespace
