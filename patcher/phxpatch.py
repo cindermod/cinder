@@ -1968,8 +1968,25 @@ def sym_entity_read_rich_text(img):
             if b in seen or not 0x60 <= e - b <= 0xb0:
                 continue
             seen.add(b)
-            if b"\x66\x0f\x74\x05" in bytes(img.data[img.rva_to_off(b):img.rva_to_off(e)]):
-                hits.append((len(_call_sites(img, b)), b))
+            if b"\x66\x0f\x74\x05" not in bytes(img.data[img.rva_to_off(b):img.rva_to_off(e)]):
+                continue
+            # Entity::read(&handle, &App): the entity id comes from the handle in rcx, the entity
+            # map from App in rdx, and it returns the state pointer right after the TypeId check.
+            # 2.0.101652 inlines most of these copies; a look-alike there (same panic strings)
+            # takes (out, &view, &App) and clones a FocusHandle into out: never that one.
+            ins = img.disasm(b, e)
+            head = " ; ".join(f"{x.mnemonic} {x.op_str}" for x in ins[:8])
+            if "dword ptr [rcx]" not in head or "[rdx + 0x28]" not in head:
+                continue
+            k = next(i for i, x in enumerate(ins) if x.mnemonic == "pcmpeqb")
+            tail = []
+            for x in ins[k:]:
+                tail.append(x.mnemonic)
+                if x.mnemonic == "ret":
+                    break
+            if "call" in tail:
+                continue
+            hits.append((len(_call_sites(img, b)), b))
     if not hits:
         raise PatchError("entity_read_rich_text: no candidates")
     return max(hits)[1]

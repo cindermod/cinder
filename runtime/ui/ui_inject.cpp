@@ -92,12 +92,14 @@ constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 // Server list (rail.rs): one item per call, (out, RailView*, index, ...). Items are a slice at
-// rail+0x348 (ptr) / +0x350 (len) of {u32 kind, u32, u64}; kind 0 is the Home button.
+// rail+0x348 (ptr) / +0x350 (len) of {u32 kind, u32, u64}; kind 0 is the Home button. The offset
+// comes from the symbol map's fields (2.0.101652: +0x358).
+int64_t g_rail_items = 0x348;
 bool rail_home(void* rail, void* ix) {
     __try {
         uint8_t* r = (uint8_t*)rail;
-        uint8_t* items = *(uint8_t**)(r + 0x348);
-        size_t n = *(size_t*)(r + 0x350), i = (size_t)ix;
+        uint8_t* items = *(uint8_t**)(r + g_rail_items);
+        size_t n = *(size_t*)(r + g_rail_items + 8), i = (size_t)ix;
         return items && i < n && *(uint32_t*)(items + i * 16) == 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -190,7 +192,8 @@ EntityReadFn g_entity_read = nullptr;
 std::mutex g_draft_mu;
 std::string g_draft;
 void (*g_draft_listener)(bool empty) = nullptr;
-constexpr size_t kPaneComposer = 0x1830, kStateText = 0x30, kHandleTypeId = 0x10;
+constexpr size_t kStateText = 0x30, kHandleTypeId = 0x10;
+size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: +0x1848)
 // The RichTextState TypeId Entity::read checks against (its pcmpeqb operand). The handle at
 // pane+0x1830 carries its type's TypeId at +0x10, so a different pane layout is caught here and
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
@@ -198,9 +201,9 @@ const uint8_t* g_composer_type = nullptr;
 
 bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
     __try {
-        if (!g_composer_type || memcmp((uint8_t*)pane + kPaneComposer + kHandleTypeId, g_composer_type, 16) != 0) return false;
+        if (!g_composer_type || memcmp((uint8_t*)pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return false;
         void* app = *(void**)cx;
-        uint8_t* st = g_entity_read((uint8_t*)pane + kPaneComposer, app);
+        uint8_t* st = g_entity_read((uint8_t*)pane + g_pane_composer, app);
         if (!st) return false;
         *ptr = *(const char**)(st + kStateText + 8);
         *len = *(const size_t*)(st + kStateText + 16);
@@ -268,7 +271,7 @@ void write_pending(void* pane, uint64_t cx) {
     if (!copy_guarded(text.data(), p, n)) return;
     text += add;
     uint8_t done = 0;
-    SetTextEnv env{&text, (uint8_t*)pane + kPaneComposer, &done};
+    SetTextEnv env{&text, (uint8_t*)pane + g_pane_composer, &done};
     void* app = *(void**)cx;
     if (!set_text_guarded(app, env.handle, &env) || !done) {
         g_set_text = nullptr;
@@ -379,14 +382,19 @@ std::string ui_inject_draft() {
 
 bool ui_inject_install(uint8_t* exe) {
     int on = 0;
+    // The fixed addresses below are 2.0.101321's: other builds take every function from the map.
+    const bool base = cinder_is_baseline();
+    g_rail_items = cinder_field("rail_items", 0x348);
+    int64_t composer = cinder_field("pane_composer", 0x1830);
     for (int i = 0; i < kSiteCount; i++) {
         const Site& s = kSites[i];
         if (!s.name) continue;
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_%s", s.name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && memcmp(exe + s.rva, s.head, 16) == 0) p = exe + s.rva;
+        if (!p && base && memcmp(exe + s.rva, s.head, 16) == 0) p = exe + s.rva;
         if (!p) { vp_log("ui: site %s not found on this build", s.name); continue; }
+        if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
         if (st == MH_OK) on++;
@@ -398,7 +406,7 @@ bool ui_inject_install(uint8_t* exe) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_chatbar_%s", k.name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p && memcmp(exe + k.rva, k.head, 16) == 0) p = exe + k.rva;
+        if (!p && base && memcmp(exe + k.rva, k.head, 16) == 0) p = exe + k.rva;
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
@@ -409,9 +417,19 @@ bool ui_inject_install(uint8_t* exe) {
     {
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
-        if (!p && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
-        // its TypeId check: pcmpeqb xmm0, [rip+disp32] at +0x39 (66 0f 74 05 disp32)
-        if (p && memcmp(p + 0x39, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + 0x39 + 8 + *(int32_t*)(p + 0x3d);
+        if (!p && base && memcmp(exe + 0x6d5b72a, head, 16) == 0) p = exe + 0x6d5b72a;
+        // Entity::read(&handle, &App) starts the same on 2.0.101321 and 2.0.101652 (id from the
+        // handle in rcx, entity map at App+0x28). A copy that starts otherwise takes other
+        // arguments: calling it with ours read the wrong entity and panicked Phoenix.
+        if (p && memcmp(p, head, 16) != 0) {
+            vp_log("ui: entity_read_rich_text at +%#llx is not Entity::read(&handle, &App), DraftStore off", (unsigned long long)(p - exe));
+            p = nullptr;
+        }
+        // its TypeId check: pcmpeqb xmm0, [rip+disp32] (66 0f 74 05 disp32), +0x39 on 2.0.101321
+        for (int k = 0; p && k < 0x70 && !g_composer_type; k++)
+            if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + *(int32_t*)(p + k + 4);
+        if (composer < 0) g_composer_type = nullptr;
+        else g_pane_composer = (size_t)composer;
         g_entity_read = g_composer_type ? (EntityReadFn)p : nullptr;
         if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
     }
@@ -425,7 +443,7 @@ bool ui_inject_install(uint8_t* exe) {
         };
         for (Fn& f : fns) {
             uint8_t* p = cinder_symbol_opt(f.sym);
-            if (!p && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
+            if (!p && base && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
             *f.out = p;
             if (!p) vp_log("ui: %s not found on this build, insertTextIntoChatInputBox uses the clipboard", f.sym);
         }

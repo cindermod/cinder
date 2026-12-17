@@ -481,9 +481,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.
     { extern bool modal_install(); modal_install(); }
+    // Plugin element sites (chat bar, server list, account panel, typing row) and DraftStore: every
+    // function comes from the symbol map and every struct offset from its fields (or the baseline),
+    // each part turning itself off when one is missing.
+    { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
     if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
     { extern bool nav_menus_install(); nav_menus_install(); }
-    { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
