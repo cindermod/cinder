@@ -7,7 +7,6 @@
 #include "core/inline_icons.h"
 #include "core/notice.h"
 #include "core/notify.h"
-#include "core/rest.h"
 #include "core/toast.h"
 #include "ui/ui_inject.h"
 #include "core/platform.h"
@@ -15,10 +14,6 @@
 
 void vp_log(const char* fmt, ...);
 
-// core/rest.cpp: REST through Phoenix's own client (needs its HTTP hooks).
-void cinder_rest(int, const std::string&, const std::string&, RestDone done) {
-    plat::start_thread(64 << 10, [done = std::move(done)] { done(0, {}, "REST is not available on macOS yet"); });
-}
 // core/gateway.cpp
 void gateway_inject(std::string) {}
 bool gateway_can_inject() { return false; }
