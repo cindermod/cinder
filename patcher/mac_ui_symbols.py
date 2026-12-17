@@ -671,7 +671,7 @@ def ui_gap(c):
 
 @_cached
 def ui_switch_row(c):
-    """fn(out: x8 = AnyElement-ish Div, switch: x0) -> leyline forms.rs row around a Switch. Anchor:
+    """fn(out: x8 = Div (0x88), switch: x0) -> leyline forms.rs row around a Switch. Anchor:
     a <=0x200-byte caller of Div::new whose Location (x0 of the first call) is in forms.rs, whose
     4th call is the spacing scale and which memcpy's a 0x258-byte Switch."""
     div = ui_div(c)
@@ -685,8 +685,10 @@ def ui_switch_row(c):
         locs = [c.location_path(a) for _, a in c.adr_pairs(f, "x0")]
         if any(p and p.endswith(FORMS_RS) for p in locs):
             hits.add(f)
-    if len(hits) > 1:
-        return max(hits, key=c.ncallers)
+    if len(hits) > 1:   # identical monomorphised copies are fine: take the most called
+        shapes = {tuple(m for m, _ in c.ops(f)) for f in hits}
+        if len(shapes) == 1:
+            return max(hits, key=c.ncallers)
     return _one(hits, "ui_switch_row")
 
 
@@ -1039,8 +1041,10 @@ def ui_deferred_into_any(c):
 
 
 def rust_alloc(c):
-    """__rust_alloc(size: x0, align: x1) -> ptr or null. Not ui_alloc_or_oom: the mac build has no
-    alloc-or-abort wrapper (it is inlined), so the runtime calls this and checks for null itself.
+    """__rust_alloc(size: x0, align: x1) -> ptr or null (seen in its body and at call sites such as
+    `mov w0, #0x10; mov w1, #8; bl`). Mapped in place of ui_alloc_or_oom, whose shape (alloc(align,
+    size), abort on null) was not found on the mac build: the runtime calls this, never with size 0,
+    and handles null itself.
     Anchor: the most-called function referencing the same global-allocator static as
     __rust_dealloc (mac_symbols.rust_dealloc); checked: 10k+ callers, <=0x80 bytes."""
     import mac_symbols
@@ -1191,7 +1195,7 @@ SYMBOLS = [
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
 NOT_ON_MAC = {
     "ui_gpui_wndproc": "Win32 window procedure; gpui's mac platform layer has no WndProc",
-    "ui_alloc_or_oom": "inlined on the mac build; rust_alloc(size, align) is mapped instead",
+    "ui_alloc_or_oom": "no alloc(align, size)-or-abort wrapper found; rust_alloc(size, align) is mapped instead",
     "ui_switch_label": "inlined into callers (as on Windows 2.0.101652); use ui_switch_inner_label",
     "ui_switch_description": "inlined into callers; use ui_switch_inner_description",
     "message_menu_next": "no Iterator::next over the menu pairs (inlined, as on Windows 2.0.101652)",
@@ -1207,7 +1211,7 @@ def build(img, problems=None):
     for name in SYMBOLS:
         try:
             out[name] = int(globals()[name](c))
-        except (M.MachOError, KeyError, IndexError, ValueError) as e:
+        except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:
             if problems is not None:
                 problems.append(f"{name}: {e}")
     return out

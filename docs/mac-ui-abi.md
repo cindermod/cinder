@@ -51,7 +51,7 @@ seen in mac code, the entry says so.
 | `settings_page_changed` | 0x2e805c | `x0 = state, x1 = cx` | `ldrb w8, [x20, #0x614]; ldrb w9, [x20, #0x1c0]; cmp w8, w9`. |
 | `settings_page_dispatch` | 0x2ea888 | builds the page body; result AnyElement through **x8** (kept in x19) | `ldrb w8, [x22, #0x614]; adrp/add x9 = table; adr x10, base; ldrh w11, [x9, x8, lsl #1]; add x10, x10, x11, lsl #2; br x10`. |
 | `settings_page_dispatch_table` (data, new) | 0xe221a6a | `u16[page]`, target = base + 4 * entry | In `__TEXT,__const`. It is read-only and in the code signature's pages, so a patch needs `vm_protect` with VM_PROT_COPY (the same treatment as code patches). |
-| `settings_page_dispatch_base` (code, new) | 0x2eabb0 | the `adr` base | An entry value of 0 lands on the base itself, the shared "Empty" case (`mov x8, x19; bl Empty (0xa00a518 via island 0x7c12ee4); b merge`). Page 1 and other unused pages use it (entries 1, 3, 10, 11, 15, 17, 19, 29 are 0). To hide a page, as the Windows runtime does with the page-1 case, set `table[page] = table[1]` (0). |
+| `settings_page_dispatch_base` (code, new) | 0x2eabb0 | the `adr` base | An entry value of 0 lands on the base itself, the shared "Empty" case (`mov x8, x19; bl Empty (0xa00a518 via island 0x7c12ee4); b merge`). Page 1 and other unused pages use it (entries 1, 3, 10, 11, 15, 17 and 19 are 0). There is no bounds check before the `br`. The dispatcher itself compares the page byte with up to 0x1c, so the table covers at least pages 0..28. How long it is beyond that was not determined. To hide a page, as the Windows runtime does with the page-1 case, set `table[page] = table[1]` (0). |
 
 Struct offsets (`fields(img)`):
 
@@ -94,7 +94,7 @@ is **x8**. Windows has rcx = out, rdx = self.
 | `ui_switch_new` | 0x71f7bb0 | `x0 = id ptr, x1 = id len, w2 = checked, x8 = out Switch` | rcx out, rdx/r8 id, r9b checked | 124 / 124 |
 | `ui_switch_inner_label` | 0x8fdcbec | `x0 = inner, x1 = &SharedString, x8 = out inner` (by the sret rule; the body checks `ldrb w8, [x23, #0x98]!`) | rcx out, rdx inner, r8 label | 219 / 218 |
 | `ui_switch_inner_description` | 0x70e9a0c | same shape, field at inner+0xb0 | | 101 / 101 |
-| `ui_switch_row` | 0x126650 | `x0 = Switch, x8 = out` (forms.rs row: div, gap(spacing(12)), child::<Switch>) | rcx out, rdx switch | 10 / 10 |
+| `ui_switch_row` | 0x126650 | `x0 = Switch, x8 = out Div (0x88)` (forms.rs row: div, gap(spacing(12)), child::<Switch>) | rcx out, rdx switch | 10 / 10 |
 | `ui_button_new` | 0x8aceefc | `x0 = id ptr, x1 = id len, x2 = &SharedString label, x8 = out Button`. Leaf | | 1277 / 1272 |
 | `ui_select_new` | 0x70f14dc | `x0 = id ptr, x1 = id len, x8 = out Select` | | 133 / 133 |
 | `ui_select_label` | 0x70f1c0c | `x0 = select, x1 = &SharedString, x8 = out` (field +0x2f8) | | 81 / 81 |
@@ -106,10 +106,10 @@ is **x8**. Windows has rcx = out, rdx = self.
 | `ui_field_state_new` | 0x47e9e04 | `x0 = App*, x1 = Window*, x8 = out Entity<FieldState> (0x20)` | rcx out, rdx app, r8 window | 18 / 18 |
 | `ui_field_state_text` | 0x9512198 | `x0 = &FieldState, x1 = App*, x8 = out SharedString` | rcx out, rdx field, r8 app | 10 / 9 |
 | `ui_entity_map_get` | 0xa0d0398 | `x0 = App+0x28 (EntityMap), w1 = id lo, w2 = id hi` -> `x0 = *T` or null | rcx, edx, r8d | 5776 / 5752 |
-| `ui_update_entity` | 0xa0e9fdc | `x0 = App*, x1 = &Entity, x2 = type name ptr, x3 = len, x4 = env, x5 = FnMut vtable` | 5th/6th on the stack | 17096 / 17948 |
+| `ui_update_entity` | 0xa0e9fdc | `x0 = App*, x1 = &Entity, x2 = type name ptr, x3 = len, x4 = env, x5 = FnMut vtable` (seen at 0x368b9ec: `adrp/add x5 = set_value vtable; add x4, sp, ..; mov w3, #0x22; bl`) | 5th/6th on the stack | 17096 / 17948 |
 | `ui_field_set_value_call` | 0x362f1b8 | call_mut: `x0 = &env, x1 = any data, x2 = any vtable (type_id at +0x18), x3 = extra` | | closure |
 | `ui_field_set_value_vtable` (data, new) | 0x18888188 | `{drop 0, size 0x18, align 8, call_once 0x36694f4, call_mut 0x362f1b8}` | found at runtime on Windows | |
-| `rust_alloc` (replaces `ui_alloc_or_oom`) | 0x5cac3ec | `__rust_alloc(x0 = size, x1 = align)` -> ptr or **null** | alloc_or_oom(rcx = **align**, rdx = size), aborts on OOM, returns align for size 0 | 64368 |
+| `rust_alloc` (replaces `ui_alloc_or_oom`) | 0x5cac3ec | `__rust_alloc(x0 = size, x1 = align)` -> ptr or **null**. Seen in the body (`mov x20, x1; mov x19, x0`, `mov x0, #0` on failure) and at call sites (`mov w0, #0x10; mov w1, #8; bl`) | alloc_or_oom(rcx = **align**, rdx = size), aborts on OOM, returns align for size 0 | 64368 |
 
 Offsets used by native_page.cpp that were checked in mac code:
 
@@ -126,10 +126,13 @@ Offsets used by native_page.cpp that were checked in mac code:
   Windows +0x240/+0x248). Inner label at inner+0x98 (Option, 0xff = None), description at
   inner+0xb0.
 * Button: id SharedString at +0x1b0 (tag), +0x1b8 ptr, +0x1c0 len. Label at +0x1d0.
-  `+0x1a8 = 2`, `+0x312 = 0xffff`. The on_click slot is at +0x2c0 on Windows. Its mac offset was
-  not checked; the field-zeroing (`str xzr, [x8, #0x290/#0x2b0/#0x2c0]`) suggests it is unchanged.
-* Select: label +0x2f8, value +0x298, options +0x1f8, 0x470 total. The on_change offset (+0x398 on
-  Windows) was not checked.
+  `+0x1a8 = 2`, `+0x312 = 0xffff`. **on_click** is at **+0x2c0** (Rc ptr) / **+0x2c8** (vtable), the
+  same as Windows. The setter 0x8acf008 drops the old value (`add x0, x19, #0x2c0; bl drop`) and
+  then stores both words.
+* Switch **on_change** is at **+0x240 / +0x248**, as on Windows (e.g. 0xefa60 stores the Rc at
+  +0x240 and its vtable at +0x248 before moving the 0x258-byte Switch).
+* Select: label +0x2f8, value +0x298, options +0x1f8, 0x470 total. **on_change** is at
+  **+0x398 / +0x3a0**, as on Windows (0xe14a8: drop the old value, store the Rc and the vtable).
 * TextInput: Entity<FieldState> at +0x298, placeholder at +0x1d8, +0x2fc set from `0x00010101`.
 * FieldState: the RichTextState entity id is at +0xb0/+0xb4 (`ldp w8, w2, [x0, #0xb0]`). The
   RichTextState text {ptr, len} is at +0x38/+0x40 of the entity. Both unchanged.
@@ -140,6 +143,15 @@ Offsets used by native_page.cpp that were checked in mac code:
   two `mov/movk` immediates.
 * `ui_switch_row` is `div(Location in discord-desktop-kit/src/forms.rs)`, then 0x9b438cc, 0xa00ac5c,
   `spacing(12)`, `0x9b226cc` (gap), `memcpy(0x258)`, `child::<Switch>`.
+
+**Not checked on the mac** (native_page.cpp writes these directly; they match Windows only if the
+layouts did not move, and App and the settings state did move): the
+StyleRefinement fields at +0x88, +0x30, +0x38, +0x198, +0x218, +0x1e8, +0x1f0, +0x150, +0x130,
++0x27c, +0x27d, +0x270, +0x271, +0x210, +0x275 and +0x1c8, and the element id at +0x390. The fields
+the mac builders were seen writing are +0x277, +0x278, +0x279 and +0x1b8/+0x1c0. They are the same
+as on Windows, which makes it likely the StyleRefinement layout is the same, but this is not proof.
+Verify the others before relying on them, for example by finding each Phoenix style setter
+(`ui_style_mut` callers) that writes the offset.
 
 ## Text paint (runtime/core/vpcore.cpp, plugins/messageLogger/render.cpp)
 
@@ -170,9 +182,37 @@ Items are moved with `memcpy(0x210)` plus the tag word.
 | Windows symbol | why |
 |---|---|
 | `ui_gpui_wndproc` | It is the Win32 WndProc. gpui's macOS platform layer has none. native_page.cpp uses it to find the redraw token offset (`find_token_offset`), so the mac runtime needs a different source for that token. Not located here. |
-| `ui_alloc_or_oom` | Inlined on the mac build: no `alloc(align, size)` wrapper with an abort exists. `rust_alloc` is mapped instead: `__rust_alloc(size, align)`, the function before `__rust_dealloc` that uses the same allocator static (0x192edac0). Note the **swapped argument order**. Also handle size 0 (pass back `align` as the dangling pointer) and null (OOM) in the runtime. |
+| `ui_alloc_or_oom` | Not found: a search for its shape (`cbz size; bl alloc; cbz x0; bl handle_alloc_error`) found nothing on the mac build. It is probably inlined, but that was not confirmed. `rust_alloc` is mapped instead: `__rust_alloc(size, align)`, the function before `__rust_dealloc` that uses the same allocator static (0x192edac0; it is a byte-counting wrapper). Note the **swapped argument order**. The runtime must not call it with size 0 (return `align` as the dangling pointer instead, as alloc_or_oom did) and must handle null (OOM). |
 | `ui_switch_label`, `ui_switch_description` | Inlined into callers, as on Windows 2.0.101652. native_page.cpp already falls back to `ui_switch_inner_label`/`_description`. |
 | `message_menu_next` | No Iterator::next over the menu pairs: it is inlined into `message_menu_collect` and Vec::extend, as on Windows 2.0.101652. |
+
+## Windows symbols not attempted here
+
+These Windows map names are in neither the mac map Cinder had (`~/cinder-test/vp-symbols.json`,
+41 names) nor `mac_ui_symbols.build()`. The other mac locator work may already cover some of them.
+They were out of this task's three priority groups and were **not attempted**:
+
+* UI injection / composer: `entity_handle_clone`, `entity_read_rich_text`, `entity_weak_drop`
+  (ui_inject.cpp), `rich_text_set_text`, `reset_composer`, `smol_str_new`, `smolstr_new`,
+  `string_clone`. Hint: `entity_handle_clone` is probably 0xa0d8db4 (28721 callers; the set_value
+  closure calls it as `ldr x0, [env, #8]; add x8, sp, ..; bl`, matching Windows' clone of
+  `env.field`), but this is unverified.
+* Icons and menus: `paint_svg` (inline_icons.cpp), `context_menu_open`, `context_menu_open_fn`,
+  `modal_open`, `modal_open_fn`, `modal_close`, `modal_close_fn`, `modal_opts_vtable_lea`,
+  `toast_show`, `user_profile_open`, `slider_new`, `message_notice_new`.
+* Chat / messages: `autocomplete_enter`, `chat_pane_type_id`, `click_hitbox_is_hovered`,
+  `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
+  `header_time_build`, `relative_time_bucket`, `submit_classify`, `shown_notice_clear`,
+  `shown_notice_dismiss_click`, `shown_notice_get`, `shown_notice_render_ret`, `shown_notice_set`,
+  `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
+* Members / profile / voice: `member_row_a`, `member_row_b`, `member_row_c`, `profile_roles_count`,
+  `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
+* Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
+  `theme_tokens_json`, `app_refresh_windows`.
+* Transport: `gateway_decode`, `gateway_decode_text`, `gateway_ws_next`, `ws_buffer_frame_a`,
+  `ws_buffer_frame_b`, `client_mods_false`.
+* `ui_aux_*` (13 names): helper functions that native_patterns.py uses only to check its Windows
+  byte patterns (`calls` entries). The mac locators don't use byte patterns, so they are not needed.
 
 ## How each symbol is anchored
 
