@@ -407,11 +407,61 @@ next to it, did not react (propagation stopped). The right click (onContextMenu)
 the debug `rclick` produced no press (it logged "right down ... at 905,112", which may be screen
 coordinates), and a left click right after it produced none either; neither is explained.
 
-Only the raw slot was tested live. ChatButtons.js itself (`chatBarButton` / `addChatBarButton`)
-draws nothing on the mac yet: `chatProps()` needs the channel from
-ChannelStore, and the stores only get the cached guilds' channels after Cinder's IDENTIFY rewrite
-(cinder/stores.js), which needs a gateway send hook the mac does not have. With the partial READY,
-cinder forge's channels are missing, so chatProps returns null and no button is drawn.
+ChatButtons.js itself (`chatBarButton` / `addChatBarButton`) works on the mac now that the
+IDENTIFY rewrite runs there (see Gateway): `chatProps()` needs the channel from ChannelStore, which
+only gets the cached guilds' channels from the full READY. **Checked live**: with SilentMessageToggle
+enabled, its button is drawn left of the gift button in cinder forge #general.
+
+## Gateway (platform/mac/gateway_mac.cpp)
+
+Inbound frames go through `gateway_parse_a/b` as before. Added: the outgoing websocket send
+(IDENTIFY rewrite, op 14/37 interceptors) and event injection (frames Cinder makes, decoded as if
+the server sent them), the two Windows features of core/gateway_out.cpp and core/vpcore.cpp.
+
+| symbol | mac (2.0.101652) | how it was checked |
+|---|---|---|
+| `gateway_decode` | 0xc1ed680 | the one function that calls both `gateway_parse_a` and `gateway_parse_b` (mac_symbols.gateway_parsers) |
+| `gateway_decode_text` | 0xc1ed064 | the small caller of decode that stores (ptr, len) with `stp x1, x2, [x29, #-0x10]` (the other wrapper, 0xc1f015c, takes &Vec) |
+| `gateway_on_message` | 0xc1eee20 | the decode caller over 0x60 bytes with `add x0, x0, #0x3xx` before its first bl (structural; its anchor was already in the map) |
+| `gateway_poll` | 0xb55ba40 | the one caller of on_message |
+| `gateway_ws_next` | 0xb6fb5a0 | the bl in gateway_poll whose result is compared with -2 (`cmn xN, #2`) and then mapped `sub x8, xN, #0x17; mov w9, #7; cmp xN, #0x16; csel` (Windows: `sub rax, 0x17; mov ecx, 7`); its only caller is gateway_poll |
+| `ws_buffer_frame_a` / `_b` | 0x7b7ad28 / 0xc208a80 | the two tungstenite codecs reference "Bug: can't write to vector"; buffer_frame is the unique caller of each that tests `ldrb w8, [x0, #0xf8]` in its first 16 instructions |
+| `bytes_static_clone` | 0xd8505f4 | (already mapped) STATIC_VTABLE is decoded from its `adrp/add x9` at +4: 0x19103708, drop (vt[4]) is a bare `ret` |
+
+ABIs (arm64: results over 16 bytes come back through x8, so every hook enters through
+mac_sret_entry and calls the original through mac_sret_thunk):
+
+* `buffer_frame(x8 out, x0 self, x1 stream, x2 &Frame)`: the Frame's payload is a bytes::Bytes
+  `{vtable, ptr, len, data}` at +0. Cinder reads the op from the first bytes, calls
+  cinder_js_gateway_send, and on a rewrite drops the old payload through `vt[4](&data, ptr, len)`
+  and puts `{STATIC_VTABLE, buf, n, 0}` in its place (the buffer stays in a ring of the last 8, wiped
+  before reuse). **The token:** the log holds only the opcode, the lengths and which capability bits
+  changed, e.g. "gateway out: op 2 rewritten, 2119 -> 1358 bytes, capability bits changed: 0".
+* `on_message(x8 out, x0 transport, x1 ptr, x2 len, x3, x4)`: None is -1 in out[0]. Queued frames are
+  decoded here first through `gateway_decode_text(x8 out, x0 transport, x1 ptr, x2 len, x3, x4)`
+  with the same transport and x3/x4.
+* `ws_next(x8 out, x0 &state (gateway_poll's state + 0xa10), x1 cx)`: the Windows layout. out[0]
+  Pending -2; a websocket message is 26 (branch 3), out[1] its kind (Binary 3), out[2..4] its Vec<u8>
+  {cap, ptr, len}, which gateway_poll moves to state+0x5f8 and hands to on_message as (ptr, len).
+  When frames are queued and the poll is Pending, Cinder returns an empty binary message whose ptr is
+  its own static byte (cap 0, never freed); on_message recognises that pointer, decodes the queue and
+  returns None. The task is woken through the Waker in cx (RawWakerVTable {clone, wake, wake_by_ref,
+  drop}; Cinder keeps its own clone). A 4-way select at 0xb6f1590 (mapped with `#3`) looks similar
+  but only runs until HELLO; it is not the steady-state poll.
+
+**Checked live** (main account, CINDER_REST_GET_ONLY=1, view only): all five hooks MH_OK; IDENTIFY
+rewritten (2119 -> 1358 bytes) and READY full (1.45 MB instead of the partial one). Debug
+`gwfake <frame>` injected a local-only MESSAGE_CREATE in cinder forge #general: decoded in the same
+millisecond it was queued and drawn at once. `gwfake` of its MESSAGE_DELETE went through
+MessageLogger (rewritten to MESSAGE_UPDATE, red "deleted" label), and `msglogclear <id>` (what the
+"Clear Message History" menu item runs) injected the MESSAGE_DELETE that removed it from the chat.
+The menu itself showed MessageLogger's items on that message. CINDER_GW_PROBE=1 logs on_message's
+first calls (pointer and length only).
+
+Debug click coordinates are window points (top left); `grab` images are drawable pixels, 2560x1600
+for a 1402x876 point window here (about 1.826 px per point, not 2). A computed click on a menu row
+once landed on a different row (Report Message; closed with Escape, nothing sent), so menu actions
+are tested through debug commands, not coordinates.
 
 ## Cinder page: folders and Backup & Restore (platform/mac/backup_mac.mm)
 
@@ -513,8 +563,8 @@ They were out of this task's three priority groups and were **not attempted**:
   `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
 * Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
   `theme_tokens_json`, `app_refresh_windows`.
-* Transport: `gateway_decode`, `gateway_decode_text`, `gateway_ws_next`, `ws_buffer_frame_a`,
-  `ws_buffer_frame_b`, `client_mods_false`.
+* Transport: `client_mods_false`. (`gateway_decode`, `gateway_decode_text`, `gateway_ws_next` and
+  `ws_buffer_frame_a/b` are mapped now: see Gateway.)
 * `ui_aux_*` (13 names): helper functions that native_patterns.py uses only to check its Windows
   byte patterns (`calls` entries). The mac locators don't use byte patterns, so they are not needed.
 

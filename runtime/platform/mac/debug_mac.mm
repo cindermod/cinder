@@ -11,6 +11,7 @@
 //   scroll <x> <y> <dy> scroll wheel there (lines; negative scrolls down)
 //   type <text>        key presses for the text (ASCII)
 //   key <code>         one key press by virtual key code (51 delete, 36 return, 53 escape)
+//   cmdkey <code> <ch> the same with Command held (40 k: the quick switcher)
 //   settings           the app menu's item with the key equivalent "," (User Settings)
 //   activate           bring this app and its main window to the front
 //   redraw             native_page_request_redraw() (forced frames, App::notify on the settings view)
@@ -25,8 +26,14 @@
 //   toast <kind> <text> toast_show (kind 0 message, 1 success, 2 failure)
 //   notice <colour> <text> | notice clear   notice_show / notice_clear (id 4242, button "Test")
 //   backup export|import <path>   the Cinder page's Backup & Restore without the file panels
+//   gwfake <frame json>  a gateway dispatch as if the server sent it: through Cinder's inbound
+//                      pipeline (plugins, MessageLogger), then handed to Phoenix by gateway_inject
+//   msglogclear <id>   MessageLogger's "Clear Message History" on a message (what the menu item runs)
 // Results go to cinder.log ("debug: ...").
 #include "core/context_menu.h"
+#include "core/gateway.h"
+#include "core/gateway_events.h"
+#include "plugins/messageLogger/logger.h"
 #include "core/notice.h"
 #include "core/toast.h"
 #include "core/platform.h"
@@ -176,11 +183,11 @@ void scroll(double x, double y, int dy) {
     if (e) [w sendEvent:e];
 }
 
-void key(unsigned short code, NSString* chars) {
+void key(unsigned short code, NSString* chars, NSEventModifierFlags mods = 0) {
     NSWindow* w = main_window();
     if (!w) return;
     for (NSEventType t : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
-        NSEvent* e = [NSEvent keyEventWithType:t location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        NSEvent* e = [NSEvent keyEventWithType:t location:NSZeroPoint modifierFlags:mods timestamp:NSProcessInfo.processInfo.systemUptime
                                   windowNumber:w.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
                                      isARepeat:NO keyCode:code];
         [NSApp postEvent:e atStart:NO];
@@ -275,6 +282,11 @@ void run(const std::string& line) {
         in >> code;
         NSString* ch = code == 51 ? @"\x7f" : code == 36 ? @"\r" : code == 53 ? @"\x1b" : @"";
         key((unsigned short)code, ch);
+    } else if (cmd == "cmdkey") {
+        int code = 0;
+        std::string ch;
+        in >> code >> ch;
+        key((unsigned short)code, [NSString stringWithUTF8String:ch.c_str()], NSEventModifierFlagCommand);
     } else if (cmd == "activate") {
         [NSApp activateIgnoringOtherApps:YES];
         [main_window() makeKeyAndOrderFront:nil];
@@ -334,6 +346,25 @@ void run(const std::string& line) {
         if (op == "export") mac_backup_export_to(path);
         else if (op == "import") mac_backup_import_from(path);
         vp_log("debug: backup %s %s: %s", op.c_str(), path.c_str(), mac_backup_status().c_str());
+    } else if (cmd == "gwfake") {
+        std::string frame;
+        std::getline(in, frame);
+        size_t b = frame.find('{');
+        if (b == std::string::npos || !gateway_can_inject()) {
+            vp_log("debug: gwfake: %s", gateway_can_inject() ? "no frame" : "injection unavailable");
+        } else {
+            frame = frame.substr(b);
+            const std::string* r = cinder_gateway_frame((const uint8_t*)frame.data(), frame.size());
+            gateway_inject(r ? *r : frame);
+            vp_log("debug: gwfake: %s queued (%zu bytes%s)", cinder_gateway_event_name((const uint8_t*)frame.data(), frame.size()).c_str(),
+                   frame.size(), r ? ", rewritten by Cinder" : "");
+        }
+    } else if (cmd == "msglogclear") {
+        std::string id;
+        in >> id;
+        std::string f = msglog_clear_history(id, gateway_can_inject());
+        if (!f.empty()) gateway_inject(f);
+        vp_log("debug: msglogclear %s: %s", id.c_str(), f.empty() ? "no frame" : cinder_gateway_event_name((const uint8_t*)f.data(), f.size()).c_str());
     } else if (cmd == "settings") {
         if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
     } else if (!cmd.empty()) {
