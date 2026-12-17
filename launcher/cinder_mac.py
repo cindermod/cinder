@@ -45,6 +45,7 @@ PATCHER_DIR = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.join(
 if not FROZEN:
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy)
+import cinder_symbols  # noqa: E402  (plain data)
 import mac_takeover as takeover  # noqa: E402  (Open Cinder when Discord opens)
 
 HOME = os.path.expanduser("~")
@@ -72,8 +73,9 @@ KEEP = 2
 MAP_FILES = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
 # Bump when the build steps below change in a way old builds lack.
 BUILD_RECIPE = 2   # 2: LSEnvironment in the copy's Info.plist
-# Without these the runtime cannot run safely (crash reports would stay on) or does nothing.
-REQUIRED = ("crash_reports_gate_branch", "gateway_peek", "gateway_parse_a", "gateway_parse_b")
+# Without these the runtime cannot run safely (crash reports would stay on) or does nothing: the
+# symbols declared required on mac (patcher/cinder_symbols.py).
+REQUIRED = tuple(cinder_symbols.required("m"))
 
 log = logging.getLogger("cinder")
 
