@@ -98,6 +98,12 @@ int main() {
           "edit history kept for drawing: old text + time of the edit");
     json mj = parse(msglog_message_json("111"));
     check(mj["content"] == "hello there (edited)" && mj["editHistory"].size() == 1 && !mj.contains("_cinder_history"), "message json: Vencord's editHistory");
+    check(e["content"] == "hello there (edited)" && e["timestamp"] == "2026-12-14T01:00:00Z" &&
+          e["firstEditTimestamp"] == "2026-12-14T01:00:00Z", "history modal: current text, first version written at the message's time");
+    check(mj["firstEditTimestamp"] == "2026-12-14T01:00:00Z" && !mj.contains("_cinder_first_edit"), "message json: Vencord's firstEditTimestamp");
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"115","channel_id":"900","content":"v2","timestamp":"2026-12-14T01:00:00Z","edited_timestamp":"2026-12-14T01:30:00Z","author":{"id":"42","username":"alice"}}})J");
+    feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"115","channel_id":"900","content":"v3","edited_timestamp":"2026-12-14T01:40:00Z","author":{"id":"42","username":"alice"}}})J");
+    check(entry("900", "115")["firstEditTimestamp"] == "2026-12-14T01:30:00Z", "history modal: edited before Cinder saw it -> first logged version's own edit time");
     std::string d = feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","s":7,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800"}})J");
     json dj = parse(d);
     check(!dj.is_discarded() && dj["t"] == "MESSAGE_UPDATE" && dj["s"] == 7 && dj["d"]["id"] == "111" &&
@@ -211,7 +217,7 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 16 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 9 && s.parse_errors == 1 &&
+    check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
           s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
