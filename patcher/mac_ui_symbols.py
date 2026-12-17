@@ -1225,6 +1225,21 @@ def fields(img):
     return {"settings_page_off": page, "settings_prev_off": prev}
 
 
+def build_map(app):
+    """For launcher/cinder_mac.py: ({"symbols": {name: rva}, "fields": {...}}, problems) for a
+    Discord.app bundle (or the binary itself). Never raises on a missing symbol: those go to problems."""
+    path = os.path.join(app, "Contents", "MacOS", "Discord") if os.path.isdir(app) else app
+    img = M.MachOImage(path)
+    problems = []
+    syms = build(img, problems)
+    try:
+        flds = fields(img)
+    except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:
+        flds = {}
+        problems.append(f"fields: {e}")
+    return {"symbols": syms, "fields": flds}, problems
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: python3 -I mac_ui_symbols.py /path/to/Discord.app")
