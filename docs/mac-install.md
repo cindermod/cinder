@@ -9,10 +9,11 @@
    right-click the app > Open).
 3. Click **Install**. Cinder goes to `~/Applications/Cinder.app` (your user only, no admin
    password). Tick "Add to the Dock" first if you want it there. The installer then prepares
-   Discord for Cinder once (about half a minute), with progress.
+   Discord for Cinder once (about half a minute), with progress, and shows Cinder in Finder.
 4. Start **Cinder** (Applications folder, Spotlight or the Dock). It starts Discord with Cinder.
 
-If the installer or Cinder says macOS blocked access to Discord's files, see
+If macOS asks for your OK (Discord's folder is protected on macOS 27), click **Open
+Settings**, then turn on Discord under Cinder. The install goes on by itself. See
 [macOS privacy permission](#macos-privacy-permission) below.
 
 The first time, you may have to log in to Discord inside Cinder: the patched copy keeps its own
@@ -68,30 +69,38 @@ binary shipped inside Cinder.app.
 
 ## macOS privacy permission
 
-On macOS 27 (seen on the test Mac), Discord's folder `~/Library/Application Support/discord` is
-protected by the "app data" privacy control (`kTCCServiceSystemPolicyAppDataDetailed`; the
-folder carries a `com.apple.macl` attribute naming Discord). Any other app started from Finder,
-the Dock or `open` gets "Operation not permitted" when it lists or reads files in there
-(`stat` still works). tccd logged "does not allow prompting; recording denied", so macOS did
-not ask; it refused. Programs started from an ssh session are not affected, which is why
-command-line tests pass without it.
+Apple's app-protection rules (shipped with XProtect, enforced on macOS 27) guard Discord's
+folder `~/Library/Application Support/discord`: only apps from Discord's team may read it
+unless the user allows another app (`kTCCServiceSystemPolicyAppDataDetailed`). macOS never
+shows a prompt for this. tccd logs "does not allow prompting; recording denied", also for a
+normal foreground app, and adds the app to System Settings > Privacy & Security > Files &
+Folders with its switch off (a switch named after the protected app, Discord). Full Disk
+Access covers it too. `stat` still works there; listing and reading do not. Programs started
+from an ssh session are not affected.
 
-Cinder has to read that folder to copy Phoenix, so it handles this instead of failing
-silently:
+Cinder needs to read that folder to copy Phoenix, so:
 
-- The launcher turns the error into a clear message ("blocked", in `build-result.txt` and
-  `launcher.log`) with a button that opens System Settings > Privacy & Security > Full Disk
-  Access. Turning Cinder on there should let it read the folder (not verified yet, see below). It never says "Discord is not
-  installed" in this case.
-- The installer runs the first build through LaunchServices (`open -W -n Cinder.app --args
-  --build-only`), so the permission is attributed to Cinder.app, not to the
-  installer (whether macOS then prompts is not verified yet). When the build is blocked it shows the same advice.
+- Only the installed `Cinder.app` reads it, so Cinder is the one app the user allows. The
+  installer, often run straight from the DMG, never lists or reads Discord's folder (a `stat`
+  of `install-state/phoenix.toml` tells it that Phoenix is set up). It runs the first build
+  through LaunchServices (`open -W -n Cinder.app --args --build-only`), so the read is Cinder's.
+- When blocked, the launcher writes `blocked` to `build-result.txt` and waits (up to 10 min,
+  outside its lock). Every 2 s it checks access with a new child process (`/bin/ls`); a new
+  process sees a permission given after the launcher started. Once allowed, it runs itself
+  again as a new process and goes on (build, then start Discord).
+- The installer shows one short message and an **Open Settings** button. The button opens
+  Files & Folders (`x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders`)
+  and selects Cinder.app in Finder, so it can be dragged into Full Disk Access if it is not
+  listed. The install then finishes by itself. Closing the window while it waits is allowed;
+  Cinder stops waiting (`wait-cancel`) and asks again on its next start.
+- Started from Finder or the Dock, Cinder shows the same message in its own window
+  (`CinderUI --wait-access`) and starts Discord by itself once allowed.
 
-Not verified yet: whether a normal, logged-in (foreground) user gets a prompt or sees Cinder
-listed in Full Disk Access, and whether Full Disk Access is the narrowest switch that works.
-The test user was a background session, where macOS never prompts. Cinder is ad-hoc signed, so
-its identity changes with each new Cinder build; the permission may have to be granted again
-after updating Cinder. A Developer ID signature would fix that.
+Not verified live yet: that the Files & Folders switch (or Full Disk Access) takes effect for
+the waiting launcher without quitting it, and that the deep link opens Files & Folders on
+macOS 27. Cinder is ad-hoc signed, so its code requirement changes with every Cinder build
+("Failed to match existing code requirement"): after updating Cinder the switch may have to
+be turned on again. A stable signing identity (Developer ID) would fix that.
 
 ## Discord updates
 

@@ -18,7 +18,8 @@ updates itself by installing phoenix-<new> next to the old folder. A copy anywhe
    notifications work) and exit.
 
 If the symbol map lacks what the runtime needs to run safely (the crash-report gate, the
-gateway), the patched copy is NOT started: a dialog offers stock Discord instead.
+gateway), the patched copy is NOT started: a dialog offers stock Discord instead. If macOS privacy
+protection blocks the reads, it says how to allow Cinder, waits for that and goes on by itself.
 Details go to ~/Library/Application Support/Cinder/launcher.log.
 
 Usage:
@@ -71,11 +72,18 @@ class Blocked(Exception):
     """macOS refuses to let this app read Discord's folder (privacy: "data from other apps")."""
 
 
-BLOCKED_TEXT = ("macOS does not let Cinder read Discord's files yet.\n\nOpen System Settings > Privacy & "
-                "Security and allow Cinder to access data from other apps (Full Disk Access for Cinder works "
-                "too), then start Cinder again. The official Discord app stays unchanged: Cinder only reads it "
-                "to make its own copy.")
-PRIVACY_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+# Same wording as installer/mac/CinderInstaller.swift (blockedText). macOS 27 never prompts for this
+# (Apple's XProtect app-protection rules cover Discord's folder; tccd logs "does not allow
+# prompting; recording denied"). The denied attempt lists Cinder under Files & Folders, with a
+# switch for Discord's data; Full Disk Access covers it too.
+BLOCKED_TEXT = ("macOS needs your OK before Cinder can read Discord.\n\nClick Open Settings, then turn on "
+                "Discord under Cinder. Not listed? Drag Cinder from the Finder window (Applications in your "
+                "home folder) into Full Disk Access.\n\nCinder goes on by itself.")
+PRIVACY_URL = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"
+WAIT_TEXT = "Waiting for your OK in System Settings"
+WAIT_CANCEL_PATH = os.path.join(CINDER_HOME, "wait-cancel")   # the installer writes it to stop the wait
+WAIT_SECONDS = 600
+BLOCKED_EXIT = 3
 
 
 def report_result(code, text=""):
@@ -215,6 +223,35 @@ def builds_to_prune(out, keep=KEEP, protect=()):
 
 def missing_required(symbols):
     return [n for n in REQUIRED if n not in symbols]
+
+
+def can_read(path, runner=subprocess.run):
+    """True if a NEW process of this app may list `path`. A short-lived child, not os.listdir here:
+    the child is attributed to Cinder too, and a fresh process sees a permission given after this
+    one started (a running process may keep the old answer)."""
+    try:
+        return runner(["/bin/ls", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+def wait_for_access(probe, *, stop=lambda: False, interval=2.0, timeout=WAIT_SECONDS,
+                    sleep=None, clock=None):
+    """Poll probe() every `interval` s. True once it passes; False on stop() or after `timeout` s."""
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    end = clock() + timeout
+    while True:
+        if probe():
+            return True
+        if stop() or clock() >= end:
+            return False
+        sleep(interval)
+
+
+def relaunch_command(argv, frozen=FROZEN, exe=sys.executable, script=os.path.abspath(__file__)):
+    """This launcher again, as a new process (it then sees the new permission)."""
+    return [exe, *argv] if frozen else [exe, script, *argv]
 
 
 def launch_command(app, dylib, env, discord_args=()):
@@ -458,12 +495,49 @@ def launch(a):
         return launch_checked(a)
     except Blocked as e:
         # Not "Discord is missing": the folder is there, macOS refuses the reads. Only the user can
-        # allow it (System Settings); Cinder does not work around the protection.
+        # allow it (System Settings); Cinder does not work around the protection. main() waits for it.
         log.error("blocked by macOS privacy protection: %s", e)
         report_result("blocked", BLOCKED_TEXT)
-        if not a.build_only and ask(BLOCKED_TEXT, ok="Open Privacy Settings", cancel="Cancel", error=True):
-            run(["/usr/bin/open", PRIVACY_URL])
-        return 3
+        report_progress(0, WAIT_TEXT)
+        return BLOCKED_EXIT
+
+
+def open_settings():
+    """The Files & Folders pane, and Cinder.app selected in Finder (to drag into Full Disk Access)."""
+    run(["/usr/bin/open", PRIVACY_URL])
+    if FROZEN:
+        run(["/usr/bin/open", "-R", os.path.dirname(CONTENTS)])
+
+
+def wait_blocked(a, argv):
+    """After a blocked start: wait (outside the launcher lock) until the user allows Cinder in System
+    Settings, then run the launcher again as a new process. Returns the exit code."""
+    with contextlib.suppress(OSError):
+        os.remove(WAIT_CANCEL_PATH)
+    probe = lambda: can_read(a.source)
+    if a.build_only:   # the installer shows the message and the button; it stops us via WAIT_CANCEL_PATH
+        ok = wait_for_access(probe, stop=lambda: os.path.exists(WAIT_CANCEL_PATH))
+    elif os.access(UI_HELPER, os.X_OK):
+        ui = subprocess.Popen([UI_HELPER, "--wait-access", "--text", BLOCKED_TEXT, "--ok", "Open Settings",
+                               "--url", PRIVACY_URL] + (["--reveal", os.path.dirname(CONTENTS)] if FROZEN else []),
+                              stdin=subprocess.DEVNULL)
+        ok = wait_for_access(probe, stop=lambda: ui.poll() is not None)
+        if ui.poll() is None:
+            ui.terminate()
+    elif ask(BLOCKED_TEXT, ok="Open Settings", cancel="Cancel", error=True):
+        open_settings()
+        ok = wait_for_access(probe)
+    else:
+        ok = False
+    if not ok:
+        log.info("still blocked; stopped waiting")
+        return BLOCKED_EXIT
+    log.info("access allowed; starting again")
+    with contextlib.suppress(OSError):
+        os.remove(RESULT_PATH)
+    report_progress(1, "Allowed")
+    env = dict(os.environ, CINDERLAUNCH_RETRY="1")   # not CINDER_*: those go on to Discord
+    return subprocess.run(relaunch_command(argv), stdin=subprocess.DEVNULL, env=env).returncode
 
 
 def launch_checked(a):
@@ -547,7 +621,13 @@ def main(argv=None):
         log.info("passing on to Discord: %s", ", ".join(f"{k}={os.environ[k]}" for k in passed))
     try:
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
-            return launch(a)
+            code = launch(a)
+        # Once only: a relaunch that is still blocked just reports it (no endless loop).
+        if code == BLOCKED_EXIT and not os.environ.get("CINDERLAUNCH_RETRY"):
+            code = wait_blocked(a, argv)
+        elif code == BLOCKED_EXIT and not a.build_only:
+            ask("Cinder still can't read Discord. Start Cinder again.", error=True)
+        return code
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
         if not a.build_only:
