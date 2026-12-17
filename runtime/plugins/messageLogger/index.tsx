@@ -32,13 +32,13 @@ const settings = definePluginSettings({
     },
     showEdits: {
         type: OptionType.BOOLEAN,
-        description: "Whether to show the previous text under edited messages",
+        description: "Whether to display edit history as part of message content",
         default: true,
     },
     ignoreBots: {
         type: OptionType.BOOLEAN,
         description: "Whether to ignore messages by bots",
-        default: false,
+        default: true,
     },
     ignoreSelf: {
         type: OptionType.BOOLEAN,

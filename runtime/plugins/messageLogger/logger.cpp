@@ -110,10 +110,15 @@ std::string now_iso() {
     return b;
 }
 
+bool own_message(const json& msg) {
+    const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
+    return a && !g_self_id.empty() && str(*a, "id") == g_self_id;
+}
+
 bool ignored(const json& msg) {
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
-    if (cinder_setting_bool("MessageLogger", "ignoreBots", false) && a->value("bot", false)) return true;
+    if (cinder_setting_bool("MessageLogger", "ignoreBots", true) && a->value("bot", false)) return true;
     if (cinder_setting_bool("MessageLogger", "ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
     return false;
 }
@@ -260,9 +265,9 @@ std::string mark_lines(const std::string& s, Mark mark, const char* suffix = "")
 // Old versions first (oldest at the top), each faded with "(edited)", then the current text.
 std::string compose(const json& hist, const std::string& current, bool deleted) {
     std::string out;
-    if (!g_styled) {
-        out = current;
-        for (const json& h : hist) out += "\n-# (edited) " + one_line(h.get<std::string>(), 300);
+    if (!g_styled) {   // Vencord's order: each old version above, ending in "(edited)"
+        for (const json& h : hist) out += "-# " + one_line(h.get<std::string>(), 300) + " (edited)\n";
+        out += current;
         if (deleted) out = (out.empty() ? std::string() : out + "\n") + "-# \xF0\x9F\x97\x91\xEF\xB8\x8F deleted";
         return out;
     }
@@ -336,6 +341,10 @@ std::string process(const std::string& t, const json& frame) {
         hist.push_back(before);
         c->full["_cinder_history"] = hist;
         if (!cinder_setting_bool("MessageLogger", "showEdits", true)) return {};
+        // Never put the history into the user's own message: Phoenix's edit box starts from the
+        // stored content, so editing it again would send the old versions to Discord as part of
+        // the new text. Logged above, shown as Discord shows it.
+        if (own_message(c->full) || g_self_id.empty()) return {};
         json nd = d;
         nd["content"] = compose(hist, after, false);
         json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", nd}};
@@ -375,7 +384,10 @@ bool msglog_wants(const std::string& t) {
 }
 
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
-    if (!msglog_wants(t) || !cinder_plugin_enabled("MessageLogger", true)) return {};
+    if (!msglog_wants(t)) return {};
+    // READY is read even while the plugin is off: the user's id decides which messages are their
+    // own once it is turned on (their own edits are never rewritten).
+    if (t != "READY" && !cinder_plugin_enabled("MessageLogger", true)) return {};
     json frame = json::parse(p, p + n, nullptr, false);
     std::lock_guard<std::mutex> lk(g_mu);
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
