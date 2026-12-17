@@ -69,4 +69,6 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"DontRoundMyTimestamps", start};
+// Portable: the bucket function's arguments and its out struct. Compared on 2.0.101652: the same
+// code, writing unit/has_count/count at +0x00/+0x08/+0x10.
+static NativePatch reg{"DontRoundMyTimestamps", start, true};
