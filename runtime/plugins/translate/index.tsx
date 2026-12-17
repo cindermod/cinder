@@ -88,6 +88,13 @@ const settings = definePluginSettings({
         default: false,
         hidden: true,
     },
+}, {
+    deeplApiKey: {
+        hidden() { return this.store.service !== "deepl" && this.store.service !== "deepl-pro"; }
+    },
+    kagiSession: {
+        hidden() { return this.store.service !== "kagi"; }
+    },
 });
 
 // Vencord: each service has its own language codes, so changing service resets the four languages.
