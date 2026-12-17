@@ -28,6 +28,7 @@ Counts: core 10, done 54, partial 20, n/a 13, stock 4, todo 5
 | ContextMenuAPI | core | `contextMenus` + `@api/ContextMenu`; `ContextMenuApi.openContextMenu` opens a plugin's menu as a Phoenix menu at the click (Phoenix's context menu opener in its hook table, the one the role menu uses; checked live with SpotifyControls) |
 | CopyEmojiMarkdown | done | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
+| CopyUserURLs | done | `runtime/plugins/copyUserURLs`: Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Not checked live yet |
 | CrashHandler | n/a | React crash recovery |
 | DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |
 | DynamicImageModalAPI | n/a | React modals |
@@ -67,6 +68,7 @@ Counts: core 10, done 54, partial 20, n/a 13, stock 4, todo 5
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
 | NoticesAPI | core | `@api/Notices` in Phoenix's notice bar (`core/notice.cpp`): text, colour, button and close, queued like Vencord's |
 | OpenInApp | done | `runtime/plugins/openInApp` |
+| OverrideForumDefaults | todo C | needs a native hook: Vencord patches the channel record's `getDefaultLayout()`/`getDefaultSortOrder()` (the data stays as the server sent it). Rewriting `default_forum_layout`/`default_sort_order` on channel objects instead would show the override as the server default in an admin's channel settings, and could send it back to Discord on save; it also could not cover media and game-invite channels, which Discord forces to grid before reading the default. No finder yet for Phoenix's forum default getter |
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; role icons and member avatars in the list; right-click a row for Vencord's role menu (Copy Role Color, View Role Icon, Copy Role ID; checked live) or user menu (Copy User ID); no "View As Role", no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
