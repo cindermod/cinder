@@ -411,6 +411,21 @@ ChannelStore, and the stores only get the cached guilds' channels after Cinder's
 (cinder/stores.js), which needs a gateway send hook the mac does not have. With the partial READY,
 cinder forge's channels are missing, so chatProps returns null and no button is drawn.
 
+## Cinder page: folders and Backup & Restore (platform/mac/backup_mac.mm)
+
+No Phoenix symbols. native_page.cpp's Windows code (ShellExecute, IFileDialog) has `#else` branches
+that call `mac_open_dir(which)` and `mac_backup_start(export)`. The page's "Open Cinder folder",
+"Open user plugins folder" and Backup & Restore rows are now built on both platforms; the status
+line comes from `mac_backup_status()` on the mac. Folders open in Finder (`NSWorkspace openURL:`).
+Export uses `NSSavePanel` and import uses `plat::pick_file` (`NSOpenPanel`), both `runModal` in a
+main-queue block after the click, then the same JSON handling as Windows: Cinder backups replace
+settings.json, Vencord backups go through `cinder_import_vencord`. **Checked live**: "Open user
+plugins folder" opened it ("open folder ...: ok"); the test build's `backup export <path>` /
+`backup import <path>` (the same functions without the panels) wrote `{"cinder": 1, "settings":
+...}` and read it back ("Settings imported." on the page); "Export Settings" opened the save panel
+("backup: export clicked", and the main queue waited in the modal panel). Choosing a file in the
+panels was not checked: the panels cannot be driven from the ssh test session.
+
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
 Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:

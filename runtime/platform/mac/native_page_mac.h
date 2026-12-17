@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include "platform/mac/guard_mac.h"
 
 #define __fastcall
@@ -36,3 +37,10 @@ void frame_mac_stats(long* ticks, long* forced, long* kicks);
 // Whether element trees (ui/native_page.cpp build_tree/tree_style) may run: only the
 // StyleRefinement fields checked on this build are written.
 bool native_tree_style_ok();
+
+// The Cinder page's folder buttons and Backup & Restore (platform/mac/backup_mac.mm): which 0 =
+// the Cinder folder, 1 = user plugins; the backup runs AppKit's file panels, its last result is
+// mac_backup_status().
+void mac_open_dir(int which);
+void mac_backup_start(bool do_export);
+std::string mac_backup_status();
