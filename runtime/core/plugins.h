@@ -47,13 +47,17 @@ PluginOption plugin_bool(const char* key, const char* description, bool def);
 // install() runs once at load, before JS starts; the hooks must check the plugin's enabled flag
 // (cinder_plugin_enabled) and settings (cinder_setting) themselves. The plugin's definition and
 // settings stay in its index.tsx.
+// portable: the hooks use only symbols from the map and the hooked functions' arguments (no struct
+// offsets of one build), and were compared on every build Cinder supports, so install() also runs
+// on builds whose struct offsets are not checked; the others wait for the checked build.
 struct NativePatch {
     const char* plugin;
     void (*install)();
-    NativePatch(const char* plugin, void (*install)());
+    bool portable;
+    NativePatch(const char* plugin, void (*install)(), bool portable = false);
 };
-// Runs every registered NativePatch's install().
-void cinder_install_native_patches();
+// Runs every registered NativePatch's install() (only the portable ones when portable_only).
+void cinder_install_native_patches(bool portable_only = false);
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
 // native.ts. The plugin calls it as VencordNative.pluginHelpers.<Plugin>.<name>(...args); fn gets

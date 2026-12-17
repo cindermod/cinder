@@ -47,4 +47,6 @@ void start() {
 
 }  // namespace
 
-static NativePatch reg{"SpotifyCrack", start};
+// Portable: compared on 2.0.101652, the poll still dispatches on the state byte at +0x330
+// (movzx eax, byte [rcx + 0x330]; jump table), so kState holds on both builds.
+static NativePatch reg{"SpotifyCrack", start, true};
