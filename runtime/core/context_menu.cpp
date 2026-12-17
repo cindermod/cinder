@@ -656,6 +656,18 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 
 bool context_menu_layout_known() { return kLabel && kId; }
 
+// ui/nav_menus.cpp proved where a fresh item of its own keeps its label and id (on a build where it
+// calls the item constructor without the baseline's wrapper): use that if the message menu has not
+// learned the layout yet; false if what it learned differs.
+bool context_menu_adopt_layout(size_t label, size_t id) {
+    if (kLabel && kId) return kLabel == label && kId == id;
+    kLabel = label;
+    kId = id;
+    g_layout_ok = true;
+    vp_log("menu: item layout from a nav menu item: label +%#zx, id +%#zx", kLabel, kId);
+    return true;
+}
+
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source) {
     std::lock_guard<std::mutex> lk(g_patches_mu);
     // A plugin registers from start(), which runs again each time it is re-enabled: keep one per

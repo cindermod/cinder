@@ -51,6 +51,8 @@ int phoenix_icon(const std::string& name);
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
 // Whether the menu item layout is known on this build (checked, or learned from built items).
 bool context_menu_layout_known();
+// Label and id offsets proven on an item nav_menus.cpp made itself (see context_menu.cpp).
+bool context_menu_adopt_layout(size_t label, size_t id);
 // Inside a menu item's action: the three arguments Phoenix passed to the click closure, so the
 // action can call Phoenix functions that need them. False outside a click.
 bool context_menu_click_args(void* args[3]);

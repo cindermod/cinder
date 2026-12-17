@@ -15,6 +15,13 @@
 // single dispatcher handles clicks by the item's id, so ours carry a "cinder:" id and the
 // dispatcher hook runs them.
 //
+// 2.0.101652 grew the items (0x218, server records 0x498), inlined both Vec::push functions into
+// the builders and calls the item constructor without the old (out, label, u64) wrapper. There
+// Cinder pushes as the builders do (the list's grow_one when full, then a move), calls the
+// constructor with the u64 as its fifth argument, and proves each item it makes by reading back
+// its label and the u64 in its closure before using it. Only the user, channel, group DM and
+// server menus run on such a build; the others keep to the baseline.
+//
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/symbols.h"
@@ -52,7 +59,8 @@ using fn20 = u64(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
-          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD, kFns };
+          CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
+          GROW_A, GROW_B, ITEM_INNER, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
     "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
@@ -69,6 +77,12 @@ const char* const kDef[kFns] = {
     // (out Vec<MenuItem>, &message, ...): a search result's menu (Pin, Mark Unread, Copy Message Link,
     // Delete, Copy Message ID, Copy Author ID); called by the result's right-click handler 0xa05940
     "menu_search_result_build",
+    // RawVec::grow_one(&vec) of the user/channel item list and of the server menu's record list:
+    // where the builders push inline (2.0.101652), Cinder pushes with these
+    "menu_items_grow", "menu_guild_items_grow",
+    // (out, &label, flag, flag, u64 on the stack): the constructor menu_item_new_u64 wraps, called
+    // directly where there is no wrapper (2.0.101652)
+    "menu_item_new_inner",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -78,11 +92,13 @@ fn20 g_orig[kFns];
 // items. 0x210 and 0x488 on 2.0.101321. The buffers below hold up to kItemMax.
 size_t g_item_a = 0x210, g_item_b = 0x488;
 constexpr size_t kItemMax = 0x800;
-constexpr size_t kAId = 0xc8, kAVtable = 0x18;
+constexpr size_t kAId = 0xc8, kAVtable = 0x18, kAData = 0x10, kALabel = 0xb0;
 constexpr size_t kBId = 0x1a0, kBLabel = 0x1b8;
 const char kGuildPrefix[] = "cinder:";
 
 bool g_failed_a = false, g_failed_b = false;   // a layout surprise turns that kind of menu off
+bool g_inline_a = false, g_inline_b = false;   // no push function: Cinder pushes (push_item)
+bool g_inner = false;                          // no wrapper: the constructor itself (new_item_a)
 
 // ---- which menu is being built (per UI thread)
 struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
@@ -198,11 +214,53 @@ bool read_bytes(const void* p, void* out, size_t n) {
 using item_new_t = uint8_t*(__fastcall*)(uint8_t* out, const uint8_t* label, u64 capture, u64 flag);
 using push_t = void(__fastcall*)(void* vec, uint8_t* item);
 using guild_item_new_t = uint8_t*(__fastcall*)(uint8_t* out, const char* id, size_t id_len, const uint8_t* label);
+using item_new5_t = uint8_t*(__fastcall*)(uint8_t* out, const uint8_t* label, u64 flag_a, u64 flag_b, u64 capture);
+using grow_t = void(__fastcall*)(void* vec);
 
 // The Vec {cap, ptr, len} the builder fills looks like one (a menu has tens of items, not thousands).
 bool plausible_vec(void* vec) {
     const u64* v = (const u64*)vec;
     return vec && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
+}
+
+// Moves an item onto a builder's Vec {cap, ptr, len}: with Phoenix's push function, or where the
+// builders push inline, as they do (grow_one when full, then the item's bytes, len + 1).
+void push_item(void* vec, uint8_t* item, Fn push, Fn grow, bool inline_push, size_t size) {
+    if (!inline_push) {
+        ((push_t)g_fn[push])(vec, item);
+        return;
+    }
+    u64* v = (u64*)vec;
+    if (v[2] == v[0]) ((grow_t)g_fn[grow])(vec);
+    memcpy((uint8_t*)v[1] + v[2] * size, item, size);
+    v[2]++;
+}
+
+// A fresh user/channel menu item in buf, labelled `text`, its click capturing `capture`; false (and
+// those menus off) if it is not as expected. The stock closure leaks once then: better than pushing
+// a bad item.
+bool new_item_a(uint8_t* buf, const char* text, u64 capture, const char* what) {
+    uint8_t label[24] = {};
+    label[0] = 24;   // SmolStr: &'static str (convert() sets the real label)
+    *(const char**)(label + 8) = text;
+    *(u64*)(label + 16) = strlen(text);
+    if (g_inner) ((item_new5_t)g_fn[ITEM_INNER])(buf, label, 0, 0, capture);
+    else ((item_new_t)g_fn[ITEM_NEW])(buf, label, capture, 0);
+    // A fresh item: plain (tag 2), id None, a click closure with a vtable.
+    bool ok = *(u64*)buf == 2 && buf[kAId] == 0xff && *(u64*)(buf + kAVtable);
+    if (ok && g_inner) {
+        // Not the baseline's call: our label where the item keeps it, and the u64 in the closure's
+        // RcBox {strong, weak, value}. Then the label and id offsets hold for converting it.
+        u64 rc = *(u64*)(buf + kAData), v = ~capture;
+        ok = buf[kALabel] == 24 && *(const char**)(buf + kALabel + 8) == text && rc > 0x10000 &&
+             read_bytes((const void*)(rc + 0x10), &v, sizeof v) && v == capture &&
+             context_menu_adopt_layout(kALabel, kAId);
+    }
+    if (!ok) {
+        g_failed_a = true;
+        vp_log("menus: unexpected item layout, plugin items in %s off", what);
+    }
+    return ok;
 }
 
 // ---- user, channel and group DM menus (0x210-byte items)
@@ -212,18 +270,7 @@ void append_a(void* vec, const Ctx& c) {
     for (const Item& it : items) {
         alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
-        uint8_t label[24] = {};
-        label[0] = 24;   // SmolStr: &'static str (convert() sets the real label)
-        const char* text = intern(it.label);
-        *(const char**)(label + 8) = text;
-        *(u64*)(label + 16) = strlen(text);
-        ((item_new_t)g_fn[ITEM_NEW])(buf, label, c.a, 0);
-        // A fresh item: plain (tag 2), id None, a click closure with a vtable.
-        if (*(u64*)buf != 2 || buf[kAId] != 0xff || !*(u64*)(buf + kAVtable)) {
-            g_failed_a = true;
-            vp_log("menus: unexpected item layout, plugin items in user/channel menus off");
-            return;   // the stock closure leaks once; better than pushing a bad item
-        }
+        if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
         m.id = it.id.substr(0, 23);
         m.label = it.label;
@@ -237,7 +284,7 @@ void append_a(void* vec, const Ctx& c) {
             else run_item(nav, plugin, id, native);
         };
         context_menu_convert_item(buf, m);
-        ((push_t)g_fn[PUSH_A])(vec, buf);   // moves the item into the Vec
+        push_item(vec, buf, PUSH_A, GROW_A, g_inline_a, g_item_a);   // moves the item into the Vec
     }
 }
 
@@ -319,22 +366,12 @@ void append_message_items(void* vec, u64 message) {
     for (const MenuItem& src : context_menu_message_items(message)) {
         alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
-        uint8_t label[24] = {};
-        label[0] = 24;
-        const char* text = intern(src.label);
-        *(const char**)(label + 8) = text;
-        *(u64*)(label + 16) = strlen(text);
-        ((item_new_t)g_fn[ITEM_NEW])(buf, label, message, 0);
-        if (*(u64*)buf != 2 || buf[kAId] != 0xff || !*(u64*)(buf + kAVtable)) {
-            g_failed_a = true;
-            vp_log("menus: unexpected item layout, plugin items in menus off");
-            return;
-        }
+        if (!new_item_a(buf, intern(src.label), message, "menus")) return;
         MenuItem m = src;
         auto action = src.action;
         m.action = [action, message](uint64_t) { if (action) action(message); };
         context_menu_convert_item(buf, m);
-        ((push_t)g_fn[PUSH_A])(vec, buf);
+        push_item(vec, buf, PUSH_A, GROW_A, g_inline_a, g_item_a);
     }
 }
 
@@ -381,7 +418,8 @@ void append_b(void* vec, const Ctx& c) {
         alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
         ((guild_item_new_t)g_fn[GUILD_ITEM_NEW])(buf, id.data(), id.size(), label);
-        if (*(u64*)buf != ~0ull || buf[kBLabel] != 24) {
+        // Where Cinder pushes itself (2.0.101652) the label is read back too.
+        if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_inline_b && *(const char**)(buf + kBLabel + 8) != text)) {
             g_failed_b = true;
             vp_log("menus: unexpected server menu record, plugin items in server menus off");
             return;
@@ -391,7 +429,7 @@ void append_b(void* vec, const Ctx& c) {
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
             g_guild_actions[id] = {it.plugin, it.id, it.native};
         }
-        ((push_t)g_fn[PUSH_B])(vec, buf);
+        push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
 }
 
@@ -590,6 +628,36 @@ bool learn_stride(const uint8_t* fn, size_t& size, const char* what) {
     return true;
 }
 
+// The element size of a RawVec::grow_one: `sub rsp, 0x28; mov rdx, [rcx]; mov qword ptr
+// [rsp + 0x20], size`; 0 if fn does not start so.
+size_t grow_stride(const uint8_t* fn) {
+    static const uint8_t head[] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x11, 0x48, 0xc7, 0x44, 0x24, 0x20};
+    uint8_t code[sizeof head + 4];
+    if (!fn || !read_bytes(fn, code, sizeof code) || memcmp(code, head, sizeof head) != 0) return 0;
+    uint32_t v = *(const uint32_t*)(code + sizeof head);
+    return v <= kItemMax ? v : 0;
+}
+
+// How items get onto a menu's list: Phoenix's push function (2.0.101321), else where the builders
+// push inline, Cinder's push with the list's grow_one, its item size one of the sizes Cinder knows
+// (`known`: the baseline's and 2.0.101652's).
+bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& inline_push, const char* what) {
+    if (g_fn[push]) return learn_stride(g_fn[push], size, what);
+    size_t v = grow_stride(g_fn[grow]);
+    if (!v) {
+        vp_log("menus: %s: no push function and no grow_one with an item size, those menus off", what);
+        return false;
+    }
+    if (v != known[0] && v != known[1]) {
+        vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, v);
+        return false;
+    }
+    if (v != size) vp_log("menus: %s items are %#zx bytes on this build (%#zx on the baseline), pushed by Cinder", what, v, size);
+    size = v;
+    inline_push = true;
+    return true;
+}
+
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
     if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
@@ -615,9 +683,17 @@ bool nav_menus_install() {
         if (g_fn[f]) found++;
         else vp_log("menus: %s not found on this build", kDef[f]);
     }
-    bool a = g_fn[ITEM_NEW] && g_fn[PUSH_A] && g_fn[FINISH_A] && learn_stride(g_fn[PUSH_A], g_item_a, "user/channel");
-    bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] && g_fn[PUSH_B] &&
-             learn_stride(g_fn[PUSH_B], g_item_b, "server");
+    // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
+    // the constructor itself (new_item_a proves each item it makes).
+    g_inner = !g_fn[ITEM_NEW] && g_fn[ITEM_INNER];
+    static const size_t kSizesA[2] = {0x210, 0x218}, kSizesB[2] = {0x488, 0x498};
+    bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
+             learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
+    bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
+             (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    // The emoji, role, profile "..." and search result menus are only known on the baseline.
+    const bool rest = cinder_is_baseline();
+    if (!rest) vp_log("menus: on this build only the user, channel, group DM and server menus take plugin items");
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&
@@ -629,17 +705,17 @@ bool nav_menus_install() {
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
         hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
         menus++;
-    if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
+    if (rest && g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
         menus++;
-    if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
+    if (rest && a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
         MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
         if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
-    if (a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
-    if (a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
+    if (rest && a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
+    if (rest && a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
     vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
