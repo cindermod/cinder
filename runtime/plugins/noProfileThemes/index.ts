@@ -24,6 +24,9 @@ import { UserStore } from "@webpack/common";
 
 // Discord's PremiumTypes: NONE 0, TIER_1 1 (Nitro Classic), TIER_2 2 (Nitro), TIER_0 3 (Nitro Basic).
 const TIER_1 = 1, TIER_2 = 2;
+// Report other users' TIER_2 as TIER_1 (Vencord's change, see above). Off: only theme_colors are
+// cleared, for when Phoenix turns out not to gate themes on premium_type.
+const LOWER_PREMIUM_TIER = true;
 
 export default definePlugin({
     name: "NoProfileThemes",
@@ -38,7 +41,7 @@ export default definePlugin({
             const me = UserStore.getCurrentUser()?.id;
             if (!me || body.user?.id === me) return;
             let changed = false;
-            if (body.premium_type === TIER_2) { body.premium_type = TIER_1; changed = true; }
+            if (LOWER_PREMIUM_TIER && body.premium_type === TIER_2) { body.premium_type = TIER_1; changed = true; }
             for (const profile of [body.user_profile, body.guild_member_profile])
                 if (profile?.theme_colors != null) { profile.theme_colors = null; changed = true; }
             return changed ? body : undefined;
