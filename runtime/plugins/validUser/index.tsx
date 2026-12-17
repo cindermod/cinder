@@ -45,15 +45,24 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
     if (inFlight.has(key)) return;
     inFlight.add(key);
     try {
-        const found: any[] = [], missing: string[] = [];
+        const found: any[] = [], missing: string[] = [], failed: string[] = [];
         for (const id of ids) {
-            try {
-                const user = await UserUtils.getUser(id);
-                if (user?.id) found.push(user);
-                else missing.push(id);
-            } catch (error: any) {
-                logger.warn(`Could not load user ${id}:`, error?.message ?? error);
-                missing.push(id);
+            // Like Vencord: a rate-limited request is tried again after a wait (Cinder's REST reports
+            // a rate limit or network failure as status 0, without retry_after, so 1s as in Vencord).
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    const user = await UserUtils.getUser(id);
+                    if (user?.id) found.push(user);
+                    else missing.push(id);
+                } catch (error: any) {
+                    if ((error?.status === 0 || error?.status === 429) && attempt < 2) {
+                        await sleep((error.body?.retry_after ?? 1) * 1000);
+                        continue;
+                    }
+                    logger.warn(`Could not load user ${id}:`, error?.message ?? error);
+                    (error?.status === 404 ? missing : failed).push(id);
+                }
+                break;
             }
             await sleep(300);
         }
@@ -76,6 +85,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
 
         const lines = found.map(u => `@${u.username} (${u.global_name ?? u.globalName ?? u.username}) · ${u.id}`);
         if (missing.length) lines.push(`Unknown user: ${missing.join(", ")}`);
+        if (failed.length) lines.push(`Could not load (try again): ${failed.join(", ")}`);
         showNotification({ title: "Mentioned users", body: lines.join("\n") || "No users found" });
     } finally {
         inFlight.delete(key);
