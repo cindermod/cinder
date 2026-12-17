@@ -50,7 +50,11 @@ void drain(void* app) {
         g_pending = false;
     }
     for (Item& it : items) {
-        if (show_one(app, it)) continue;
+        if (show_one(app, it)) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 3) vp_log("toast: shown \"%.40s\"", it.text.c_str());
+            continue;
+        }
         vp_log("toast: could not show \"%.40s\", toasts off", it.text.c_str());
         g_off = true;   // a fault leaves Phoenix's state unknown: stop calling into it
         break;
@@ -93,8 +97,8 @@ void toast_show(const std::string& text, int kind) {
         g_queue.push_back({text.substr(0, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
         g_pending = true;
     }
-    // The UI thread drains on its next frame. On macOS this redraw only reaches a window once the
-    // settings view has rendered (native_page_mac.cpp); otherwise the toast waits for Phoenix's
-    // next frame (any input or update).
+    // The UI thread drains on its next frame, which this forces (platform/mac/frame_mac.mm). On a
+    // build without window_request_frame the toast waits for Phoenix's next frame (any input or
+    // update).
     native_page_request_redraw();
 }

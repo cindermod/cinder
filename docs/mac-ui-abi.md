@@ -247,9 +247,8 @@ the mac entry takes them as full registers and narrows them in C.
 Target `{0, _, _}` (every window) is what Phoenix's own callers pass on the mac too (0x408c82c,
 0x5cab8ac: `str xzr, [sp, #N]; add x0, sp, #N`). **Checked live**: `toast 1 <text>` (heap SmolStr)
 and `toast 2 <text>` (inline) from the test driver show Phoenix's toast with the CircleCheck and
-CircleError icons. The toast is shown from the theme_current detour, so it appears on the next
-frame Phoenix renders; `native_page_request_redraw` only forces one once the settings view has
-rendered (App::notify needs a view entity).
+CircleError icons. The toast is shown from the theme_current detour, inside a frame that
+`native_page_request_redraw` forces (see Frames below), so it appears at once on any page.
 
 ## Notices (platform/mac/notice_mac.cpp)
 
@@ -272,8 +271,40 @@ there), +0x90 colour. Strings for set are allocated with `rust_alloc(len, 1)`.
 
 **Checked live**: `notice 2 <text>` from the test driver shows the brand-coloured bar with
 Cinder's text and a "Test" button; clicking Test fires the listener ("button"), the close button
-clears it without Phoenix's dismiss ("close"); no crash. The notice appears on the next frame the
-notice list renders (a navigation or other UI change), like toasts.
+clears it without Phoenix's dismiss ("close"); no crash. The notice appears, and `notice clear` removes
+it, at once on the Friends page with the settings never opened (forced frames, below).
+
+## Frames (platform/mac/frame_mac.mm)
+
+The mac counterpart of the Windows runtime's `0x405` post (gpui's "force update window" message,
+which draws with `force_render`).
+
+| symbol | mac RVA | mac ABI | anchor |
+|---|---|---|---|
+| `window_request_frame` | 0xa0b1100 | call_mut of the per-frame closure Window::new gives the platform window (`on_request_frame`): `x0 = &mut env` (0x120 bytes), `x1 = &RequestFrameOptions` (moved in; 0x18 bytes) | the one function referencing both "deferring window draw request while the App is borrowed" and "frame duration"; checked to sit after its call_once shim 0xa0b9554 (which copies the options `ldr q0, [x1]; ldr x8, [x1, #0x10]` and calls it) in the FnMut vtable {drop 0xa043a5c, 0x120, 8, call_once, call_mut} at 0x18dc8c50 |
+
+RequestFrameOptions in Discord's fork: a time at +0 (u64) / +8 (u32), then bytes at +0x10
+(require_presentation: it decides the present path, `w25`), **+0x11 (force_render)** and +0x12.
+Field `request_frame_force` = 0x11, read from the code: when the App is borrowed the closure logs
+"deferring ..." and keeps the byte in the env (`ldrb w8, [x24, #0x11]; ldrb w9, [x21, #0x118];
+orr; strb w8, [x21, #0x118]`, x24 = options, x21 = env); the next call takes it back (`ldrb w8,
+[x21, #0x118]; strb wzr, [x21, #0x118]; ldrb w9, [x24, #0x11]; csinc` into `[sp, #0x4f]`). The draw
+test (0xa0b19d0..0xa0b1a30) draws when an atomic request flag (`swpalb` on
+`[[env+0x100]+0x10]+0x10`), the invalidator's dirty byte (`[[env+0xe8]] + 0x71`, behind a RefCell
+check) or `[sp, #0x4f]` is set: upstream gpui's `invalidator.is_dirty() || force_render`.
+
+frame_mac.mm hooks the call_mut: while a redraw is wanted (3 frames per request) it sets the byte
+in the caller's options and calls the original, so the draw runs in the closure's own App update
+(with its borrow check and effect flush). If frames don't come on their own within 50 ms (no
+display link: the window is hidden, or the session is not on screen as in the ssh tests), it calls
+`[layer setNeedsDisplay]` on the GPUI view of each visible window (AppKit then calls
+`displayLayer:`, which calls the closure), up to 8 times per request.
+
+**Checked live** (ssh session, display link not running, settings never opened, Friends page):
+`toast 1 <text>` gave one kick, one forced frame, "toast: shown", and the toast was in the next
+grabbed frame without any input; `notice 2 <text>` and `notice clear` likewise. Not checkable
+here: whether gpui's display link ticks while an on-screen window is idle (then no kick is needed);
+either way the forced byte is used by the next closure call.
 
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
@@ -292,7 +323,7 @@ own pitch: Phoenix's rows are 12 px lines with a 4 px gap, the slot follows the 
 
 | Windows symbol | why |
 |---|---|
-| `ui_gpui_wndproc` | It is the Win32 WndProc. gpui's macOS platform layer has none. native_page.cpp uses it to find the redraw token offset (`find_token_offset`), so the mac runtime needs a different source for that token. Not located here. |
+| `ui_gpui_wndproc` | It is the Win32 WndProc. gpui's macOS platform layer has none. native_page.cpp uses it to find the redraw token offset (`find_token_offset`) for the 0x405 post; the mac runtime forces frames through `window_request_frame` instead (see Frames). |
 | `ui_alloc_or_oom` | Not found: a search for its shape (`cbz size; bl alloc; cbz x0; bl handle_alloc_error`) found nothing on the mac build. It is probably inlined, but that was not confirmed. `rust_alloc` is mapped instead: `__rust_alloc(size, align)`, the function before `__rust_dealloc` that uses the same allocator static (0x192edac0; it is a byte-counting wrapper). Note the **swapped argument order**. The runtime must not call it with size 0 (return `align` as the dangling pointer instead, as alloc_or_oom did) and must handle null (OOM). |
 | `ui_switch_label`, `ui_switch_description` | Inlined into callers, as on Windows 2.0.101652. native_page.cpp already falls back to `ui_switch_inner_label`/`_description`. |
 | `message_menu_next` | No Iterator::next over the menu pairs: it is inlined into `message_menu_collect` and Vec::extend, as on Windows 2.0.101652. |

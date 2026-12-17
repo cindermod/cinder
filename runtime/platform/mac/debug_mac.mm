@@ -13,7 +13,8 @@
 //   key <code>         one key press by virtual key code (51 delete, 36 return, 53 escape)
 //   settings           the app menu's item with the key equivalent "," (User Settings)
 //   activate           bring this app and its main window to the front
-//   redraw             native_page_request_redraw() (App::notify on the settings view)
+//   redraw             native_page_request_redraw() (forced frames, App::notify on the settings view)
+//   frames             request-frame closure calls, forced frames and layer kicks so far
 //   count              how many settings bodies were built so far
 //   slot <name>        the JSON of a plugin element slot
 //   draw [n]           make GPUI draw n frames now (its display link does not run while this
@@ -30,6 +31,7 @@
 #include "core/platform.h"
 #include "json.hpp"
 #include "ui/native_page.h"
+#include "platform/mac/native_page_mac.h"
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
@@ -312,6 +314,10 @@ void run(const std::string& line) {
     } else if (cmd == "redraw") {
         native_page_request_redraw();
         vp_log("debug: redraw requested");
+    } else if (cmd == "frames") {
+        long t = 0, f = 0, k = 0;
+        frame_mac_stats(&t, &f, &k);
+        vp_log("debug: frames: %ld request-frame calls, %ld forced, %ld kicks (ready %d)", t, f, k, (int)frame_mac_ready());
     } else if (cmd == "count") {
         vp_log("debug: settings bodies built: %ld", settings_entry_mac_dispatches());
     } else if (cmd == "slot") {

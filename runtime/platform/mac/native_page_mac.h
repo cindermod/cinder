@@ -27,6 +27,12 @@ void* mac_alloc(size_t align, size_t size);
 bool mac_redraw_init();
 void mac_redraw_note_view(void* cx);
 
+// Forced frames (platform/mac/frame_mac.mm): from any thread, the next frames of every GPUI window
+// draw in full, as after the Windows runtime's 0x405 post. A no-op when its symbols are missing.
+void frame_mac_request();
+bool frame_mac_ready();
+void frame_mac_stats(long* ticks, long* forced, long* kicks);
+
 // Whether element trees (ui/native_page.cpp build_tree/tree_style) may run: only the
 // StyleRefinement fields checked on this build are written.
 bool native_tree_style_ok();

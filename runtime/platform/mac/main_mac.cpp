@@ -34,6 +34,7 @@ void settings_entry_mac_install();                                   // platform
 bool context_menu_install();                                         // core/context_menu.cpp
 bool toast_install(uint8_t* exe);                                    // platform/mac/toast_mac.cpp
 bool notice_install(uint8_t* exe);                                   // platform/mac/notice_mac.cpp
+bool frame_mac_install();                                            // platform/mac/frame_mac.mm
 void debug_mac_start();                                              // platform/mac/debug_mac.mm (test builds)
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
@@ -143,6 +144,7 @@ void install_hooks() {
     notify_mac_install();
     settings_entry_mac_install();
     context_menu_install();
+    frame_mac_install();
     toast_install(exe);
     notice_install(exe);
 }

@@ -120,9 +120,12 @@ void mac_redraw_note_view(void* cx) {
     g_view = (uint64_t)id[0] | (uint64_t)id[1] << 32;
 }
 
-// From any thread: queued to the main queue, where it runs between GPUI's own tasks (the App is
-// not borrowed there; it lives as long as the process). Several requests make one notify.
+// From any thread. Forces the next frames of every window (platform/mac/frame_mac.mm, the
+// counterpart of the Windows 0x405 post), and notifies the settings view once one has rendered:
+// queued to the main queue, where it runs between GPUI's own tasks (the App is not borrowed
+// there; it lives as long as the process). Several requests make one notify.
 void native_page_request_redraw() {
+    frame_mac_request();
     if (!g_notify || !g_app.load() || !g_view.load()) return;
     if (g_redraw_queued.exchange(true)) return;
     dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void*) {
