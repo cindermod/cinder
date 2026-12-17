@@ -26,9 +26,6 @@ bool notice_available() { return false; }
 void notice_show(uint64_t, const std::string&, const std::string&, int) {}
 void notice_clear(uint64_t) {}
 void notice_set_listener(NoticeListener) {}
-// core/toast.cpp
-bool toast_available() { return false; }
-void toast_show(const std::string&, int) {}
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }
