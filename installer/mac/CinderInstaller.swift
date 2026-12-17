@@ -207,8 +207,8 @@ let waitCancelPath = cinderHome + "/wait-cancel"   // tells a waiting Cinder (--
 
 /// System Settings at Files & Folders, and the app selected in Finder (to drag into Full Disk Access).
 func openPrivacySettings(reveal app: String) {
-    runTool("/usr/bin/open", [privacyURL])
     if exists(app) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app)]) }
+    runTool("/usr/bin/open", [privacyURL])   // last, so Settings is in front
 }
 
 func readProgress() -> (Int, String)? {
@@ -234,6 +234,9 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     runTool("/usr/bin/xattr", ["-dr", "com.apple.quarantine", fresh])
 
     r.status("Replacing the old version...")
+    // The main executable carries the ad-hoc signature, so equal bytes mean the same code identity.
+    let exe = "/Contents/MacOS/Cinder"
+    let sameCode = fm.contentsEqual(atPath: installedApp + exe, andPath: fresh + exe)
     if exists(installedApp) {
         do {
             try fm.createDirectory(atPath: old, withIntermediateDirectories: true)
@@ -252,11 +255,33 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     runTool("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
             ["-f", installedApp])
     if dock { r.status("Adding Cinder to the Dock..."); addToDock() }
+    // Cinder is ad-hoc signed: a new build has a new code requirement, and macOS keeps answering
+    // from the old build's entry ("Failed to match existing code requirement"), even if the user
+    // turned it on. When the code changed, clear Cinder's own entry so the next read makes a fresh
+    // one the user can turn on. (Same bytes, e.g. Repair with the same installer: keep it.)
+    if !sameCode {
+        runTool("/usr/bin/tccutil", ["reset", "SystemPolicyAppDataDetailed", "dev.inimi.cinder"])
+    }
 
     r.status("Preparing Discord (first start): starting...")
     try? fm.removeItem(atPath: progressPath)
     try? fm.removeItem(atPath: resultPath)
     try? fm.removeItem(atPath: waitCancelPath)
+    let start = Date()
+    var attempt = 0
+    while true {
+        attempt += 1
+        if let done = runFirstBuild(direct: direct, since: start, r) { return done }
+        // Cinder ended while still blocked, but nobody cancelled and time is left: System Settings
+        // may have quit it ("Quit & Reopen") right after the user allowed it. Run it once more.
+        if attempt >= 2 || readResult()?.0 != "blocked" || exists(waitCancelPath)
+            || Date().timeIntervalSince(start) > 9 * 60 { break }
+    }
+    return firstBuildOutcome(dock: dock)
+}
+
+/// One `Cinder --build-only` run, shown step by step. Non-nil: the final result text already.
+func runFirstBuild(direct: Bool, since start: Date, _ r: Reporter) -> String? {
     // The build reads Discord's folder, which macOS guards. Started through LaunchServices it runs
     // as Cinder (its own responsible app), so the OK the user gives is Cinder's, the one every start
     // needs; this installer (often run from the DMG) never needs one. When blocked, Cinder writes
@@ -278,7 +303,6 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     // Show each step of the build as the launcher reports it, so the window never looks stuck.
     var last: (Int, String)? = nil
     var waiting = false
-    let start = Date()
     while p.isRunning && Date().timeIntervalSince(start) < 15 * 60 {
         usleep(300_000)
         let blocked = readResult()?.0 == "blocked"
@@ -298,6 +322,10 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     if p.isRunning { p.terminate() }
     p.waitUntilExit()
     r.percent(-1)
+    return nil
+}
+
+func firstBuildOutcome(dock: Bool) -> String {
     switch readResult() {
     case ("ok", _)?: break
     case ("blocked", _)?:
@@ -834,8 +862,8 @@ final class WaitDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let shot = arg("--snapshot") { snapshot(content, shot) }
     }
     @objc func openSettings() {
-        if let u = arg("--url") { runTool("/usr/bin/open", [u]) }
         if let app = arg("--reveal"), exists(app) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app)]) }
+        if let u = arg("--url") { runTool("/usr/bin/open", [u]) }   // last, so Settings is in front
         spinner.isHidden = false
         spinner.startAnimation(nil)
         note.stringValue = "Waiting for your OK..."
