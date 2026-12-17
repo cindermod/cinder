@@ -81,11 +81,11 @@ silently:
 
 - The launcher turns the error into a clear message ("blocked", in `build-result.txt` and
   `launcher.log`) with a button that opens System Settings > Privacy & Security > Full Disk
-  Access. Turning Cinder on there lets it read the folder. It never says "Discord is not
+  Access. Turning Cinder on there should let it read the folder (not verified yet, see below). It never says "Discord is not
   installed" in this case.
 - The installer runs the first build through LaunchServices (`open -W -n Cinder.app --args
-  --build-only`), so the permission is asked for and remembered for Cinder.app, not for the
-  installer. When the build is blocked it shows the same advice.
+  --build-only`), so the permission is attributed to Cinder.app, not to the
+  installer (whether macOS then prompts is not verified yet). When the build is blocked it shows the same advice.
 
 Not verified yet: whether a normal, logged-in (foreground) user gets a prompt or sees Cinder
 listed in Full Disk Access, and whether Full Disk Access is the narrowest switch that works.
