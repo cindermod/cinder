@@ -2,8 +2,10 @@
 #include "plugins/messageLogger/logger.h"
 #include "core/settings.h"
 #include "json.hpp"
+#include <windows.h>
 #include <cstdio>
 #include <string>
+void vp_log(const char*, ...) {}
 static int fails = 0;
 static std::string feed(const char* t, const std::string& frame) {
     return msglog_on_event(t, (const uint8_t*)frame.data(), frame.size());
@@ -14,20 +16,20 @@ int main() {
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
     msglog_open(L"msglog_test.jsonl");
-    feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"42"}}})J");
+    feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
     check(feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","s":5,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800","content":"hello there","timestamp":"2026-12-14T01:00:00Z","author":{"id":"42","username":"alice","global_name":"Alice"},"attachments":[{"id":"1","filename":"cat.png","url":"https://cdn/cat.png","size":123}],"embeds":[],"mentions":[{"id":"7"}]}})J").empty(), "create passes through");
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"112","channel_id":"901","content":"dm text","author":{"id":"43","username":"bob"}}})J");
     check(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"111","channel_id":"900","embeds":[{"type":"image"}]}})J").empty(), "unfurl passes through");
     std::string e = feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","s":6,"op":0,"d":{"id":"111","channel_id":"900","content":"hello there (edited)","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J");
     auto ej = nlohmann::json::parse(e, nullptr, false);
     check(!ej.is_discarded() && ej["t"] == "MESSAGE_UPDATE" && ej["s"] == 6 &&
-          ej["d"]["content"] == "hello there (edited)\n-# (edited) hello there", "edit shows old text");
+          ej["d"]["content"] == "-# hello there (edited)\nhello there (edited)", "edit shows old text above");
     std::string d = feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","s":7,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800"}})J");
     auto dj = nlohmann::json::parse(d, nullptr, false);
     check(!dj.is_discarded() && dj["t"] == "MESSAGE_UPDATE" && dj["s"] == 7 && dj["d"]["id"] == "111" &&
           dj["d"]["author"]["username"] == "alice" && dj["d"]["attachments"].size() == 1 &&
           !dj["d"].contains("_cinder_history") && !dj["d"].contains("_cinder_deleted") &&
-          dj["d"]["content"].get<std::string>().find("hello there (edited)\n-# (edited) hello there\n-# ") == 0, "delete becomes update");
+          dj["d"]["content"].get<std::string>().find("-# hello there (edited)\nhello there (edited)\n-# ") == 0, "delete becomes update");
     printf("     %s\n", dj.dump().c_str());
     check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"111","channel_id":"900"}})J").empty(), "second delete passes through");
     check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"999","channel_id":"900"}})J").empty(), "uncached delete passes through");
@@ -40,10 +42,13 @@ int main() {
     fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":false}}})", f); fclose(f);
     Sleep(1100);
     check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"113","channel_id":"900"}})J").empty(), "showDeleted=false respected");
+    // own message: the edit is logged but the frame is left alone (the edit box starts from it)
+    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"114","channel_id":"900","content":"mine","author":{"id":"41","username":"me"}}})J");
+    check(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"114","channel_id":"900","content":"mine2","author":{"id":"41","username":"me"}}})J").empty(), "own edit not rewritten");
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten);
-    check(s.deletes_logged == 4 && s.deletes_uncached == 1 && s.edits_logged == 1 && s.parse_errors == 1 && s.frames_rewritten == 2, "stats");
+    check(s.deletes_logged == 4 && s.deletes_uncached == 1 && s.edits_logged == 2 && s.parse_errors == 1 && s.frames_rewritten == 2, "stats");
     // styled mode (paint hook live): old versions above, invisible line-end markers, no text badges
     f = _wfopen(L"settings_test.json", L"wb");
     fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":true}}})", f); fclose(f);
