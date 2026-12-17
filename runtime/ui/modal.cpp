@@ -221,12 +221,16 @@ double g_build_ms = 0, g_build_max = 0;   // CINDER_DIAG: render_modal's own tim
 uint32_t g_build_n = 0;
 bool g_frame_diag = false;   // CINDER_DIAG (Linux: set in modal_install)
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app);
+std::chrono::steady_clock::time_point g_frame_t0, g_build_t0, g_build_t1;   // CINDER_DIAG
+bool g_built_this_frame = false;
 void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     if (!g_frame_diag) return render_modal_inner(out, h, window, app);
-    auto t0 = std::chrono::steady_clock::now();
+    g_build_t0 = std::chrono::steady_clock::now();
     void* r = render_modal_inner(out, h, window, app);
-    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    g_build_t1 = std::chrono::steady_clock::now();
+    double ms = std::chrono::duration<double, std::milli>(g_build_t1 - g_build_t0).count();
     g_build_ms += ms; g_build_n++; if (ms > g_build_max) g_build_max = ms;
+    g_built_this_frame = true;
     return r;
 }
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
@@ -382,28 +386,42 @@ void redraw_modal(void* app) {
     else g_refresh(app);
 }
 
-// CINDER_DIAG: while a modal is open, the time of each frame, split by whether Cinder asked for it
-// (a scroll redraw) or not, and render_modal's own time; logged every 2 s that had a redraw.
-struct FrameDiag { uint32_t n[2] = {0, 0}; double ms[2] = {0, 0}, max[2] = {0, 0}; uint64_t since = 0; } g_fd;
-bool g_refreshed = false;
-void frame_diag(double ms) {
-    int k = g_refreshed ? 1 : 0;
-    g_refreshed = false;
-    g_fd.n[k]++; g_fd.ms[k] += ms; if (ms > g_fd.max[k]) g_fd.max[k] = ms;
+// CINDER_DIAG: the time of every frame that draws (> 1 ms), in three kinds: no Cinder modal open,
+// a modal open, and a modal's scroll redraw; with render_modal's own time. Logged every 2 s that drew.
+struct FrameDiag { uint32_t n[3] = {}, slow[3] = {}, split_n = 0; double ms[3] = {}, max[3] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
+void frame_diag(int k, double ms) {
+    if (g_built_this_frame) {   // where a frame that built the modal spent its time
+        auto end = std::chrono::steady_clock::now();
+        g_fd.before += std::chrono::duration<double, std::milli>(g_build_t0 - g_frame_t0).count();
+        g_fd.after += std::chrono::duration<double, std::milli>(end - g_build_t1).count();
+        g_fd.split_n++;
+        g_built_this_frame = false;
+    }
+    if (ms > 1.0) {
+        g_fd.n[k]++; g_fd.ms[k] += ms;
+        if (ms > g_fd.max[k]) g_fd.max[k] = ms;
+        if (ms > 16.0) g_fd.slow[k]++;
+    }
     uint64_t now = GetTickCount64();
     if (!g_fd.since) g_fd.since = now;
     if (now - g_fd.since < 2000) return;
-    if (g_fd.n[1])
-        vp_log("diag: modal frames: %u after a scroll redraw (avg %.2f ms, max %.2f), %u others (avg %.2f, max %.2f)",
-               g_fd.n[1], g_fd.ms[1] / g_fd.n[1], g_fd.max[1], g_fd.n[0], g_fd.n[0] ? g_fd.ms[0] / g_fd.n[0] : 0.0, g_fd.max[0]);
-    if (g_fd.n[1])
-        vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f)", g_build_n, g_build_n ? g_build_ms / g_build_n : 0.0, g_build_max);
+    static const char* const kind[3] = {"no modal", "modal open", "modal scroll redraw"};
+    for (int i = 0; i < 3; i++)
+        if (g_fd.n[i])
+            vp_log("diag: frames (%s): %u drawn, avg %.2f ms, max %.2f, %u over 16 ms", kind[i], g_fd.n[i],
+                   g_fd.ms[i] / g_fd.n[i], g_fd.max[i], g_fd.slow[i]);
+    if (g_build_n)
+        vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f); frames with a build: %.2f ms before it, %.2f after",
+               g_build_n, g_build_ms / g_build_n, g_build_max, g_fd.split_n ? g_fd.before / g_fd.split_n : 0.0,
+               g_fd.split_n ? g_fd.after / g_fd.split_n : 0.0);
     g_build_ms = g_build_max = 0; g_build_n = 0;
     g_fd = FrameDiag{};
     g_fd.since = now;
 }
 
+bool g_redraw_asked = false;   // the previous frame asked for a modal redraw (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
+    int kind = 0;
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
         uint64_t now = GetTickCount64();
         uint64_t retry = g_retry_at.load(std::memory_order_relaxed);
@@ -412,21 +430,30 @@ void frame_hook(void* self, void* opts) {
             g_retry_at = 0;
             drain();
         }
-        if (g_polling.load(std::memory_order_relaxed) && now >= g_next_poll) {
-            g_next_poll = now + 250;
-            poll();
+        if (g_polling.load(std::memory_order_relaxed)) {
+            kind = 1;
+            if (now >= g_next_poll) {
+                g_next_poll = now + 250;
+                poll();
+            }
         }
-        // A modal is open: repaint when its scrollbar is out of date (see native_page_modal_scroll_stale).
+        if (g_redraw_asked) kind = 2;
+        // Before the frame too: a scroll since the last frame redraws in this one (no frame of delay).
         if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-            if (void* app = g_app.load()) { redraw_modal(app); g_refreshed = true; }
-        if (g_frame_diag && g_polling.load(std::memory_order_relaxed)) {
-            auto t0 = std::chrono::steady_clock::now();
-            g_frame_orig(self, opts);
-            frame_diag(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-            return;
-        }
+            if (void* app = g_app.load()) { redraw_modal(app); kind = 2; }
     }
+    g_redraw_asked = false;
+    std::chrono::steady_clock::time_point t0;
+    if (g_frame_diag) g_frame_t0 = t0 = std::chrono::steady_clock::now();
     g_frame_orig(self, opts);
+    if (g_frame_diag)
+        frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    // A modal is open: after the frame, whether its scrollbar is still out of date (see
+    // native_page_modal_scroll_stale). Checked after, not before: a scroll already makes gpui redraw
+    // the modal in that frame, and only what that frame left stale (the first layout's sizes, a
+    // scroll after the build) needs one more, from the next frame.
+    if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
+        if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
 }
 
 bool handoff_ok() { return g_frame_hooked.load(); }
