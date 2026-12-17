@@ -37,13 +37,6 @@ extern void vp_log(const char* fmt, ...);
 
 namespace {
 
-struct Fn { const char* name; uint32_t rva; uint8_t head[16]; };
-const Fn kGet = {"shown_notice_get", 0x72e0f72, {0x56,0x48,0x83,0xec,0x20,0x48,0x89,0xce,0x48,0x8d,0x0d,0x77,0xeb,0x3e,0x15,0xe8}};
-const Fn kSet = {"shown_notice_set", 0x72e0ee1, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45}};
-const Fn kClear = {"shown_notice_clear", 0x72e10c0, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x70,0x48,0x8d}};
-const Fn kClone = {"string_clone", 0x9cafef0, {0x55,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x48,0x8d,0x6c,0x24,0x20,0x48}};
-const Fn kNew = {"message_notice_new", 0x64b5ede, {0x55,0x56,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00}};
-const Fn kDismiss = {"shown_notice_dismiss_click", 0x65d4660, {0x4d,0x89,0xc8,0x48,0x8b,0x01,0x48,0x8b,0x51,0x08,0x48,0x89,0xc1,0xe9,0x3a,0xc9}};
 constexpr uint32_t kRenderRet = 0x641b6ab;   // return address of the renderer's get call (2.0.101321)
 const uint8_t* g_render_ret = nullptr;      // per build: symbol shown_notice_render_ret
 
@@ -174,12 +167,6 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
     if (g_listener) g_listener(id, "close");
 }
 
-uint8_t* resolve(const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.name);
-    if (!p && memcmp(g_exe + f.rva, f.head, sizeof f.head) == 0) p = g_exe + f.rva;
-    return p;
-}
-
 bool hook(uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_OK) st = MH_EnableHook(target);
@@ -192,12 +179,12 @@ bool notice_install(uint8_t* exe) {
     g_exe = exe;
     g_render_ret = cinder_symbol_opt("shown_notice_render_ret");
     if (!g_render_ret) g_render_ret = exe + kRenderRet;
-    uint8_t* get = resolve(kGet);
-    g_set = (Set)resolve(kSet);
-    g_clear = (Clear)resolve(kClear);
-    g_clone = (Clone)resolve(kClone);
-    uint8_t* mnew = resolve(kNew);
-    uint8_t* dismiss = resolve(kDismiss);
+    uint8_t* get = cinder_symbol_opt("shown_notice_get");
+    g_set = (Set)cinder_symbol_opt("shown_notice_set");
+    g_clear = (Clear)cinder_symbol_opt("shown_notice_clear");
+    g_clone = (Clone)cinder_symbol_opt("string_clone");
+    uint8_t* mnew = cinder_symbol_opt("message_notice_new");
+    uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss_click");
     if (!get || !g_set || !g_clear || !g_clone || !dismiss) {
         vp_log("notice: Phoenix's notice bar not found on this build, notices fall back to notifications");
         return false;

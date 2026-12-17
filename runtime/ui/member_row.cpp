@@ -35,14 +35,7 @@ using u64 = uint64_t;
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
 using fn_t = u64(__fastcall*)(ARGS12);
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[32]; };
-#define ROW_HEAD(f, s) {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,f,0x08,0x00,0x00, \
-                        0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x85,s,(f == 0x98 ? 0x08 : 0x07)}
-const Fn kRows[3] = {
-    {"member_row_a", 0xbd8f440, ROW_HEAD(0x98, 0x10)},
-    {"member_row_b", 0xbd93a0b, ROW_HEAD(0x98, 0x10)},
-    {"member_row_c", 0xf4dd4f9, ROW_HEAD(0x78, 0xf0)},
-};
+const char* const kRows[3] = {"member_row_a", "member_row_b", "member_row_c"};   // symbol names
 constexpr size_t kGuild = 0x08, kName = 0x240, kUser = 0x270, kIsOwner = 0x29e;
 fn_t g_o[3];
 
@@ -158,12 +151,11 @@ bool member_row_install() {
     void* hs[3] = {(void*)&h0, (void*)&h1, (void*)&h2};
     int ok = 0;
     for (int i = 0; i < 3; i++) {
-        uint8_t* p = cinder_symbol_opt(kRows[i].sym);
-        if (!p && memcmp(exe + kRows[i].rva, kRows[i].head, 32) == 0) p = exe + kRows[i].rva;
-        if (!p) { vp_log("member row: %s not found", kRows[i].sym); continue; }
+        uint8_t* p = cinder_symbol_opt(kRows[i]);
+        if (!p) { vp_log("member row: %s not found", kRows[i]); continue; }
         MH_STATUS st = MH_CreateHook(p, hs[i], (void**)&g_o[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
-        if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i].sym, MH_StatusToString(st));
+        if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
     vp_log("member row: %d/3 hooks", ok);
     return ok > 0;

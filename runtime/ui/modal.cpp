@@ -53,8 +53,6 @@ const char kKeyPrefix[] = "cinder:";
 // with its own constructor 0xaefc9a9(out, ptr, len), which copies the bytes.
 struct KeyStr { uint8_t b[0x18]; };
 using KeyNewFn = void (*)(KeyStr* out, const char* ptr, size_t len);
-constexpr uintptr_t kKeyNewRva = 0xaefc9a9;
-constexpr uint8_t kKeyNewHead[16] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x4c, 0x89, 0xc7, 0x48, 0x89};
 KeyNewFn g_key_new = nullptr;
 struct ModalHandle { uint8_t entity[0x20]; void* render; const char* type; size_t type_len; };
 static_assert(sizeof(ModalHandle) == 0x38, "ModalHandle layout");
@@ -85,8 +83,6 @@ void retry_soon();
 // u32 index, Weak<entity map>*, TypeId}. Phoenix keeps them in closures, not in the Window, so Cinder
 // takes one from Phoenix's own lookup (0x697fcd6: handle -> Option<Entity<Workspace>>, used by every
 // workspace action): the last handle it resolved is kept. Borrowed only, never dropped by Cinder.
-constexpr uintptr_t kLookupRva = 0x697fcd6;
-constexpr uint8_t kLookupHead[16] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x68, 0x48, 0x89, 0xce, 0x48, 0x8d, 0x7c, 0x24, 0x20, 0x48, 0x89};
 using LookupFn = void* (*)(void* out, const void* handle);
 
 LookupFn g_lookup_orig = nullptr;
@@ -552,14 +548,12 @@ bool modal_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     uint8_t* p = cinder_symbol_opt("workspace_lookup");
-    if (!p && memcmp(exe + kLookupRva, kLookupHead, sizeof kLookupHead) == 0) p = exe + kLookupRva;
     if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
     find_ws_type(p);
     MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
     uint8_t* kn = cinder_symbol_opt("smol_str_new");
-    if (!kn && memcmp(exe + kKeyNewRva, kKeyNewHead, sizeof kKeyNewHead) == 0) kn = exe + kKeyNewRva;
     g_key_new = (KeyNewFn)kn;
     if (!kn) vp_log("modal: key constructor not found on this build, modals off");
 #ifndef _WIN32

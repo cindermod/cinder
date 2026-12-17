@@ -34,9 +34,6 @@ using fn_t = u64(__fastcall*)(ARGS12);
 fn_t g_orig = nullptr;
 
 constexpr size_t kStride = 0x130;
-constexpr uintptr_t kRva = 0xe4b590e;
-const uint8_t kHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xc8,
-                           0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x48,0xc7,0x45,0x40,0xfe};
 
 // The query runs on more than one thread (chat composer, client autocomplete ops): one lock.
 std::mutex g_mu;
@@ -118,7 +115,6 @@ void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* p = cinder_symbol_opt("emoji_query");
-    if (!p && memcmp(exe + kRva, kHead, sizeof kHead) == 0) p = exe + kRva;
     if (!p) { vp_log("FavoriteEmojiFirst: emoji autocomplete not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);

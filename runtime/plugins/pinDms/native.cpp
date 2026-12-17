@@ -42,10 +42,6 @@ std::vector<u64> g_pins;   // in the user's order
 bool g_custom = false;
 std::atomic<bool> g_resort{false};
 
-struct Fn { const char* sym; uintptr_t rva; uint8_t head[16]; };
-const Fn kKey = {"dm_sort_key", 0xc604810, {0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x88}};
-const Fn kUpdate = {"dm_order_update", 0xaac8790, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x98}};
-const Fn kRebuild = {"dm_order_rebuild", 0xaac9bb0, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0x88}};
 
 bool enabled() {
     static ULONGLONG last = 0;
@@ -92,12 +88,6 @@ void* __fastcall update_hook(void* a0, void* order, void* state, void* change, u
     return r;
 }
 
-uint8_t* find(uint8_t* exe, const Fn& f) {
-    uint8_t* p = cinder_symbol_opt(f.sym);
-    if (!p && memcmp(exe + f.rva, f.head, 16) == 0) p = exe + f.rva;
-    return p;
-}
-
 // pinDms.setPins({ ids: [...channel ids in order], custom: bool })
 json set_pins(const json& args) {
     std::vector<u64> ids;
@@ -121,9 +111,9 @@ json set_pins(const json& args) {
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    uint8_t* key = find(exe, kKey);
-    uint8_t* upd = find(exe, kUpdate);
-    uint8_t* reb = find(exe, kRebuild);
+    uint8_t* key = cinder_symbol_opt("dm_sort_key");
+    uint8_t* upd = cinder_symbol_opt("dm_order_update");
+    uint8_t* reb = cinder_symbol_opt("dm_order_rebuild");
     if (!key || !upd || !reb) { vp_log("PinDMs: the DM list's order not found on this build (%p %p %p)", key, upd, reb); return; }
     g_rebuild = (rebuild_t)reb;
     MH_STATUS st = MH_CreateHook(key, (void*)&key_hook, (void**)&g_key_orig);

@@ -19,9 +19,6 @@ using u64 = uint64_t;
 using fn8_t = u64(__fastcall*)(ARGS8);
 fn8_t g_orig = nullptr;
 
-constexpr uintptr_t kRva = 0xaefc9a9;
-const uint8_t kHead[32] = {0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x40,0x4c,0x89,0xc7,0x48,0x89,
-                           0xd3,0x48,0x89,0xce,0x4c,0x8d,0x74,0x24,0x28,0x4c,0x89,0xf1,0xe8,0xb6,0xfe,0xff};
 
 constexpr int kMax = 16;
 SmolStrFilter g_filters[kMax];
@@ -33,9 +30,7 @@ uint8_t* g_fn = nullptr;   // SmolStr::new itself (resolved once)
 uint8_t* resolve() {
     static std::once_flag once;
     std::call_once(once, [] {
-        uint8_t* exe = cinder_exe_base();
         g_fn = cinder_symbol_opt("smolstr_new");
-        if (!g_fn && exe && memcmp(exe + kRva, kHead, sizeof kHead) == 0) g_fn = exe + kRva;
     });
     return g_fn;
 }
