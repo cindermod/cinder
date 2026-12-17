@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform/linux/relaunch.cpp's test (test/relaunch_test.cpp): GPUI's restart, with the interposer
+# platform/linux/relaunch.cpp's test (test/relaunch_test.cpp): Phoenix's restarts, with the interposer
 # preloaded as libcinder.so is. Run from runtime/: sh test/relaunch_test.sh
 set -e
 cd "$(dirname "$0")/.."
