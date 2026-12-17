@@ -349,15 +349,20 @@ void drain() {
 // A wheel over an open modal moves its body's scroll offset, but Phoenix's settings views are
 // cached and nothing repaints them, so the body looks stuck until something else redraws. (Linux
 // sees the offset change from its frame hook, native_page_modal_scroll_stale; Windows has no
-// scroll handle symbols.) So while a modal is open, each wheel message on Phoenix's UI thread asks
-// for one redraw, coalesced: it is posted after the wheel, so gpui has moved the offset by then.
+// scroll handle symbols.) Typing into a text field in a modal has the same problem: the field's
+// text changes, but the cached view isn't redrawn until the next mouse move. So while a modal is
+// open, each wheel or key message on Phoenix's UI thread asks for one redraw, coalesced: it is
+// posted after the message, so gpui has applied the scroll or the keystroke by then.
 std::atomic<bool> g_modal_open{false}, g_wheel_pending{false};
 HHOOK g_wheel_hook = nullptr;
 LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE && g_modal_open.load(std::memory_order_relaxed)) {
         UINT m = ((const MSG*)lp)->message;
-        if ((m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL || m == 0x024E /* WM_POINTERWHEEL */ ||
-             m == 0x024F /* WM_POINTERHWHEEL */) && !g_wheel_pending.exchange(true))
+        bool wheel = m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL || m == 0x024E /* WM_POINTERWHEEL */ ||
+                     m == 0x024F /* WM_POINTERHWHEEL */;
+        bool key = m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_CHAR || m == WM_UNICHAR ||
+                   m == WM_IME_COMPOSITION || m == WM_IME_CHAR;
+        if ((wheel || key) && !g_wheel_pending.exchange(true))
             PostMessageW(g_msg_hwnd, kMsgWheel, 0, 0);
     }
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
