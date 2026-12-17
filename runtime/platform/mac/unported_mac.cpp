@@ -3,7 +3,6 @@
 // the JS API degrade instead of failing. Delete an entry here when its real implementation joins
 // platform/mac/build.sh.
 #include "core/context_menu.h"
-#include "core/gateway.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
 #include "core/toast.h"
@@ -15,9 +14,6 @@
 
 void vp_log(const char* fmt, ...);
 
-// core/gateway.cpp
-void gateway_inject(std::string) {}
-bool gateway_can_inject() { return false; }
 // core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
 // core/links.cpp

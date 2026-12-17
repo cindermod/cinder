@@ -1897,6 +1897,121 @@ def _listener_fields(c):
     return offs[0], prop
 
 
+# ============================================================================ gateway (platform/mac/gateway_mac.cpp)
+
+@_cached
+def _gateway_parsers(c):
+    import mac_symbols
+    _, a, b = mac_symbols.gateway_parsers(c.img)
+    return a, b
+
+
+@_cached
+def gateway_decode(c):
+    """fn(x8 = out, x0 = transport, x1 = &frame {ptr, len}, x2 = &ctx, ...) in libdiscord's
+    gateway/src/transport.rs: decodes one inflated text frame into the transport's event queue.
+    As on Windows, the only function that calls both inbound parsers (gateway_parse_a/b, the two
+    callers of the function referencing '"READY"'); islands resolved."""
+    a, b = _gateway_parsers(c)
+    return _one(c.caller_funcs(a) & c.caller_funcs(b), "gateway_decode")
+
+
+def _decode_wrappers(c):
+    dec = gateway_decode(c)
+    return [f for f in c.caller_funcs(dec) if c.size(f) <= 0x60]
+
+
+@_cached
+def gateway_decode_text(c):
+    """decode_text(x8 = out, x0 = transport, x1 = ptr, x2 = len, x3 = a5, x4 = a6): gateway_decode
+    on an uncompressed text frame. The small caller of gateway_decode that stores (ptr, len) as the
+    frame slice (`stp x1, x2, [x29, #-0x10]`), as Windows' wrapper stores r8/r9. The other small
+    caller takes a &Vec (`stp xzr, x1`). Same trailing arguments as gateway_on_message (gateway_poll
+    passes the same time value in x3 and the same state pointer in x4 to both)."""
+    out = [f for f in _decode_wrappers(c) if ("stp", "x1, x2, [x29, #-0x10]") in c.ops(f)]
+    return _one(out, "gateway_decode_text")
+
+
+@_cached
+def _gateway_on_message(c):
+    """on_message(x8 = out, x0 = transport, x1 = ptr, x2 = nbytes, x3 = a5, x4 = a6): the caller of
+    gateway_decode that feeds the transport's inflater (`add x0, x0, #0x3xx` before its first call;
+    +0x348 on 2.0.101652, as on Windows). The map's gateway_on_message comes from the anchor rules;
+    this is the structural check of the same function."""
+    out = set()
+    for f in c.caller_funcs(gateway_decode(c)):
+        if c.size(f) <= 0x60:
+            continue
+        for x in c.ins(f)[:24]:
+            if x.mnemonic == "bl":
+                break
+            if x.mnemonic == "add" and re.match(r"^x0, x0, #0x3[0-9a-f]{2}$", x.op_str):
+                out.add(f)
+                break
+    return _one(out, "gateway_on_message (structural)")
+
+
+@_cached
+def gateway_ws_next(c):
+    """The gateway task's main tokio::select! poll (x8 = out, x0 = &state, x1 = cx), the websocket
+    among its branches: what Windows' gateway_ws_next is, with the same result layout. Out: Pending
+    = -2 at +0; branch k is tag 0x17 + k for k < 7, the dataful branch any other tag; tag 26 (k = 3)
+    is a websocket message {kind at +8 (Binary 3), Vec<u8> {cap, ptr, len} at +0x10}, which
+    gateway_poll moves to its state (+0x5f8) and hands to on_message as (ptr, len). The call site in
+    gateway_poll (the one caller of on_message) is the bl whose result is compared with -2
+    (`cmn xN, #2`) and then mapped with `sub x8, xN, #0x17; mov w9, #7; cmp xN, #0x16; csel`, the
+    Windows locator's `sub rax, 0x17; mov ecx, 7`. A 4-way select used only until the first message
+    (HELLO) maps with #3 instead and is not this one."""
+    on = _gateway_on_message(c)
+    poll = _one(c.caller_funcs(on), "gateway_poll (structural)")
+    ins = c.ins(poll)
+    out = set()
+    for k, x in enumerate(ins):
+        if x.mnemonic != "bl" or not x.op_str.startswith("#"):
+            continue
+        tail = ins[k + 1:k + 4]
+        cmp = next((y for y in tail if y.mnemonic == "cmn" and y.op_str.endswith(", #2")), None)
+        if cmp is None:
+            continue
+        reg = cmp.op_str.split(",")[0]
+        body = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 40]]
+        if any(m == "sub" and o.endswith(f", {reg}, #0x17") for m, o in body) and \
+                any(m == "mov" and re.match(r"^w\d+, #7$", o) for m, o in body) and \
+                ("cmp", f"{reg}, #0x16") in body:
+            out.add(c.resolve(int(x.op_str[1:], 16)))
+    f = _one(out, "gateway_ws_next")
+    if c.caller_funcs(f) != {poll}:
+        raise M.MachOError(f"gateway_ws_next: {f:#x} has callers besides gateway_poll")
+    return f
+
+
+@_cached
+def _ws_buffer_frames(c):
+    """tungstenite WebSocketContext::buffer_frame(x8 = out, x0 = &mut self, x1 = stream, x2 = &Frame),
+    both copies, as on Windows: FrameCodec::buffer_frame is the only function referencing "Bug:
+    can't write to vector"; each copy has exactly one caller, the WebSocketContext method, which
+    tests self+0xf8 first (`ldrb w8, [x0, #0xf8]`, Windows `cmp byte [rdx+0xf8], 1`). The Frame's
+    payload is bytes::Bytes {vtable, ptr, len, data} at +0, still unmasked."""
+    codecs = sorted(c.funcs_ref("Bug: can't write to vector"))
+    if len(codecs) != 2:
+        raise M.MachOError(f"ws_buffer_frame: expected 2 FrameCodec::buffer_frame copies, found {len(codecs)}")
+    out = []
+    for cd in codecs:
+        f = _one(c.caller_funcs(cd), f"ws_buffer_frame (caller of {cd:#x})")
+        if ("ldrb", "w8, [x0, #0xf8]") not in c.ops(f)[:16]:
+            raise M.MachOError(f"ws_buffer_frame: {f:#x} does not test self+0xf8")
+        out.append(f)
+    return sorted(out)
+
+
+def ws_buffer_frame_a(c):
+    return _ws_buffer_frames(c)[0]
+
+
+def ws_buffer_frame_b(c):
+    return _ws_buffer_frames(c)[1]
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1935,6 +2050,8 @@ SYMBOLS = [
     # chat bar buttons and plugin element clicks (ui_inject_mac.cpp)
     "ui_site_chatbar_gift", "ui_site_chatbar_gif", "ui_site_chatbar_sticker", "ui_site_chatbar_emoji",
     "ui_site_chatbar_apps", "ui_site_chatbar_send", "click_hitbox_is_hovered",
+    # gateway: outgoing frames and event injection (gateway_mac.cpp)
+    "gateway_decode", "gateway_decode_text", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).

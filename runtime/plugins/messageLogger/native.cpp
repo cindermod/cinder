@@ -3,8 +3,8 @@
 //               chat (MESSAGE_DELETE -> MESSAGE_UPDATE), logs to msglog.jsonl, guards outgoing
 //               message bodies, and the helpers index.tsx calls (portable, macOS too)
 //   render.cpp  paint side: recolors the marked words (deleted = red, fallback history = faded)
-//   native.cpp  Windows: lets those helpers hand Phoenix a frame (clear a deleted message, toggle
-//               its red) through the gateway injection
+//   native.cpp  lets those helpers hand Phoenix a frame (clear a deleted message, toggle
+//               its red) through the gateway injection (Windows and macOS)
 //   index.tsx   the plugin's definition, settings, edit history drawing and context menu items
 #include "core/gateway.h"
 #include "plugins/messageLogger/logger.h"
