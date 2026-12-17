@@ -22,6 +22,7 @@
 #include <string>
 
 void vp_log(const char* fmt, ...);
+void* toast_theme_current_orig();   // platform/mac/toast_mac.cpp
 
 namespace {
 std::mutex g_mu;
@@ -44,9 +45,10 @@ Site g_footer = nullptr;
 // palette = theme_current(app)->[+0x18], moved by +0x10 when [+0x10] is 2 and by +0x70 unless it
 // is 0 (as both the footer and the design system's Text render pick it). 0 if unreadable.
 uint32_t footer_colour(void* app) {
-    // toast_mac.cpp has hooked theme_current by now (its first bytes are a jump, so the checked
-    // lookup fails); calling the hooked entry is fine.
-    static auto current = (uint8_t* (*)(void*))(cinder_symbol_opt("theme_current") ?: cinder_symbol_unchecked("theme_current"));
+    // toast_mac.cpp's trampoline when it hooked theme_current (the hooked entry no longer passes
+    // the first-bytes check), else the checked symbol; neither: no colour, the override stays off.
+    void* t = toast_theme_current_orig();
+    auto current = (uint8_t* (*)(void*))(t ? t : (void*)cinder_symbol_opt("theme_current"));
     int64_t off = cinder_field("footer_text_colour", kNoField);
     if (!current || !app || off < 0 || off > 0x10000) return 0;
     uint8_t* theme = current(app);
@@ -84,7 +86,8 @@ void* hook_footer(void* out, void* a, void* b, void* c, void* d, void* e, void* 
     const nlohmann::json* tree = node.get();
     nlohmann::json styled;
     int64_t size = cinder_field("footer_text_size", kNoField);
-    uint32_t colour = size > 0 && size < 40 ? footer_colour(c) : 0;
+    uint32_t colour = 0;
+    if (size > 0 && size < 40 && !mac_guarded([&] { colour = footer_colour(c); })) colour = 0;
     if (colour) {
         styled = *node;
         restyle(styled, (float)size, colour, true);
