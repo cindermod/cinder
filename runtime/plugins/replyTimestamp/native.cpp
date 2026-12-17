@@ -12,6 +12,7 @@
 // it is from the same day as the reply, otherwise moment's calendar format ("Yesterday at 6:39 PM",
 // "Last Monday at 6:39 PM", "12/01/2026"), in Phoenix's 12/24 hour clock.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -49,7 +50,7 @@ bool snowflake(u64 v) { return v > (1ull << 40) && v < 4000000000000000000ull; }
 struct Name { u64 arc, len; };
 // SEH-guarded reads (POD only).
 bool read_ids(u64 out, u64 props, u64* ref, u64* base, Name* name) {
-    __try {
+    SEH_TRY {
         if (*(const u64*)out != 1) return false;   // author None: deleted / not loaded (checked live)
         *ref = *(const u64*)(out + kRefId);
         *base = props ? *(const u64*)(props + kBaseId) : 0;
@@ -61,7 +62,7 @@ bool read_ids(u64 out, u64 props, u64* ref, u64* base, Name* name) {
         const uint8_t* b = (const uint8_t*)(name->arc + 16);
         for (u64 i = 0; i < name->len; i++) if (b[i] == 0) return false;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 SYSTEMTIME local_of(u64 ms) {

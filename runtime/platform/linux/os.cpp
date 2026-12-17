@@ -1,0 +1,357 @@
+// Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/notify.cpp
+// (tray balloons), core/links.cpp (opening links), core/crashlog.cpp (vectored handler) and
+// ui/settings_ui.cpp (the Win32 Cinder Settings window), plus the desktop helpers in os.h.
+#include <windows.h>
+#include "platform/linux/os.h"
+#include "core/fetch.h"
+#include "core/notify.h"
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/inotify.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+extern "C" char** environ;
+void vp_log(const char* fmt, ...);
+
+// ---------------------------------------------------------------- processes
+// The environment for programs Cinder starts: Phoenix's, without the preload (the runtime's
+// constructor already removed it from this process, this is belt and braces for LD_PRELOAD set
+// again later by someone else).
+static std::vector<char*> child_env() {
+    std::vector<char*> env;
+    for (char** e = environ; e && *e; e++)
+        if (strncmp(*e, "LD_PRELOAD=", 11) != 0 && strncmp(*e, "CINDER_TARGET=", 14) != 0) env.push_back(*e);
+    env.push_back(nullptr);
+    return env;
+}
+
+static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+    posix_spawn_file_actions_adddup2(&fa, in_fd >= 0 ? in_fd : devnull, 0);
+    posix_spawn_file_actions_adddup2(&fa, out_fd >= 0 ? out_fd : devnull, 1);
+    posix_spawn_file_actions_adddup2(&fa, devnull, 2);
+    std::vector<char*> env = child_env();
+    int rc = posix_spawnp(pid, argv[0], &fa, nullptr, (char* const*)argv, env.data());
+    posix_spawn_file_actions_destroy(&fa);
+    if (devnull >= 0) close(devnull);
+    return rc == 0;
+}
+
+bool os_spawn(const char* const* argv, const std::string* input) {
+    int p[2] = {-1, -1};
+    if (input && pipe2(p, O_CLOEXEC) != 0) return false;
+    pid_t pid;
+    bool ok = spawn(argv, input ? p[0] : -1, -1, &pid);
+    if (input) {
+        close(p[0]);
+        if (ok) {
+            size_t done = 0;
+            while (done < input->size()) {
+                ssize_t n = write(p[1], input->data() + done, input->size() - done);
+                if (n <= 0) break;
+                done += (size_t)n;
+            }
+        }
+        close(p[1]);
+    }
+    if (ok) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return ok;
+}
+
+std::string os_run(const char* const* argv, int* status) {
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) != 0) { if (status) *status = -1; return ""; }
+    pid_t pid;
+    if (!spawn(argv, -1, p[1], &pid)) { close(p[0]); close(p[1]); if (status) *status = -1; return ""; }
+    close(p[1]);
+    std::string out;
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(p[0], buf, sizeof buf)) > 0) out.append(buf, (size_t)n);
+    close(p[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (status) *status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return out;
+}
+
+static bool have(const char* prog) {
+    const char* path = getenv("PATH");
+    std::string p = path ? path : "/usr/bin:/bin";
+    size_t a = 0;
+    while (a <= p.size()) {
+        size_t b = p.find(':', a);
+        if (b == std::string::npos) b = p.size();
+        std::string f = p.substr(a, b - a) + "/" + prog;
+        if (access(f.c_str(), X_OK) == 0) return true;
+        a = b + 1;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- desktop helpers (os.h)
+bool os_clipboard_set(const std::string& text) {
+    bool wayland = getenv("WAYLAND_DISPLAY") != nullptr;
+    if (wayland && have("wl-copy")) { const char* a[] = {"wl-copy", nullptr}; return os_spawn(a, &text); }
+    if (have("xclip")) { const char* a[] = {"xclip", "-selection", "clipboard", nullptr}; return os_spawn(a, &text); }
+    if (have("xsel")) { const char* a[] = {"xsel", "--clipboard", "--input", nullptr}; return os_spawn(a, &text); }
+    vp_log("copy: no clipboard program (wl-copy, xclip or xsel)");
+    return false;
+}
+
+std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
+                            std::string& error) {
+    int st = -1;
+    std::string out;
+    if (have("zenity")) {
+        std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
+        if (save) { args.push_back("--save"); args.push_back("--confirm-overwrite"); }
+        if (!name.empty()) args.push_back("--filename=" + name);
+        if (!filter.empty()) { args.push_back("--file-filter=" + filter); args.push_back("--file-filter=*"); }
+        std::vector<const char*> a;
+        for (auto& x : args) a.push_back(x.c_str());
+        a.push_back(nullptr);
+        out = os_run(a.data(), &st);
+    } else if (have("kdialog")) {
+        std::string start = name.empty() ? "." : name;
+        const char* a[] = {"kdialog", "--title", title.c_str(), save ? "--getsavefilename" : "--getopenfilename",
+                           start.c_str(), filter.empty() ? nullptr : filter.c_str(), nullptr};
+        out = os_run(a, &st);
+    } else {
+        error = "no file dialog program (zenity or kdialog)";
+        return "";
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    if (st != 0) return "";   // cancelled
+    return out;
+}
+
+std::string os_pick_file(const std::string& title, std::string& error) {
+    return os_pick_file_ex(false, title, "", "", error);
+}
+
+bool os_app_focused() { return false; }
+
+bool os_decode_image(const std::string&, int&, int&, std::string&) { return false; }
+
+// ---------------------------------------------------------------- notify.h
+void cinder_notify(const std::string& title, const std::string& body, std::function<void()>) {
+    if (!have("notify-send")) return;
+    const char* a[] = {"notify-send", "--app-name=Cinder", title.c_str(), body.c_str(), nullptr};
+    os_spawn(a);
+}
+
+// ---------------------------------------------------------------- links (core/links.cpp on Windows)
+void cinder_open_url_direct(const std::string& u) {
+    const char* a[] = {"xdg-open", u.c_str(), nullptr};
+    if (!os_spawn(a)) vp_log("links: xdg-open could not start");
+}
+// Key history comes from Phoenix's window messages on Windows; not tracked on Linux.
+bool cinder_key_pressed_within(int, unsigned) { return false; }
+
+// ---------------------------------------------------------------- crash log / settings window
+void crashlog_install() {}   // faults outside guarded blocks go to Phoenix's own crash handler
+void settings_ui_start() {}
+void settings_ui_show(const char*) {
+    vp_log("settings: the Cinder Settings window is Windows-only; use the Cinder pages in Discord's User Settings");
+}
+
+// ---------------------------------------------------------------- fetch.h through libcurl
+// libcurl is loaded when first needed (dlopen), so a system without it only loses fetch().
+namespace {
+using CURL = void;
+struct curl_slist;
+struct Curl {
+    int (*global_init)(long);
+    CURL* (*easy_init)();
+    int (*easy_setopt)(CURL*, int, ...);
+    int (*easy_perform)(CURL*);
+    int (*easy_getinfo)(CURL*, int, ...);
+    void (*easy_cleanup)(CURL*);
+    const char* (*easy_strerror)(int);
+    curl_slist* (*slist_append)(curl_slist*, const char*);
+    void (*slist_free_all)(curl_slist*);
+    bool ok = false;
+};
+enum {
+    CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
+    CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
+    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
+    CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
+    CURLOPT_WRITEFUNCTION = 20011, CURLOPT_HEADERFUNCTION = 20079, CURLOPT_POSTFIELDSIZE_LARGE = 30120,
+    CURLINFO_RESPONSE_CODE = 0x200002,
+};
+Curl& curl() {
+    static Curl c;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        void* h = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+        if (!h) h = dlopen("libcurl.so", RTLD_NOW | RTLD_LOCAL);
+        if (!h) { vp_log("fetch: libcurl not found, fetch off"); return; }
+#define L(f, n) c.f = (decltype(c.f))dlsym(h, n); if (!c.f) { vp_log("fetch: libcurl lacks %s", n); return; }
+        L(global_init, "curl_global_init") L(easy_init, "curl_easy_init") L(easy_setopt, "curl_easy_setopt")
+        L(easy_perform, "curl_easy_perform") L(easy_getinfo, "curl_easy_getinfo") L(easy_cleanup, "curl_easy_cleanup")
+        L(easy_strerror, "curl_easy_strerror") L(slist_append, "curl_slist_append") L(slist_free_all, "curl_slist_free_all")
+#undef L
+        c.global_init(3);   // CURL_GLOBAL_ALL
+        c.ok = true;
+    });
+    return c;
+}
+
+size_t on_body(char* p, size_t sz, size_t n, void* ud) {
+    auto* r = (FetchResult*)ud;
+    if (r->body.size() + sz * n > (64u << 20)) { r->error = "response too large"; return 0; }
+    r->body.append(p, sz * n);
+    return sz * n;
+}
+size_t on_header(char* p, size_t sz, size_t n, void* ud) {
+    auto* r = (FetchResult*)ud;
+    std::string line(p, sz * n);
+    if (line.rfind("HTTP/", 0) == 0) r->headers.clear();   // a redirect's response starts over
+    r->headers += line;
+    return sz * n;
+}
+
+FetchResult run(const std::string& method, const std::string& url,
+                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+    FetchResult r;
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) { r.error = "only http(s)"; return r; }
+    Curl& c = curl();
+    if (!c.ok) { r.error = "libcurl not available"; return r; }
+    CURL* h = c.easy_init();
+    if (!h) { r.error = "curl_easy_init failed"; return r; }
+    curl_slist* hs = nullptr;
+    for (auto& [k, v] : headers) hs = c.slist_append(hs, (k + ": " + v).c_str());
+    c.easy_setopt(h, CURLOPT_URL, url.c_str());
+    c.easy_setopt(h, CURLOPT_USERAGENT, "Cinder");
+    c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 10L);
+    c.easy_setopt(h, CURLOPT_TIMEOUT, 60L);
+    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+    c.easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
+    c.easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+    if (method == "HEAD") c.easy_setopt(h, CURLOPT_NOBODY, 1L);
+    else if (method != "GET") c.easy_setopt(h, CURLOPT_CUSTOMREQUEST, method.c_str());
+    if (!body.empty()) {
+        c.easy_setopt(h, CURLOPT_POSTFIELDS, body.data());
+        c.easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (long long)body.size());
+    }
+    if (hs) c.easy_setopt(h, CURLOPT_HTTPHEADER, hs);
+    c.easy_setopt(h, CURLOPT_WRITEFUNCTION, &on_body);
+    c.easy_setopt(h, CURLOPT_WRITEDATA, &r);
+    c.easy_setopt(h, CURLOPT_HEADERFUNCTION, &on_header);
+    c.easy_setopt(h, CURLOPT_HEADERDATA, &r);
+    int rc = c.easy_perform(h);
+    if (rc == 0) {
+        long status = 0;
+        c.easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
+        r.status = (int)status;
+    } else {
+        if (r.error.empty()) r.error = std::string("request failed (") + c.easy_strerror(rc) + ")";
+        r.status = 0;
+    }
+    if (hs) c.slist_free_all(hs);
+    c.easy_cleanup(h);
+    return r;
+}
+}  // namespace
+
+void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+                  std::string body, std::function<void(FetchResult)> done) {
+    struct Job {
+        std::string method, url, body;
+        std::vector<std::pair<std::string, std::string>> headers;
+        std::function<void(FetchResult)> done;
+    };
+    auto j = std::make_shared<Job>(Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done)});
+    try {
+        std::thread([j] { j->done(run(j->method, j->url, j->headers, j->body)); }).detach();
+    } catch (...) {
+        FetchResult r;
+        r.error = "no thread";
+        j->done(r);
+    }
+}
+
+// ---------------------------------------------------------------- research probes / pre-hooks
+// core/prehook.cpp builds Windows-ABI stubs (rcx, rdx, r8, r9) and core/probe.cpp uses them for
+// research; neither is in the Linux build. A pre-hook asked for is not available.
+void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
+void probes_install(const std::wstring&, uint8_t*) {}
+void probes_report() {}
+
+// --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
+// com.discord.libdiscord.url-handler.desktop on every start, with Exec= its own executable, so a
+// link would start Discord without Cinder. While Cinder runs, that file is put back to the Cinder
+// launcher (CINDER_LAUNCHER, set by the launcher script) whenever it changes. Nothing happens
+// when Discord was started without the launcher.
+namespace {
+std::string apps_dir() {
+    const char* x = getenv("XDG_DATA_HOME");
+    if (x && *x) return std::string(x) + "/applications";
+    const char* h = getenv("HOME");
+    return h ? std::string(h) + "/.local/share/applications" : std::string();
+}
+
+void restore_url_handler(const std::string& dir, const std::string& launcher) {
+    static const char kName[] = "com.discord.libdiscord.url-handler.desktop";
+    std::string path = dir + "/" + kName;
+    std::string want =
+        "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"
+        "Exec=\"" + launcher + "\" %u\nTryExec=" + launcher + "\nIcon=com.discord.libdiscord\n"
+        "MimeType=x-scheme-handler/discord;\nTerminal=false\nX-Discord-Phoenix-Url-Handler=true\n";
+    std::string have;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) have.append(buf, n);
+        fclose(f);
+    }
+    if (have == want) return;
+    std::string tmp = path + ".cinder";
+    FILE* f = fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    fwrite(want.data(), 1, want.size(), f);
+    fclose(f);
+    if (rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return; }
+    vp_log("links: discord:// handler pointed back at %s", launcher.c_str());
+    const char* a[] = {"update-desktop-database", dir.c_str(), nullptr};
+    os_spawn(a);
+}
+}  // namespace
+
+void links_install() {
+    const char* l = getenv("CINDER_LAUNCHER");
+    if (!l || !*l || access(l, X_OK) != 0) return;
+    std::string launcher = l, dir = apps_dir();
+    if (dir.empty()) return;
+    std::thread([launcher, dir] {
+        restore_url_handler(dir, launcher);
+        int fd = inotify_init1(IN_CLOEXEC);
+        if (fd < 0 || inotify_add_watch(fd, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO) < 0) return;
+        alignas(inotify_event) char buf[4096];
+        for (;;) {
+            ssize_t n = read(fd, buf, sizeof buf);
+            if (n <= 0) { if (errno == EINTR) continue; return; }
+            for (char* p = buf; p < buf + n;) {
+                auto* ev = (inotify_event*)p;
+                if (ev->len && strcmp(ev->name, "com.discord.libdiscord.url-handler.desktop") == 0) {
+                    usleep(200 * 1000);   // let a writer finish its rename/update-desktop-database
+                    restore_url_handler(dir, launcher);
+                }
+                p += sizeof(inotify_event) + ev->len;
+            }
+        }
+    }).detach();
+}

@@ -25,6 +25,7 @@
 #include "ui/native_page.h"
 #include "MinHook.h"
 #include <windows.h>
+#include "core/seh.h"
 #include <intrin.h>
 #include <atomic>
 #include <cstring>
@@ -129,7 +130,7 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
     }
     uint64_t r = g_get_orig(out, a, b, app);
     uint64_t id = 0;
-    __try { id = ours((const uint8_t*)out); } __except (EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+    SEH_TRY { id = ours((const uint8_t*)out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
     if (g_cur && a == g_cur_a && b == g_cur_b && id != g_cur && !t_busy) {
         // Our notice is gone (an account switch, a game-launch failure took the slot...).
         uint64_t gone = g_cur;

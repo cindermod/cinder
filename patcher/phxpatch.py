@@ -19,11 +19,200 @@ class PatchError(Exception):
     pass
 
 
+class _Sec:
+    """The parts of pefile's section object the finders use, for an ELF section."""
+    def __init__(self, name, vaddr, size):
+        self.Name = name.encode()
+        self.VirtualAddress = self.PointerToRawData = vaddr
+        self.Misc_VirtualSize = self.SizeOfRawData = size
+
+
+class ElfImage:
+    """Linux Phoenix (x86-64 PIE ELF) with the same interface as Image.
+
+    `data` is the image as the loader maps it (each PT_LOAD at its virtual address, with the
+    R_X86_64_RELATIVE relocations applied for a load base of 0), so an RVA is a file offset into
+    `data` and pointers in .data.rel.ro read as RVAs, like PE pointers minus ImageBase. `base` is 0.
+    `secs` names the sections like PE does: ".rdata" spans .rodata up to the end of .data.rel.ro
+    (Rust puts its &str/Location/vtable tables there on Linux), ".data" is .data, ".text" is .text.
+    Functions come from .eh_frame_hdr (on Linux every function, leaf ones too, has an FDE).
+    Never written back: on Linux the runtime is preloaded, the binary is not patched."""
+    is_elf = True
+
+    def __init__(self, path):
+        self.path = path
+        raw = open(path, "rb").read()
+        if raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[18] != 0x3E:
+            raise PatchError(f"{path}: not an x86-64 ELF64")
+        phoff, shoff = struct.unpack_from("<QQ", raw, 0x20)
+        phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from("<HHHHH", raw, 0x36)
+        loads, top = [], 0
+        for i in range(phnum):
+            p_type, _, p_off, p_vaddr, _, p_filesz, p_memsz, _ = struct.unpack_from("<IIQQQQQQ", raw, phoff + i * phentsize)
+            if p_type == 1:
+                loads.append((p_off, p_vaddr, p_filesz))
+                top = max(top, p_vaddr + p_memsz)
+        self.data = bytearray(top)
+        for off, va, n in loads:
+            self.data[va:va + n] = raw[off:off + n]
+        shdrs = [struct.unpack_from("<IIQQQQIIQQ", raw, shoff + i * shentsize) for i in range(shnum)]
+        so = shdrs[shstrndx][4]
+        def nm(h):
+            e = raw.index(b"\0", so + h[0])
+            return raw[so + h[0]:e].decode()
+        el = {nm(h): h for h in shdrs}
+        self.elf_secs = {n: (h[3], h[5]) for n, h in el.items() if h[3]}   # name -> (vaddr, size)
+        self._apply_relative(raw, el.get(".rela.dyn"))
+        self.base = 0
+        ro = self.elf_secs[".rodata"]
+        ro_end = max(a + n for k, (a, n) in self.elf_secs.items() if k in (".rodata", ".data.rel.ro", ".got"))
+        self.got = self.elf_secs.get(".got", (0, 0))
+        self.secs = {
+            ".text": _Sec(".text", *self.elf_secs[".text"]),
+            ".rdata": _Sec(".rdata", ro[0], ro_end - ro[0]),
+            ".data": _Sec(".data", *self.elf_secs[".data"]),
+        }
+        self.str_sec = ro
+        t = self.secs[".text"]
+        self.text_rva = self.text_off = t.VirtualAddress
+        self.text = np.frombuffer(bytes(self.data[t.VirtualAddress:t.VirtualAddress + t.SizeOfRawData]), dtype=np.uint8)
+        self.size_of_image = top
+        self._rip_index = None
+        self._funcs = None
+        self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
+
+    def _apply_relative(self, raw, h):
+        if h is None:
+            return
+        a = np.frombuffer(raw[h[4]:h[4] + h[5]], dtype=np.uint64).reshape(-1, 3)
+        rel = a[(a[:, 1] & np.uint64(0xFFFFFFFF)) == np.uint64(8)]    # R_X86_64_RELATIVE
+        view = np.frombuffer(self.data, dtype=np.uint8)
+        offs, vals = rel[:, 0].astype(np.int64), rel[:, 2]
+        for k in range(8):
+            view[offs + k] = ((vals >> np.uint64(8 * k)) & np.uint64(0xFF)).astype(np.uint8)
+
+    def rva_to_off(self, rva):
+        if 0 <= rva < len(self.data):
+            return rva
+        raise PatchError(f"rva {rva:#x} not in the image")
+
+    def strings(self, text):
+        """RVAs of every occurrence of a literal in .rodata. Source paths are written the Windows way
+        ("<crate>/src\\dir\\file.rs"); Linux builds have "/" throughout."""
+        if text.endswith(".rs"):
+            text = text.replace("\\", "/")
+        lo, n = self.str_sec
+        blob = getattr(self, "_rodata", None)
+        if blob is None:
+            blob = self._rodata = bytes(self.data[lo:lo + n])
+        out, i, needle = [], -1, text.encode()
+        while (i := blob.find(needle, i + 1)) >= 0:
+            out.append(lo + i)
+        return out
+
+    def _build_funcs(self):
+        hdr = self.elf_secs[".eh_frame_hdr"][0]
+        d = self.data
+        if d[hdr] != 1 or d[hdr + 1] != 0x1B or d[hdr + 2] != 0x03 or d[hdr + 3] != 0x3B:
+            raise PatchError(f".eh_frame_hdr encoding {bytes(d[hdr:hdr + 4]).hex()} not supported")
+        count = struct.unpack_from("<I", d, hdr + 8)[0]
+        tab = np.frombuffer(bytes(d[hdr + 12:hdr + 12 + count * 8]), dtype=np.int32).reshape(-1, 2).astype(np.int64)
+        starts, fdes = tab[:, 0] + hdr, tab[:, 1] + hdr
+        # FDE: length u32, CIE pointer u32, pc_begin sdata4 pcrel, pc_range udata4 (encoding 0x1b,
+        # checked against the table's own start below).
+        v = np.frombuffer(self.data, dtype=np.uint8)
+        def i32(at):
+            x = v[at].astype(np.int64) | (v[at + 1].astype(np.int64) << 8) | (v[at + 2].astype(np.int64) << 16) | (v[at + 3].astype(np.int64) << 24)
+            return np.where(x >= 1 << 31, x - (1 << 32), x)
+        begin = fdes + 8 + i32(fdes + 8)
+        ok = begin == starts
+        if not ok.all():
+            raise PatchError(f"{int((~ok).sum())} FDEs do not use the pcrel sdata4 encoding")
+        ends = starts + (i32(fdes + 12) & 0xFFFFFFFF)
+        order = np.argsort(starts, kind="stable")
+        self._funcs = (starts[order], ends[order])
+
+    def got_calls(self):
+        """(sites, targets, opcodes) of every `call/jmp qword ptr [rip + slot]` (ff 15 / ff 25) whose slot
+        is in .got and holds a function of this image: Phoenix's Linux build calls most functions
+        that way instead of with call rel32."""
+        if getattr(self, "_got_calls", None) is None:
+            b = self.text
+            n = len(b) - 6
+            idx = np.nonzero((b[:n] == 0xFF) & ((b[1:n + 1] == 0x15) | (b[1:n + 1] == 0x25)))[0]
+            disp = (b[idx + 2].astype(np.int64) | (b[idx + 3].astype(np.int64) << 8) |
+                    (b[idx + 4].astype(np.int64) << 16) | (b[idx + 5].astype(np.int64) << 24))
+            disp = np.where(disp >= 1 << 31, disp - (1 << 32), disp)
+            site = idx.astype(np.int64) + self.text_rva
+            slot = site + 6 + disp
+            g0, gn = self.got
+            keep = (slot >= g0) & (slot + 8 <= g0 + gn)
+            site, slot, op = site[keep], slot[keep], b[idx + 1][keep]
+            q = np.frombuffer(self.data, dtype=np.uint8)
+            tgt = np.zeros(len(slot), dtype=np.int64)
+            for k in range(8):
+                tgt |= q[slot + k].astype(np.int64) << (8 * k)
+            t0, tn = self.text_rva, len(self.text)
+            keep = (tgt >= t0) & (tgt < t0 + tn)
+            self._got_calls = (site[keep], tgt[keep], op[keep])
+            self._got_by_site = dict(zip(site[keep].tolist(), tgt[keep].tolist()))
+        return self._got_calls
+
+    def got_target(self, site):
+        """Target of the GOT call/jmp at site, or None."""
+        self.got_calls()
+        return self._got_by_site.get(site)
+
+    def disasm(self, beg, end):
+        """Like Image.disasm, with GOT calls and jumps shown as direct ones ("call 0x...")."""
+        out = Image.disasm(self, beg, end)
+        self.got_calls()
+        g = self._got_by_site
+        return [_DirectIns(x, g[x.address]) if x.address in g else x for x in out]
+
+    func_of = None      # filled below from Image
+    refs = None
+    _build_rip = None
+
+    def write(self, rva, raw):
+        raise PatchError("Linux builds are not patched in place (the runtime is preloaded)")
+
+
+class _DirectIns:
+    """A capstone instruction `call/jmp qword ptr [rip + got]` shown as `call/jmp 0x<target>`."""
+    __slots__ = ("address", "size", "mnemonic", "op_str", "bytes", "id", "_x")
+
+    def __init__(self, x, target):
+        self._x = x
+        self.address, self.size, self.mnemonic, self.bytes, self.id = x.address, x.size, x.mnemonic, x.bytes, x.id
+        self.op_str = hex(target)
+
+    def __getattr__(self, name):
+        return getattr(self._x, name)
+
+
+def win_src_path(path):
+    """A Linux build's source path the way Windows builds write it: "/" up to the crate's "/src",
+    "\\" after it, so finders and pattern refs keyed on Windows paths compare equal."""
+    i = path.find("/src/")
+    return path if i < 0 else path[:i + 4] + path[i + 4:].replace("/", "\\")
+
+
+def open_image(path):
+    """Image for a PE (Windows Discord.exe) or an ELF (Linux Phoenix) by its magic."""
+    with open(path, "rb") as f:
+        magic = f.read(4)
+    return ElfImage(path) if magic == b"\x7fELF" else Image(path)
+
+
 class Image:
+    is_elf = False
+
     def __init__(self, path):
         self.path = path
         self.data = bytearray(open(path, "rb").read())
         self.pe = pefile.PE(data=bytes(self.data), fast_load=True)
+        self.size_of_image = self.pe.OPTIONAL_HEADER.SizeOfImage
         self.base = self.pe.OPTIONAL_HEADER.ImageBase
         self.secs = {s.Name.rstrip(b"\0").decode(): s for s in self.pe.sections}
         t = self.secs[".text"]
@@ -102,6 +291,10 @@ class Image:
         self.data[off:off + len(raw)] = raw
         for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache"):   # scans see the patched bytes
             self.__dict__.pop(k, None)
+
+
+for _n in ("func_of", "refs", "_build_rip"):
+    setattr(ElfImage, _n, getattr(Image, _n))
 
 
 def rip_target(insn):
@@ -268,7 +461,12 @@ def _rel32_index(img, opcode):
 def _rel32_sites(img, opcode, target):
     t, s = _rel32_index(img, opcode)
     lo, hi = np.searchsorted(t, target, "left"), np.searchsorted(t, target, "right")
-    return sorted(int(x) for x in s[lo:hi])
+    out = [int(x) for x in s[lo:hi]]
+    if img.is_elf:
+        # ELF: calls and jumps through the GOT (`call/jmp [rip + slot]`, FF 15 / FF 25) as well
+        gs, gt, op = img.got_calls()
+        out += [int(x) for x in gs[(gt == target) & (op == (0x15 if opcode == 0xE8 else 0x25))]]
+    return sorted(out)
 
 
 def _call_sites(img, target):
@@ -1173,7 +1371,7 @@ def func_refs(img, func):
             # are shared by thousands of functions.
             if path.endswith(b".rs") and all(32 <= c < 127 for c in path) and b"desktop" in path \
                     and not path.startswith(b"/rustc/") and b"crates.io" not in path:
-                out.add("L:" + path.decode())
+                out.add("L:" + (win_src_path(path.decode()) if img.is_elf else path.decode()))
     cache[func] = out
     return out
 
@@ -1292,6 +1490,8 @@ def same_code(img, rvas, depth=3):
 def call_target(img, rva):
     """Target of the rel32 call/jmp at rva, or None."""
     off = img.rva_to_off(rva)
+    if img.is_elf and img.data[off] == 0xFF:
+        return img.got_target(rva)
     if img.data[off] not in (0xE8, 0xE9):
         return None
     return rva + 5 + int.from_bytes(bytes(img.data[off + 1:off + 5]), "little", signed=True)
@@ -2561,8 +2761,8 @@ def _chat_pane_type_id(img):
     16 bytes before are neither text nor two image pointers, and whose name ends there. Copies
     carry the same id, so they must all agree."""
     name = "discord_desktop_chat::chat::pane::ChatPaneView"
-    base = img.pe.OPTIONAL_HEADER.ImageBase
-    size = img.pe.OPTIONAL_HEADER.SizeOfImage
+    base = img.base
+    size = img.size_of_image
     ids = {}
     for h in img.strings(name):
         o = img.rva_to_off(h)
@@ -2624,9 +2824,1146 @@ for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook
 OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
 
 
+# ---------------------------------------------------------------- Linux symbols
+#
+# Phoenix's Linux build is the same Rust code compiled for the SysV ABI: arguments in rdi, rsi,
+# rdx, rcx, r8, r9; most calls go through the GOT; some functions the Windows build keeps apart
+# are inlined. So Linux has its own finders, and its symbol map holds only what has been checked
+# on Linux: the runtime installs nothing else there.
+
+def _linux_gateway(img):
+    """Gateway functions on Linux (gateway/src/transport.rs, compression.rs).
+
+    gateway_peek(out, ptr, len) has two callers: gateway_parse_a(out, ptr, len) and
+    gateway_decode(out, transport, &frame, a5, flag, a6), which calls parse_a for ordinary frames
+    and has the second parser (frames over 1 MiB, e.g. a large READY) inlined. Both check the
+    frame with core::str::from_utf8 through the same GOT slot just before peeking it: hooking that
+    slot and keeping the two call sites' return addresses sees every inbound frame as text and
+    can hand Phoenix a different one."""
+    cache = img.__dict__.setdefault("_linux_gateway", {})
+    if cache:
+        return cache
+    peek = sym_gateway_peek(img)
+    callers = sorted({img.func_of(c)[0] for c in _call_sites(img, peek)})
+    if len(callers) != 2:
+        raise PatchError(f"gateway: expected 2 callers of gateway_peek, found {len(callers)}")
+    pa = [f for f in callers if any(img.func_of(c)[0] in callers and img.func_of(c)[0] != f for c in _call_sites(img, f))]
+    if len(pa) != 1:
+        raise PatchError(f"gateway: expected 1 parser called by the other peek caller, found {len(pa)}")
+    parse_a = pa[0]
+    decode = next(f for f in callers if f != parse_a)
+
+    def utf8_sites(func):
+        """GOT calls (ff 15) followed by the call to peek within 12 instructions, with the slot."""
+        ins = img.disasm(*img.func_of(func))
+        out = []
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or x.op_str != hex(peek):
+                continue
+            for y in reversed(ins[max(0, k - 12):k]):
+                if y.mnemonic == "call":
+                    raw = bytes(img.data[y.address:y.address + 6])
+                    if raw[:2] == b"\xff\x15":
+                        slot = y.address + 6 + int.from_bytes(raw[2:6], "little", signed=True)
+                        out.append((y.address, slot))
+                    break
+        return out
+
+    a, b = utf8_sites(parse_a), utf8_sites(decode)
+    if len(a) != 1 or len(b) != 1 or a[0][1] != b[0][1]:
+        raise PatchError(f"gateway: expected one from_utf8 GOT call before each peek, found {len(a)}+{len(b)}")
+    slot = a[0][1]
+    g0, gn = img.got
+    if not g0 <= slot < g0 + gn:
+        raise PatchError(f"gateway: from_utf8 slot {slot:#x} is not in .got")
+    # decode's small callers: decode_text(out, transport, ptr, len, a5, a6) builds {ptr, len} in two
+    # adjacent stack slots (mov [rsp+k], rdx; mov [rsp+k+8], rcx; k = 0 on the Dec 4 build, 8 on
+    # 2.0.101686) and passes its address; on_message takes the transport's inflater
+    # (lea r, [rsi + 0x3xx]) and decodes what it holds.
+    import re
+    infl = re.compile(r"^r\w+, \[r(si|14) \+ 0x3[0-9a-f]{2}\]$")
+    stk = re.compile(r"^qword ptr \[rsp(?: \+ (0x[0-9a-f]+|\d+))?\], (rdx|rcx)$")
+
+    def stores_ptr_len(ops):
+        at = {"rdx": set(), "rcx": set()}
+        for m, o in ops:
+            s = stk.match(o) if m == "mov" else None
+            if s:
+                at[s.group(2)].add(int(s.group(1) or "0", 0))
+        return any(k + 8 in at["rcx"] for k in at["rdx"])
+
+    dt, om = [], []
+    for f in {img.func_of(c)[0] for c in _call_sites(img, decode)}:
+        fb, fe = img.func_of(f)
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(fb, min(fe, fb + 0x80))]
+        if fe - fb <= 0x60 and stores_ptr_len(ops):
+            dt.append(f)
+        elif any(m == "lea" and infl.match(o) for m, o in ops):
+            om.append(f)
+    if len(dt) != 1 or len(om) != 1:
+        raise PatchError(f"gateway: expected 1 decode_text and 1 on_message among decode's callers, found {len(dt)}+{len(om)}")
+    polls = {img.func_of(c)[0] for c in _call_sites(img, om[0])}
+    if len(polls) != 1:
+        raise PatchError(f"gateway: expected 1 caller of on_message, found {len(polls)}")
+    cache.update({
+        "gateway_parse_a": parse_a, "gateway_decode": decode,
+        "gateway_utf8_got": slot, "gateway_utf8_ret_a": a[0][0] + 6, "gateway_utf8_ret_b": b[0][0] + 6,
+        "gateway_decode_text": dt[0], "gateway_on_message": om[0], "gateway_poll": polls.pop(),
+    })
+    return cache
+
+
+def _lx(name):
+    return lambda img: _linux_gateway(img)[name]
+
+
+def _linux_settings(img):
+    """The Cinder category in User Settings on Linux (see runtime/core/settings_entry.cpp).
+
+    Same Rust code as on Windows, different machine code: the patcher reads the offsets the
+    Windows runtime decodes from x64 bytes, and passes them as fields:
+      settings_page_off       HostState's selected page (u8), from the body dispatcher
+      settings_prev_off       the previous page, compared against it in on_page_changed
+      settings_category_table the sidebar's category table (6 x 0x40; pages at +0x30, count at +0x38)
+      settings_jump_table     the body dispatcher's jump table (rel32 entries, 31 pages)
+    The body dispatcher is a closure (out, id, &{state, data, vtable, window, cx}) on Linux, where
+    Windows passes those five as arguments."""
+    cache = img.__dict__.setdefault("_linux_settings", {})
+    if cache:
+        return cache
+    import re
+    title = _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
+                 & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+    # title(out, page: sil): `movzx eax, sil; lea rcx, [rip + table]; movsxd` into 31 cases; the
+    # case of the page Cinder borrows must name Developer Options.
+    ins = img.disasm(*img.func_of(title))
+    jt = None
+    for k, x in enumerate(ins[:12]):
+        if x.mnemonic == "lea" and k + 1 < len(ins) and ins[k + 1].mnemonic == "movsxd":
+            jt = rip_target(x)
+            break
+    if jt is None:
+        raise PatchError("settings page title: no jump table")
+    dev = set(img.strings("Developer Options"))
+    case = (jt + struct.unpack_from("<i", img.data, jt + 4 * SETTINGS_BORROWED_PAGE)[0]) & 0xFFFFFFFF
+    if not any(rip_target(x) in dev for x in img.disasm(case, case + 0x60)[:16]):
+        raise PatchError(f"settings page title: page {SETTINGS_BORROWED_PAGE} is not Developer Options")
+
+    # The sidebar: the function that calls title and reads a category table (entries
+    # {tag, SmolStr key, SmolStr ..., hash, &[page], count}, the first keyed USER_SETTINGS_USER_SECTION).
+    key = "USER_SETTINGS_USER_SECTION"
+    tables = []
+    for srva in img.strings(key):
+        for sec_rva, q in _qwords(img):
+            for i in np.nonzero(q[:-1] == np.uint64(img.base + srva))[0]:
+                if int(q[i + 1]) == len(key) and i + 6 < len(q) and int(q[i + 3]) == 7 and int(q[i + 6]) < 32:
+                    tables.append(sec_rva + int(i) * 8 - 8)
+    found = []
+    for t in tables:
+        for r in img.refs(t):
+            try:
+                f = img.func_of(r)[0]
+            except PatchError:
+                continue
+            if title in _callees(img, f):
+                found.append((t, f))
+    if len({t for t, _ in found}) != 1 or len({f for _, f in found}) != 1:
+        raise PatchError(f"settings sidebar: expected 1 category table read by the sidebar, found {len(found)}")
+    table, sidebar = found[0]
+    # Staff Only (holds Developer Options) must be among its six entries.
+    pages = []
+    for k in range(6):
+        e = table + 0x40 * k
+        pp, n = struct.unpack_from("<QQ", img.data, e + 0x30)
+        pages.append(bytes(img.data[pp:pp + n]) if n < 32 else b"")
+    staff = next((p for p in pages if SETTINGS_BORROWED_PAGE in p), None)
+    if staff is None:
+        raise PatchError("settings sidebar: no category holds Developer Options")
+    # The staff page Cinder leaves alone when the staff pages are visible (Vendicated's patcher
+    # enables Experiments by default): the one whose title case names "Experiments".
+    exp = set(img.strings("Experiments"))
+    keep = [pg for pg in staff if pg != SETTINGS_BORROWED_PAGE and any(
+        rip_target(x) in exp for x in img.disasm(
+            (jt + struct.unpack_from("<i", img.data, jt + 4 * pg)[0]) & 0xFFFFFFFF,
+            ((jt + struct.unpack_from("<i", img.data, jt + 4 * pg)[0]) & 0xFFFFFFFF) + 0x60)[:16])]
+    if len(keep) != 1:
+        raise PatchError(f"settings sidebar: expected 1 Experiments page among {list(staff)}, found {keep}")
+
+    visible, header, icons = set(), set(), set()
+    for t in _callees(img, sidebar):
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if e - b > 0x200:
+            continue
+        xs = img.disasm(b, e)
+        ops = [(x.mnemonic, x.op_str) for x in xs]
+        # page_visible(page: dil, gates: rsi) -> bool: gate bits from rsi, Phoenix Dev (0x19) special.
+        if ops and ops[0][0] == "movabs" and any(m == "cmp" and o.endswith(", 0x19") for m, o in ops) \
+                and (("shr", "rsi, 0x38") in ops or ("shr", "rsi, 0x30") in ops):
+            visible.add(t)
+        # header(out, &Category): kind 3 or 2 at [out], text at out + 8.
+        if ("cmp", "dword ptr [rsi], 1") in ops and ("mov", "eax, 3") in ops and ("mov", "eax, 2") in ops \
+                and len({o for m, o in ops if m == "call"}) == 1:
+            header.add(t)
+        # icon(page) = table[page]: movzx eax, dil; lea rcx, [rip + icons]; movzx eax, word [rcx + rax*2]
+        if len(xs) == 4 and ops[0] == ("movzx", "eax, dil") and xs[1].mnemonic == "lea" \
+                and ops[2] == ("movzx", "eax, word ptr [rcx + rax*2]") and ops[3][0] == "ret":
+            icons.add(rip_target(xs[1]))
+
+    off = _section_page_offset(img)
+    dispatch = sym_settings_page_dispatch(img)
+    jump = None
+    xs = img.disasm(*img.func_of(dispatch))
+    for k, x in enumerate(xs[:-2]):
+        if x.mnemonic == "movzx" and x.op_str.endswith(f"+ {off:#x}]") and xs[k + 1].mnemonic == "lea" \
+                and xs[k + 2].mnemonic == "movsxd":
+            jump = rip_target(xs[k + 1])
+            break
+    # Its captures: `mov rX, rdx` then state at [rX], window at [rX + 0x18], cx at [rX + 0x20].
+    ops = [(x.mnemonic, x.op_str) for x in xs[:80]]
+    capt = next((o.split(",")[0] for m, o in ops if m == "mov" and o.endswith(", rdx")), None)
+    if not capt or not all(any(m == "mov" and o.endswith(f"qword ptr [{capt}{d}]") for m, o in ops)
+                           for d in ("", " + 0x18", " + 0x20")):
+        raise PatchError("settings body dispatcher: captures {state, .., window, cx} not recognised")
+
+    # on_page_changed(state, cx): reads the page and compares it with the previous one.
+    changed, prev = set(), set()
+    pat = re.compile(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$")
+    for f, _ in funcs_referencing(img, "account_paneldata_and_privacy_panel"):
+        ys = img.disasm(*img.func_of(f))
+        for k, y in enumerate(ys[:-3]):
+            if y.mnemonic in ("mov", "movzx") and y.op_str.endswith(f"+ {off:#x}]"):
+                reg = y.op_str.split(",")[0]
+                for z in ys[k + 1:k + 4]:
+                    if z.mnemonic == "cmp" and z.op_str.startswith(reg + ","):
+                        m = pat.match(z.op_str.split(", ", 1)[1])
+                        if m:
+                            changed.add(f)
+                            prev.add(int(m.group(2), 16))
+    cache.update({
+        "settings_page_title": title,
+        "settings_page_visible": _one(visible, "settings page_visible"),
+        "settings_category_header": _one(header, "settings category header"),
+        "settings_page_icons": _one(icons, "settings page icons"),
+        "settings_page_dispatch": dispatch,
+        "settings_page_changed": _one(changed, "settings on_page_changed"),
+        "fields": {"settings_page_off": off, "settings_prev_off": _one(prev, "settings previous page"),
+                   "settings_category_table": table, "settings_jump_table": jump or 0,
+                   "settings_keep_page": keep[0]},
+    })
+    if not jump:
+        raise PatchError("settings body dispatcher: jump table not found")
+    return cache
+
+
+def _callees(img, func):
+    try:
+        b, e = img.func_of(func)
+    except PatchError:
+        return set()
+    return {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _lxs(name):
+    return lambda img: _linux_settings(img)[name]
+
+
+# ---------------------------------------------------------------- Linux: native settings pages
+
+def _lx_call_index(img):
+    """Every `call rel32` and `call [rip + GOT]` in .text as (site, target) arrays, sorted by
+    target; built once."""
+    if "_lx_calls" not in img.__dict__:
+        b = img.text
+        n = len(b) - 5
+        idx = np.nonzero(b[:n] == 0xE8)[0]
+        rel = (b[idx + 1].astype(np.int64) | (b[idx + 2].astype(np.int64) << 8) |
+               (b[idx + 3].astype(np.int64) << 16) | (b[idx + 4].astype(np.int64) << 24))
+        rel = np.where(rel >= 1 << 31, rel - (1 << 32), rel)
+        site = idx.astype(np.int64) + img.text_rva
+        tgt = site + 5 + rel
+        if img.is_elf:   # -fno-plt: calls between Phoenix's own crates often go through the GOT
+            gs, gt, op = img.got_calls()
+            keep = op == 0x15
+            site = np.concatenate([site, np.asarray(gs, dtype=np.int64)[keep]])
+            tgt = np.concatenate([tgt, np.asarray(gt, dtype=np.int64)[keep]])
+        order = np.argsort(tgt, kind="stable")
+        img._lx_calls = (tgt[order], site[order])
+    return img._lx_calls
+
+
+def _lx_callers(img, target):
+    t, s = _lx_call_index(img)
+    lo, hi = np.searchsorted(t, target, "left"), np.searchsorted(t, target, "right")
+    return [int(x) for x in s[lo:hi]]
+
+
+def _lx_ncallers(img, target):
+    t, _ = _lx_call_index(img)
+    return int(np.searchsorted(t, target, "right") - np.searchsorted(t, target, "left"))
+
+
+def _lx_fn(img, rva):
+    try:
+        return img.func_of(rva)
+    except PatchError:
+        return None
+
+
+def _lx_body(img, f, limit=None):
+    b, e = img.func_of(f)
+    return img.disasm(b, e if limit is None else min(e, b + limit))
+
+
+def _lx_moves(ins, size):
+    """A move of `size` bytes: `mov edx, size` before memcpy."""
+    return any(x.mnemonic == "mov" and x.op_str == f"edx, {size:#x}" for x in ins)
+
+
+def _lx_direct(img, ins):
+    """Call targets in order: `call rel32` and `call [rip + GOT slot]` of a function of this image."""
+    img.got_calls()
+    out = []
+    for x in ins:
+        if x.mnemonic != "call":
+            continue
+        if x.op_str.startswith("0x"):
+            out.append(int(x.op_str, 16))
+        elif x.op_str.startswith("qword ptr [rip") and x.address in img._got_by_site:
+            out.append(img._got_by_site[x.address])
+    return out
+
+
+def _lx_scan(img, pattern, max_size=None, max_into=None):
+    """Functions containing a regex match in .text: {function start: [match rvas]}."""
+    import re
+    d = _text_bytes(img)
+    out = {}
+    for m in re.finditer(pattern, d, re.S):
+        rva = img.text_rva + m.start()
+        fe = _lx_fn(img, rva)
+        if not fe or (max_size and fe[1] - fe[0] > max_size) or (max_into and rva - fe[0] > max_into):
+            continue
+        out.setdefault(fe[0], []).append(rva)
+    return out
+
+
+def _lx_most_called(img, cands, what):
+    cands = sorted(set(cands))
+    if not cands:
+        raise PatchError(f"{what}: not found")
+    best = max(cands, key=lambda f: _lx_ncallers(img, f))
+    return best
+
+
+def _lx_rc_slot(img, size, what):
+    """Offset of the Rc<dyn Fn> slot Phoenix's setters fill most often on a value of `size`
+    bytes: `mov [rbx + X], r; lea rax, [rip + vtable]; mov [rbx + X + 8], rax; mov edx, size`."""
+    import re, collections
+    d = _text_bytes(img)
+    c = collections.Counter()
+    pat = rb"[\x48\x4c]\x89[\x83\x8b\x93\x9b\xa3\xab\xb3\xbb](....)\x48\x8d\x05....\x48\x89\x83(....)"
+    tail = b"\xba" + size.to_bytes(4, "little")
+    for m in re.finditer(pat, d, re.S):
+        a, b = (int.from_bytes(m.group(k), "little") for k in (1, 2))
+        if b == a + 8 and a < size and tail in d[m.end():m.end() + 8]:
+            c[a] += 1
+    if not c:
+        raise PatchError(f"{what}: no Rc setter on a {size:#x}-byte value")
+    (slot, n), *rest = c.most_common(2)
+    if rest and rest[0][1] * 4 > n:
+        raise PatchError(f"{what}: slots {slot:#x} ({n}) and {rest[0][0]:#x} ({rest[0][1]}) are close")
+    return slot
+
+
+def _lx_type_into_any(img, type_name, what):
+    """(into_any, size): the short AnyElement::new::<T> that names T and moves the T in."""
+    import re
+    found = []
+    for f, e in funcs_referencing(img, type_name):
+        if e - f > 0xa0:
+            continue
+        ins = img.disasm(f, e)
+        sizes = [int(x.op_str.split(", ")[1], 16) for x in ins
+                 if x.mnemonic == "mov" and re.match(r"^edx, 0x[0-9a-f]+$", x.op_str)]
+        if sizes:
+            found.append((f, sizes[0]))
+    if len(found) != 1:
+        raise PatchError(f"{what}: expected 1 short into_any naming {type_name}, found {len(found)}")
+    return found[0]
+
+
+def _linux_native(img):
+    """What runtime/ui/native_page.cpp builds Cinder's settings pages from, on Linux: GPUI's Div
+    builders and Discord's Switch, Button and Select. The same Rust as on Windows, so the same
+    signatures (SysV registers); a few types are larger here, so their sizes and callback slots
+    are passed as fields (ui_*), and Linux-only finders read them off this build."""
+    cache = img.__dict__.setdefault("_linux_native", {})
+    if "_error" in cache:
+        raise PatchError(cache["_error"])
+    if cache:
+        return cache
+    try:
+        return _linux_native_find(img, cache)
+    except PatchError as e:
+        cache["_error"] = str(e)
+        raise
+
+
+def _linux_native_find(img, cache):
+    import re, collections
+    S, F = {}, {}
+
+    # Div::flex / flex_col: `mov rax, [div + 8]; mov rax, [rax + box]; mov byte [rax + 0x277|0x278], 1`.
+    def style_setter(field, what):
+        hits = _lx_scan(img, rb"\x48\x8b\x80(..)\x00\x00\xc6\x80" + field + rb"\x00\x00\x01", 0x100)
+        hits = {f: v for f, v in hits.items() if _lx_moves(_lx_body(img, f), 0x88)}
+        f = _one(hits, what)
+        box = int.from_bytes(bytes(img.data[img.rva_to_off(hits[f][0]) + 3:img.rva_to_off(hits[f][0]) + 5]), "little")
+        return f, box
+    S["ui_flex"], box = style_setter(b"\x77\x02", "ui_flex")
+    S["ui_flex_col"], box2 = style_setter(b"\x78\x02", "ui_flex_col")
+    if box != box2:
+        raise PatchError(f"ui_flex: style box {box:#x} vs {box2:#x}")
+    F["ui_style_box"] = box
+
+    # div(out, &Location): the call right before most Div::flex calls.
+    c = collections.Counter()
+    for s in _lx_callers(img, S["ui_flex"])[:3000]:
+        prev = _lx_direct(img, img.disasm(s - 0x40, s))
+        if prev:
+            c[prev[-1]] += 1
+    (div, n), (_, n2) = c.most_common(2)
+    if n < 3 * n2:
+        raise PatchError("ui_div: no clear call before Div::flex")
+    S["ui_div"] = div
+
+    # items_center / gap: style_mut(div) then a store, then the 0x88-byte move.
+    ic = _lx_scan(img, rb"\xc6\x80\x79\x02\x00\x00\x04", 0x80)
+    ic = [f for f in ic if _lx_moves(_lx_body(img, f), 0x88)]
+    S["ui_items_center"] = _lx_most_called(img, ic, "ui_items_center")
+    style_mut = _lx_direct(img, _lx_body(img, S["ui_items_center"]))[0]
+    gap = _lx_scan(img, rb"\x48\x89.\xb8\x01\x00\x00\x48\x89.\xc0\x01\x00\x00", 0x80)
+    gap = [f for f in gap if style_mut in _lx_direct(img, _lx_body(img, f)) and _lx_moves(_lx_body(img, f), 0x88)]
+    S["ui_gap"] = _lx_most_called(img, gap, "ui_gap")
+
+    # spacing(token) -> f32: `push rax; movzx eax, dil; cvtsi2ss xmm0, eax`, scaled by a thread local.
+    sp = [img.text_rva + m.start() for m in re.finditer(re.escape(b"\x50\x40\x0f\xb6\xc7\xf3\x0f\x2a\xc0"), _text_bytes(img))]
+    S["ui_spacing"] = _one(sp, "ui_spacing")
+
+    # Div::child::<T>(out, parent, child): into_any::<T>, push onto [parent + 0x40], move 0x88.
+    push = collections.Counter()
+    d = _text_bytes(img)
+    for m in re.finditer(rb"\x48\x8d\x7b\x40\x48\x89\xe6(?:\xe8|\xff\x15)", d):
+        t = call_target(img, img.text_rva + m.start() + 7)
+        if t:
+            push[t] += 1
+    if not push:
+        raise PatchError("ui_child_div: no Div child push")
+    push = push.most_common(1)[0][0]
+    kids = {}
+    for s in _lx_callers(img, push):
+        fe = _lx_fn(img, s)
+        if not fe or fe[1] - fe[0] > 0xa0:
+            continue
+        ins = img.disasm(*fe)
+        calls = _lx_direct(img, ins)
+        if _lx_moves(ins, 0x88) and push in calls and calls.index(push) >= 1:
+            kids[fe[0]] = calls[:calls.index(push)]
+    intos = {c[-1] for c in kids.values()}
+    div_any = [t for t in intos if _lx_moves(_lx_body(img, t, 0x80), 0x88)]
+    S["ui_div_into_any"] = _one(div_any, "ui_div_into_any")
+    S["ui_child_div"] = _lx_most_called(img, [f for f, c in kids.items() if c == [S["ui_div_into_any"]]], "ui_child_div")
+    # child::<String> converts to a SharedString, then calls child::<SharedString>'s into_any.
+    str_any = {c[-1] for c in kids.values() if len(c) == 2 and c[-1] != S["ui_div_into_any"]}
+    str_any = _one(str_any, "ui_child_str (into_any of a SharedString)")
+    S["ui_child_str"] = _lx_most_called(img, [f for f, c in kids.items() if c == [str_any]], "ui_child_str")
+
+    # child::<AnyElement>: copy the 0x20-byte element, push it onto the Div itself, move 0x88.
+    ident = b"\x48\x89\xf8\x0f\x10\x06\x0f\x10\x4e\x10\x0f\x11\x4f\x10\x0f\x11\x07\xc3"
+    idents = {img.text_rva + m.start() for m in re.finditer(re.escape(ident), d)}
+    anys = []
+    for t in idents:
+        for s in _lx_callers(img, t):
+            fe = _lx_fn(img, s)
+            if not fe or fe[1] - fe[0] > 0xa0:
+                continue
+            ins = img.disasm(*fe)
+            calls = _lx_direct(img, ins)
+            if _lx_moves(ins, 0x88) and len(calls) >= 2 and calls[0] == t and calls[1] != push \
+                    and any(x.op_str == "rdi, rbx" for x in ins):
+                anys.append(fe[0])
+    S["ui_child_any"] = _lx_most_called(img, anys, "ui_child_any")
+
+    # Switch::new(out, id: &'static str, checked: cl): id as a static SharedString (tag 0x18) from
+    # rsi/rdx; checked at +C, +C+3 = 2; the inner part (moved with `mov edx, inner`) at 0.
+    sw = []
+    for f, sites in _lx_scan(img, rb"\xc6\x83(..)\x00\x00\x02", 0x300).items():
+        ins = _lx_body(img, f)
+        ops = [x.op_str for x in ins[:16]]
+        if not ("ebp, ecx" in ops and any(o.endswith(", 0x18") and o.startswith("byte ptr [rsp") for o in ops)
+                and any(o.endswith("], rsi") for o in ops) and any(o.endswith("], rdx") for o in ops)):
+            continue
+        two = int.from_bytes(bytes(img.data[img.rva_to_off(sites[0]) + 2:img.rva_to_off(sites[0]) + 4]), "little")
+        chk = [x for x in ins if x.op_str == f"byte ptr [rbx + {two - 3:#x}], bpl"]
+        inner = [int(x.op_str[5:], 16) for x in ins if x.mnemonic == "mov" and re.match(r"^edx, 0x1[0-9a-f]{2}$", x.op_str)]
+        if chk and inner:
+            sw.append((f, two - 3, inner[0]))
+    if not sw:
+        raise PatchError("ui_switch_new: not found")
+    f = _lx_most_called(img, [s[0] for s in sw], "ui_switch_new")
+    _, checked, inner = next(s for s in sw if s[0] == f)
+    S["ui_switch_new"] = f
+    sw_size = (checked + 4 + 7) & ~7
+    slot = checked - 0x10
+    if not any(x.op_str == f"qword ptr [rbx + {slot:#x}], 0" or x.op_str == f"qword ptr [rbx + {slot:#x}], rax"
+               for x in _lx_body(img, f)):
+        raise PatchError(f"ui_switch_new: on_change slot {slot:#x} is not cleared")
+    F.update({"ui_switch_size": sw_size, "ui_switch_inner": inner, "ui_switch_slot": slot})
+
+    # Switch::label/description are inlined; their setters on the inner part are called with the
+    # whole Switch moved right after (`mov edx, sw_size`).
+    size_le = sw_size.to_bytes(4, "little")
+    def inner_setter(pattern, extra, what):
+        cands = [f for f in _lx_scan(img, pattern, None, 0x40) if extra(f)]
+        def score(f):
+            return sum(1 for s in _lx_callers(img, f) if size_le in d[s - img.text_rva:s - img.text_rva + 0xa0])
+        scored = sorted(((score(f), f) for f in cands), reverse=True)
+        if not scored or scored[0][0] == 0:
+            raise PatchError(f"{what}: not found")
+        return scored[0][1]
+    S["ui_switch_inner_label"] = inner_setter(re.escape(b"\x0f\xb6\x86\x98\x00\x00\x00\x3c\xff"), lambda f: True,
+                                              "ui_switch_inner_label")
+    S["ui_switch_inner_description"] = inner_setter(
+        rb"[\x48\x4c]\x8d[\x86\x8e\x96\x9e\xa6\xae\xb6\xbe]\xb0\x00\x00\x00",
+        lambda f: b"\x48\xc7\x43\x30\xff\xff\xff\xff" in d[f - img.text_rva:f - img.text_rva + 0x80],
+        "ui_switch_inner_description")
+
+    # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in.
+    rows = []
+    for s in _lx_callers(img, div):
+        fe = _lx_fn(img, s)
+        if not fe or fe[1] - fe[0] > 0x200:
+            continue
+        ins = img.disasm(*fe)
+        calls = _lx_direct(img, ins)
+        if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size):
+            rows.append(fe[0])
+    S["ui_switch_row"] = _lx_most_called(img, rows, "ui_switch_row")
+
+    # Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
+    btn_any, btn_size = _lx_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
+    cb = []
+    for s in _lx_callers(img, btn_any):
+        fe = _lx_fn(img, s)
+        if fe and fe[1] - fe[0] < 0x100 and _lx_moves(img.disasm(*fe), 0x88):
+            cb.append(fe[0])
+    S["ui_child_button"] = _lx_most_called(img, cb, "ui_child_button")
+    # Button::new(out, id, id_len, label: rcx): a leaf that starts with the label's move.
+    bn = [f for f in _lx_scan(img, rb"\x48\x89\xf8\x48\x8b\x79\x10\x48\x89\xb8..\x00\x00\x0f\x10\x01\x0f\x11\x80", 0x300)
+          if _lx_fn(img, f)[0] == f]
+    bn = [f for f in bn if bytes(img.data[img.rva_to_off(f):img.rva_to_off(f) + 3]) == b"\x48\x89\xf8"]
+    S["ui_button_new"] = _lx_most_called(img, bn, "ui_button_new")
+    F.update({"ui_button_size": btn_size, "ui_button_slot": _lx_rc_slot(img, btn_size, "ui_button on_click")})
+    try:
+        F.update(_lx_button_style(img, S["ui_button_new"], btn_size))
+    except PatchError:
+        pass   # optional: plain buttons
+
+    # Select: into_any names the type; Select::new is the &str constructor that also writes fields
+    # past 0x400 (only Select is that large); its setters follow it.
+    sel_any, sel_size = _lx_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
+    S["ui_select_into_any"] = sel_any
+    inner_new = _lx_direct(img, _lx_body(img, S["ui_switch_new"]))[0]
+    news = []
+    for s in _lx_callers(img, inner_new):
+        fe = _lx_fn(img, s)
+        if not fe or fe[1] - fe[0] > 0x400:
+            continue
+        ins = img.disasm(*fe)
+        ops = [x.op_str for x in ins[:12]]
+        hi = [int(m.group(1), 16) for x in ins for m in [re.match(r"^\w+ ptr \[rbx \+ (0x[0-9a-f]+)\]", x.op_str)] if m]
+        if any(o.endswith(", 0x18") for o in ops) and any(o.endswith("], rsi") for o in ops) \
+                and any(o.endswith("], rdx") for o in ops) and hi and 0x400 <= max(hi) < sel_size:
+            news.append(fe[0])
+    S["ui_select_new"] = new = _lx_most_called(img, news, "ui_select_new")
+    label = value = options = None
+    opt_size = 0
+    a = img.func_of(new)[1]
+    while a < new + 0x2000:
+        fe = _lx_fn(img, a)
+        if not fe:
+            a += 1
+            continue
+        ins = img.disasm(*fe)
+        a = fe[1]
+        if fe[1] - fe[0] > 0x200 or not _lx_moves(ins, sel_size):
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in ins[:12]]
+        if value is None and ("mov", "bpl, byte ptr [rdx]") in ops and ("cmp", "bpl, 0xff") in ops:
+            value = fe[0]
+        elif options is None and any(m == "imul" and re.match(r"^rcx, qword ptr \[rdx \+ 0x10\], 0x[0-9a-f]+$", o) for m, o in ops):
+            options = fe[0]
+            opt_size = int(next(o for m, o in ops if m == "imul").split(", ")[-1], 16)
+        elif label is None and any(m == "lea" and re.match(r"^r\w+, \[rsi \+ 0x[0-9a-f]+\]$", o) for m, o in ops[:10]) \
+                and ("mov", "r15, rdx") in ops and not any("rcx" in o for _, o in ops):
+            label = fe[0]
+    if not (label and value and options):
+        raise PatchError(f"ui_select setters: label {label}, value {value}, options {options}")
+    S.update({"ui_select_label": label, "ui_select_value": value, "ui_select_options": options})
+    # SelectOption::new(out, value: &str, label: &str): both converted to SharedStrings, value at
+    # +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
+    tail = (opt_size - 8).to_bytes(4, "little")
+    so = []
+    for f in _lx_scan(img, re.escape(b"\x66\xc7\x83" + tail + b"\xff\xff"), 0x140):
+        ops = [x.op_str for x in _lx_body(img, f)]
+        if "xmmword ptr [rbx + 0x28], xmm0" in ops and "xmmword ptr [rbx + 0x40], xmm0" in ops:
+            so.append(f)
+    S["ui_select_option_new_str"] = _lx_most_called(img, so, "ui_select_option_new_str")
+    F.update({"ui_select_size": sel_size, "ui_select_option_size": opt_size,
+              "ui_select_slot": _lx_rc_slot(img, sel_size, "ui_select on_change")})
+
+    # Text fields are optional: without them the pages just have no search box or text options.
+    try:
+        _linux_native_text(img, S, F)
+    except PatchError as e:
+        F["ui_text_error"] = 1
+        cache["_text_error"] = str(e)
+
+    cache.update(S)
+    cache["fields"] = F
+    return cache
+
+
+def _lx_button_style(img, new, size):
+    """Button style fields, written by Phoenix's call sites right after Button::new:
+      ui_button_icon     u16, 0xffff in new; the 0xffff word callers set to icon ids most often
+      ui_button_scale    u8, 2 (medium) in new; the 2-byte callers set to 1 (small) most often
+      ui_button_variant  u8; the byte callers set to the most different small values (0 primary,
+                         1 secondary, 2 critical, ... 8 ghost)"""
+    import re
+    from collections import Counter, defaultdict
+    ffff, twos = set(), set()
+    reg = {}
+    for x in img.disasm(*img.func_of(new)):
+        m = re.match(r"^(\w+), (0x[0-9a-f]+|\d+)$", x.op_str)
+        if x.mnemonic == "mov" and m:
+            reg[m.group(1)] = int(m.group(2), 0)
+        m = re.match(r"^(byte|word) ptr \[rax \+ (0x[0-9a-f]+)\], (\w+)$", x.op_str)
+        if x.mnemonic == "mov" and m:
+            v = int(m.group(3), 0) if m.group(3).startswith("0x") or m.group(3).isdigit() else reg.get(m.group(3))
+            off = int(m.group(2), 16)
+            if m.group(1) == "word" and v == 0xffff:
+                ffff.add(off)
+            elif m.group(1) == "byte" and v == 2:
+                twos.add(off)
+    words, bytes_ = Counter(), defaultdict(Counter)
+    for site in sorted(_lx_callers(img, new))[:600]:
+        A, regs = None, {}
+        for x in img.disasm(site - 0x40, site + 0x140):
+            if x.address < site:
+                m = re.match(r"^rdi, \[rsp(?: \+ (0x[0-9a-f]+))?\]$", x.op_str)
+                if x.mnemonic == "lea" and m:
+                    A = int(m.group(1) or "0", 16)
+                continue
+            if A is None or x.address == site:
+                continue
+            m = re.match(r"^(r\w+), \[rsp(?: \+ (0x[0-9a-f]+))?\]$", x.op_str)
+            if x.mnemonic == "lea" and m:
+                regs[m.group(1)] = int(m.group(2) or "0", 16)
+            m = re.match(r"^(byte|word) ptr \[(r\w+)(?: \+ (0x[0-9a-f]+))?\], (0x[0-9a-f]+|\d+)$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                r, off = m.group(2), int(m.group(3) or "0", 16)
+                if r == "rsp":
+                    off -= A
+                elif r in regs:
+                    off += regs[r] - A
+                else:
+                    continue
+                v = int(m.group(4), 0)
+                if 0 <= off < size:
+                    if m.group(1) == "word":
+                        words[off] += 1
+                    else:
+                        bytes_[off][v] += 1
+            if x.mnemonic == "call" and "rip" not in x.op_str:
+                break
+    icon = max(ffff, key=lambda o: words[o], default=None)
+    scale = max(twos, key=lambda o: bytes_[o][1], default=None)
+    variant = max(bytes_, key=lambda o: len([v for v in bytes_[o] if v < 16]), default=None)
+    if icon is None or not words[icon] or scale is None or not bytes_[scale][1] or variant is None \
+            or len(bytes_[variant]) < 4 or len({icon, scale, variant}) < 3:
+        raise PatchError("ui_button style fields not found")
+    return {"ui_button_icon": icon, "ui_button_scale": scale, "ui_button_variant": variant}
+
+
+def _linux_native_text(img, S, F):
+    """Text fields (search, string/number options): a leyline TextInput element over an
+    Entity<FieldState> that owns the text. Same layouts as on Windows (TextInput 0x310 bytes,
+    entity at +0x298, placeholder at +0x1d8; App's EntityMap at +0x28)."""
+    import re, collections
+    d = _text_bytes(img)
+    ti_any, ti_size = _lx_type_into_any(img, "leyline::hosted::text_input::TextInput", "ui_text_input")
+    F["ui_text_input_size"] = ti_size
+    cti = []
+    for s in _lx_callers(img, ti_any):
+        fe = _lx_fn(img, s)
+        if fe and fe[1] - fe[0] < 0x100 and _lx_moves(img.disasm(*fe), 0x88):
+            cti.append(fe[0])
+    S["ui_child_text_input"] = child = _lx_most_called(img, cti, "ui_child_text_input")
+
+    # TextInput::new(out, &entity) and .placeholder(out, self, s): called right before the child.
+    near = collections.Counter()
+    for s in _lx_callers(img, child)[:400]:
+        for t in _lx_direct(img, img.disasm(s - 0x100, s))[-6:]:
+            near[t] += 1
+    new = ph = None
+    for t, _ in near.most_common(40):
+        o = img.rva_to_off(t)
+        head = bytes(img.data[o:o + 16])
+        if new is None and re.match(rb"\x53\x48\x89\xfb\x48\x81\xc7\x98\x02\x00\x00", head):
+            new = t
+        if ph is None:
+            ins = _lx_body(img, t, 0x60)
+            if any(x.mnemonic == "lea" and re.match(r"^r\w+, \[rsi \+ 0x1d8\]$", x.op_str) for x in ins[:10]) \
+                    and _lx_moves(_lx_body(img, t), ti_size):
+                ph = t
+    if not (new and ph):
+        raise PatchError(f"ui_text_input: new {new}, placeholder {ph}")
+    S["ui_text_input_new"], S["ui_text_input_placeholder"] = new, ph
+
+    # cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window).
+    # Every App::new::<FieldState> calls the most-called small helper that names the type; the
+    # single-line FieldState::new thunk is `push rbx; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi;
+    # xor esi, esi; call` (multiline: `mov esi, 1`).
+    named = [(b, e) for b, e in funcs_referencing(img, "mana_gpui::field_state::FieldState") if 0x40 <= e - b <= 0xc0]
+    if not named:
+        raise PatchError("ui_field_state_new: no FieldState helper")
+    helper = max((b for b, _ in named), key=lambda b: _lx_ncallers(img, b))
+    thunks = {img.text_rva + m.start() for m in re.finditer(re.escape(b"\x53\x48\x89\xd1\x48\x89\xf2\x48\x89\xfb\x31\xf6\xe8"), d)}
+    fsn = []
+    for c in _lx_callers(img, helper):
+        fe = _lx_fn(img, c)
+        if fe and 0x120 <= fe[1] - fe[0] <= 0x400 and thunks & set(_lx_direct(img, img.disasm(*fe))):
+            fsn.append(fe[0])
+    S["ui_field_state_new"] = fsn = _lx_most_called(img, fsn, "ui_field_state_new")
+
+    # FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the
+    # RichTextState, then a copy of its text (ptr +0x38, len +0x40).
+    ft = []
+    for b, e in funcs_referencing(img, "mana_gpui::components::rich_text::state::RichTextState"):
+        if e - b > 0x300:
+            continue
+        ops = [x.op_str for x in img.disasm(b, min(e, b + 0x80))]
+        if "rdi, [rdx + 0x28]" in ops and "eax, dword ptr [rsi + 0xb0]" in ops and \
+                any(re.match(r"^r\w+, qword ptr \[r\w+ \+ 0x38\]$", o) for o in ops) and \
+                any(re.match(r"^r\w+, qword ptr \[r\w+ \+ 0x40\]$", o) for o in ops):
+            ft.append(b)
+    S["ui_field_state_text"] = ftext = _lx_most_called(img, ft, "ui_field_state_text")
+    S["ui_entity_map_get"] = _lx_direct(img, _lx_body(img, ftext))[0]
+
+    # Discord's set_value closure (call_mut): takes its String (cap := -1), checks FieldState's
+    # TypeId (the constant field_state_new stores in the handle), calls FieldState::set_value.
+    tid = None
+    for x in _lx_body(img, fsn):
+        if x.mnemonic.startswith("mov") and "xmm" in x.op_str and "rip" in x.op_str:
+            t = rip_target(x)
+            tid = bytes(img.data[img.rva_to_off(t):img.rva_to_off(t) + 16])
+            break
+    if tid is None:
+        raise PatchError("ui_field_set_value_call: FieldState TypeId not found")
+    rts = set(img.strings("mana_gpui::components::rich_text::state::RichTextState"))
+    if img._funcs is None:
+        img._build_funcs()
+    begs, ends = img._funcs
+    found = []
+    for b, e in zip(begs.tolist(), ends.tolist()):
+        if not 0x80 <= e - b <= 0x180:
+            continue
+        w = d[b - img.text_rva:e - img.text_rva]
+        j = w.find(b"\x66\x0f\x74\x05")
+        if j < 0:
+            continue
+        c = b + j + 8 + int.from_bytes(w[j + 4:j + 8], "little", signed=True)
+        if bytes(img.data[img.rva_to_off(c):img.rva_to_off(c) + 16]) != tid:
+            continue
+        if not re.search(rb"[\x48\x49]\xc7[\x00-\x07]\xff\xff\xff\xff|\x48\x83[\x08-\x0f]\xff", w[:0x60]):
+            continue
+        ins = img.disasm(b, e)
+        if not any(x.op_str == "byte ptr [rax], 1" for x in ins):   # *done = 1
+            continue
+        for t in _lx_direct(img, ins):   # FieldState::set_value: large, names RichTextState, 2+ callers
+            fe = _lx_fn(img, t)
+            if fe and 0x180 <= fe[1] - fe[0] <= 0x600 and _lx_ncallers(img, t) >= 2 and \
+                    any(x.mnemonic == "lea" and "rip" in x.op_str and rip_target(x) in rts for x in img.disasm(*fe)):
+                found.append((e - b, b))
+                break
+    if not found:
+        raise PatchError("ui_field_set_value_call: not found")
+    call = min(found)[1]
+    S["ui_field_set_value_call"] = call
+    # Its FnMut vtable {drop, size 0x18, align 8, call_once, call_mut} and App::update_entity,
+    # called with that vtable in r9 and the type name's length (0x22) in ecx.
+    vts = []
+    for sec_rva, qq in _qwords(img):
+        for i in np.nonzero(qq == np.uint64(call))[0]:
+            vt = sec_rva + int(i) * 8 - 0x20
+            v = struct.unpack_from("<QQQ", img.data, img.rva_to_off(vt) + 8)
+            if v == (0x18, 8, struct.unpack_from("<Q", img.data, img.rva_to_off(vt) + 24)[0]):
+                vts.append(vt)
+    vt = _one(vts, "ui_field_set_value vtable")
+    F["ui_field_set_value_vtable"] = vt
+    ue = set()
+    for s in img.refs(vt):
+        ins = img.disasm(s, s + 0x30)[:6]
+        if ins and ins[0].op_str.startswith("r9, ") and any(x.op_str == "ecx, 0x22" for x in ins):
+            ue.update(t for t in _lx_direct(img, ins))
+    S["ui_update_entity"] = _one(ue, "ui_update_entity")
+
+
+def _lxn(name):
+    return lambda img: _linux_native(img)[name]
+
+
+def _linux_themes(img):
+    """Themes (runtime/ui/themes.cpp, docs/themes-research.md) on Linux. Anchor: ManaTheme's
+    setters, the large functions with a panic Location in mana-gpui's theme.rs. Each runs
+    resolve -> set_global -> rebuild derived styles -> per-window themes -> app-wide redraw.
+      theme_current          the ManaTheme global (Linux inlines cx.theme(); the global is what
+                             the setters change): the setters' common callee that reads App's
+                             globals map and returns the theme
+      theme_resolve          the common callee that calls a palette.rs function
+      theme_rebuild_derived  two calls before the redraw (after set_global)
+      app_refresh_windows    the redraw's only callee with a single caller
+      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, 0xc28` without the +0x60
+      theme_tokens_json      the built-in theme file (same as Windows)"""
+    cache = img.__dict__.setdefault("_linux_themes", {})
+    if "_error" in cache:
+        raise PatchError(cache["_error"])
+    if cache:
+        return cache
+    try:
+        import re
+        locs = _lx_location_funcs(img, "mana-gpui/src/theme.rs")
+        setters = [f for f in locs if img.func_of(f)[1] - f > 0x800]
+        if len(setters) < 4:
+            raise PatchError(f"theme setters: {len(setters)} found")
+        common = None
+        for s in setters:
+            c = set(_lx_direct(img, _lx_body(img, s)))
+            common = c if common is None else common & c
+        common = {t for t in common if _lx_fn(img, t)}
+        redraw = _one({b for b, _ in funcs_referencing(img, "mana-gpui: app-wide redraw")} & common, "theme redraw")
+        pal = _lx_location_funcs(img, "mana-gpui/src/palette.rs")
+        resolve = _one([t for t in common if set(_lx_direct(img, _lx_body(img, t))) & pal], "theme_resolve")
+        order = _lx_direct(img, _lx_body(img, setters[0]))
+        i = order.index(redraw)
+        rebuild = order[i - 2]
+        if rebuild not in common:
+            raise PatchError("theme_rebuild_derived: not a call of every setter")
+        refresh = _one([t for t in set(_lx_direct(img, _lx_body(img, redraw))) if _lx_ncallers(img, t) == 1],
+                       "app_refresh_windows")
+        glob = []
+        for t in common:
+            fe = _lx_fn(img, t)
+            if not fe or fe[1] - fe[0] > 0x300:
+                continue
+            ops = [x.op_str for x in img.disasm(*fe)[:12]]
+            if any(o.startswith("xmm0, xmmword ptr [rip") for o in ops) and \
+                    any(re.match(r"^qword ptr \[rdi \+ 0x[0-9a-f]{3}\], 0$", o) for o in ops):
+                glob.append(t)
+        current = _one(glob, "theme_current (ManaTheme global)")
+        builtin = []
+        for t in common:
+            fe = _lx_fn(img, t)
+            if not fe or fe[1] - fe[0] > 0x40:
+                continue
+            ops = [x.op_str for x in img.disasm(*fe)]
+            if any(re.match(r"^r\w+, r\w+, 0xc28$", o) for o in ops) and not any(o.endswith(", 0x60") for o in ops):
+                builtin.append(t)
+        cache.update({"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
+                      "app_refresh_windows": refresh, "theme_builtin": _one(builtin, "theme_builtin"),
+                      "theme_tokens_json": _theme_tokens_json(img)})
+        return cache
+    except PatchError as e:
+        cache["_error"] = str(e)
+        raise
+
+
+def _lx_location_funcs(img, path):
+    """Functions with a panic Location in <desktop>/<path> (any line), Linux paths."""
+    out = set()
+    for s in img.strings("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/" + path):
+        for sec_rva, qq in _qwords(img):
+            for i in np.nonzero(qq == np.uint64(s))[0]:
+                for site in img.refs(sec_rva + int(i) * 8):
+                    fe = _lx_fn(img, site)
+                    if fe:
+                        out.add(fe[0])
+    return out
+
+
+def _linux_modal(img):
+    """Modals (runtime/ui/modal.cpp) on Linux. Anchor: Phoenix's open_modal::<V> monomorphs, the
+    functions naming "leyline::modal::ModalView" that build a ModalHandle (type name length 0x19)
+    and call a hook from the workspace hook table: `call G(app); mov r, [rax + slot]; ... mov ecx, 1;
+    lea r8, [rip + opts_vt]; call r`. G returns the table; the table is copied whole from a struct
+    one builder fills with `lea reg, [rip + fn]; mov [rdi + slot], reg`, which names the hooks.
+      modal_open             the hook at the open-with-options slot
+      modal_opts_vtable_lea  the `lea r8, [rip + vt]` of an opener (the vtable every opener passes)
+      modal_close            close by key: Phoenix's Escape handler reads the top modal's key from
+                             one hook (`cmp byte [out], 0xff`: none) and passes it to this one
+      workspace_lookup       open's implementation calls it first (upgrade + Workspace TypeId check)
+      smol_str_new           the common callee of the openers without options (key from &str)
+      window_request_frame   GPUI's per-frame closure (names "frame duration"): Cinder's
+                             between-frames hand-off on Linux"""
+    cache = img.__dict__.setdefault("_linux_modal", {})
+    if "_error" in cache:
+        raise PatchError(cache["_error"])
+    if cache:
+        return cache
+    try:
+        import re
+        openers = {b for b, _ in funcs_referencing(img, "leyline::modal::ModalView")}
+        with_opts, no_opts = [], []
+        for f in openers:
+            ins = _lx_body(img, f, 0x400)
+            ops = [(x.mnemonic, x.op_str) for x in ins]
+            if not any(m == "mov" and re.match(r"^qword ptr \[r\w+ \+ 0x30\], 0x19$", o) for m, o in ops):
+                continue
+            for i, x in enumerate(ins[:-1]):
+                if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                    continue
+                m = re.search(r"\[rax \+ (0x[0-9a-f]+)\]$", " ".join(y.op_str for y in ins[i + 1:i + 4]))
+                if not m:
+                    continue
+                g, slot = int(x.op_str, 16), int(m.group(1), 16)
+                leas = [y for y in ins[i:] if y.mnemonic == "lea" and y.op_str.startswith("r8, [rip")]
+                if any(o == "ecx, 1" for _, o in ops) and leas:
+                    with_opts.append((g, slot, leas[0].address, rip_target(leas[0])))
+                else:
+                    no_opts.append((f, g, slot))
+                break
+        if not with_opts:
+            raise PatchError("modal openers with options: none")
+        getter = _one({w[0] for w in with_opts}, "modal hook table getter")
+        open_slot = _one({w[1] for w in with_opts if w[0] == getter}, "modal open slot")
+        _one({w[3] for w in with_opts}, "modal options vtable")
+        vt_lea = min(w[2] for w in with_opts)
+        builder = _lx_scan(img, rb"\x4c\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d].{4}\x4c\x89[\x87\x8f\x97\x9f\xa7\xaf\xb7\xbf]"
+                           + re.escape(open_slot.to_bytes(4, "little")))
+        bf = _one(list(builder), "modal hook table builder")
+        hooks = {}
+        ins = _lx_body(img, bf)
+        for a, b in zip(ins, ins[1:]):
+            m = re.match(r"^qword ptr \[rdi \+ (0x[0-9a-f]+)\], (\w+)$", b.op_str)
+            if a.mnemonic == "lea" and "[rip" in a.op_str and b.mnemonic == "mov" and m \
+                    and a.op_str.split(",")[0] == m.group(2):
+                hooks[int(m.group(1), 16)] = rip_target(a)
+        if open_slot not in hooks:
+            raise PatchError("modal open slot not stored by the table builder")
+        # The Escape handler: [hook A](out, ...) then `cmp byte ptr [out], 0xff`, then [hook B](ws, ptr, len, app).
+        close_slots = set()
+        for site in _lx_callers(img, getter):
+            fe = _lx_fn(img, site)
+            if not fe or fe[1] - fe[0] > 0x400:
+                continue
+            body = img.disasm(*fe)
+            for i, x in enumerate(body):
+                if x.mnemonic == "call" and re.match(r"^qword ptr \[rax \+ 0x[0-9a-f]+\]$", x.op_str) and \
+                        any(y.mnemonic == "cmp" and y.op_str.startswith("byte ptr [") and y.op_str.endswith(", 0xff")
+                            for y in body[i + 1:i + 3]):
+                    for y in body[i + 3:]:
+                        m = re.match(r"^qword ptr \[rax \+ (0x[0-9a-f]+)\]$", y.op_str)
+                        if y.mnemonic == "call" and m:
+                            close_slots.add(int(m.group(1), 16))
+                            break
+        close_slot = _one(close_slots, "modal close slot (Escape handler)")
+        if close_slot not in hooks:
+            raise PatchError("modal close slot not stored by the table builder")
+        impl = _lx_direct(img, _lx_body(img, hooks[open_slot], 0x80))
+        if len(impl) != 1:
+            raise PatchError(f"modal open: {len(impl)} calls")
+        first = _lx_direct(img, _lx_body(img, impl[0], 0x40))
+        if not first:
+            raise PatchError("modal open implementation: no calls")
+        lookup = first[0]
+        lb = bytes(img.data[lookup:lookup + 0x60])
+        if b"\x66\x0f\x74\x05" not in lb:
+            raise PatchError("workspace lookup: no TypeId compare")
+        common = None
+        for f, g, slot in no_opts:
+            if g != getter:
+                continue
+            body = _lx_body(img, f, 0x200)
+            # calls before the hook's own `call reg` (landing pads come after it)
+            cut = next((i for i, x in enumerate(body) if x.mnemonic == "call" and re.match(r"^r\w+$", x.op_str)), len(body))
+            c = set(_lx_direct(img, body[:cut])) - {getter}
+            common = c if common is None else common & c
+        smol = _one(list(common or ()), "smol_str_new (openers without options)")
+        frame = _one([b for b, _ in funcs_referencing(img, "frame duration")], "window_request_frame")
+        cache.update({"modal_open": hooks[open_slot], "modal_close": hooks[close_slot],
+                      "modal_opts_vtable_lea": vt_lea, "workspace_lookup": lookup, "smol_str_new": smol,
+                      "window_request_frame": frame})
+        return cache
+    except PatchError as e:
+        cache["_error"] = str(e)
+        raise
+
+
+LINUX_MODAL_NAMES = ["modal_open", "modal_close", "modal_opts_vtable_lea", "workspace_lookup", "smol_str_new",
+                     "window_request_frame"]
+
+
+LINUX_THEME_NAMES = ["theme_current", "theme_resolve", "theme_rebuild_derived", "app_refresh_windows",
+                     "theme_builtin", "theme_tokens_json"]
+
+
+LINUX_NATIVE_NAMES = ["ui_div", "ui_flex", "ui_flex_col", "ui_gap", "ui_spacing", "ui_child_div", "ui_child_str",
+                      "ui_div_into_any", "ui_items_center", "ui_child_any", "ui_switch_new", "ui_switch_inner_label",
+                      "ui_switch_inner_description", "ui_switch_row", "ui_button_new", "ui_child_button",
+                      "ui_select_new", "ui_select_label", "ui_select_value", "ui_select_options",
+                      "ui_select_option_new_str", "ui_select_into_any",
+                      "ui_child_text_input", "ui_text_input_new", "ui_text_input_placeholder", "ui_field_state_new",
+                      "ui_field_state_text", "ui_entity_map_get", "ui_field_set_value_call", "ui_update_entity"]
+
+
+# name -> finder. Data/slot symbols ("_got", "_ret_") are addresses, not function starts.
+LINUX_SYMBOLS = [
+    ("gateway_peek", sym_gateway_peek),
+    ("gateway_parse_a", _lx("gateway_parse_a")),
+    ("gateway_decode", _lx("gateway_decode")),
+    ("gateway_utf8_got", _lx("gateway_utf8_got")),
+    ("gateway_utf8_ret_a", _lx("gateway_utf8_ret_a")),
+    ("gateway_utf8_ret_b", _lx("gateway_utf8_ret_b")),
+    ("gateway_decode_text", _lx("gateway_decode_text")),
+    ("gateway_on_message", _lx("gateway_on_message")),
+    ("gateway_poll", _lx("gateway_poll")),
+    ("icon_names", sym_icon_names),
+    ("settings_page_title", _lxs("settings_page_title")),
+    ("settings_page_visible", _lxs("settings_page_visible")),
+    ("settings_category_header", _lxs("settings_category_header")),
+    ("settings_page_icons", _lxs("settings_page_icons")),
+    ("settings_page_dispatch", _lxs("settings_page_dispatch")),
+    ("settings_page_changed", _lxs("settings_page_changed")),
+] + [(n, _lxn(n)) for n in LINUX_NATIVE_NAMES] + [(n, (lambda n: lambda img: _linux_themes(img)[n])(n))
+                                                   for n in LINUX_THEME_NAMES] + [(n, (lambda n: lambda img: _linux_modal(img)[n])(n)) for n in LINUX_MODAL_NAMES] + [
+    ("scroll_handle_new", lambda img: _lx_scroll_handle_new(img))]
+
+
+def _lx_scroll_handle_new(img):
+    """gpui's ScrollHandle::new() on Linux: it allocates the state and two Rcs, the offset (0x20)
+    and one of Discord's fork (0x30, initialised `mov dword [rax + 0x20], -1; mov byte [rax + 0x28], 2`),
+    then fills the state: no active item (`mov byte [S + 0x38], 2`), the Rcs at 0x40 and 0x48, and
+    bounds and max offset zeroed from 0x50 (the layout native_page's scrollbar reads)."""
+    import re
+    hits = set()
+    for f in _lx_scan(img, rb"\xc7[\x40-\x47]\x20\xff\xff\xff\xff\xc6[\x40-\x47]\x28\x02", max_size=0x200):
+        ops = [(x.mnemonic, x.op_str) for x in _lx_body(img, f)]
+        regs = {m.group(1) for mn, o in ops if mn == "mov" for m in [re.match(r"^byte ptr \[(r\w+) \+ 0x38\], 2$", o)] if m}
+        for r in regs:
+            if (any(mn == "mov" and re.match(rf"^qword ptr \[{r} \+ 0x40\], r\w+$", o) for mn, o in ops) and
+                    any(mn == "mov" and re.match(rf"^qword ptr \[{r} \+ 0x48\], r\w+$", o) for mn, o in ops) and
+                    any(mn == "movups" and o.startswith(f"xmmword ptr [{r} + 0x50]") for mn, o in ops)):
+                hits.add(f)
+    return _one(hits, "scroll_handle_new")
+
+
+def _lx_element_id(img):
+    """Interactivity's element_id (Option<ElementId>, tag byte 0xff = None) on Linux: mana's Scroll
+    gives its div the id "mana-scroll" when it has none: `call interactivity; cmp byte [rax + X], 0xff`."""
+    import re
+    offs = set()
+    for f, _ in funcs_referencing(img, "mana-scroll"):
+        for x in _lx_body(img, f, 0x200):
+            m = re.match(r"^byte ptr \[rax \+ (0x[0-9a-f]+)\], 0xff$", x.op_str)
+            if x.mnemonic == "cmp" and m:
+                offs.add(int(m.group(1), 16))
+                break
+    return {"ui_element_id": _one(offs, "ui_element_id (mana-scroll)")}
+
+
+def _lx_viewport(img):
+    """gpui Window's viewport_size (Size<Pixels>: width, height as f32) on Linux: of the offsets that
+    code reads as an f32 pair (`movss xmm, [reg + X]` and `[reg + X + 4]` in one function), the one
+    the most functions read (gpui's viewport_size() is inlined everywhere: 114 functions on
+    2.0.101686, the next offset 59). The runtime checks the value before using it."""
+    import re, collections
+    d = _text_bytes(img)
+    if img._funcs is None:
+        img._build_funcs()
+    begs = img._funcs[0]
+    per = collections.defaultdict(set)
+    for m in re.finditer(rb"\xf3[\x40-\x4f]?\x0f\x10([\x80-\xbf])(....)", d, re.S):
+        if (m.group(1)[0] & 7) == 4:
+            continue
+        off = int.from_bytes(m.group(2), "little")
+        if not 0x800 <= off < 0x40000:
+            continue
+        a = img.text_rva + m.start()
+        per[off].add(int(begs[np.searchsorted(begs, a, "right") - 1]))
+    score = sorted(((len(per[o] & per.get(o + 4, set())), o) for o in per if o % 4 == 0), reverse=True)
+    if len(score) < 2 or score[0][0] < 40 or score[0][0] * 2 < score[1][0] * 3:
+        raise PatchError(f"ui_window_viewport: {[(hex(o), n) for n, o in score[:3]]}")
+    return {"ui_window_viewport": score[0][1]}
+
+
+def _lx_scroll_handle(img):
+    """Interactivity's tracked_scroll_handle (Option<ScrollHandle>, an Rc<RefCell<ScrollHandleState>>)
+    on Linux. gpui's prepaint for a scrolled div loads it (`mov R, [rdi + X]`), then, under the
+    RefCell's borrow, stores the overflow and the bounds into the state
+    (`movups [R + 0x50], xmm` bounds, `mov byte [R + 0x6a], 0` scroll_to_bottom): the runtime reads
+    bounds (+0x50) and max_offset (+0x60) of a handle it gives its own scrolling box."""
+    import re
+    offs = set()
+    for f in _lx_scan(img, rb"\xc6[\x40-\x47]\x6a\x00", max_into=0x100):
+        loads = {}
+        bounds = clear = None
+        for x in _lx_body(img, f, 0x100):
+            m = re.match(r"^(r\w+), qword ptr \[rdi \+ (0x[0-9a-f]+)\]$", x.op_str)
+            if x.mnemonic == "mov" and m and 0x200 <= int(m.group(2), 16) < 0x1000:
+                loads[m.group(1)] = int(m.group(2), 16)
+            m = re.match(r"^xmmword ptr \[(r\w+) \+ 0x50\], xmm\d+$", x.op_str)
+            if x.mnemonic == "movups" and m:
+                bounds = m.group(1)
+            m = re.match(r"^byte ptr \[(r\w+) \+ 0x6a\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                clear = m.group(1)
+        if bounds and bounds == clear and bounds in loads:
+            offs.add(loads[bounds])
+    return {"ui_scroll_handle": _one(offs, "ui_scroll_handle (div prepaint)")}
+
+
+def linux_fields(img):
+    """Numbers the Linux runtime reads from the map's "fields" (offsets, data addresses)."""
+    out, errors = {}, []
+    for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
+               lambda: _lx_element_id(img), lambda: _lx_viewport(img),
+               lambda: _lx_scroll_handle(img)):
+        try:
+            out.update(fn())
+        except PatchError as e:
+            errors.append(("fields", str(e)))
+    return out, errors
+LINUX_OPTIONAL_SYMBOLS = set(LINUX_NATIVE_NAMES) | set(LINUX_THEME_NAMES) | set(LINUX_MODAL_NAMES) | {"scroll_handle_new"}
+
+
 def symbols(img, progress=None):
     """progress(done, total, name), if given, is called before each symbol is looked up."""
     import os
+    if img.is_elf:
+        out, errors = {}, []
+        for i, (name, fn) in enumerate(LINUX_SYMBOLS):
+            if progress:
+                progress(i, len(LINUX_SYMBOLS), name)
+            try:
+                rva = fn(img)
+                out[name] = {"rva": rva, "head": bytes(img.data[rva:rva + 16]).hex()}
+            except PatchError as err:
+                errors.append((name, str(err)))
+        return out, errors
     here = os.path.basename(img.path).lower()
     out, errors = {}, []
     todo = [s for s in SYMBOLS if s[2] == here]

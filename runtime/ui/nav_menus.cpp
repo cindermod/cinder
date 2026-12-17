@@ -21,6 +21,7 @@
 #include "core/context_menu.h"
 #include "json.hpp"
 #include <windows.h>
+#include "core/seh.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -202,9 +203,9 @@ const char* intern(const std::string& s) {   // labels must outlive every menu
     return strings.insert(s).first->c_str();
 }
 
-// ---- reads and calls into Phoenix, kept apart from C++ objects for __try
+// ---- reads and calls into Phoenix, kept apart from C++ objects for SEH_TRY
 bool read_bytes(const void* p, void* out, size_t n) {
-    __try { memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { memcpy(out, p, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // (out, &label SmolStr (moved in), u64 captured by the click closure, flag byte passed through to the
@@ -325,7 +326,7 @@ u64 __fastcall user_collect_hook(ARGS20) {
 
 // ---- search results (FullSearchContext): the message menu's plugin items in a result's menu
 u64 read_u64_guarded(u64 p) {
-    __try { return *(const u64*)p; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    SEH_TRY { return *(const u64*)p; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 void append_message_items(void* vec, u64 message) {

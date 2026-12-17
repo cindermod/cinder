@@ -9,6 +9,7 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -51,9 +52,9 @@ void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (lea
 }
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
-    __try {
+    SEH_TRY {
         return native_tree_wrap(any, *node, after, &add_press, horizontal);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -97,12 +98,12 @@ using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_
 // comes from the symbol map's fields (2.0.101652: +0x358).
 int64_t g_rail_items = 0x348;
 bool rail_home(void* rail, void* ix) {
-    __try {
+    SEH_TRY {
         uint8_t* r = (uint8_t*)rail;
         uint8_t* items = *(uint8_t**)(r + g_rail_items);
         size_t n = *(size_t*)(r + g_rail_items + 8), i = (size_t)ix;
         return items && i < n && *(uint32_t*)(items + i * 16) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -206,7 +207,7 @@ size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: 
 const uint8_t* g_composer_type = nullptr;
 
 bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
-    __try {
+    SEH_TRY {
         if (!g_composer_type || memcmp((uint8_t*)pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return false;
         void* app = *(void**)cx;
         uint8_t* st = g_entity_read((uint8_t*)pane + g_pane_composer, app);
@@ -214,11 +215,11 @@ bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
         *ptr = *(const char**)(st + kStateText + 8);
         *len = *(const size_t*)(st + kStateText + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool copy_guarded(char* dst, const char* src, size_t n) {
-    __try { if (n) memcpy(dst, src, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { if (n) memcpy(dst, src, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Writing the message box (Vencord's insertTextIntoChatInputBox): the JS thread queues the text,
@@ -253,10 +254,10 @@ void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app
 const void* const kSetTextVtable[5] = {nullptr, (void*)sizeof(SetTextEnv), (void*)alignof(SetTextEnv), (void*)&set_text_call, (void*)&set_text_call};
 
 bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
-    __try {
+    SEH_TRY {
         g_update_entity(app, handle, kRichTextStateType, sizeof kRichTextStateType - 1, env, kSetTextVtable);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Appends the queued texts to the live text of the pane being built.
