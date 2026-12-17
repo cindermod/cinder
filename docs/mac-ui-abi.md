@@ -251,6 +251,43 @@ CircleError icons. The toast is shown from the theme_current detour, so it appea
 frame Phoenix renders; `native_page_request_redraw` only forces one once the settings view has
 rendered (App::notify needs a view entity).
 
+## Notices (platform/mac/notice_mac.cpp)
+
+The core/notice.cpp design (Phoenix's one free-text "shown notice" per account scope (a, b)), with
+the arm64 calls below. ShownNotice (0x30: String text, Option<String> key, String = {cap, ptr,
+len}), Option<ShownNotice> (None = first word -1) and MessageNotice (0x98) have the Windows layouts.
+
+| symbol | mac RVA | mac ABI | anchor |
+|---|---|---|---|
+| `shown_notice_clear` | 0x60ea8f0 | `x0 = &{u64 1, a, b}, w1 = flag, x2 = App*` | as on Windows: the one function (at most 8 callers) called from both the shown_notice.rs and the platform/rpc_modals.rs Location users |
+| `shown_notice_get` | 0x60ea7b8 | `x0 = a, x1 = b, x2 = App*`, result Option<ShownNotice> through x8 | a small function loading the slot table clear loads, keeping x8 and storing -1 (None) |
+| `shown_notice_set` | 0x60ea748 | `x0 = a, x1 = b, x2 = &ShownNotice (moved), x3 = App*` | a small slot-table user keeping x0..x3 (`mov x19, x3` ... `mov x22, x0`); lookup, assign, tail call to the window refresh |
+| `shown_notice_render_ret` | 0x5cdde64 | return address of the renderer's get call (not a function) | renderer = the "shown-notice" user (0x5cdde28) that calls get |
+| `message_notice_new` | 0x5a1479c | `x0 = id, x1 = id_len, w2 = colour, x3 = &String, x4 = &SmolStr label`, MessageNotice through x8 | the renderer's callee passed `w1 = 12` (len of "shown-notice"); writes +0x58 = 0xff, +0x80 = 0, +0x90 = colour |
+| `shown_notice_dismiss` | 0x60ea814 | `x0 = a, x1 = b, x2 = App*` | the Dismiss click closures (0x5b31928, 0x5b566a0) are 16 bytes, `mov x2, x3; ldp x8, x1, [x0]; mov x0, x8; b 0x60ea814`. The closure's target is hooked (Windows hooks the closure, `shown_notice_dismiss_click`) |
+
+MessageNotice on the mac: +0x40 Dismiss label, +0x58 second button (SmolStr label, 0xff = none)
+with its `Box<dyn Fn>` at +0x70/+0x78, +0x80/+0x88 the close handler (`0x5a148b4` stores Box{a, b}
+there), +0x90 colour. Strings for set are allocated with `rust_alloc(len, 1)`.
+
+**Checked live**: `notice 2 <text>` from the test driver shows the brand-coloured bar with
+Cinder's text and a "Test" button; clicking Test fires the listener ("button"), the close button
+clears it without Phoenix's dismiss ("close"); no crash. The notice appears on the next frame the
+notice list renders (a navigation or other UI change), like toasts.
+
+## Settings footer text (platform/mac/ui_inject_mac.cpp)
+
+Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:
+`Text::new(w0 = typography variant 0x18, &String, Location)` (0x71e9740) followed by
+`mov w8, #3; str w8, [text + 0x2d8]` (colour 3). Variant 0x18 in the typography table (0x18c7fd28,
+stride 0x28) is 10 px font, 12 px line height, weight 400. Text's render (0x9882cc0) maps colour 3
+through a byte jump table to the palette word at +0xad0 (u32 0xRRGGBBAA) of
+`theme_current(app)->[+0x18]` (+0x10 when `[+0x10]` is 2, +0x70 unless it is 0). The fields
+`footer_text_size` (10) and `footer_text_colour` (0xad0) carry these to the runtime, which draws
+the "settings-footer" slot's text in them. **Checked live**: the Cinder line's glyphs are the build
+line's colour, 0x81828aff in the dark theme, at the same left edge and size. The rows keep their
+own pitch: Phoenix's rows are 12 px lines with a 4 px gap, the slot follows the last row directly.
+
 ## Not on the mac, or not mapped
 
 | Windows symbol | why |
@@ -273,13 +310,11 @@ They were out of this task's three priority groups and were **not attempted**:
   `env.field`), but this is unverified.
 * Icons and menus: `paint_svg` (inline_icons.cpp), `context_menu_open`, `context_menu_open_fn`,
   `modal_open`, `modal_open_fn`, `modal_close`, `modal_close_fn`, `modal_opts_vtable_lea`,
-  `user_profile_open`, `slider_new`, `message_notice_new`. (`toast_show`, `theme_current` and
-  `smolstr_new` are mapped now: see Toasts.)
+  `user_profile_open`, `slider_new`. (`toast_show`, `theme_current`, `smolstr_new` and the
+  notice symbols are mapped now: see Toasts and Notices.)
 * Chat / messages: `autocomplete_enter`, `chat_pane_type_id`, `click_hitbox_is_hovered`,
   `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
-  `header_time_build`, `relative_time_bucket`, `submit_classify`, `shown_notice_clear`,
-  `shown_notice_dismiss_click`, `shown_notice_get`, `shown_notice_render_ret`, `shown_notice_set`,
-  `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
+  `header_time_build`, `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
 * Members / profile / voice: `member_row_a`, `member_row_b`, `member_row_c`, `profile_roles_count`,
   `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
 * Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
