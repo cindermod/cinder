@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     check(cinder_setting_set_bool("MessageLogger", "ignoreBots", true), "set_bool returns true");
     check(cinder_setting_bool("MessageLogger", "ignoreBots", false), "cache updated at once");
     check(cinder_settings_generation() != gen, "generation bumped");
+    check(cinder_settings_flush(), "written");   // the file is written on Cinder's writer thread
     auto j = nlohmann::json::parse(read_file(path), nullptr, false);
     check(!j.is_discarded() && j["plugins"]["MessageLogger"]["ignoreBots"] == true && j["plugins"]["MessageLogger"]["showEdits"] == true,
           "file has the change and keeps the rest");
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
     if (w) printf("hwnd=%p\n", (void*)w);
     fflush(stdout);
     while (w && IsWindow(w)) Sleep(200);   // until closed
+    cinder_settings_flush();
     printf("settings now: %s\n", read_file(path).c_str());
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
