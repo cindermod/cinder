@@ -46,6 +46,9 @@ function encode([primary, accent]: ThemeColors): string {
 const DecodeRegex = /\[#([a-fA-F0-9]{1,6}),#([a-fA-F0-9]{1,6})\]/;
 function decode(bio: string): ThemeColors | null {
     if (bio == null) return null;
+    // Cinder: tag characters (U+E0000-E007F) are all written with the lead surrogate U+DB40; a bio
+    // without one has no 3y3, so the walk below is skipped (it runs on every profile load).
+    if (!bio.includes("\uDB40")) return null;
 
     let ascii = "";
     for (const ch of bio) {
