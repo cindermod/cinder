@@ -1,0 +1,1247 @@
+"""Phoenix UI / settings / text-paint / message-menu symbols on macOS (arm64 Mach-O).
+
+The Windows map gets these from phxpatch's PE locators (sym_settings_*, sym_ui_*, sym_text_paint,
+...) and from byte patterns (native_patterns.py). Byte patterns cannot carry over to arm64, so every
+symbol here is found again from anchors that hold on the mac build: strings, panic Locations, the
+call graph, data shapes (vtables, jump tables) and the struct offsets each function writes. None of
+it uses a fixed address. Each locator raises M.MachOError when its anchor is missing or ambiguous.
+
+The ABI of every symbol (registers, sret, struct offsets that differ from Windows) is written up in
+docs/mac-ui-abi.md.
+
+    build(img)  -> {name: rva}   code and data symbols (rva = offset from the __TEXT segment)
+    fields(img) -> {name: int}   struct offsets read out of the code (settings page byte, ...)
+
+    python3 -I mac_ui_symbols.py /path/to/Discord.app     prints what was found and what is missing
+
+Things to know about the mac build when reading the locators:
+  - __text is 237 MB, past BL's +-128 MB reach, so the linker routes far calls through branch
+    islands: 4-byte functions that are just `b target`. A call graph that ignores them misses most
+    callers. _Ctx resolves islands everywhere (callers, callees, caller counts).
+  - Results larger than 16 bytes come back through x8 (sret); Windows passes that pointer in rcx and
+    shifts every other argument by one register. Float arguments go in s0..s7 and take no x slot.
+  - Small Rust moves (the 0x88-byte Div) are inlined as ldp/stp q pairs; larger ones call memcpy
+    with the size in w2 (`mov w2, #size; bl memcpy`). Both are used as shape checks.
+"""
+import os
+import re
+import sys
+from collections import Counter
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import macho as M  # noqa: E402
+
+GPUI = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/vendor/gpui-pre/src/"
+FORMS_RS = "discord-desktop-kit/src/forms.rs"
+FIELD_STATE = "mana_gpui::field_state::FieldState"
+
+
+def _one(hits, what):
+    hits = set(hits)
+    if len(hits) != 1:
+        raise M.MachOError(f"{what}: expected 1, found {len(hits)} {sorted(hex(h) for h in hits)[:6]}")
+    return hits.pop()
+
+
+def _top(scored, what, ratio=1.0, floor=1):
+    """The best (score, rva) pair; raises when it does not beat the runner-up by `ratio`."""
+    scored = sorted(scored, reverse=True)
+    if not scored or scored[0][0] < floor:
+        raise M.MachOError(f"{what}: no candidate (best {scored[:1]})")
+    if len(scored) > 1 and scored[0][0] <= scored[1][0] * ratio:
+        raise M.MachOError(f"{what}: {scored[0][1]:#x} ({scored[0][0]}) and {scored[1][1]:#x} "
+                           f"({scored[1][0]}) are too close")
+    return scored[0][1]
+
+
+def _imm(op):
+    if "#" not in op:
+        return None
+    try:
+        return int(op.rsplit("#", 1)[1].split()[0].rstrip("]!"), 0)
+    except ValueError:
+        return None
+
+
+class _Ctx:
+    """Island-aware call graph plus cached disassembly over one MachOImage."""
+
+    def __init__(self, img):
+        self.img = img
+        self.memo = {}
+        if img._funcs is None:
+            img._build_funcs()
+        b, e = img._funcs
+        small = np.nonzero((e - b) == 4)[0]
+        starts = b[small]
+        words = img.text[(starts - img.text_rva) // 4]
+        isb = (words & 0xFC000000) == 0x14000000
+        starts, words = starts[isb], words[isb].astype(np.int64)
+        imm = words & 0x3FFFFFF
+        imm = np.where(imm >= 1 << 25, imm - (1 << 26), imm)
+        self.island = dict(zip(starts.tolist(), (starts + imm * 4).tolist()))
+        self.via = {}
+        for i, t in self.island.items():
+            self.via.setdefault(t, []).append(i)
+
+    def resolve(self, t):
+        return self.island.get(t, t)
+
+    def sites(self, t):
+        """BL sites that reach t, directly or through its islands."""
+        out = list(self.img.callers(t, "bl"))
+        for i in self.via.get(t, ()):
+            out += self.img.callers(i, "bl")
+        return out
+
+    def ncallers(self, t):
+        return len(self.sites(t))
+
+    def caller_funcs(self, t):
+        out = set()
+        for s in self.sites(t):
+            try:
+                out.add(self.img.func_of(s)[0])
+            except M.MachOError:
+                pass
+        return out
+
+    def size(self, f):
+        b, e = self.img.func_of(f)
+        return e - b
+
+    def ins(self, f):
+        if f not in self.memo:
+            self.memo[f] = self.img.disasm(*self.img.func_of(f))
+        return self.memo[f]
+
+    def calls(self, f):
+        """Resolved BL targets in program order."""
+        return [self.resolve(int(x.op_str[1:], 16)) for x in self.ins(f)
+                if x.mnemonic == "bl" and x.op_str.startswith("#")]
+
+    def ops(self, f):
+        return [(x.mnemonic, x.op_str) for x in self.ins(f)]
+
+    def memcpy_sizes(self, f):
+        """Sizes moved through memcpy: `mov w2, #size` right before a bl."""
+        ins, out = self.ins(f), set()
+        for k, x in enumerate(ins[:-1]):
+            if x.mnemonic == "mov" and x.op_str.startswith("w2, #") and ins[k + 1].mnemonic == "bl":
+                out.add(_imm(x.op_str))
+        return out
+
+    def scan(self, mask, value, maxsize=None, maxpos=None):
+        """Functions containing an instruction word with (word & mask) == value."""
+        w, out = self.img.text, set()
+        for c0 in range(0, len(w), M.CHUNK):
+            for i in np.nonzero((w[c0:c0 + M.CHUNK] & np.uint32(mask)) == np.uint32(value))[0].tolist():
+                a = self.img.text_rva + (c0 + i) * 4
+                try:
+                    b, e = self.img.func_of(a)
+                except M.MachOError:
+                    continue
+                if (maxsize is None or e - b <= maxsize) and (maxpos is None or a - b <= maxpos):
+                    out.add(b)
+        return out
+
+    def funcs_ref(self, text):
+        out = set()
+        for at in self.img.strings(text):
+            for site in self.img.refs(at):
+                try:
+                    out.add(self.img.func_of(site)[0])
+                except M.MachOError:
+                    pass
+        return out
+
+    def qword(self, rva):
+        for sec, q in self.img.qwords():
+            if sec <= rva < sec + len(q) * 8 and (rva - sec) % 8 == 0:
+                return int(q[(rva - sec) // 8])
+        return None
+
+    def adr_pairs(self, f, reg=None):
+        """[(site, address)] for `adrp xN, P; add xN, xN, #O` pairs in f (optionally only xN = reg)."""
+        ins, out = self.ins(f), []
+        for k, x in enumerate(ins[:-1]):
+            if x.mnemonic != "adrp":
+                continue
+            r = x.op_str.split(",")[0]
+            y = ins[k + 1]
+            if reg and r != reg:
+                continue
+            if y.mnemonic == "add" and y.op_str.startswith(f"{r}, {r}, #"):
+                out.append((x.address, _imm(x.op_str) + _imm(y.op_str)))
+        return out
+
+    def location_funcs(self, path, line=None):
+        """Functions referencing a panic Location {file ptr, len, line, col} in `path`."""
+        out = set()
+        for srva in self.img.strings(path):
+            for sec_rva, q in self.img.qwords():
+                for i in np.nonzero(q == np.uint64(srva))[0].tolist():
+                    if i + 2 >= len(q) or int(q[i + 1]) != len(path):
+                        continue
+                    if line is not None and int(q[i + 2]) & 0xFFFFFFFF != line:
+                        continue
+                    for site in self.img.refs(sec_rva + i * 8):
+                        try:
+                            out.add(self.img.func_of(site)[0])
+                        except M.MachOError:
+                            pass
+        return out
+
+    def location_path(self, rva):
+        """The file of a panic Location at rva, or None."""
+        p, n = self.qword(rva), self.qword(rva + 8)
+        if not p or not n or n > 400:
+            return None
+        try:
+            o = self.img.rva_to_off(p)
+        except M.MachOError:
+            return None
+        return bytes(self.img.data[o:o + n]).decode("utf-8", "replace")
+
+
+def _cached(fn):
+    def wrap(c):
+        key = "fn:" + fn.__name__
+        if key not in c.memo:
+            c.memo[key] = fn(c)
+        return c.memo[key]
+    wrap.__name__, wrap.__doc__ = fn.__name__, fn.__doc__
+    return wrap
+
+
+# ============================================================================ settings
+
+@_cached
+def settings_sidebar(c):
+    """fn(out, ...) building the user-settings sidebar. Anchor: the only function referencing the
+    "sidebar.nitro.offer-badge" string (same anchor as native_anchors' rule)."""
+    return _one(c.funcs_ref("sidebar.nitro.offer-badge"), "settings_sidebar")
+
+
+@_cached
+def settings_category_table(c):
+    """Data: the settings category table the sidebar walks: 0x40-byte entries {.., name &str at +8,
+    .., pages ptr +0x30, pages len +0x38}. Anchor: a qword run where q[i] points at the string
+    "USER_SETTINGS_USER_SECTION", q[i+1] is its length and q[i+5]/q[i+6] look like a short page
+    slice; of such tables (there are two copies) the one the sidebar references (adrp/add)."""
+    name = "USER_SETTINGS_USER_SECTION"
+    tables = set()
+    for s in c.img.strings(name):
+        for sec, q in c.img.qwords():
+            for i in np.nonzero(q == np.uint64(s))[0].tolist():
+                if i + 6 < len(q) and int(q[i + 1]) == len(name) and 0 < int(q[i + 6]) < 64:
+                    tables.add(sec + (i - 1) * 8)
+    side = settings_sidebar(c)
+    refd = {a for _, a in c.adr_pairs(side)}
+    return _one(tables & refd, "settings_category_table")
+
+
+@_cached
+def _sidebar_icon_site(c):
+    """(title fn, icon table): the sidebar's `ldrh wN, [xT, xI, lsl #1]` load from an adrp/add table
+    right after a call: the call is the page title, the table the page icons."""
+    side = settings_sidebar(c)
+    ins = c.ins(side)
+    hits = set()
+    for k, x in enumerate(ins):
+        if x.mnemonic != "ldrh" or "lsl #1]" not in x.op_str:
+            continue
+        base = x.op_str.split("[")[1].split(",")[0]
+        tbl = None
+        for y in ins[max(0, k - 4):k]:
+            if y.mnemonic == "adrp" and y.op_str.startswith(base + ","):
+                tbl = _imm(y.op_str)
+            elif tbl is not None and y.mnemonic == "add" and y.op_str.startswith(f"{base}, {base}, #"):
+                tbl += _imm(y.op_str)
+        if tbl is None:
+            continue
+        call = None
+        for y in reversed(ins[max(0, k - 8):k]):
+            if y.mnemonic == "bl":
+                call = c.resolve(int(y.op_str[1:], 16))
+                break
+        if call is not None:
+            hits.add((call, tbl))
+    if len(hits) != 1:
+        raise M.MachOError(f"settings_page_icons: expected 1 call + icon-table load in the sidebar, found {len(hits)}")
+    return hits.pop()
+
+
+def settings_page_title(c):
+    """fn(page: u8 in w0) -> title (x8 sret passed through to the intl lookup). Anchor: the call the
+    sidebar makes right before reading the page icon table; checked: it starts with
+    `and x9, x0, #0xff` and dispatches through a u16 jump table."""
+    f = _sidebar_icon_site(c)[0]
+    ops = c.ops(f)[:12]
+    if ("and", "x9, x0, #0xff") not in ops or not any(m == "br" for m, _ in ops):
+        raise M.MachOError(f"settings_page_title: {f:#x} is not a jump table on w0")
+    return f
+
+
+def settings_page_icons(c):
+    """Data: u16 icon per settings page (indexed by page). Anchor: the adrp/add table the sidebar
+    indexes with `ldrh wN, [xT, xPage, lsl #1]` right after calling settings_page_title."""
+    return _sidebar_icon_site(c)[1]
+
+
+def settings_page_vec(c):
+    """fn(iter: x0 = &{cur, end, env, env}, out: x8 = Vec<u8>): the visible pages of one category.
+    Anchor: the sidebar call that follows `ldp xA, xB, [xC, #0x30]` (the category's pages slice,
+    entry +0x30/+0x38) and passes a stack sret in x8; must be a single target."""
+    side = settings_sidebar(c)
+    ins = c.ins(side)
+    hits = set()
+    for k, x in enumerate(ins):
+        if x.mnemonic == "ldp" and x.op_str.startswith("x") and x.op_str.endswith(", #0x30]"):
+            for j in range(k + 1, min(k + 24, len(ins))):
+                y = ins[j]
+                if y.mnemonic == "bl":
+                    pre = [(z.mnemonic, z.op_str) for z in ins[max(k, j - 6):j]]
+                    if any(m == "add" and o.startswith("x8, sp, #") for m, o in pre) and \
+                            any(m in ("add", "mov") and o.startswith("x0, ") for m, o in pre):
+                        hits.add(c.resolve(int(y.op_str[1:], 16)))
+                    break
+    return _one(hits, "settings_page_vec")
+
+
+def settings_page_visible(c):
+    """fn(page: w0, gates: x1) -> bool: leaf the sidebar calls per page. Anchor: the sidebar callee
+    that makes no calls and tests bit fields of x1 (`ubfx`/`lsr ..., x1, #...`) against the page in
+    w0."""
+    side = settings_sidebar(c)
+    hits = set()
+    for t in set(c.calls(side)):
+        try:
+            if c.size(t) > 0x400:
+                continue
+        except M.MachOError:
+            continue
+        ops = c.ops(t)
+        if any(m in ("bl", "blr") for m, _ in ops):
+            continue
+        if any(m in ("ubfx", "lsr") and re.match(r"^[wx]\d+, x1, #", o) for m, o in ops) and \
+                any(m == "cmp" and o.startswith("w") for m, o in ops):
+            hits.add(t)
+    return _one(hits, "settings_page_visible")
+
+
+def settings_category_header(c):
+    """fn(category: x0, out: x8): the header label of one category (None for unnamed ones). Anchor:
+    the sidebar callee that starts by reading the category's name with a post-indexed
+    `ldr x8, [x0], #8` and stores its result tag (`str w8, [x19]`) after an intl lookup."""
+    side = settings_sidebar(c)
+    hits = set()
+    for t in set(c.calls(side)):
+        try:
+            if c.size(t) > 0x400:
+                continue
+        except M.MachOError:
+            continue
+        ops = c.ops(t)
+        if ("ldr", "x8, [x0], #8") in ops[:16] and ("str", "w8, [x19]") in ops:
+            hits.add(t)
+    return _one(hits, "settings_category_header")
+
+
+@_cached
+def _page_change(c):
+    """(page_changed, set_page, PAGE_OFF, PREV_OFF). page_changed references
+    "account_paneldata_and_privacy_panel" and starts by comparing two state bytes
+    (`ldrb wA, [xS, #PAGE]; ldrb wB, [xS, #PREV]; cmp wA, wB`); set_page is its small caller that
+    does `strb w1, [x0, #PAGE]`."""
+    out = []
+    for f in c.funcs_ref("account_paneldata_and_privacy_panel"):
+        ins = c.ins(f)
+        for k, x in enumerate(ins[:40]):
+            if x.mnemonic != "cmp" or not re.match(r"^w\d+, w\d+$", x.op_str):
+                continue
+            a, b = [r.strip() for r in x.op_str.split(",")]
+            offs = {}
+            for y in ins[max(0, k - 6):k]:
+                m = re.match(r"^(w\d+), \[(x\d+), #(0x[0-9a-f]+)\]$", y.op_str)
+                if y.mnemonic == "ldrb" and m:
+                    offs[m.group(1)] = (m.group(2), int(m.group(3), 16))
+            if a in offs and b in offs and offs[a][0] == offs[b][0]:
+                page, prev = offs[a][1], offs[b][1]
+                for s in c.caller_funcs(f):
+                    if c.size(s) <= 0x80 and ("strb", f"w1, [x0, #{page:#x}]") in c.ops(s):
+                        out.append((f, s, page, prev))
+            break
+    if len(out) != 1:
+        raise M.MachOError(f"settings_page_changed: expected 1 (page_changed, set_page) pair, found {len(out)}")
+    return out[0]
+
+
+def settings_page_changed(c):
+    """fn(state: x0, cx: x1). Anchor: references "account_paneldata_and_privacy_panel", compares the
+    current-page byte with the previous-page byte first, and has a set_page caller (see _page_change)."""
+    return _page_change(c)[0]
+
+
+def settings_set_page(c):
+    """fn(state: x0, page: w1, cx: x2): `strb w1, [x0, #PAGE]; strb wzr, [x0, #PAGE-1];
+    strb #1, [x0, #PAGE-3]`, then page_changed(state, cx). Anchor: the <=0x80-byte caller of
+    settings_page_changed that stores w1 at the page byte."""
+    return _page_change(c)[1]
+
+
+@_cached
+def _dispatch(c):
+    """(fn, jump table, base): the function that reads the page byte (`ldrb w8, [xS, #PAGE]`) and
+    branches through `ldrh wN, [table, x8, lsl #1]; adr base; add ..., lsl #2; br`."""
+    page = _page_change(c)[2]
+    cands = c.scan(0xFFFFFC00, 0x39400000 | page << 10)
+    hits = set()
+    for f in cands:
+        if c.size(f) < 0x400:
+            continue
+        ins = c.ins(f)
+        for k, x in enumerate(ins):
+            if x.mnemonic != "ldrb" or not x.op_str.endswith(f", #{page:#x}]"):
+                continue
+            idx = x.op_str.split(",")[0].replace("w", "x")
+            win = ins[k + 1:k + 8]
+            tbl = base = None
+            for j, y in enumerate(win):
+                if y.mnemonic == "adrp":
+                    r = y.op_str.split(",")[0]
+                    nxt = win[j + 1] if j + 1 < len(win) else None
+                    if nxt is not None and nxt.mnemonic == "add" and nxt.op_str.startswith(f"{r}, {r}, #"):
+                        tbl = _imm(y.op_str) + _imm(nxt.op_str)
+                elif y.mnemonic == "adr":
+                    base = _imm(y.op_str)
+                elif y.mnemonic == "ldrh" and f", {idx}, lsl #1]" not in y.op_str:
+                    tbl = None
+                elif y.mnemonic == "br":
+                    if tbl is not None and base is not None:
+                        hits.add((f, tbl, base))
+                    break
+    if len(hits) != 1:
+        raise M.MachOError(f"settings_page_dispatch: expected 1 jump table on the page byte, found {len(hits)}")
+    return hits.pop()
+
+
+def settings_page_dispatch(c):
+    """fn(..., out: x8 = AnyElement): builds the page content. Anchor: the only large function that
+    loads the page byte (PAGE_OFF from page_changed) and jumps through a u16 table on it. Page 1
+    (unused, 'Empty') goes to the shared case that calls the Empty element builder."""
+    return _dispatch(c)[0]
+
+
+def settings_page_dispatch_table(c):
+    """Data: the dispatcher's u16 jump table; case i lands at base + 4 * table[i]."""
+    return _dispatch(c)[1]
+
+
+def settings_page_dispatch_base(c):
+    """Code: the dispatcher's jump base (the `adr` target the u16 entries are scaled from)."""
+    return _dispatch(c)[2]
+
+
+# ============================================================================ UI builders
+
+@_cached
+def ui_div(c):
+    """fn(location: x0, out: x8 = Div 0x88) -> Div::new (#[track_caller]). Anchor: the most-called
+    function that memcpy's a 0x4f0-byte Interactivity (`mov w2, #0x4f0`); 20k+ callers."""
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x4F0 << 5, maxsize=0x400)
+    return _top([(c.ncallers(f), f) for f in fs], "ui_div", ratio=3, floor=5000)
+
+
+def _thunk_target(c, f):
+    """t for a thunk `add x0, x0, #0x40; b t` (padded with udf), else None."""
+    i = (f - c.img.text_rva) // 4
+    if int(c.img.text[i]) != 0x91010000 or (int(c.img.text[i + 1]) & 0xFC000000) != 0x14000000:
+        return None
+    imm = int(c.img.text[i + 1]) & 0x3FFFFFF
+    imm = imm - (1 << 26) if imm >= 1 << 25 else imm
+    return c.resolve(f + 4 + imm * 4)
+
+
+@_cached
+def _row_child(c):
+    """Div::child::<Switch>(out: x8, row: x0, switch: x1): the call the Switch row makes right after
+    memcpy'ing the Switch (`mov w2, #0x258; bl memcpy; ...; bl child`)."""
+    ins = c.ins(ui_switch_row(c))
+    for k, x in enumerate(ins):
+        if x.mnemonic == "mov" and x.op_str == "w2, #0x258":
+            bls = [y for y in ins[k + 1:k + 12] if y.mnemonic == "bl"]
+            if len(bls) >= 2:
+                return c.resolve(int(bls[1].op_str[1:], 16))
+    raise M.MachOError("ui push: no call after the Switch row's 0x258 memcpy")
+
+
+@_cached
+def _push(c):
+    """(push, thunks): SmallVec<[AnyElement; 2]>::push as Div::child calls it. Anchor: the Switch
+    row ends with Div::child::<Switch>(out, row, switch); its second call is the push, either
+    directly (`add x0, xS, #0x40; bl push`: children at Div+0x40) or through a thunk
+    `add x0, x0, #0x40; b push`. Thunks are collected from the push's B callers."""
+    child = _row_child(c)
+    cs = c.calls(child)
+    if len(cs) < 2:
+        raise M.MachOError(f"ui push: Div::child::<Switch> {child:#x} makes {len(cs)} calls")
+    push = cs[1]
+    if _thunk_target(c, push) is not None:
+        push = _thunk_target(c, push)
+    elif not any(m == "add" and re.match(r"^x0, x\d+, #0x40$", o) for m, o in c.ops(child)):
+        raise M.MachOError(f"ui push: Div::child::<Switch> {child:#x} does not push onto +0x40")
+    thunks = []
+    for i in c.via.get(push, []) + [push]:
+        for s in c.img.callers(i, "b"):
+            try:
+                b, e = c.img.func_of(s)
+            except M.MachOError:
+                continue
+            if s == b + 4 and _thunk_target(c, b) is not None:
+                thunks.append(b)
+    return push, thunks
+
+
+@_cached
+def _children(c):
+    """{into_any: [Div::child copies]}: Div::child::<T>(out: x8, parent: x0, child: x1) = into_any(child)
+    -> push (directly or through the +0x40 thunk) onto the parent's children -> move the 0x88-byte
+    Div to out (an `str xN, [out, #0x80]` in the copy). Callers of push/thunks of <= 0x100 bytes."""
+    push, thunks = _push(c)
+    fs = set()
+    for t in [push] + thunks:
+        fs |= c.caller_funcs(t)
+    out = {}
+    for f in fs:
+        if c.size(f) > 0x100:
+            continue
+        cs = c.calls(f)
+        if len(cs) < 2 or not (push in cs[1:3] or any(t in cs[1:3] for t in thunks)):
+            continue
+        ops = c.ops(f)
+        if not any(m == "str" and o.endswith(", #0x80]") for m, o in ops):
+            continue
+        out.setdefault(cs[0], []).append(f)
+    return out
+
+
+def _arena_call(ins, k):
+    """True when ins[k] is a bl whose x1 was just set by `adrp x1; add x1, x1, #` (an arena alloc
+    taking the element type's vtable)."""
+    return ins[k].mnemonic == "bl" and any(y.mnemonic == "add" and y.op_str.startswith("x1, x1, #")
+                                           for y in ins[max(0, k - 4):k])
+
+
+def _src_loads(c, f):
+    """Bytes read from the register that took x0 (end of the furthest load), up to the arena call."""
+    reg, offs = None, []
+    ins = c.ins(f)
+    for k, x in enumerate(ins):
+        if _arena_call(ins, k):
+            break
+        if reg is None and x.mnemonic == "mov" and x.op_str.endswith(", x0") and x.op_str.startswith("x"):
+            reg = x.op_str.split(",")[0]
+        elif reg and x.mnemonic in ("ldr", "ldp", "ldur"):
+            m = re.search(r"\[" + reg + r"(?:, #(0x[0-9a-f]+|\d+))?\]", x.op_str)
+            if m:
+                width = 16 if x.op_str.startswith("q") else 8
+                n = 2 if x.mnemonic == "ldp" else 1
+                offs.append((int(m.group(1), 0) if m.group(1) else 0) + width * n)
+    return max(offs) if offs else 0
+
+
+def _child_of(c, pred, what):
+    """(into_any, the most-called Div::child copy using it) for the into_any matching pred. Several
+    element types share a size and shape (e.g. Stateful<Div> and Div both move 0x88 bytes), so the
+    into_any whose Div::child is called most is taken; it must have over twice the runner-up's callers."""
+    def ok(a):
+        try:
+            return pred(a)
+        except M.MachOError:   # an import stub (memcpy) has no function bounds
+            return False
+    hits = {a: max(fs, key=c.ncallers) for a, fs in _children(c).items() if ok(a)}
+    a = _top([(c.ncallers(f), a) for a, f in hits.items()], what, ratio=2)
+    return a, hits[a]
+
+
+def _is_identity(c, a):
+    return c.ops(a)[:3] == [("ldp", "q0, q1, [x0]"), ("stp", "q0, q1, [x8]"), ("ret", "")]
+
+
+@_cached
+def ui_div_into_any(c):
+    """fn(out: x8 = AnyElement, div: x0): AnyElement::new::<Div>. Anchor: the into_any of a Div::child
+    that copies the 0x88-byte Div inline (a load at [src, #0x80]) and allocates in the element arena."""
+    return _child_of(c, lambda a: c.size(a) <= 0x300 and any(
+        m == "ldr" and o.endswith(", #0x80]") for m, o in c.ops(a)) and not c.memcpy_sizes(a),
+        "ui_div_into_any")[0]
+
+
+def ui_child_div(c):
+    """fn(out: x8, parent: x0, child: x1) -> Div::child::<Div>: the most-called Div::child copy whose
+    into_any is ui_div_into_any."""
+    return max(_children(c)[ui_div_into_any(c)], key=c.ncallers)
+
+
+def ui_child_str(c):
+    """Div::child::<SharedString>: its into_any copies a 0x18-byte SharedString (loads up to
+    [src, #0x10]) and calls nothing through memcpy."""
+    return _child_of(c, lambda a: c.size(a) <= 0x300 and not _is_identity(c, a) and not c.memcpy_sizes(a)
+                     and _src_loads(c, a) == 0x18, "ui_child_str")[1]
+
+
+def ui_child_any(c):
+    """Div::child::<AnyElement>: its into_any is the identity move `ldp q0, q1, [x0]; stp q0, q1, [x8]; ret`."""
+    return _child_of(c, lambda a: _is_identity(c, a), "ui_child_any")[1]
+
+
+def _child_memcpy(c, size, what):
+    return _child_of(c, lambda a: c.size(a) <= 0x400 and size in c.memcpy_sizes(a), what)
+
+
+def ui_child_button(c):
+    """Div::child::<Button>: its into_any memcpy's a 0x330-byte Button."""
+    return _child_memcpy(c, 0x330, "ui_child_button")[1]
+
+
+def ui_child_text_input(c):
+    """Div::child::<TextInput>: its into_any memcpy's a 0x310-byte TextInput."""
+    return _child_memcpy(c, 0x310, "ui_child_text_input")[1]
+
+
+def ui_select_into_any(c):
+    """fn(out: x8, select: x0): AnyElement::new::<Select>, the into_any memcpy'ing a 0x470-byte Select
+    (found through its Div::child copy)."""
+    return _child_memcpy(c, 0x470, "ui_select_into_any")[0]
+
+
+def ui_child_switch(c):
+    """Div::child::<Switch> (not used on Windows; the Switch row calls it): into_any memcpy's 0x258."""
+    return _child_memcpy(c, 0x258, "ui_child_switch")[1]
+
+
+@_cached
+def ui_style_mut(c):
+    """fn(div: x0) -> &mut StyleRefinement (x0): `ldr x8, [x0]; cbz ...; ldr x8, [x0, #8];
+    ldr x0, [x8, #0x410]; ret`. Anchor: most-called <=0x40-byte function loading x0 from [x8, #0x410]."""
+    fs = c.scan(0xFFFFFFFF, 0xF9400000 | (0x410 // 8) << 10 | 8 << 5 | 0, maxsize=0x40)
+    return _top([(c.ncallers(f), f) for f in fs], "ui_style_mut", floor=100)
+
+
+def _style_flag(c, off, what):
+    """Div::<setter>(out: x8, div: x0): `ldr x9, [x9, #0x410]; strb #1, [x9, #off]` + 0x88 move."""
+    fs = c.scan(0xFFFFFC00, 0x39000000 | off << 10, maxsize=0x100)
+    good = [f for f in fs if any(m == "ldr" and o.endswith(", #0x410]") for m, o in c.ops(f))
+            and any(m == "str" and o.endswith(", #0x80]") for m, o in c.ops(f))]
+    return _top([(c.ncallers(f), f) for f in good], what, floor=500)
+
+
+def ui_flex(c):
+    """Div::flex: sets StyleRefinement+0x277 = 1 (display flex) and moves the Div to x8."""
+    return _style_flag(c, 0x277, "ui_flex")
+
+
+def ui_flex_col(c):
+    """Div::flex_col: sets StyleRefinement+0x278 = 1 (direction column) and moves the Div to x8."""
+    return _style_flag(c, 0x278, "ui_flex_col")
+
+
+def _style_call(c, pat, what):
+    sm = ui_style_mut(c)
+    good = [f for f in c.caller_funcs(sm) if c.size(f) <= 0x100 and c.calls(f)[:1] == [sm]
+            and pat(c.ops(f))]
+    return _top([(c.ncallers(f), f) for f in good], what, floor=500)
+
+
+def ui_items_center(c):
+    """Div::items_center(out: x8, div: x0): style_mut, `mov w8, #4; strb w8, [x0, #0x279]`, move.
+    Identical copies exist (the most called is taken)."""
+    return _style_call(c, lambda ops: ("mov", "w8, #4") in ops and ("strb", "w8, [x0, #0x279]") in ops,
+                       "ui_items_center")
+
+
+def ui_gap(c):
+    """Div::gap(out: x8, div: x0, px: s0): style_mut, `stp x8, x8, [x0, #0x1b8]` (row and column gap,
+    Length::Definite(px) = px << 32), move."""
+    return _style_call(c, lambda ops: ("stp", "x8, x8, [x0, #0x1b8]") in ops, "ui_gap")
+
+
+@_cached
+def ui_switch_row(c):
+    """fn(out: x8 = AnyElement-ish Div, switch: x0) -> leyline forms.rs row around a Switch. Anchor:
+    a <=0x200-byte caller of Div::new whose Location (x0 of the first call) is in forms.rs, whose
+    4th call is the spacing scale and which memcpy's a 0x258-byte Switch."""
+    div = ui_div(c)
+    hits = set()
+    for f in c.caller_funcs(div):
+        if c.size(f) > 0x200:
+            continue
+        cs = c.calls(f)
+        if len(cs) < 5 or cs[0] != div or 0x258 not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
+            continue
+        locs = [c.location_path(a) for _, a in c.adr_pairs(f, "x0")]
+        if any(p and p.endswith(FORMS_RS) for p in locs):
+            hits.add(f)
+    if len(hits) > 1:
+        return max(hits, key=c.ncallers)
+    return _one(hits, "ui_switch_row")
+
+
+def _is_spacing(c, f):
+    ops = c.ops(f)[:4]
+    return ("and", "w8, w0, #0xff") in ops and ("ucvtf", "s0, w8") in ops
+
+
+def ui_spacing(c):
+    """fn(token: w0 u8) -> f32 in s0: the spacing scale (`and w8, w0, #0xff; ucvtf s0, w8`, times
+    the rem size from TLS). The 4th call of the Switch row."""
+    return c.calls(ui_switch_row(c))[3]
+
+
+def ui_switch_new(c):
+    """fn(id: x0 ptr, x1 len, checked: w2, out: x8 = Switch 0x258). Anchor: stores `checked` at
+    out+0x250 (`strb w20, [x19, #0x250]`), builds the id SharedString (tag 0x18) on the stack from
+    x0/x1 and memcpy's the 0x1e8-byte inner part; the most called such function."""
+    fs = c.scan(0xFFFFFC00, 0x39000000 | 0x250 << 10, maxsize=0x200)
+    good = [f for f in fs if ("stp", "x0, x1, [sp, #0x18]") in c.ops(f) and 0x1e8 in c.memcpy_sizes(f)]
+    return _top([(c.ncallers(f), f) for f in good], "ui_switch_new", floor=50)
+
+
+def _switch_inner(c, pred, what):
+    """A setter on the Switch's 0x1e8-byte inner part: scored by call sites that memcpy a whole
+    0x258-byte Switch soon after (Switch::label/description are inlined into callers on 101652)."""
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x1E8 << 5, maxsize=0x200)
+    good = [f for f in fs if pred(c.ops(f)[:24])]
+    scored = []
+    for f in good:
+        n = 0
+        for s in c.sites(f):
+            nxt = c.img.disasm(s, s + 0x80)
+            if any(x.mnemonic == "mov" and x.op_str == "w2, #0x258" for x in nxt):
+                n += 1
+        scored.append((n, f))
+    return _top(scored, what, floor=10)
+
+
+def ui_switch_inner_label(c):
+    """fn(out: x8 Inner, inner: x0, label: x1 = &SharedString): sets Option<SharedString> at
+    inner+0x98 (`ldrb w8, [xN, #0x98]!` checks the old value first)."""
+    return _switch_inner(c, lambda ops: any(m == "ldrb" and o.endswith(", #0x98]!") for m, o in ops),
+                         "ui_switch_inner_label")
+
+
+def ui_switch_inner_description(c):
+    """fn(out: x8 Inner, inner: x0, text: x1): sets the description at inner+0xb0 (`add x0, x0, #0xb0`)."""
+    return _switch_inner(c, lambda ops: ("add", "x0, x0, #0xb0") in ops, "ui_switch_inner_description")
+
+
+def ui_button_new(c):
+    """fn(id: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = Button 0x330). Leaf: label copied
+    to out+0x1d0, id SharedString {tag 0x18 at +0x1b0, ptr/len at +0x1b8}. Anchor: the most-called
+    leaf with `strb wN, [x8, #0x1b0]` and `stp x0, x1, [x8, #0x1b8]`."""
+    fs = c.scan(0xFFFFFFE0, 0x39000000 | 0x1B0 << 10 | 8 << 5, maxsize=0x200)
+    good = [f for f in fs if ("stp", "x0, x1, [x8, #0x1b8]") in c.ops(f)
+            and not any(m == "bl" for m, _ in c.ops(f))]
+    return _top([(c.ncallers(f), f) for f in good], "ui_button_new", floor=200)
+
+
+def _select_setter(c, off, what):
+    """Select::<setter>(out: x8, select: x0, arg: x1): `add xN, xSelect, #off` early on, then the
+    0x470-byte Select is memcpy'd to out. The most-called such setter per field offset."""
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x470 << 5, maxsize=0x200)
+    good = [f for f in fs if any(m == "add" and re.match(rf"^x\d+, x\d+, #{off:#x}$", o) for m, o in c.ops(f)[:20])]
+    return _top([(c.ncallers(f), f) for f in good], what, floor=10)
+
+
+def ui_select_label(c):
+    """Select::label(out: x8, select: x0, label: x1 = &SharedString): field at +0x2f8."""
+    return _select_setter(c, 0x2F8, "ui_select_label")
+
+
+def ui_select_value(c):
+    """Select::value(out: x8, select: x0, value: x1): field at +0x298."""
+    return _select_setter(c, 0x298, "ui_select_value")
+
+
+def ui_select_options(c):
+    """Select::options(out: x8, select: x0, options: x1 = &Vec<SelectOption>): field at +0x1f8."""
+    return _select_setter(c, 0x1F8, "ui_select_options")
+
+
+def ui_select_new(c):
+    """fn(id: x0 ptr, x1 len, out: x8 = Select 0x470). Anchor: at Select::label's call sites, the
+    nearest earlier call to a function that puts (x0, x1) into an id SharedString on its stack
+    (`stp x0, x1, [sp, #0x18]`); majority vote."""
+    lab = ui_select_label(c)
+    votes = Counter()
+    for s in c.sites(lab):
+        f = c.img.func_of(s)[0]
+        prev = [x for x in c.img.disasm(max(f, s - 0x100), s) if x.mnemonic == "bl"]
+        for x in reversed(prev):
+            t = c.resolve(int(x.op_str[1:], 16))
+            try:
+                if ("stp", "x0, x1, [sp, #0x18]") in c.ops(t)[:16]:
+                    votes[t] += 1
+                    break
+            except M.MachOError:
+                continue
+    return _top([(n, t) for t, n in votes.items()], "ui_select_new", ratio=2, floor=5)
+
+
+def ui_select_option_new(c):
+    """fn(value: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = SelectOption 0x138). Anchor:
+    the most-called <=0x100-byte function writing `str wN, [x20, #0x130]` and
+    `strb wzr, [x20, #0x134]` (the option's tail fields)."""
+    fs = c.scan(0xFFFFFFFF, 0x39000000 | 0x134 << 10 | 20 << 5 | 31, maxsize=0x100)
+    good = [f for f in fs if any(m == "str" and re.match(r"^w\d+, \[x20, #0x130\]$", o) for m, o in c.ops(f))]
+    return _top([(c.ncallers(f), f) for f in good], "ui_select_option_new", floor=10)
+
+
+def ui_text_input_new(c):
+    """fn(field: x0 = &Entity<FieldState>, out: x8 = TextInput 0x310): clones the entity into
+    out+0x298 first (`add x8, x8, #0x298; bl clone`). Anchor: most-called function doing that add
+    within its first 0x20 bytes."""
+    fs = c.scan(0xFFFFFFFF, 0x91000000 | 0x298 << 10 | 8 << 5 | 8, maxsize=0x200, maxpos=0x20)
+    return _top([(c.ncallers(f), f) for f in fs], "ui_text_input_new", ratio=3, floor=50)
+
+
+def ui_text_input_placeholder(c):
+    """TextInput::placeholder(out: x8, input: x0, text: x1): field at +0x1d8, memcpy's the 0x310 input."""
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x310 << 5, maxsize=0x200)
+    good = [f for f in fs if any(o.endswith("#0x1d8]") or o.endswith(", #0x1d8") for _, o in c.ops(f)[:20])]
+    return _top([(c.ncallers(f), f) for f in good], "ui_text_input_placeholder", floor=5)
+
+
+@_cached
+def ui_field_state_text(c):
+    """fn(field: x0 = &FieldState, app: x1, out: x8 = SharedString): the field's text. Anchor: starts
+    with `mov x19, x8; ldp w8, w2, [x0, #0xb0]; add x0, x1, #0x28` (entity id of its RichTextState,
+    then App+0x28 = EntityMap) and calls the entity map lookup. A sibling with the same start reads
+    another RichTextState field; the text one copies the string {ptr, len} at state+0x38
+    (`ldp xA, xB, [xS, #0x38]`), as Windows reads [rdi+0x38]/[rdi+0x40]."""
+    fs = c.scan(0xFFFFFFFF, 0x91000000 | 0x28 << 10 | 1 << 5 | 0, maxsize=0x200, maxpos=0x20)
+    good = [f for f in fs if ("mov", "x19, x8") in c.ops(f)[:10]
+            and any(m == "ldp" and o.endswith("[x0, #0xb0]") for m, o in c.ops(f)[:10])
+            and any(m == "ldp" and re.match(r"^x\d+, x\d+, \[x\d+, #0x38\]$", o) for m, o in c.ops(f))]
+    return _one(good, "ui_field_state_text")
+
+
+def ui_entity_map_get(c):
+    """fn(map: x0 = App+0x28, id_lo: w1, id_hi: w2) -> *mut T (x0, null if gone): the first call of
+    ui_field_state_text; checked by its caller count (thousands)."""
+    t = c.calls(ui_field_state_text(c))[0]
+    if c.ncallers(t) < 1000:
+        raise M.MachOError(f"ui_entity_map_get: {t:#x} has only {c.ncallers(t)} callers")
+    return t
+
+
+def ui_update_entity(c):
+    """fn(app: x0, entity: x1, type name: x2, len: x3, env: x4, vtable: x5): App::update_entity (dyn).
+    Anchor: of the calls that follow loading "mana_gpui::field_state::FieldState" into x2 with its
+    length in x3, the most frequent one that starts by incrementing App+0x5e0 (the pending-update
+    counter; panics with the same type name are the other calls)."""
+    votes = Counter()
+    for s in c.img.strings(FIELD_STATE):
+        for site in c.img.refs(s):
+            win = c.img.disasm(site, site + 0x40)
+            if not win or not win[0].op_str.startswith("x2,"):
+                continue
+            if not any(x.mnemonic == "mov" and x.op_str == f"w3, #{len(FIELD_STATE):#x}" for x in win):
+                continue
+            for x in win:
+                if x.mnemonic == "bl":
+                    votes[c.resolve(int(x.op_str[1:], 16))] += 1
+                    break
+    def bumps(t):
+        try:
+            return any(m == "ldr" and o.endswith("[x0, #0x5e0]") for m, o in c.ops(t)[:16])
+        except M.MachOError:
+            return False
+    return _top([(n, t) for t, n in votes.items() if bumps(t)], "ui_update_entity", ratio=2, floor=3)
+
+
+@_cached
+def _field_state_new_any(c):
+    """App::new::<FieldState> copies (see ui_field_state_new); returns the chosen one."""
+    named = [f for f in c.funcs_ref(FIELD_STATE) if 0x50 <= c.size(f) <= 0xC0]
+    if not named:
+        raise M.MachOError("ui_field_state_new: no FieldState helper")
+    helper = max(named, key=c.ncallers)
+    copies = {}
+    for f in c.caller_funcs(helper):
+        if 0x150 <= c.size(f) <= 0x400:
+            copies[f] = len(c.calls(f))
+    if not copies:
+        raise M.MachOError("ui_field_state_new: no App::new::<FieldState> copies")
+    fewest = min(copies.values())
+    return _top([(c.ncallers(f), f) for f, n in copies.items() if n == fewest], "ui_field_state_new", floor=3)
+
+
+def ui_field_state_new(c):
+    """fn(app: x0, window: x1, out: x8 = Entity<FieldState> 0x20). The phxpatch rule carried over:
+    every App::new::<FieldState> calls one small helper naming "mana_gpui::field_state::FieldState"
+    (the most-called such helper); of its 0x150..0x400-byte callers the ones with the fewest calls
+    are plain FieldState::new, and the most-called copy is taken. Checked: bumps App+0x5e0."""
+    f = _field_state_new_any(c)
+    if not any(m == "ldr" and o.endswith("[x0, #0x5e0]") for m, o in c.ops(f)[:16]):
+        raise M.MachOError(f"ui_field_state_new: {f:#x} does not bump App+0x5e0")
+    return f
+
+
+@_cached
+def _field_state_typeid(c):
+    """FieldState's TypeId (two u64): the 16-byte constant field_state_new loads with adrp/add + ldr q."""
+    f = _field_state_new_any(c)
+    ins = c.ins(f)
+    for k, x in enumerate(ins[:-2]):
+        if x.mnemonic == "adrp":
+            r = x.op_str.split(",")[0]
+            y, z = ins[k + 1], ins[k + 2]
+            if y.mnemonic == "add" and y.op_str.startswith(f"{r}, {r}, #") and z.mnemonic == "ldr" \
+                    and z.op_str == f"q0, [{r}]":
+                o = c.img.rva_to_off(_imm(x.op_str) + _imm(y.op_str))
+                d = bytes(c.img.data[o:o + 16])
+                return int.from_bytes(d[:8], "little"), int.from_bytes(d[8:], "little")
+    raise M.MachOError("ui_field_set_value_call: FieldState TypeId not found in field_state_new")
+
+
+def _movk_values(ins):
+    """64-bit constants built by mov/movk sequences."""
+    regs, out = {}, set()
+    for x in ins:
+        m = re.match(r"^(x\d+), #(-?0x[0-9a-f]+|-?\d+)(?:, lsl #(\d+))?$", x.op_str)
+        if not m:
+            continue
+        r, v, sh = m.group(1), int(m.group(2), 0), int(m.group(3) or 0)
+        if x.mnemonic == "mov":
+            regs[r] = v & 0xFFFFFFFFFFFFFFFF
+        elif x.mnemonic == "movk" and r in regs:
+            regs[r] = (regs[r] & ~(0xFFFF << sh)) | (v << sh)
+            out.add(regs[r])
+    return out
+
+
+@_cached
+def _set_value(c):
+    lo, hi = _field_state_typeid(c)
+    fs = c.scan(0xFFFFFFE0, 0xF2E00000 | (hi >> 48) << 5, maxsize=0x200)
+    found = []
+    for f in fs:
+        if not 0x80 <= c.size(f) <= 0x200:
+            continue
+        ins = c.ins(f)
+        head = [(x.mnemonic, x.op_str) for x in ins[:16]]
+        if not (any(m == "mov" and re.match(r"^x\d+, #-1$", o) for m, o in head)
+                and any(m == "cmn" and o.endswith(", #1") for m, o in head)):
+            continue
+        if not {lo, hi} <= _movk_values(ins):
+            continue
+        if not any(m == "strb" and re.match(r"^w\d+, \[x8\]$", o) for m, o in c.ops(f)):
+            continue
+        callees = []
+        for t in c.calls(f):
+            try:
+                if c.ncallers(t) >= 2 and c.size(t) >= 0x200:
+                    callees.append(t)
+            except M.MachOError:
+                pass
+        if callees:
+            found.append((c.size(f), f))
+    if not found:
+        raise M.MachOError("ui_field_set_value_call: no FieldState set_value closure")
+    found.sort()
+    if len(found) > 1 and found[1][0] == found[0][0]:
+        raise M.MachOError(f"ui_field_set_value_call: {found[0][1]:#x} and {found[1][1]:#x} tie")
+    f = found[0][1]
+    vt = []
+    for sec, q in c.img.qwords():
+        for i in np.nonzero(q == np.uint64(f))[0].tolist():
+            if i >= 4 and int(q[i - 3]) == 0x18 and int(q[i - 2]) == 8:
+                vt.append(sec + (i - 4) * 8)
+    return f, vt
+
+
+def ui_field_set_value_call(c):
+    """FieldState::set_value closure, call_mut(env: x0, cx: x1, any: x2 (&dyn Any vtable), x3):
+    env = {&Option<String> value, &Entity field, &u8 done}. Anchor: 0x80..0x200-byte functions that
+    take the String (`mov xN, #-1` stored over it, `cmn xN, #1`), compare a dyn Any TypeId against
+    FieldState's (the 16-byte constant field_state_new loads), set *done = 1, and call a large
+    setter with >1 caller; of these the smallest (the plain closure)."""
+    return _set_value(c)[0]
+
+
+def ui_field_set_value_vtable(c):
+    """Data: the closure's FnMut vtable {drop, size 0x18, align 8, call_once, call_mut}: the one
+    vtable holding ui_field_set_value_call in slot 4 with size 0x18 and align 8."""
+    return _one(_set_value(c)[1], "ui_field_set_value_vtable")
+
+
+@_cached
+def _arena_alloc(c):
+    """The element-arena allocator every AnyElement::new::<T> calls: the call in Div's into_any whose
+    x1 is set by adrp/add right before (the element type's arena vtable)."""
+    ins = c.ins(ui_div_into_any(c))
+    hits = {c.resolve(int(x.op_str[1:], 16)) for k, x in enumerate(ins) if _arena_call(ins, k)}
+    t = _one(hits, "arena alloc")
+    if c.ncallers(t) < 500:
+        raise M.MachOError(f"arena alloc: {t:#x} has only {c.ncallers(t)} callers")
+    return t
+
+
+def ui_deferred_into_any(c):
+    """fn(out: x8 = AnyElement, deferred: x0 = {child AnyElement 0x20, priority usize}):
+    AnyElement::new::<Deferred>. Anchor: of the arena into_any functions that copy a 0x28-byte
+    element, the one whose element vtable (stored to out+0x10) has methods reaching the
+    gpui-pre/src/elements/deferred.rs panic Locations within three calls."""
+    arena = _arena_alloc(c)
+    df = c.location_funcs(GPUI + "elements/deferred.rs")
+    if not df:
+        raise M.MachOError("ui_deferred_into_any: no deferred.rs Locations")
+
+    def reach(s, depth=3):
+        seen, fr = set(), {c.resolve(s)}
+        for _ in range(depth + 1):
+            if fr & df:
+                return True
+            nxt = set()
+            for g in fr:
+                try:
+                    if c.size(g) == 4:
+                        nxt.add(c.resolve(g))
+                    else:
+                        nxt |= set(c.calls(g))
+                        nxt |= {c.resolve(int(x.op_str[1:], 16)) for x in c.ins(g)
+                                if x.mnemonic == "b" and x.op_str.startswith("#")}
+                except M.MachOError:
+                    pass
+            seen |= fr
+            fr = nxt - seen
+        return False
+
+    hits = set()
+    for f in c.caller_funcs(arena):
+        if c.size(f) > 0x300 or _src_loads(c, f) != 0x28:
+            continue
+        vt = None
+        ins = c.ins(f)
+        for k, x in enumerate(ins[:-2]):
+            if x.mnemonic == "adrp" and ins[k + 1].mnemonic == "add" and "[x19, #0x10]" in ins[k + 2].op_str:
+                vt = _imm(x.op_str) + _imm(ins[k + 1].op_str)
+        if vt is None:
+            continue
+        slots = [c.qword(vt + 8 * k) for k in range(3, 9)]
+        if any(s and reach(s) for s in slots):
+            hits.add(f)
+    return _one(hits, "ui_deferred_into_any")
+
+
+def rust_alloc(c):
+    """__rust_alloc(size: x0, align: x1) -> ptr or null. Not ui_alloc_or_oom: the mac build has no
+    alloc-or-abort wrapper (it is inlined), so the runtime calls this and checks for null itself.
+    Anchor: the most-called function referencing the same global-allocator static as
+    __rust_dealloc (mac_symbols.rust_dealloc); checked: 10k+ callers, <=0x80 bytes."""
+    import mac_symbols
+    rd = mac_symbols.rust_dealloc(c.img)
+    gl = {a for _, a in c.adr_pairs(rd)}
+    if not gl:
+        raise M.MachOError("rust_alloc: __rust_dealloc names no allocator static")
+    cands = set()
+    for g in gl:
+        for page_site in c.img.refs(g):
+            try:
+                b, e = c.img.func_of(page_site)
+            except M.MachOError:
+                continue
+            if e - b <= 0x80 and b != rd:
+                cands.add(b)
+    cands = {f for f in cands if ("mov", "x20, x1") in c.ops(f)[:8] and ("mov", "x19, x0") in c.ops(f)[:8]}
+    return _top([(c.ncallers(f), f) for f in cands], "rust_alloc", ratio=10, floor=10000)
+
+
+# ============================================================================ text paint
+
+TEXT_RS = GPUI + "elements/text.rs"
+LINE_RS = GPUI + "text_system/line.rs"
+
+
+@_cached
+def text_paint(c):
+    """TextLayout::paint(state: x0, ...): walks a text block's lines (0x38 each, 0x5c-byte decoration
+    runs). Anchor: the only function with panic Locations at elements/text.rs lines 857 and 878;
+    checked: it uses the 0x38 and 0x5c strides."""
+    f = _one(c.location_funcs(TEXT_RS, 857) & c.location_funcs(TEXT_RS, 878), "text_paint")
+    ops = c.ops(f)
+    if not ({"w9, #0x38", "w8, #0x38", "x9, #0x38", "x8, #0x38"} & {o for m, o in ops if m == "mov"}) or \
+            not any(m == "mov" and o.endswith(", #0x5c") for m, o in ops):
+        raise M.MachOError("text_paint: 0x38/0x5c strides not found")
+    return f
+
+
+@_cached
+def _paint_line_callers(c):
+    pl = _one(c.location_funcs(LINE_RS, 834) & c.location_funcs(LINE_RS, 835), "paint_line (line.rs:834+835)")
+    tp = text_paint(c)
+    return [f for f in c.caller_funcs(pl) if f != tp and c.size(f) <= 0x400]
+
+
+def _line_paint(c, cap):
+    hits = [f for f in _paint_line_callers(c) if any(m == "cmp" and re.match(rf"^x\d+, #{cap}$", o)
+                                                    for m, o in c.ops(f))]
+    return _one(hits, f"line paint wrapper (cmp #{cap})")
+
+
+def wrapped_line_paint(c):
+    """WrappedLine::paint(self: x0, ...): the paint_line caller that tests a SmallVec<[_; 1]>
+    capacity (`cmp xN, #1`). paint_line = the function with line.rs:834 and :835 Locations."""
+    return _line_paint(c, "1")
+
+
+def shaped_line_paint(c):
+    """ShapedLine::paint(self: x0, ...): the paint_line caller that tests a SmallVec<[_; 32]>
+    capacity (`ldr x9, [self, #0xba0]; cmp x9, #0x20`)."""
+    return _line_paint(c, "0x20")
+
+
+@_cached
+def shaped_line_paint_runs(c):
+    """ShapedLine paint with caller runs (self: x0, runs: x3 ptr / x4 len, window: x5, app: x6;
+    floats in s0..s3): the small paint_line caller without a capacity compare that passes x3/x4
+    into its closure (`stp x3, x4, [sp, #...]`)."""
+    hits = [f for f in _paint_line_callers(c) if c.size(f) <= 0x200
+            and not any(m == "cmp" for m, _ in c.ops(f))
+            and any(m == "stp" and o.startswith("x3, x4, [sp") for m, o in c.ops(f))]
+    return _one(hits, "shaped_line_paint_runs")
+
+
+def rich_text_glyph_runs(c):
+    """mana rich_text span painter (self: x0): the caller of shaped_line_paint_runs that forms
+    self+0x28 (the span text SmolStr) with `add x0, xN, #0x28`."""
+    hits = [f for f in c.caller_funcs(shaped_line_paint_runs(c))
+            if any(m == "add" and re.match(r"^x0, x\d+, #0x28$", o) for m, o in c.ops(f))]
+    return _one(hits, "rich_text_glyph_runs")
+
+
+def icon_names(c):
+    """Data: the icon enum's variant names, space separated, from variant 1 ("Accessibility"; variant
+    0 is "A"). Anchor: the string "A Accessibility Achievements Activities " + 2."""
+    hits = c.img.strings("A Accessibility Achievements Activities ")
+    if not hits:
+        raise M.MachOError("icon_names: icon name list not found")
+    return hits[0] + 2
+
+
+# ============================================================================ message menu
+
+@_cached
+def message_menu_item(c):
+    """fn(ctx: x0 = &&ctx, kind: w1, flag: w2, out: x8 = item 0x218, tag -1 = none). Anchor: the only
+    function referencing the item-id blob "add-reactionreactions..." (as on Windows)."""
+    return _one(c.funcs_ref("add-reactionreactions"), "message_menu_item")
+
+
+def message_menu_collect(c):
+    """fn(iter: x0, out: x8 = Vec<Item>): Vec::from_iter over the (kind, flag) byte pairs at
+    [iter+8 .. iter+0x18], ctx at iter+0x20. Anchor: the caller of message_menu_item that reads the
+    pair (`ldrb w1, [xP]; ldrb w2, [xP, #1]`), passes `add x0, xI, #0x20`, takes its out in x8 and
+    writes the empty Vec {0, 8 (dangling), 0} (`mov w8, #8; stp xzr, x8, [out]`)."""
+    item = message_menu_item(c)
+    hits = []
+    for f in c.caller_funcs(item):
+        if c.size(f) > 0x300:
+            continue
+        ops = c.ops(f)
+        if not any(m == "ldrb" and re.match(r"^w2, \[x\d+, #1\]$", o) for m, o in ops):
+            continue
+        if not any(m == "add" and re.match(r"^x0, x\d+, #0x20$", o) for m, o in ops):
+            continue
+        if not any(m == "mov" and re.match(r"^x\d+, x8$", o) for m, o in ops[:12]):
+            continue
+        if ("mov", "w8, #8") in ops and any(m == "stp" and o.startswith("xzr, x8, [") for m, o in ops):
+            hits.append(f)
+    return _one(hits, "message_menu_collect")
+
+
+# ============================================================================ map
+
+SYMBOLS = [
+    # settings (settings_entry.cpp)
+    "settings_sidebar", "settings_category_table", "settings_page_vec", "settings_page_icons",
+    "settings_page_title", "settings_page_visible", "settings_category_header", "settings_set_page",
+    "settings_page_changed", "settings_page_dispatch", "settings_page_dispatch_table",
+    "settings_page_dispatch_base",
+    # native pages (native_page.cpp)
+    "ui_div", "ui_flex", "ui_flex_col", "ui_gap", "ui_spacing", "ui_style_mut", "ui_items_center",
+    "ui_child_div", "ui_child_str", "ui_child_any", "ui_child_button", "ui_child_text_input",
+    "ui_child_switch", "ui_div_into_any", "ui_select_into_any", "ui_deferred_into_any",
+    "ui_switch_new", "ui_switch_inner_label", "ui_switch_inner_description", "ui_switch_row",
+    "ui_button_new", "ui_select_new", "ui_select_label", "ui_select_option_new", "ui_select_options",
+    "ui_select_value", "ui_field_state_new", "ui_field_state_text", "ui_text_input_new",
+    "ui_text_input_placeholder", "ui_entity_map_get", "ui_update_entity", "ui_field_set_value_call",
+    "ui_field_set_value_vtable", "rust_alloc",
+    # text paint (vpcore.cpp, messageLogger/render.cpp)
+    "text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs",
+    "rich_text_glyph_runs", "icon_names",
+    # message context menu (context_menu.cpp)
+    "message_menu_item", "message_menu_collect",
+]
+
+# Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
+NOT_ON_MAC = {
+    "ui_gpui_wndproc": "Win32 window procedure; gpui's mac platform layer has no WndProc",
+    "ui_alloc_or_oom": "inlined on the mac build; rust_alloc(size, align) is mapped instead",
+    "ui_switch_label": "inlined into callers (as on Windows 2.0.101652); use ui_switch_inner_label",
+    "ui_switch_description": "inlined into callers; use ui_switch_inner_description",
+    "message_menu_next": "no Iterator::next over the menu pairs (inlined, as on Windows 2.0.101652)",
+}
+
+
+def build(img, problems=None):
+    """{name: rva} for every symbol in SYMBOLS that was found. Failures are appended to `problems`
+    (a list) when given, otherwise dropped."""
+    c = img.__dict__.setdefault("_ui_ctx", None) or _Ctx(img)
+    img._ui_ctx = c
+    out = {}
+    for name in SYMBOLS:
+        try:
+            out[name] = int(globals()[name](c))
+        except (M.MachOError, KeyError, IndexError, ValueError) as e:
+            if problems is not None:
+                problems.append(f"{name}: {e}")
+    return out
+
+
+def fields(img):
+    """Struct offsets read out of the code: {settings_page_off, settings_prev_off}."""
+    c = img.__dict__.get("_ui_ctx") or _Ctx(img)
+    img._ui_ctx = c
+    _, _, page, prev = _page_change(c)
+    return {"settings_page_off": page, "settings_prev_off": prev}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: python3 -I mac_ui_symbols.py /path/to/Discord.app")
+    app = sys.argv[1]
+    path = os.path.join(app, "Contents", "MacOS", "Discord") if os.path.isdir(app) else app
+    img = M.MachOImage(path)
+    problems = []
+    found = build(img, problems)
+    for name in SYMBOLS:
+        print(f"  {name:32s} {found[name]:#x}" if name in found else f"  {name:32s} MISSING")
+    try:
+        for k, v in fields(img).items():
+            print(f"  field {k:26s} {v:#x}")
+    except M.MachOError as e:
+        problems.append(f"fields: {e}")
+    print(f"{len(found)} of {len(SYMBOLS)} found")
+    for p in problems:
+        print("  missing:", p)
+    for k, why in NOT_ON_MAC.items():
+        print(f"  n/a: {k}: {why}")
+
+
+if __name__ == "__main__":
+    main()
