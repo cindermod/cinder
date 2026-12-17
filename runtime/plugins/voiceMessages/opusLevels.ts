@@ -59,6 +59,7 @@ let buf = new Uint8Array(0), offs = 0, endOffs = 0, endWindow = 0, nendBits = 0,
 
 function normalize() {
     while (rng <= 0x800000) {
+        if (rng <= 0) throw new Error("range decoder stuck");   // never on valid tables, but this reads user files
         nbitsTotal += 8;
         rng *= 256;
         const next = offs < buf.length ? buf[offs++] : 0;
@@ -238,8 +239,16 @@ function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, 
 export type Timeline = { t: number; N: number; ms: number; }[];
 
 // The mean square of each frame along the decoded audio (sample 0 is the first after pre-skip), or
-// null when a frame is not CELT-only.
+// null when a frame is not CELT-only or the file can't be read.
 export function celtTimeline(packets: Uint8Array[], preSkip: number): Timeline | null {
+    try {
+        return readTimeline(packets, preSkip);
+    } catch {
+        return null;
+    }
+}
+
+function readTimeline(packets: Uint8Array[], preSkip: number): Timeline | null {
     const old = new Float64Array(2 * NB_BANDS), out: Timeline = [];
     let t = -preSkip;
     for (const p of packets) {
