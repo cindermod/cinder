@@ -19,8 +19,9 @@
 // the builders and calls the item constructor without the old (out, label, u64) wrapper. There
 // Cinder pushes as the builders do (the list's grow_one when full, then a move), calls the
 // constructor with the u64 as its fifth argument, and proves each item it makes by reading back
-// its label and the u64 in its closure before using it. Only the user, channel, group DM and
-// server menus run on such a build; the others keep to the baseline.
+// its label and the u64 in its closure before using it. Off the baseline every item is read back
+// so, whichever functions the build has, and only the user, channel, group DM and server menus
+// run; the others keep to the baseline.
 //
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
@@ -99,6 +100,7 @@ const char kGuildPrefix[] = "cinder:";
 bool g_failed_a = false, g_failed_b = false;   // a layout surprise turns that kind of menu off
 bool g_inline_a = false, g_inline_b = false;   // no push function: Cinder pushes (push_item)
 bool g_inner = false;                          // no wrapper: the constructor itself (new_item_a)
+bool g_check = false;                          // off the baseline: read back every item made
 
 // ---- which menu is being built (per UI thread)
 struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
@@ -248,14 +250,16 @@ bool new_item_a(uint8_t* buf, const char* text, u64 capture, const char* what) {
     else ((item_new_t)g_fn[ITEM_NEW])(buf, label, capture, 0);
     // A fresh item: plain (tag 2), id None, a click closure with a vtable.
     bool ok = *(u64*)buf == 2 && buf[kAId] == 0xff && *(u64*)(buf + kAVtable);
-    if (ok && g_inner) {
-        // Not the baseline's call: our label where the item keeps it, and the u64 in the closure's
-        // RcBox {strong, weak, value}. Then the label and id offsets hold for converting it.
+    if (ok && g_check) {
+        // Not the baseline: our label where the item keeps it, and the u64 in the closure's RcBox
+        // {strong, weak, value}. Then the label and id offsets hold for converting it.
         u64 rc = *(u64*)(buf + kAData), v = ~capture;
         ok = buf[kALabel] == 24 && *(const char**)(buf + kALabel + 8) == text && rc > 0x10000 &&
              read_bytes((const void*)(rc + 0x10), &v, sizeof v) && v == capture &&
              context_menu_adopt_layout(kALabel, kAId);
     }
+    // Unconverted, the item would keep Phoenix's click (with a real user or channel id).
+    ok = ok && context_menu_layout_known();
     if (!ok) {
         g_failed_a = true;
         vp_log("menus: unexpected item layout, plugin items in %s off", what);
@@ -418,8 +422,8 @@ void append_b(void* vec, const Ctx& c) {
         alignas(16) uint8_t buf[kItemMax];
         memset(buf, 0, sizeof buf);
         ((guild_item_new_t)g_fn[GUILD_ITEM_NEW])(buf, id.data(), id.size(), label);
-        // Where Cinder pushes itself (2.0.101652) the label is read back too.
-        if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_inline_b && *(const char**)(buf + kBLabel + 8) != text)) {
+        // Off the baseline the label is read back too.
+        if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_check && *(const char**)(buf + kBLabel + 8) != text)) {
             g_failed_b = true;
             vp_log("menus: unexpected server menu record, plugin items in server menus off");
             return;
@@ -642,7 +646,12 @@ size_t grow_stride(const uint8_t* fn) {
 // push inline, Cinder's push with the list's grow_one, its item size one of the sizes Cinder knows
 // (`known`: the baseline's and 2.0.101652's).
 bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& inline_push, const char* what) {
-    if (g_fn[push]) return learn_stride(g_fn[push], size, what);
+    if (g_fn[push]) {
+        if (!learn_stride(g_fn[push], size, what)) return false;
+        if (size == known[0] || size == known[1]) return true;
+        vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, size);
+        return false;
+    }
     size_t v = grow_stride(g_fn[grow]);
     if (!v) {
         vp_log("menus: %s: no push function and no grow_one with an item size, those menus off", what);
@@ -686,6 +695,7 @@ bool nav_menus_install() {
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
     g_inner = !g_fn[ITEM_NEW] && g_fn[ITEM_INNER];
+    g_check = !cinder_is_baseline();
     static const size_t kSizesA[2] = {0x210, 0x218}, kSizesB[2] = {0x488, 0x498};
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
