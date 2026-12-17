@@ -20,6 +20,7 @@
 #include "ui/ui_inject.h"
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <unordered_map>
@@ -309,8 +310,16 @@ void ui_inject_set(const std::string& name, const std::string& json) {
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
+// Off unless the element trees get their full style here (native_tree_style_ok) or
+// CINDER_MAC_HOVER=1: the hover's main use, Tooltip, puts its bubble in a zero-size layer, and with
+// the size and margin keys dropped on the mac the bubble pushes the button out of place.
+static bool hover_wanted() {
+    static const bool env = [] { const char* e = getenv("CINDER_MAC_HOVER"); return e && *e == '1'; }();
+    return env || native_tree_style_ok();
+}
+
 void ui_inject_add_hover(uint8_t* div, uint64_t id) {
-    if (!g_press_on || g_mouse_move <= 0) return;
+    if (!g_press_on || g_mouse_move <= 0 || !hover_wanted()) return;
     uint8_t* inter = nullptr;
     if (!mac_safe_read(&inter, div + 8, 8) || !inter) return;
     push_listener(inter + g_mouse_move, (void*)(uintptr_t)id, kMoveVtable);
@@ -332,8 +341,11 @@ void ui_inject_mac_install() {
     vp_log(g_press_on ? "ui: clicks on plugin elements on (mouse-down listeners at +%#llx, propagate at App+%#llx)"
                       : "ui: clicks on plugin elements off (listener symbols missing) %lld %lld",
            (long long)g_mouse_down, (long long)g_propagate);
-    vp_log(g_press_on && g_mouse_move > 0 ? "ui: hovers on plugin elements on (mouse-move listeners at +%#llx)"
-                                          : "ui: hovers on plugin elements off (%lld)", (long long)g_mouse_move);
+    if (g_press_on && g_mouse_move > 0 && hover_wanted())
+        vp_log("ui: hovers on plugin elements on (mouse-move listeners at +%#llx)", (long long)g_mouse_move);
+    else
+        vp_log("ui: hovers on plugin elements off (mouse-move listeners at %lld%s)", (long long)g_mouse_move,
+               g_mouse_move > 0 ? "; element styles are partial here, CINDER_MAC_HOVER=1 turns them on" : "");
     int chat = 0;
     for (int i = 0; i < kChatKinds; i++) {
         char sym[48];

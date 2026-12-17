@@ -362,7 +362,10 @@ hook, ui/role_colors.cpp and the recolouring half of plugins/messageLogger/rende
   in the mention colour, "Name is typing..." names (bright grey runs), short grey texts (member list
   role headers). The mac mention colour is **hsl 0.637, 0.966, 0.771** (Windows 0.632, 1.0, 0.831),
   read live. Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
-  that hook's recolouring off with a log line) and directly after that.
+  that hook's recolouring off with a log line). After that they are direct, but only inside
+  `mac_guarded` on a thread the fault guard is armed on (the UI thread; ui_inject_mac.cpp arms it
+  too): a fault turns that hook's recolouring off instead of crashing. On a thread the guard cannot
+  arm, every read stays on `mac_safe_read`.
 
 **Checked live** in cinder forge #general with faked, local-only frames (`gwfake`: MESSAGE_CREATE,
 TYPING_START, VOICE_STATE_UPDATE, GUILD_MEMBER_LIST_UPDATE for Develini, who has the hoisted "cinder
@@ -485,11 +488,13 @@ window. Note: the grab is 2 px per point here (2560x1600 for a 1280x800 window).
 "ui: hover on plugin element 9" over the button, "hover off" away from it, and Tooltip's bubble
 ("Open Translate Modal") appears while hovered. JS drops a hover when `plat::pointer_inside()`
 says the real pointer is outside the window (checked every 200 ms), so for the test the debug
-command `pointer 1` pins that answer (`pointer -1` unpins). **Not right yet**: while the tooltip is
-shown, the chat bar's slot gets as wide as the bubble and the icon moves down and left (the zero-size
-layer Tooltip puts the bubble in is not zero-size here); it is restored when the hover ends. Likely
-a StyleRefinement field (width / height / align) that is not the same on the mac; see the note under
-Native page builders.
+command `pointer 1` pins that answer (`pointer -1` unpins). **Off by default**: while the tooltip
+is shown, the chat bar's slot gets as wide as the bubble and the icon moves down and left. The cause
+is that `native_tree_style_ok()` is false on the mac, so tree_style keeps only colour, font size and
+padding and drops the width, height and margin that make Tooltip's layer zero-size (see the note
+under Native page builders). So `ui_inject_add_hover` adds the listener only when the full style is
+on, or with `CINDER_MAC_HOVER=1` (for testing). Hover needs the remaining StyleRefinement fields
+checked on the mac first.
 
 ChatButtons.js itself (`chatBarButton` / `addChatBarButton`) works on the mac now that the
 IDENTIFY rewrite runs there (see Gateway): `chatProps()` needs the channel from ChannelStore, which

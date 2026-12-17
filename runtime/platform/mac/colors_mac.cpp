@@ -145,14 +145,30 @@ thread_local int t_kind = 0;
 
 bool checking() { return g_calls[t_kind].load(std::memory_order_relaxed) <= kChecked; }
 
+// Direct reads only inside run_guarded on a thread whose faults the guard takes (guard_mac.h; the
+// UI thread is armed by ui_inject_mac.cpp's hooks too): a bad pointer then turns that kind off
+// instead of crashing Phoenix. Elsewhere every read goes through mac_safe_read.
+thread_local int t_armed = -1;
+thread_local bool t_in_guard = false;
+
 bool rd(void* dst, uint64_t src, size_t n) {
     if (src < 0x10000) return false;
-    if (!checking()) { memcpy(dst, (const void*)src, n); return true; }
+    if (t_in_guard && !checking()) { memcpy(dst, (const void*)src, n); return true; }
     if (mac_safe_read(dst, (const void*)src, n)) return true;
     if (!g_off[t_kind].exchange(true)) vp_log("colors: %s: unreadable layout, recolour there off", kKindName[t_kind]);
     return false;
 }
 template <class T> bool rdv(T* out, uint64_t src) { return rd(out, src, sizeof(T)); }
+
+template <class F>
+void run_guarded(int kind, F&& f) {
+    if (t_armed < 0) t_armed = mac_guard_thread() ? 1 : 0;
+    if (t_armed != 1) { f(); return; }
+    t_in_guard = true;
+    bool ok = mac_guarded(f);
+    t_in_guard = false;
+    if (!ok && !g_off[kind].exchange(true)) vp_log("colors: %s: fault while recolouring, recolour there off", kKindName[kind]);
+}
 
 // A SmolStr's text (tag 0..23 inline, 24 &'static str, 25 Arc<str>), at most cap bytes.
 bool smol(uint64_t s, char* out, size_t cap, size_t* n) {
@@ -267,15 +283,6 @@ void recolor(uint64_t text, uint64_t runs, size_t nruns) {
     char t[401];
     size_t n = 0;
     if (!smol(text, t, 400, &n) || n == 0) return;
-    static std::atomic<int> typing_seen{0};
-    if (n >= 9 && memmem(t, n, "typing", 6) && typing_seen.load(std::memory_order_relaxed) < 4 && typing_seen.fetch_add(1) < 4)
-    {
-        float a[4] = {}, b[4] = {};
-        run_color(runs, 0, a);
-        run_color(runs, nruns - 1, b);
-        vp_log("colors: typing text in %s: %zu bytes, %zu runs, ends \"%.*s\", first %.3f %.3f %.3f, last %.3f %.3f %.3f",
-               kKindName[t_kind], n, nruns, 6, t + n - 6, a[0], a[1], a[2], b[0], b[1], b[2]);
-    }
     if (n >= 12 && !memcmp(t + n - 9, "typing...", 9)) recolor_typing(t, n, runs, nruns);
     else if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
     else if (n <= 100) recolor_header(t, n, runs, nruns);
@@ -300,28 +307,32 @@ thread_local uint64_t t_span_text = 0, t_span_layout = 0;
 void wrapped_pre(uint64_t* r, uint64_t*) {
     if (!active()) return;
     count(1);
-    if (!g_off[1]) recolor_line(r[0]);
+    if (!g_off[1]) run_guarded(1, [&] { recolor_line(r[0]); });
 }
 
 void shaped_pre(uint64_t* r, uint64_t*) {
     if (!active()) return;
     count(2);
     if (g_off[2]) return;
-    uint64_t sl = r[0], cap;
-    if (!rdv(&cap, sl + 0xba0)) return;
-    if (cap <= 32) recolor(sl, sl + 0x20, (size_t)cap);
-    else {
-        uint64_t h[2];
-        if (rd(h, sl + 0x20, sizeof h)) recolor(sl, h[0], (size_t)h[1]);
-    }
+    run_guarded(2, [&] {
+        uint64_t sl = r[0], cap;
+        if (!rdv(&cap, sl + 0xba0)) return;
+        if (cap <= 32) recolor(sl, sl + 0x20, (size_t)cap);
+        else {
+            uint64_t h[2];
+            if (rd(h, sl + 0x20, sizeof h)) recolor(sl, h[0], (size_t)h[1]);
+        }
+    });
 }
 
 void span_pre(uint64_t* r, uint64_t*) {
     if (!active()) return;
     count(4);
     if (g_off[4]) return;
-    uint64_t arc;
-    if (!rdv(&arc, r[0] + 0x20)) return;
+    uint64_t arc = 0;
+    bool got = false;
+    run_guarded(4, [&] { got = rdv(&arc, r[0] + 0x20); });
+    if (!got) return;
     t_span_text = r[0] + 0x28;
     t_span_layout = arc ? arc + 0x10 : 0;
     static std::atomic<bool> once{false};
@@ -338,7 +349,7 @@ void runs_pre(uint64_t* r, uint64_t*) {
                (unsigned long long)t_span_layout, (unsigned long long)r[4]);
     if (t_span_layout != r[0]) return;
     t_kind = 3;
-    recolor(t_span_text, r[3], (size_t)r[4]);
+    run_guarded(3, [&] { recolor(t_span_text, r[3], (size_t)r[4]); });
 }
 
 // ---- voice user names ----------------------------------------------------------------------------
@@ -375,11 +386,13 @@ void colors_mac_text_state(uint64_t st) {
     if (!active()) return;
     count(0);
     if (g_off[0]) return;
-    uint64_t h[3];
-    if (!rd(h, st + 0x30, sizeof h)) return;
-    uint64_t lines = h[0] < 2 ? st + 0x38 : h[1], n = h[0] < 2 ? h[0] : h[2];
-    if (n > 1000) return;
-    for (uint64_t i = 0; i < n; i++) recolor_line(lines + i * 0x38);
+    run_guarded(0, [&] {
+        uint64_t h[3];
+        if (!rd(h, st + 0x30, sizeof h)) return;
+        uint64_t lines = h[0] < 2 ? st + 0x38 : h[1], n = h[0] < 2 ? h[0] : h[2];
+        if (n > 1000) return;
+        for (uint64_t i = 0; i < n; i++) recolor_line(lines + i * 0x38);
+    });
 }
 
 void colors_mac_install() {
