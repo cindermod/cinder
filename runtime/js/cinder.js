@@ -178,6 +178,8 @@
 
     // window.open: links open in the default browser (http/https only)
     globalThis.open = (url) => { N.openUrl(String(url)); return null; };
+    // Vencord plugins call window.open, window.setTimeout and the like.
+    globalThis.window ??= globalThis;
     globalThis.setTimeout = (fn, ms = 0, ...args) => {
         const id = ++timerSeq;
         timers.set(id, { at: N.now() + Math.max(0, +ms || 0), fn, args, every: 0 });
@@ -356,8 +358,17 @@
                     type, channelId: d.channel_id, messageId: d.message_id, guildId: d.guild_id, userId: d.user_id, emoji: d.emoji,
                     optimistic: false, burst: !!d.burst, reactionType: d.type ?? (d.burst ? 1 : 0), colors: d.burst_colors, messageAuthorId: d.message_author_id,
                 };
+            // Discord's Flux wraps these payloads (relationshipNotifier destructures them so); the
+            // relationship's and channel's own `type` stay inside the wrapper.
+            case "RELATIONSHIP_ADD": case "RELATIONSHIP_UPDATE": case "RELATIONSHIP_REMOVE":
+                return { type, relationship: camel(d) };
+            case "GUILD_DELETE":
+                return { type, guild: { id: d.id, unavailable: d.unavailable } };
+            case "CHANNEL_DELETE":
+                return { type, channel: d };
             default:
-                return { type, ...camel(d) };
+                // `type` last: a payload's own `type` (a channel's, say) must not replace the event name.
+                return { ...camel(d), type };
         }
     }
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
