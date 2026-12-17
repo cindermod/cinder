@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstdio>
 
 void vp_log(const char* fmt, ...);
@@ -88,7 +89,12 @@ bool app_focused() {
     return active;
 }
 
+// The debug command `pointer 1|0` (debug_mac.mm) pins the answer: synthetic moves leave the real
+// pointer wherever it is. -1: ask the window server.
+std::atomic<int> g_debug_pointer{-1};
+
 int pointer_inside() {
+    if (int pinned = g_debug_pointer.load(); pinned >= 0) return pinned;
     __block int in = -1;
     on_main(^{
         if (!NSApp) return;

@@ -451,6 +451,7 @@ does not depend on gift being called first. The draft reading and writing of Win
 | `click_hitbox_is_hovered` | 0xa0f0998 | `Hitbox::is_hovered(x0 = &Hitbox, x1 = Window*) -> bool`: `ldr x8, [x0]; ldr x9, [x1, #0x1c00]; cbz x9; ldr x9, [x1, #0x1c08]; cmp x9, x8`, the Windows body (`cmp [rdx+0x1c00],1 ... [rdx+0x1c08]`). Of the functions with that start, it has the most callers (890). Listeners call it with `mov x0, x3; mov x1, x4`. |
 | `listeners_mouse_down` (field) | 0x198 | Interactivity's mouse-down `Vec<Box<dyn Fn>>` {cap, ptr, len}. Phoenix pushes inline: `ldr x24, [x0, #0x1a8]; ldr x8, [x0, #0x198]; cmp; b.ne; add x0, x22, #0x198; bl grow_one; ldr x8, [x22, #0x1a0]; add x8, x8, x24, lsl #4; adrp/add vtable; stp data, vtable, [x8]` (e.g. 0x95eca84). The listeners that read the button (`ldrb [x1, #0x10]`) are pushed to 0x198 and 0x1b0 only, the Windows mouse-down and mouse-up offsets. |
 | `app_propagate` (field) | 0x5e8 | `cx.stop_propagation()`: `strb wzr, [app, #0x5e8]` in 231 listeners (Windows +0x5f0). |
+| `listeners_mouse_move` (field) | 0x1e0 | Interactivity's mouse-move `Vec<Box<dyn Fn>>`. gpui keeps down, up, pressure, move and scroll-wheel listeners in that order, 0x18 apart. Of the is_hovered listeners, those reading the event position (`ldp s0, s1, [event]`) and no button (4 closures) are pushed to 0x1e0 and 0x1f8 (the same closures to both): move is the lower one, and the locator also requires it to be mouse-up + 0x30. Windows: 0x1e0. |
 
 Listener ABI, from the listener bodies: `call(x0 = data, x1 = &MouseDownEvent, w2 = phase (Bubble
 0: `tbnz w2, #0, skip`), x3 = &Hitbox, x4 = Window*, x5 = App*)`. Event button at +0x10
@@ -458,17 +459,37 @@ Listener ABI, from the listener bodies: `call(x0 = data, x1 = &MouseDownEvent, w
 Windows). The vtable is `{drop, size, align, call_once, call_mut, call}` (Phoenix's ZST closures
 have drop 0, size 0, align 1). Cinder pushes a zero-sized closure whose data pointer is the click
 id, growing the Vec with `rust_alloc`/`rust_dealloc` (cap 4, then doubling). Interactivity is at
-Div+8, as in the native page. Hovers (onMouseEnter/Leave, the mouse-move list) are **not wired**
-on the mac.
+Div+8, as in the native page. Hovers (onMouseEnter/Leave): a zero-sized closure on the mouse-move
+list, called with the same arguments, that reports when `is_hovered` changes for its id (to JS as
+buttons 3 and 4), as Windows' ui_move.
 
 **Checked live** in cinder forge #general with a local test plugin that rendered the
 "chatbar-buttons" slot with a ChatBarButton ("CT"). The button was drawn left of the gift button,
 and a left click ran its onClick: "ui: press on plugin element 67", the plugin's log line and a
 toast. A second click worked once a frame had been drawn. In the ssh test session the display link
 does not run, so hitboxes stay from the last drawn frame until `draw`. Phoenix's gift button,
-next to it, did not react (propagation stopped). The right click (onContextMenu) is **not checked**:
-the debug `rclick` produced no press (it logged "right down ... at 905,112", which may be screen
-coordinates), and a left click right after it produced none either; neither is explained.
+next to it, did not react (propagation stopped).
+
+**Right click, checked live** with Translate's chat bar button (its onContextMenu toggles Auto
+Translate): "ui: press on plugin element 45 (button 3)", the icon turned green, and a second right
+click (after a `redraw`) turned it off again. A left click after it worked too ("button 2"). The old
+"no press" came from the debug command, not the hook: its CGEvent-made NSEvent had no window, so
+its locationInWindow was the screen position (window 0, 981,41 for a wanted 865,-35), and an
+NSEvent made with mouseEventWithType has buttonNumber 0 (GPUI reads Right from buttonNumber 1).
+`rclick` now checks candidates and sends one with button 1 at the wanted window position (a
+window-less CGEvent placed where its screen position equals that window position) straight to the
+window. Note: the grab is 2 px per point here (2560x1600 for a 1280x800 window).
+
+**Hover, checked live**: a synthetic mouse move reaches GPUI only through its view's `mouseMoved:`
+(posting it, or `[window sendEvent:]`, gave no move listener call), so the debug `move` does that.
+"ui: hover on plugin element 9" over the button, "hover off" away from it, and Tooltip's bubble
+("Open Translate Modal") appears while hovered. JS drops a hover when `plat::pointer_inside()`
+says the real pointer is outside the window (checked every 200 ms), so for the test the debug
+command `pointer 1` pins that answer (`pointer -1` unpins). **Not right yet**: while the tooltip is
+shown, the chat bar's slot gets as wide as the bubble and the icon moves down and left (the zero-size
+layer Tooltip puts the bubble in is not zero-size here); it is restored when the hover ends. Likely
+a StyleRefinement field (width / height / align) that is not the same on the mac; see the note under
+Native page builders.
 
 ChatButtons.js itself (`chatBarButton` / `addChatBarButton`) works on the mac now that the
 IDENTIFY rewrite runs there (see Gateway): `chatProps()` needs the channel from ChannelStore, which

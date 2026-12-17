@@ -8,6 +8,7 @@
 //                      the window server does not update a window of a session not on screen)
 //   click <x> <y>      left click at window coordinates (points, origin top left)
 //   move <x> <y>       mouse move there
+//   pointer 1|0|-1     pin what plat::pointer_inside answers (-1: the real pointer)
 //   scroll <x> <y> <dy> scroll wheel there (lines; negative scrolls down)
 //   type <text>        key presses for the text (ASCII)
 //   key <code>         one key press by virtual key code (51 delete, 36 return, 53 escape)
@@ -38,6 +39,7 @@
 #include "core/toast.h"
 #include "core/platform.h"
 #include "json.hpp"
+#include <atomic>
 #include "ui/native_page.h"
 #include "platform/mac/native_page_mac.h"
 void mac_backup_export_to(const std::string& file);    // platform/mac/backup_mac.mm
@@ -58,6 +60,8 @@ void mac_backup_import_from(const std::string& file);
 void vp_log(const char* fmt, ...);
 long settings_entry_mac_dispatches();   // platform/mac/settings_entry_mac.cpp
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // platform/mac/ui_inject_mac.cpp
+
+namespace plat { extern std::atomic<int> g_debug_pointer; }   // platform_mac.mm
 
 namespace {
 
@@ -153,21 +157,55 @@ void mouse(NSEventType type, double x, double y, int clicks) {
     [NSApp postEvent:e atStart:NO];
 }
 
-// A right-button event: GPUI reads the button from buttonNumber, which an NSEvent made with
-// mouseEventWithType leaves at 0 (left). Made as a CGEvent with the button set, like scroll().
+// A right-button event. GPUI reads the button from buttonNumber (1 = right) and the position from
+// locationInWindow. An NSEvent made with mouseEventWithType may leave buttonNumber at 0; one made
+// from a CGEvent has the button but may carry no window, and then its locationInWindow is the
+// screen position. So the candidates are checked and the first with button 1 and the wanted
+// position is sent, straight to the window (as the mouse move before it).
+bool near(NSPoint a, NSPoint b) { return fabs(a.x - b.x) < 0.5 && fabs(a.y - b.y) < 0.5; }
+
+NSEvent* cg_right(bool down, CGPoint global, NSWindow* w, bool with_window) {
+    CGEventRef ce = CGEventCreateMouseEvent(nullptr, down ? kCGEventRightMouseDown : kCGEventRightMouseUp, global,
+                                            kCGMouseButtonRight);
+    if (!ce) return nil;
+    CGEventSetIntegerValueField(ce, kCGMouseEventClickState, 1);
+    if (with_window) {
+        CGEventSetIntegerValueField(ce, kCGMouseEventWindowUnderMousePointer, w.windowNumber);
+        CGEventSetIntegerValueField(ce, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, w.windowNumber);
+    }
+    NSEvent* e = [NSEvent eventWithCGEvent:ce];
+    CFRelease(ce);
+    return e;
+}
+
 void right_mouse(bool down, double x, double y) {
     NSWindow* w = main_window();
     if (!w) return;
-    NSPoint p = [w convertPointToScreen:at(w, x, y)];
+    NSPoint want = at(w, x, y);
+    NSPoint scr = [w convertPointToScreen:want];
     CGFloat sh = NSScreen.screens.firstObject.frame.size.height;
-    CGEventRef ce = CGEventCreateMouseEvent(nullptr, down ? kCGEventRightMouseDown : kCGEventRightMouseUp,
-                                            CGPointMake(p.x, sh - p.y), kCGMouseButtonRight);
-    CGEventSetIntegerValueField(ce, kCGMouseEventClickState, 1);
-    NSEvent* e = [NSEvent eventWithCGEvent:ce];
-    CFRelease(ce);
-    if (e) [w sendEvent:e];
-    vp_log("debug: right %s: button %ld at %.0f,%.0f", down ? "down" : "up", e ? (long)e.buttonNumber : -1L,
-           e ? e.locationInWindow.x : -1.0, e ? e.locationInWindow.y : -1.0);
+    NSEvent* cands[4] = {
+        [NSEvent mouseEventWithType:down ? NSEventTypeRightMouseDown : NSEventTypeRightMouseUp location:want modifierFlags:0
+                          timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                        eventNumber:0 clickCount:1 pressure:down ? 1 : 0],
+        cg_right(down, CGPointMake(scr.x, sh - scr.y), w, true),
+        cg_right(down, CGPointMake(scr.x, sh - scr.y), w, false),
+        // No window: locationInWindow is the screen position, so put the event where the screen
+        // position equals the wanted window position.
+        cg_right(down, CGPointMake(want.x, sh - want.y), w, false),
+    };
+    int pick = -1;
+    for (int i = 0; i < 4 && pick < 0; i++)
+        if (cands[i] && cands[i].buttonNumber == 1 && near(cands[i].locationInWindow, want)) pick = i;
+    static int logged = 0;
+    if (logged++ < 4)
+        for (int i = 0; i < 4; i++)
+            if (cands[i]) vp_log("debug: right %s candidate %d: button %ld, window %ld, at %.1f,%.1f (want %.1f,%.1f)",
+                                 down ? "down" : "up", i, (long)cands[i].buttonNumber, (long)cands[i].windowNumber,
+                                 cands[i].locationInWindow.x, cands[i].locationInWindow.y, want.x, want.y);
+    if (pick < 0) { vp_log("debug: right %s: no event with button 1 at the position, not sent", down ? "down" : "up"); return; }
+    [w sendEvent:cands[pick]];
+    vp_log("debug: right %s sent (candidate %d)", down ? "down" : "up", pick);
 }
 
 void scroll(double x, double y, int dy) {
@@ -228,7 +266,10 @@ void run(const std::string& line) {
         vp_log("debug: click %.0f,%.0f", x, y);
     } else if (cmd == "rclick") {
         in >> x >> y;
-        mouse(NSEventTypeMouseMoved, x, y, 0);
+        if (NSWindow* w = main_window())
+            [w sendEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:at(w, x, y) modifierFlags:0
+                                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
+                                             context:nil eventNumber:0 clickCount:0 pressure:0]];
         right_mouse(true, x, y);
         right_mouse(false, x, y);
         vp_log("debug: right click %.0f,%.0f", x, y);
@@ -266,8 +307,30 @@ void run(const std::string& line) {
             notice_show(4242, sp == std::string::npos ? "" : rest.substr(sp + 1), "Test", colour);
         }
     } else if (cmd == "move") {
+        // Straight to the window: a posted mouse-moved event did not reach GPUI's listeners.
+        // GPUI's view takes it in mouseMoved: (the window does not pass a synthetic move on to it).
         in >> x >> y;
-        mouse(NSEventTypeMouseMoved, x, y, 0);
+        NSWindow* w = main_window();
+        if (!w) return;
+        NSEvent* e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:at(w, x, y) modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
+                                         context:nil eventNumber:0 clickCount:0 pressure:0];
+        SEL sel = NSSelectorFromString(@"displayLayer:");
+        std::function<NSView*(NSView*)> find = [&](NSView* v) -> NSView* {
+            if ([v respondsToSelector:sel]) return v;
+            for (NSView* c in v.subviews)
+                if (NSView* r = find(c)) return r;
+            return nil;
+        };
+        NSView* v = find(w.contentView);
+        if (v && [v respondsToSelector:@selector(mouseMoved:)]) [v mouseMoved:e];
+        else [w sendEvent:e];
+        vp_log("debug: move %.0f,%.0f (%s)", x, y, v ? "to GPUI's view" : "to the window");
+    } else if (cmd == "pointer") {
+        int v = -1;
+        in >> v;
+        plat::g_debug_pointer = v;
+        vp_log("debug: pointer inside pinned to %d", v);
     } else if (cmd == "scroll") {
         int dy = 0;
         in >> x >> y >> dy;
