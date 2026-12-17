@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
+Counts: core 10, done 54, partial 20, n/a 13, stock 4, todo 5
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -61,6 +61,7 @@ Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
 | NoDevtoolsWarning | n/a | JS devtools only |
 | NoF1 | done | `runtime/plugins/noF1` |
 | NoOnboardingDelay | todo D | untestable here (forge has no onboarding) and the delay is not located: Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover; Phoenix's cover is ONBOARDING_COVER_WELCOME_SUBTITLE in fn 0x2192597 (built from 0x217967a). No 3000 ms / 3e9 ns / 3.0 / secs=3 (mov or push/pop) found in it, 0x217967a, their callers, or 465 functions called or lea-referenced three deep, so either the cover has no delay or it lives elsewhere |
+| NoProfileThemes | done | `runtime/plugins/noProfileThemes`: Vencord turns off the profile's `canEditThemes` for everyone but you, which in Discord's client is the profile's premium_type being Nitro (TIER_2); Cinder reports other users' TIER_2 as TIER_1 in `GET /users/:id/profile` and also clears their user and server profile `theme_colors` (clearing only the colours would let Discord theme a Nitro profile from its avatar). Differences: the themed profile's padded frame goes too (same premium check), theme colours are gone where Vencord keeps them (video tile backgrounds), and already-fetched profiles change on the next fetch. Not checked live yet |
 | NoTrack | done | `runtime/plugins/noTrack` |
 | NoUnblockToJump | todo C | untestable here (needs a blocked user's message): the "unblock to jump" dialog is built by `0xaac2d00`, opened from `0x835ce82` (6 callers); the jump-vs-dialog decision is upstream of that |
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
