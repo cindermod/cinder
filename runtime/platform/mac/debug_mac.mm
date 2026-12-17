@@ -24,6 +24,7 @@
 //                      action only logs ("debug: menu item clicked on <message id>")
 //   toast <kind> <text> toast_show (kind 0 message, 1 success, 2 failure)
 //   notice <colour> <text> | notice clear   notice_show / notice_clear (id 4242, button "Test")
+//   backup export|import <path>   the Cinder page's Backup & Restore without the file panels
 // Results go to cinder.log ("debug: ...").
 #include "core/context_menu.h"
 #include "core/notice.h"
@@ -32,6 +33,8 @@
 #include "json.hpp"
 #include "ui/native_page.h"
 #include "platform/mac/native_page_mac.h"
+void mac_backup_export_to(const std::string& file);    // platform/mac/backup_mac.mm
+void mac_backup_import_from(const std::string& file);
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
@@ -325,6 +328,12 @@ void run(const std::string& line) {
         in >> n;
         auto j = ui_inject_slot(n);
         vp_log("debug: slot %s: %s", n.c_str(), j ? j->dump().c_str() : "(empty)");
+    } else if (cmd == "backup") {
+        std::string op, path;
+        in >> op >> path;
+        if (op == "export") mac_backup_export_to(path);
+        else if (op == "import") mac_backup_import_from(path);
+        vp_log("debug: backup %s %s: %s", op.c_str(), path.c_str(), mac_backup_status().c_str());
     } else if (cmd == "settings") {
         if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
     } else if (!cmd.empty()) {
