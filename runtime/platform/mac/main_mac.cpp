@@ -35,6 +35,7 @@ bool context_menu_install();                                         // core/con
 bool toast_install(uint8_t* exe);                                    // platform/mac/toast_mac.cpp
 bool notice_install(uint8_t* exe);                                   // platform/mac/notice_mac.cpp
 bool frame_mac_install();                                            // platform/mac/frame_mac.mm
+void decor_mac_install();                                            // platform/mac/decor_mac.cpp
 void debug_mac_start();                                              // platform/mac/debug_mac.mm (test builds)
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
@@ -147,6 +148,7 @@ void install_hooks() {
     frame_mac_install();
     toast_install(exe);
     notice_install(exe);
+    decor_mac_install();
 }
 
 void cinder_main() {

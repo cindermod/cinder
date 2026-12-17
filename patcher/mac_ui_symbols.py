@@ -1591,6 +1591,122 @@ def _request_frame_force(c):
     return off
 
 
+# ============================================================================ inline decorations (decor_mac.cpp)
+
+def _arm_args(c, f):
+    """(register arguments, stack arguments) a function reads: x0..x7 read before being written in
+    its straight-line start (up to the first branch or call), and the highest caller-frame slot
+    read through x29 ([x29 + 16 + 8k] after `stp .., [sp, #-P]!` or `sub sp, sp, #P` and
+    `add x29, sp, #Q`: x29 = entry sp - P + Q)."""
+    ins = c.ins(f)
+    written, regs = set(), set()
+    for x in ins:
+        if x.mnemonic in ("b", "bl", "blr", "br", "ret", "cbz", "cbnz", "tbz", "tbnz") or x.mnemonic.startswith("b."):
+            break
+        ops = [o.strip() for o in re.split(r",(?![^\[]*\])", x.op_str)]
+        if not ops:
+            continue
+        dst = ops[0] if x.mnemonic not in ("str", "stp", "stur", "strb", "strh", "cmp", "tst") else None
+        for o in ops[1:] if dst else ops:
+            for r in re.findall(r"\b[xw]([0-7])\b", o):
+                if int(r) not in written:
+                    regs.add(int(r))
+        if x.mnemonic in ("ldp",):
+            for o in ops[:2]:
+                m = re.match(r"^[xw]([0-7])$", o)
+                if m:
+                    written.add(int(m.group(1)))
+        elif dst:
+            m = re.match(r"^[xw]([0-7])$", dst)
+            if m:
+                written.add(int(m.group(1)))
+    p = q = None
+    for x in ins[:16]:
+        m = re.match(r"^\w+, \w+, \[sp, #-(0x[0-9a-f]+)\]!$", x.op_str)
+        if x.mnemonic == "stp" and m and p is None:
+            p = int(m.group(1), 16)
+        elif x.mnemonic == "sub" and x.op_str.startswith("sp, sp, #") and p is None:
+            p = int(x.op_str[9:], 16)
+        elif x.mnemonic == "add" and x.op_str.startswith("x29, sp, #"):
+            q = int(x.op_str[10:], 16)
+    top = 0
+    if p is not None and q is not None:
+        base = p - q
+        for x in ins:
+            for m in re.finditer(r"\[x29, #(0x[0-9a-f]+)\]", x.op_str):
+                d = int(m.group(1), 16) - base
+                if d >= 0 and d % 8 == 0 and d < 8 * 32:
+                    top = max(top, d // 8 + 1)
+    return (max(regs) + 1 if regs else 0), top
+
+
+@_cached
+def _time_text_funcs(c):
+    fs = sorted(c.funcs_ref("message-time-text"))
+    if len(fs) != 2:
+        raise M.MachOError(f"expected 2 functions using message-time-text, found {len(fs)}")
+    return fs
+
+
+def header_time_build(c):
+    """The message header builder that takes the visible time (x0 = message id; 19 arguments, as on
+    Windows 2.0.101652: x0..x7 and 11 on the stack). Of the two "message-time-text" builders, the
+    one reading more stack arguments (11 against 8 here). Argument 10 (stack[1]) is &String time
+    (moved): the caller passes a stack address there, and decor_mac.cpp checks the text at run time."""
+    n = sorted((_arm_args(c, f)[1], f) for f in _time_text_funcs(c))
+    if n[0][0] == n[1][0] or n[1][0] < 3:
+        raise M.MachOError(f"header_time_build: stack arguments {[(hex(f), k) for k, f in n]}")
+    return n[1][1]
+
+
+def paint_svg(c):
+    """Window::paint_svg(x0 = Window*, x1 = &Bounds<f32>, x2 = &SharedString path (moved), x3 = svg
+    bytes or NULL, x4 = len, x5 = &[f32; 6] transform, x6 = &Hsla, x7 = App*) -> x0 anyhow::Error*
+    (NULL on success); the Windows signature. Anchor: the function elements/svg.rs's paint calls
+    three times (an asset path, inline bytes, a plain one); it rounds the bounds with frintp and
+    reads the window's scale factor. Checked: its svg.rs callers pass an identity transform in x5."""
+    counts = Counter()
+    for f in c.location_funcs(GPUI + "elements/svg.rs"):
+        counts.update(c.calls(f))
+    hits = [t for t, n in counts.items() if n == 3 and any(m == "frintp" for m, o in c.ops(t))]
+    return _one(hits, "paint_svg")
+
+
+@_cached
+def _member_rows(c):
+    """The member list row builders (x0 = &MemberRowProps, x8 = out): the "member-row" functions
+    that call both "member-row" helpers every builder calls (as on Windows). a has one caller; b
+    and c two, c reading one more register argument. Checked: all three read the props' name
+    (+0x240), user id (+0x270) and is_owner (+0x29e) from x0."""
+    rows = c.funcs_ref("member-row")
+    callers = {f: c.caller_funcs(f) for f in rows}
+    helpers = [f for f in rows if len(callers[f]) == 3 and callers[f] <= rows]
+    builders = set.intersection(*(callers[h] for h in helpers)) if helpers else set()
+    if len(helpers) < 2 or len(builders) != 3:
+        raise M.MachOError(f"member rows: {len(helpers)} helpers, {len(builders)} builders")
+    for f in builders:
+        ops = {(m, o) for m, o in c.ops(f)[:400]}
+        if not {("ldr", "q0, [x0, #0x240]"), ("ldr", "x8, [x0, #0x270]"), ("ldrb", "w8, [x0, #0x29e]")} <= ops:
+            raise M.MachOError(f"member row {f:#x}: MemberRowProps reads not found")
+    one = [f for f in builders if len(callers[f]) == 1]
+    two = sorted((_arm_args(c, f)[0], f) for f in builders if len(callers[f]) == 2)
+    if len(one) != 1 or len(two) != 2 or two[0][0] == two[1][0]:
+        raise M.MachOError(f"member rows: builders do not split into a, b and c ({two})")
+    return {"a": one[0], "b": two[0][1], "c": two[1][1]}
+
+
+def member_row_a(c):
+    return _member_rows(c)["a"]
+
+
+def member_row_b(c):
+    return _member_rows(c)["b"]
+
+
+def member_row_c(c):
+    return _member_rows(c)["c"]
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1622,6 +1738,8 @@ SYMBOLS = [
     "message_notice_new", "shown_notice_dismiss",
     # frames (platform/mac/frame_mac.mm)
     "window_request_frame",
+    # inline decorations (decor_mac.cpp)
+    "header_time_build", "paint_svg", "member_row_a", "member_row_b", "member_row_c",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).

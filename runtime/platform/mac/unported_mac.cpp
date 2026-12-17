@@ -18,8 +18,7 @@ void vp_log(const char* fmt, ...);
 // core/gateway.cpp
 void gateway_inject(std::string) {}
 bool gateway_can_inject() { return false; }
-// core/inline_icons.cpp
-std::string inline_icon_marker(const std::string&, const std::string&, uint32_t, float) { return {}; }
+// core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
