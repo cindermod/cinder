@@ -406,6 +406,54 @@ void redraw_modal(void* app) {
     else g_refresh(app);
 }
 
+// Redraws on request and while typing (Linux), as on macOS (platform/mac/frame_mac.mm,
+// native_page_mac.cpp). A request (native_page_request_redraw, from any thread) forces the next
+// frames (RequestFrameOptions' force_render, field request_frame_force), so Cinder's drains run in a
+// draw, and notifies the view Cinder draws in: a Cinder modal's Workspace, else the settings view.
+// Typing: Phoenix's text input notifies the field's entity on each key, but the views that draw
+// Cinder's fields never observe those entities (Phoenix's own views do), so typed text showed only
+// at the next redraw for some other reason. App::notify is hooked: a notify of one of Cinder's
+// fields also notifies the view that draws it. The hook costs a load when Cinder has no fields.
+int64_t g_force_off = -1;
+constexpr int kForceFrames = 3;   // the first runs the drains; the next ones show what they made
+std::atomic<int> g_force{0};
+std::atomic<bool> g_redraw_wanted{false};
+std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
+constexpr int kMaxFields = 64;
+uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
+int g_nfields = 0;
+uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0;   // CINDER_DIAG
+
+// UI thread, App not borrowed by Cinder: notifies the view Cinder's content is drawn in. No locks:
+// App::notify runs inside Phoenix's updates, and g_ws does not change once g_ws_ok is set.
+void notify_drawer(void* app) {
+    if (!g_notify || !app) return;
+    if (g_polling.load(std::memory_order_relaxed)) {   // a Cinder modal is open: its Workspace
+        if (!g_ws_ok.load(std::memory_order_acquire)) return;
+        uint32_t id[2];
+        memcpy(id, g_ws, sizeof id);
+        g_notify(app, id[0], id[1]);
+        return;
+    }
+    uint64_t v = g_view.load(std::memory_order_relaxed);
+    if (v) g_notify(app, (uint32_t)v, (uint32_t)(v >> 32));
+}
+
+// The detour on App::notify (g_notify is the original once hooked).
+void notify_hook(void* app, uint32_t lo, uint32_t hi) {
+    g_notify(app, lo, hi);
+    if (g_frame_diag) g_notifies++;
+    int n = g_nfields;
+    if (!n) return;
+    uint64_t id = (uint64_t)lo | (uint64_t)hi << 32;
+    for (int i = 0; i < n; i++) {
+        if (g_fields[i] != id) continue;
+        if (g_frame_diag) g_field_notifies++;
+        notify_drawer(app);
+        return;
+    }
+}
+
 // CINDER_DIAG: the time of every frame that draws (> 1 ms), in three kinds: no Cinder modal open,
 // a modal open, and a modal's scroll redraw; with render_modal's own time. Logged every 2 s that drew.
 struct FrameDiag { uint32_t n[3] = {}, slow[3] = {}, split_n = 0; double ms[3] = {}, max[3] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
@@ -434,6 +482,9 @@ void frame_diag(int k, double ms) {
         vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f); frames with a build: %.2f ms before it, %.2f after",
                g_build_n, g_build_ms / g_build_n, g_build_max, g_fd.split_n ? g_fd.before / g_fd.split_n : 0.0,
                g_fd.split_n ? g_fd.after / g_fd.split_n : 0.0);
+    vp_log("diag: frame hook: %u calls; App::notify %u (of Cinder's text fields %u); forced %u",
+           g_ticks, g_notifies, g_field_notifies, g_forced);
+    g_ticks = g_notifies = g_field_notifies = g_forced = 0;
     g_build_ms = g_build_max = 0; g_build_n = 0;
     g_fd = FrameDiag{};
     g_fd.since = now;
@@ -442,6 +493,15 @@ void frame_diag(int k, double ms) {
 bool g_redraw_asked = false;   // the previous frame asked for a modal redraw (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
     int kind = 0;
+    if (g_frame_diag) g_ticks++;
+    if (g_force.load(std::memory_order_relaxed) > 0) {
+        g_force.fetch_sub(1, std::memory_order_relaxed);
+        if (g_force_off >= 0 && opts) {
+            ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
+            if (g_frame_diag) g_forced++;
+        }
+        if (g_redraw_wanted.exchange(false)) notify_drawer(g_app.load());
+    }
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
         uint64_t now = GetTickCount64();
         uint64_t retry = g_retry_at.load(std::memory_order_relaxed);
@@ -575,6 +635,33 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
     return wake();
 }
 
+#ifndef _WIN32
+// native_page_request_redraw on Linux: from any thread.
+void modal_redraw_request() {
+    if (!g_frame_hooked) return;
+    g_redraw_wanted = true;
+    g_force.store(kForceFrames, std::memory_order_relaxed);
+}
+// From the settings body's build (UI thread): cx is the settings view's Context, whose WeakEntity
+// follows the App pointer (the entity id at +8, as on macOS; the Workspace handle's id is the first
+// 8 bytes of its WeakEntity the same way).
+void modal_redraw_note_view(void* cx) {
+    if (!cx) return;
+    uint64_t id;
+    memcpy(&id, (const uint8_t*)cx + 8, 8);
+    g_view.store(id, std::memory_order_relaxed);
+}
+// A text field Cinder made (UI thread): typing in it redraws the view that draws it.
+void modal_redraw_watch_field(const void* entity) {
+    uint64_t id;
+    memcpy(&id, entity, 8);
+    for (int i = 0; i < g_nfields; i++)
+        if (g_fields[i] == id) return;
+    if (g_nfields < kMaxFields) g_fields[g_nfields++] = id;
+    else vp_log("redraw: more than %d text fields; typing in the newest redraws late", kMaxFields);
+}
+#endif
+
 // Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws).
 bool modal_install() {
     uint8_t* exe = cinder_exe_base();
@@ -596,6 +683,13 @@ bool modal_install() {
     if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))
         g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
+    int64_t force = cinder_field("request_frame_force", kNoField);
+    g_force_off = force >= 0x10 && force < 0x18 ? force : -1;
+    void* notify_orig = nullptr;
+    bool typing = g_notify && cinder_hook("ui_app_notify", (void*)&notify_hook, &notify_orig);
+    if (typing) g_notify = (NotifyFn)notify_orig;
+    vp_log("redraw: %s; forced frames %s; typing redraws %s", g_frame_hooked ? "on request" : "off (no frame hook)",
+           g_force_off >= 0 ? "on" : "off (request_frame_force not found)", typing ? "on" : "off (ui_app_notify not hooked)");
 #endif
     return st == MH_OK;
 }

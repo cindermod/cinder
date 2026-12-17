@@ -69,6 +69,16 @@ void ui_inject_add_hover(uint8_t* div, uint64_t id);                            
 void cinder_open_url_direct(const std::string& url);   // platform/linux/os.cpp
 #endif
 
+#ifdef __linux__
+// ui/modal.cpp: redraws on request and while typing (see its notify_hook).
+void modal_redraw_request();
+void modal_redraw_note_view(void* cx);
+void modal_redraw_watch_field(const void* entity);
+#define WATCH_FIELD(e) modal_redraw_watch_field(e)
+#else
+#define WATCH_FIELD(e) ((void)0)
+#endif
+
 namespace {
 
 // ------------------------------------------------------------------ Phoenix functions
@@ -1208,6 +1218,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     if (!f) {
         f = new StringField{};
         fn<FieldNew>(F_FIELD_NEW)(f->entity, g_app, g_window);
+        WATCH_FIELD(f->entity);
         if (!stored.empty() && !field_set(*f, stored)) vp_log("native page: could not fill %s.%s", p.name, o.key);
         f->synced = f->stored = stored;
     } else {
@@ -1240,6 +1251,7 @@ void add_search(DivBuf& root) {
     if (!g_text_fields) return;
     if (!g_search_made) {
         fn<FieldNew>(F_FIELD_NEW)(g_search, g_app, g_window);
+        WATCH_FIELD(g_search);
         g_search_made = true;
         vp_log("native page: search field created");
     }
@@ -1990,6 +2002,9 @@ bool native_page_build(int page, void* out, void* window, void* cx) {
     int code = 0;
 #else
     modal_capture(window, g_app);
+#ifdef __linux__
+    modal_redraw_note_view(cx);   // the view this body belongs to: App::notify on it redraws the page
+#endif
     DWORD code = 0;
 #endif
     bool ok = build_guarded(page, out, &code);
@@ -2107,8 +2122,10 @@ static BOOL CALLBACK redraw_one(HWND h, LPARAM) {
 
 #ifndef __APPLE__   // macOS: platform/mac/native_page_mac.cpp
 void native_page_request_redraw() {
+#ifdef __linux__
+    modal_redraw_request();   // forced frames and a notify of the view Cinder draws in
+#else
     if (!g_token_off) return;
-#ifdef _WIN32
     EnumWindows(redraw_one, 0);
 #endif
 }
@@ -2174,6 +2191,7 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     if (!f) {
         f = new TreeInput{};
         fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
+        WATCH_FIELD(f->entity);
         if (!v.empty()) entity_field_set(app, f->entity, v);
         f->synced = f->pushed = v;
     } else {
