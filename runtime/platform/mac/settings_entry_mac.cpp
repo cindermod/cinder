@@ -23,6 +23,7 @@
 
 void vp_log(const char* fmt, ...);
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
+void ui_inject_mac_install();                                                  // platform/mac/ui_inject_mac.cpp
 
 namespace {
 constexpr int kMaxPages = 2;
@@ -220,6 +221,8 @@ void settings_entry_mac_install() {
     }
     if (!native_page_init(cinder_exe_base()) || !hook_sret("settings_page_dispatch", (void*)&hook_dispatch, &g_dispatch))
         vp_log("settings entry: native pages off, Cinder pages stay empty");
+    else
+        ui_inject_mac_install();
     g_active = true;
     vp_log("settings entry: pages %d, %d at page byte +%#x", g_pages[0], g_npages > 1 ? g_pages[1] : -1, g_page_off);
 }

@@ -9,8 +9,6 @@
 #include "core/toast.h"
 #include "ui/ui_inject.h"
 #include "ui/themes.h"
-#include "json.hpp"
-#include <memory>
 #include <vector>
 #include "core/platform.h"
 #include <string>
@@ -36,9 +34,7 @@ void toast_show(const std::string&, int) {}
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }
-// ui/ui_inject.cpp
-void ui_inject_set(const std::string&, const std::string&) {}
-void ui_inject_set_click_listener(void (*)(uint64_t, int)) {}
+// ui/ui_inject.cpp (the slots and the settings footer: platform/mac/ui_inject_mac.cpp)
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_can_write_draft() { return false; }
 void ui_inject_append_draft(const std::string&) {}
@@ -47,10 +43,6 @@ void ui_inject_set_draft_listener(void (*)(bool)) {}
 bool modal_request_open(const std::string&) { return false; }
 bool modal_request_close(const std::string&) { return false; }
 void modal_set_closed_listener(void (*)(const std::string&)) {}
-// ui/ui_inject.cpp (used by ui/native_page.cpp's element trees)
-std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string&) { return nullptr; }
-void ui_inject_add_press(uint8_t*, uint64_t) {}
-void ui_inject_add_hover(uint8_t*, uint64_t) {}
 // ui/themes.cpp (the Themes page is not borrowed on macOS)
 bool themes_ready() { return false; }
 void themes_reload() {}
