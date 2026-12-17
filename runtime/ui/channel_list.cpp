@@ -42,9 +42,6 @@ using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
 
-constexpr uintptr_t kLabelRva = 0x3fea2db;
-const uint8_t kLabelHead[32] = {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0xe8,0x02,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,
-                                0x00,0x00,0x00,0x48,0xc7,0x85,0x60,0x02,0x00,0x00,0xfe,0xff,0xff,0xff,0x48,0x89};
 constexpr ULONGLONG kTtlMs = 250;   // short: answers change while the list is open (typing)
 
 struct Entry { std::string text; ULONGLONG at = 0; };
@@ -122,9 +119,6 @@ u64 __fastcall label_hook(ARGS8) { return swap_label(g_orig, "ch-name", PASS8); 
 
 // ---- text rows: the sidebar item builder (&item, ...)
 label_t g_item_orig = nullptr;
-constexpr uintptr_t kItemRva = 0xffb964e;
-const uint8_t kItemHead[32] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8,
-                               0x05,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00,0x0f,0x29,0xbd,0x60,0x05};
 size_t g_item_name = 0x28, g_item_id = 0x70;   // set per build in channel_list_install
 
 // SmolStr (24 bytes): tag byte 0..23 = inline length with the bytes after it; 24 = &'static str
@@ -203,7 +197,6 @@ bool channel_list_install() {
     if (!exe) return false;
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     uint8_t* target = cinder_symbol_opt("channel_list_label");
-    if (!target && memcmp(exe + kLabelRva, kLabelHead, sizeof kLabelHead) == 0) target = exe + kLabelRva;
     if (!g_dealloc) { vp_log("channel list: rust_dealloc not found, plugin channel names off"); return false; }
     MH_STATUS st = MH_ERROR_NOT_INITIALIZED;
     if (target) {
@@ -212,7 +205,6 @@ bool channel_list_install() {
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
     uint8_t* item = cinder_symbol_opt("channel_list_item");
-    if (!item && memcmp(exe + kItemRva, kItemHead, sizeof kItemHead) == 0) item = exe + kItemRva;
     // The item's fields moved on 2.0.101652 (name +0x28 -> +0x68, id +0x70 -> +0xc8): read per build.
     int64_t fname = cinder_field("channel_item_name", 0x28), fid = cinder_field("channel_item_id", 0x70);
     if (item && (fname < 0 || fid < 0)) { vp_log("channel list: sidebar item fields unknown, text rows off"); item = nullptr; }

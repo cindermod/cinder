@@ -24,9 +24,6 @@ struct Bucket { uint64_t unit, has_count; double count; };
 using bucket_t = Bucket*(__fastcall*)(Bucket* out, double secs, uint64_t alt);
 bucket_t g_orig = nullptr;
 
-constexpr uintptr_t kBucketRva = 0xc067227;
-const uint8_t kBucketHead[32] = {0x56,0x48,0x81,0xec,0xa0,0x00,0x00,0x00,0x44,0x0f,0x29,0xac,0x24,0x90,0x00,0x00,
-                                 0x00,0x44,0x0f,0x29,0xa4,0x24,0x80,0x00,0x00,0x00,0x44,0x0f,0x29,0x5c,0x24,0x70};
 
 bool enabled() { return cinder_plugin_enabled("DontRoundMyTimestamps", false); }
 
@@ -63,7 +60,6 @@ void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* p = cinder_symbol_opt("relative_time_bucket");
-    if (!p && memcmp(exe + kBucketRva, kBucketHead, 32) == 0) p = exe + kBucketRva;
     if (!p) { vp_log("DontRoundMyTimestamps: relative time not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&bucket_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);

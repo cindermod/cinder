@@ -27,10 +27,6 @@ extern void vp_log(const char* fmt, ...);
 
 namespace {
 
-struct Fn { const char* name; uint32_t rva; uint8_t head[16]; };
-const Fn kShow = {"toast_show", 0x82c6dc7, {0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0xb8,0x00,0x00,0x00,0x44,0x89,0xcb,0x48}};
-const Fn kCurrent = {"theme_current", 0x9570d30, {0x56,0x57,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x48,0x89,0xce,0xe8,0x0e,0x52}};
-
 using Show = void (*)(const uint64_t* target, void* app, void* text, uint8_t kind);
 using Current = uint8_t* (*)(void* app);
 Show g_show = nullptr;
@@ -41,12 +37,6 @@ std::mutex g_mu;
 std::deque<Item> g_queue;
 std::atomic<bool> g_pending{false};
 std::atomic<bool> g_draining{false};
-
-uint8_t* resolve(const Fn& f, uint8_t* exe) {
-    uint8_t* p = cinder_symbol_opt(f.name);
-    if (!p && memcmp(exe + f.rva, f.head, sizeof f.head) == 0) p = exe + f.rva;
-    return p;
-}
 
 bool show_one(void* app, Item& it) {
     uint8_t text[24];
@@ -80,9 +70,9 @@ uint8_t* hook_current(void* app) {
 
 }  // namespace
 
-bool toast_install(uint8_t* exe) {
-    g_show = (Show)resolve(kShow, exe);
-    uint8_t* current = resolve(kCurrent, exe);
+bool toast_install(uint8_t* /*exe*/) {
+    g_show = (Show)cinder_symbol_opt("toast_show");
+    uint8_t* current = cinder_symbol_opt("theme_current");
     if (!g_show || !current) { vp_log("toast: toast_show/theme_current not found on this build, toasts are logged only"); return false; }
     MH_STATUS st = MH_CreateHook(current, (void*)&hook_current, (void**)&g_current_orig);
     if (st == MH_OK) st = MH_EnableHook(current);

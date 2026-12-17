@@ -35,8 +35,6 @@ using u64 = uint64_t;
 #define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
 using fn_t = u64(__fastcall*)(ARGS8);
 
-constexpr uintptr_t kRowRva = 0x162db85;
-const uint8_t kRowHead[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0xb8,0xa8,0x17,0x00};
 constexpr size_t kViewChannel = 0x18, kViewUser = 0x28, kRowName = 0x48;
 
 fn_t g_row_orig = nullptr;
@@ -129,18 +127,12 @@ u64 __fastcall row_hook(ARGS8) {
     return g_row_orig(PASS8);
 }
 
-uint8_t* find(uint8_t* exe, const char* sym, uintptr_t rva, const uint8_t (&head)[16]) {
-    uint8_t* p = cinder_symbol_opt(sym);
-    if (!p && memcmp(exe + rva, head, sizeof head) == 0) p = exe + rva;
-    return p;
-}
-
 }  // namespace
 
 bool dm_row_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    uint8_t* row = find(exe, "dm_row_render", kRowRva, kRowHead);
+    uint8_t* row = cinder_symbol_opt("dm_row_render");
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!row || !g_dealloc) { vp_log("dm row: renderer not found on this build, DM decorators off"); return false; }
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
