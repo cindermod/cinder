@@ -124,4 +124,6 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"FavoriteEmojiFirst", start};
+// Portable: compared on 2.0.101652, emoji_query still builds 0x130-byte results and walks them
+// reading the name at +0x10 and the surrogates at +0x28; every read is also shape-checked above.
+static NativePatch reg{"FavoriteEmojiFirst", start, true};
