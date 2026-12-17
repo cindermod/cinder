@@ -37,6 +37,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -604,16 +605,33 @@ bool eval_entry(const std::string& name, const std::string& src) {
 std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
 const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
 
-struct JsPlugin { std::string name; std::vector<std::string> menus, flux, gateway; };
+struct JsPlugin { std::string name; bool def = false, required = false; std::vector<std::string> menus, flux, gateway; };
 std::vector<JsPlugin> g_js_plugins;
 
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
-std::vector<std::string> g_flux_names;   // event types any JS plugin handles (flux key)
+std::vector<std::string> g_flux_names;   // event types subscribed at run time (FluxDispatcher.subscribe, stores)
 
 // FluxDispatcher.subscribe(type): forward that event type to JS from now on.
 std::atomic<bool> g_icpt_any{false};
-std::vector<std::string> g_icpt_names;   // event types any JS plugin intercepts (gateway key); under g_flux_mu
+std::vector<std::string> g_icpt_names;   // types intercepted at run time (addGatewayInterceptor); under g_flux_mu
+
+// Whether a frame of this type has to go to JS: a run-time subscription, or a plugin that declares
+// the type (`flux:` / `gateway:` in definePlugin) and is enabled. Disabled plugins cost nothing:
+// a gateway interceptor runs on Phoenix's gateway thread and copies the whole frame into JS (megabytes
+// for READY), and a flux hand-off copies it too. Under g_flux_mu.
+bool wanted_locked(const std::string& type, bool gateway) {
+    for (const std::string& f : gateway ? g_icpt_names : g_flux_names) if (f == type) return true;
+    for (const JsPlugin& p : g_js_plugins) {
+        const std::vector<std::string>& v = gateway ? p.gateway : p.flux;
+        for (const std::string& f : v)
+            if (f == type) {
+                if (p.required || cinder_plugin_enabled(p.name.c_str(), p.def)) return true;   // as isEnabled in cinder.js
+                break;
+            }
+    }
+    return false;
+}
 
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
@@ -664,7 +682,7 @@ void register_plugins() {
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);
-        JsPlugin jp{p.value("name", "?")};
+        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
@@ -762,12 +780,10 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     register_plugins();
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
-        for (const JsPlugin& p : g_js_plugins)
-            for (const std::string& f : p.flux) g_flux_names.push_back(f);
-        g_flux_any = !g_flux_names.empty();
-        for (const JsPlugin& p : g_js_plugins)
-            for (const std::string& f : p.gateway) g_icpt_names.push_back(f);
-        g_icpt_any = !g_icpt_names.empty();
+        for (const JsPlugin& p : g_js_plugins) {
+            if (!p.flux.empty()) g_flux_any = true;
+            if (!p.gateway.empty()) g_icpt_any = true;
+        }
     }
     vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s)", loaded, failed, JS_GetVersion());
     return true;
@@ -993,18 +1009,18 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
-        for (const std::string& f : g_flux_names) if (f == type) { wanted = true; break; }
+        wanted = wanted_locked(type, false);
         if (!wanted) return;
     }
-    std::string text((const char*)frame, len);
-    post([type, text] { call_cinder("flux", {type, text}); });
+    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
+    auto text = std::make_shared<std::string>((const char*)frame, len);
+    post([type, text] { call_cinder("flux", {type, *text}); });
 }
 
 bool cinder_js_wants(const std::string& key) {
     if (!g_icpt_any || !g_ctx) return false;
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    for (const std::string& f : g_icpt_names) if (f == key) return true;
-    return false;
+    return wanted_locked(key, true);
 }
 
 // A link Phoenix is about to open: plugins' onOpenLink. "CANCEL", a replacement URL, or "" (unchanged).
@@ -1029,7 +1045,7 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
-        for (const std::string& f : g_icpt_names) if (f == type) { wanted = true; break; }
+        wanted = wanted_locked(type, true);
         if (!wanted) return {};
     }
     std::string res;
@@ -1045,7 +1061,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
-        for (const std::string& f : g_icpt_names) if (f == type) { wanted = true; break; }
+        wanted = wanted_locked(type, true);
         if (!wanted) return {};
     }
     std::string text((const char*)frame, len), res;

@@ -25,11 +25,14 @@ bool ui_inject_can_write_draft() { return false; }
 void ui_inject_append_draft(const std::string&) {}
 void ui_inject_set_draft_listener(void (*)(bool)) {}
 // ui/modal.cpp
+bool modal_ready() { return false; }
+void modal_capture(void*, void*) {}
 bool modal_request_open(const std::string&) { return false; }
 bool modal_request_close(const std::string&) { return false; }
 void modal_set_closed_listener(void (*)(const std::string&)) {}
 // ui/themes.cpp (the Themes page is not borrowed on macOS)
 bool themes_ready() { return false; }
+uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
 void themes_reload() {}
 void themes_apply(void*) {}
 std::vector<ThemeInfo> themes_list() { return {}; }

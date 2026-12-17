@@ -5,6 +5,7 @@
 // 1 Copy Link, 2 Configure, 3 Mark Unread, 4 Bookmark, 5 Pin, 6 Thread, 7 Reply), see
 // docs/research-buttons-reactions-emoji.md section 1. props+0x4c != 0 is the delete-only bar.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -67,7 +68,7 @@ const uint8_t* kinds(size_t* n) {
 }
 
 bool read_vec(uint8_t* props, u64 v[3]) {
-    __try { memcpy(v, props + 0x18, 24); return props[0x4c] == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { memcpy(v, props + 0x18, 24); return props[0x4c] == 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 u64 __fastcall render_hook(ARGS8) {

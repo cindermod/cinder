@@ -6,6 +6,7 @@
 // Text starting with "/" that names a Cinder command is handed to JS instead, and the outcome is
 // Phoenix's own "nothing to send" (tag 4): Phoenix then clears the message box, draft and reply bar.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -30,10 +31,10 @@ using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, 
 Classify g_orig = nullptr;
 
 bool read_text(const char* t, size_t n, std::string* out) {
-    __try {
+    SEH_TRY {
         out->assign(t, n);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

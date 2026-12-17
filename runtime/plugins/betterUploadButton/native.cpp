@@ -9,6 +9,7 @@
 // right press inside them is answered with a left click at the same spot, passed on as a plain
 // click, so it opens the menu as before.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -48,12 +49,12 @@ bool enabled() {
 bool plus_bounds(float b[4]) {
     uint8_t* view = g_view.load();
     if (!view) return false;
-    __try {
+    SEH_TRY {
         const uint8_t* cell = *(const uint8_t* const*)(view + kBoundsCell);
         if (!cell) return false;
         memcpy(b, cell + 0x10, 16);
         return b[2] > 0 && b[3] > 0 && b[2] < 200 && b[3] < 200;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

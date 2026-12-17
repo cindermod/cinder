@@ -40,3 +40,18 @@ Developer flow (builds into the repo's `build/`):
 python patcher\update.py [--force] [--out DIR] [--version 2.0.x] [--runtime DLL]
 python -m pytest launcher\tests      (or: python launcher\tests\test_launcher.py)
 ```
+
+## Linux (early)
+Cinder runs on the Linux Phoenix build too (x86-64), loaded with `LD_PRELOAD` instead of a patched binary; the Phoenix install is never modified. It expects a Phoenix build from Vendicated's DiscordPhoenixPatcher (https://discord-phoenix-patcher.vendicated.workers.dev/), which already opens the access gate; Cinder does not patch it on Linux. Phoenix builds expire after a few weeks ("This build has expired" in `~/.local/state/discord-phoenix/logs/discord-desktop.log`): get a new one from the patcher and unpack it over the old folder.
+
+Needs gcc/g++ (C++20), node/npm and Python 3 (with `venv`).
+```
+git submodule update --init
+runtime/build.sh                                   # → runtime/out/libcinder.so
+python3 patcher/linux.py --install [--phoenix ~/Applications/discord-phoenix]
+```
+`--install` sets up the scanner's Python packages (numpy, capstone, pefile, pyelftools) in `~/.local/share/cinder/venv` unless they are importable already, writes the `~/.local/bin/cinder` launcher and the Discord menu entry and `discord://` handler, and remembers the Phoenix install. Without `--phoenix` it uses `$CINDER_PHOENIX` or searches `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt` and `/opt` for a folder with `discord-packaging.json`; a folder or any executable in it is accepted (the layout changed between builds).
+
+The launcher execs Phoenix directly while Phoenix and the runtime are unchanged; after either changes it rescans the binary first (a few seconds, cached in `~/.local/share/cinder/symbols-cache.json`). Only the main process loads Cinder (`CINDER_TARGET`); helpers stay unmodded. Phoenix points the `discord://` handler back at itself on start; Cinder restores it while it runs. Data and `vpcore.log` go to `$CINDER_DATA_DIR` (default `~/.local/share/cinder`); `CINDER_DIAG=1` logs how often the gateway hooks fire.
+
+Working: the runtime, JS plugins and the gateway (incoming events, rewrites; via `from_utf8`'s GOT slot). Not yet on Linux (`vpcore.log` lists each as off): REST, instant event delivery, outgoing rewrites, link interception, the native UI hooks (settings entry, themes, decorations, menus, composer) and the Cinder settings window. Win32 calls go through `runtime/platform/linux/` (a small `windows.h` shim, a MinHook-compatible hooker and desktop helpers: `notify-send`, `xdg-open`, `zenity`/`kdialog`, `wl-copy`/`xclip`).

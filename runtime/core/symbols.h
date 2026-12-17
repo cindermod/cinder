@@ -9,12 +9,18 @@ void cinder_symbols_load(std::string json, uint8_t* image_base);
 // The image base given to cinder_symbols_load.
 uint8_t* cinder_exe_base();
 
+// Phoenix's executable in memory: its base and the end of its mapped image (Windows, Linux).
+uint8_t* cinder_exe_base();
+uint8_t* cinder_exe_end();
+
 // Address of a symbol whose first bytes still match this build, nullptr otherwise (logged).
 uint8_t* cinder_symbol(const char* name);
 uint8_t* cinder_symbol_opt(const char* name);   // no log when absent
 // Address of a symbol without the first-bytes check, nullptr when absent: for data whose bytes
 // change at load (pointers rebased by dyld). The caller must check what it finds there.
 uint8_t* cinder_symbol_unchecked(const char* name);
+// A symbol's "head" (its first bytes as hex, as the patcher wrote them), "" when absent.
+std::string cinder_symbol_head(const char* name);
 // Detour (MinHook API) on a verified symbol. Logs the outcome; false if missing or not installed.
 bool cinder_hook(const char* name, void* detour, void** orig);
 

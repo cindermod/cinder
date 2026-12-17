@@ -36,7 +36,35 @@ static std::string g_symbols_json;
 static uint8_t* g_exe = nullptr;
 uint8_t* cinder_exe_base() { return g_exe; }
 
+#if defined(_WIN32)
+#include <windows.h>
+uint8_t* cinder_exe_end() {
+    if (!g_exe) return nullptr;
+    auto* nt = (IMAGE_NT_HEADERS*)(g_exe + ((IMAGE_DOS_HEADER*)g_exe)->e_lfanew);
+    return g_exe + nt->OptionalHeader.SizeOfImage;
+}
+static uint8_t* builtin_symbol(const char*) { return nullptr; }
+#elif defined(__linux__)
+uint8_t* cinder_exe_hi();   // platform/linux/win32.cpp: end of Phoenix's mapped image
+uint8_t* cinder_exe_end() { return g_exe ? cinder_exe_hi() : nullptr; }
+// Linux Phoenix allocates with glibc's malloc/aligned_alloc (no custom global allocator), so
+// __rust_dealloc(ptr, size, align) is free(ptr): Cinder provides it on every build, no finder.
+static void cinder_rust_dealloc(void* p, size_t, size_t) { free(p); }
+static uint8_t* builtin_symbol(const char* name) {
+    if (strcmp(name, "rust_dealloc") == 0) return (uint8_t*)&cinder_rust_dealloc;
+    return nullptr;
+}
+#else
+static uint8_t* builtin_symbol(const char*) { return nullptr; }
+#endif
+
+std::string cinder_symbol_head(const char* name) {
+    Symbol s;
+    return find_symbol(g_symbols_json, name, s) ? s.head : std::string();
+}
+
 uint8_t* cinder_symbol(const char* name) {
+    if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
     if (!g_exe || !find_symbol(g_symbols_json, name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
     if (!head_matches(g_exe + s.rva, s.head)) { vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva); return nullptr; }
@@ -45,6 +73,7 @@ uint8_t* cinder_symbol(const char* name) {
 
 // Like cinder_symbol, but silent when the name is not in the map (optional symbols).
 uint8_t* cinder_symbol_opt(const char* name) {
+    if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
     if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
     return cinder_symbol(name);
