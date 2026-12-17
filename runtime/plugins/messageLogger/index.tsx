@@ -19,10 +19,13 @@ import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccesso
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildStore, Menu, UserStore } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
 
 interface Entry {
     edits: { content: string; timestamp?: string; }[];
+    content?: string;              // the message's current text
+    timestamp?: string;            // when it was sent
+    firstEditTimestamp?: string;   // when the oldest logged version was written (Vencord's MLMessage)
     deleted: boolean;
     label: boolean;   // draw "deleted" (the red is not in the content: no paint hook, or macOS)
 }
@@ -98,7 +101,8 @@ const settings = definePluginSettings({
 // ---- Drawing the history ----------------------------------------------------------------------
 // Vencord: each old version, parsed as markdown, in .messagelogger-edited (dark theme:
 // brightness 80%), then a small "(edited)". Phoenix's dark theme colours with that filter applied.
-const EDITED = "#afb2b4";      // --text-default #dbdee1 at 80%
+const EDITED_DIM = "#afb2b4";  // --text-default #dbdee1 at 80%
+const TEXT = "#dbdee1";        // --text-default
 const EDITED_MUTED = "#767c83"; // --text-muted #949ba4 at 80%: the "(edited)" label
 const CODE_BG = "#232428";
 const DANGER = "#da3e44";      // --status-danger (render.cpp's red)
@@ -150,14 +154,16 @@ function inline(text: string, guildId: string | undefined, key: string) {
 }
 
 // One old version: line by line (headings, -# subtext, > quotes, code blocks), the "(edited)" label
-// after its last line.
-function EditedVersion({ content, guildId, k }: { content: string; guildId?: string; k: string; }) {
+// after its last line. onEdited: clicking "(edited)" (Vencord's EditMarker opens the history modal).
+// plain: the history modal's look (not dimmed, no label).
+function EditedVersion({ content, guildId, k, onEdited, plain }: { content: string; guildId?: string; k: string; onEdited?: () => void; plain?: boolean; }) {
     const lines = content.split("\n");
     const rows: any[] = [];
     let fence = false;
+    const EDITED = plain ? TEXT : EDITED_DIM;
     lines.forEach((line, i) => {
         const last = i === lines.length - 1;
-        const label = last ? <span style={{ color: EDITED_MUTED, fontSize: 10 }}> (edited)</span> : null;
+        const label = last && !plain ? <span style={{ color: EDITED_MUTED, fontSize: 10 }} onClick={onEdited}> (edited)</span> : null;
         if (/^\s*```/.test(line)) { fence = !fence; if (last) rows.push(<div key={k + i}>{label}</div>); return; }
         let style: any = { color: EDITED };
         let text = line;
@@ -187,8 +193,54 @@ function renderEdits({ message }: { message: any; }) {
     if (!entry?.edits.length || !settings.store.inlineEdits || (settings.store as any).showEdits === false) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id} />)}
+            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id}
+                onEdited={() => openHistoryModal(message, entry)} />)}
         </div>
+    );
+}
+
+// Vencord's HistoryModal: a tab per logged version, labelled with when it was written, opening on
+// the current one; a disabled first tab when the message had been edited before it was logged.
+function openHistoryModal(message: any, entry: Entry) {
+    openModal(props => <HistoryModal modalProps={props} message={message} entry={entry} />);
+}
+
+// Vencord's tabs: timestamps = [firstEditTimestamp, ...editHistory times], contents = [...editHistory
+// contents, current], so each version is shown with the time it was written. unlogged: the message
+// was edited before Cinder saw it (its sent time gets a disabled tab).
+export function historyTabs(message: any, entry: Entry) {
+    const sent = entry.timestamp ?? message.timestamp;
+    const first = entry.firstEditTimestamp ?? sent;
+    return {
+        sent,
+        unlogged: !!sent && !!first && new Date(first).getTime() !== new Date(sent).getTime(),
+        timestamps: [first, ...entry.edits.map(e => e.timestamp ?? first)],
+        contents: [...entry.edits.map(e => e.content ?? ""), entry.content ?? message.content ?? ""],
+    };
+}
+
+function HistoryModal({ modalProps, message, entry }: { modalProps: any; message: any; entry: Entry; }) {
+    const [currentTab, setCurrentTab] = useState(entry.edits.length);
+    const { sent, unlogged, timestamps, contents } = historyTabs(message, entry);
+    return (
+        <Modal {...modalProps} size="lg" title="Message Edit History">
+            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={setCurrentTab}>
+                {unlogged && (
+                    // Vencord's tooltip: "This edit state was not logged so it can't be displayed."
+                    <TabBar.Item id={-1} disabled>
+                        <Timestamp timestamp={new Date(sent)} />
+                    </TabBar.Item>
+                )}
+                {timestamps.map((timestamp, index) => (
+                    <TabBar.Item key={index} id={index}>
+                        <Timestamp timestamp={new Date(timestamp)} />
+                    </TabBar.Item>
+                ))}
+            </TabBar>
+            <div style={{ paddingTop: 20 }}>
+                <EditedVersion k={"h" + currentTab + ":"} content={contents[currentTab] ?? ""} guildId={message.guild_id} plain />
+            </div>
+        </Modal>
     );
 }
 
