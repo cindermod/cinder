@@ -47,7 +47,7 @@ UserMessagesPronouns, ViewIcons).
 | FixSpotifyEmbeds | n/a | Electron webview audio |
 | FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
 | ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
-| FriendInvites | done | `runtime/plugins/friendInvites` |
+| FriendInvites | done | `runtime/plugins/friendInvites`: Vencord's three slash commands, run when sent (Phoenix's picker does not list them); needs the multi-word command names in `js/@api/Commands.js` (not checked live) |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
 | FullSearchContext | partial | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Missing: Phoenix's stock message-menu items (Reply, Copy Text, reactions, ...), not attempted yet |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
@@ -88,7 +88,7 @@ UserMessagesPronouns, ViewIcons).
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet. macOS: mentions, member list role headers and voice user names too (platform/mac/colors_mac.cpp; all three checked live in forge with faked frames: `@Develini`, the "cinder pink" header and the voice row in pink) |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut, and the chat bar button with the timestamp picker modal (Copy, Insert, the 9 formats). Differs: the date is a text field ("YYYY-MM-DD HH:MM"; Phoenix has no date picker) with step buttons beside it, and the previews are en-US text, not Discord's parser |
-| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none) and member avatars, user tabs list members Cinder has seen |
+| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none), the banner, the owner's avatar and member avatars, user tabs list members Cinder has seen |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
