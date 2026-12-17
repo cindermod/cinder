@@ -306,6 +306,31 @@ grabbed frame without any input; `notice 2 <text>` and `notice clear` likewise. 
 here: whether gpui's display link ticks while an on-screen window is idle (then no kick is needed);
 either way the forced byte is used by the next closure call.
 
+## Inline decorations (platform/mac/decor_mac.cpp)
+
+What PlatformIndicators (and any MessageDecorations / MemberListDecorators plugin) needs: text
+after a message header's time, text after a member list name, and the `<svg>` icons in that text.
+decor_mac.cpp ports ui/message_header.cpp (time only), ui/member_row.cpp and the icon half of
+core/inline_icons.cpp (images are not ported). Its hooks are **pre-hooks**: an entry stub saves
+x0..x8 and q0..q7, calls the C side with the saved registers and a pointer to the caller's stack
+arguments, restores everything and branches to the original, so sret, float and stack arguments
+pass through whatever the full signature is.
+
+| symbol | mac RVA | mac ABI | how it was checked |
+|---|---|---|---|
+| `header_time_build` | 0x5040798 | x0 = message id, x6 = the 0x88-byte struct (Windows argument 7), **stack[1] = &String visible time** (argument 10, moved), 19 arguments | Of the two "message-time-text" builders, the one reading 11 stack arguments (the other reads 8): 19 against 16, the Windows counts on 2.0.101652, so the argument numbering is the Windows one. Its caller (0x506e388) stores a stack address (`add x8, sp, #0x258`) in stack slot 1. Live: the text there is the time ("12/15/26, 5:18 PM"). |
+| `member_row_a/b/c` | 0x30e6e9c / 0x30e92c8 / 0x6c27288 | x0 = &MemberRowProps, x8 = out | The Windows rule (the "member-row" functions calling both helpers): a has one caller; b and c two, c reading one more register (5 against 4: 6 against 5 with sret on Windows). All three read `ldr q0, [x0, #0x240]` (name SmolStr), `ldr x8, [x0, #0x270]` (user id), `ldrb w8, [x0, #0x29e]` (is_owner). Live: variant b is the server member list, guild id at +0x08. |
+| `paint_svg` | 0xa1182f8 | the Windows signature: x0 = Window*, x1 = &Bounds<f32>, x2 = &SharedString path (moved), x3 = svg bytes or NULL, x4 = len, x5 = &[f32; 6] transform, x6 = &Hsla, x7 = App* -> x0 anyhow::Error* | The function `elements/svg.rs`'s paint calls three times; its svg.rs callers pass an identity transform (`{1, 0, 0, 1, 0, 0}` at sp+0x58) in x5 and an Arc's bytes (`add x3, x8, #0x10`) or 0 in x3; it reads the window's scale factor (`ldr d6, [x0, #0x4130]`) and rounds with frintp. |
+| `text_paint` | 0x9fad744 | see Text paint | The icon pass reads the state header text_paint itself reads (+0x7c bounds valid, +0x80 origin, +0x90 line height, +0x30/+0x38 lines, stride 0x38, `ldr .., [line, #0x30]`) directly; everything deeper (wrapped layout, glyph runs, decoration runs, long texts) with `mac_safe_read`, and only for lines whose text holds a marker. |
+
+Phoenix's own `rust_alloc(size, align)` and `rust_dealloc(ptr, size, align)` allocate the new time
+String and free the old, so ownership stays as Phoenix expects; names are new SmolStrs from
+`smolstr_new`. **Checked live** in cinder forge #general with PlatformIndicators on: Inimi's
+message header reads "12/15/26, 5:18 PM · [desktop icon]" and the member list row "Inimi [desktop
+icon]", both icons tinted the idle colour; no faults or crashes. Not ported yet:
+`header_author_name` (plugin author names), the DM list (`dm_row_render`), role colours, the user
+popout, inline images.
+
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
 Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:
@@ -339,14 +364,15 @@ They were out of this task's three priority groups and were **not attempted**:
   `string_clone`. Hint: `entity_handle_clone` is probably 0xa0d8db4 (28721 callers; the set_value
   closure calls it as `ldr x0, [env, #8]; add x8, sp, ..; bl`, matching Windows' clone of
   `env.field`), but this is unverified.
-* Icons and menus: `paint_svg` (inline_icons.cpp), `context_menu_open`, `context_menu_open_fn`,
+* Icons and menus: `context_menu_open`, `context_menu_open_fn`,
   `modal_open`, `modal_open_fn`, `modal_close`, `modal_close_fn`, `modal_opts_vtable_lea`,
-  `user_profile_open`, `slider_new`. (`toast_show`, `theme_current`, `smolstr_new` and the
-  notice symbols are mapped now: see Toasts and Notices.)
+  `user_profile_open`, `slider_new`. (`toast_show`, `theme_current`, `smolstr_new`, `paint_svg` and the
+  notice symbols are mapped now: see Toasts, Notices and Inline decorations; `header_time_build`
+  and `member_row_a/b/c` too.)
 * Chat / messages: `autocomplete_enter`, `chat_pane_type_id`, `click_hitbox_is_hovered`,
   `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
-  `header_time_build`, `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
-* Members / profile / voice: `member_row_a`, `member_row_b`, `member_row_c`, `profile_roles_count`,
+  `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
+* Members / profile / voice: `profile_roles_count`,
   `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
 * Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
   `theme_tokens_json`, `app_refresh_windows`.
