@@ -81,6 +81,10 @@ bool toast_install(uint8_t*) {
 
 bool toast_available() { return g_show != nullptr && !g_off; }
 
+// theme_current's original once hooked here (its own first bytes are then MinHook's jump, so
+// cinder_symbol_opt no longer verifies it), nullptr otherwise. For ui_inject_mac.cpp.
+void* toast_theme_current_orig() { return (void*)g_current_orig; }
+
 void toast_show(const std::string& text, int kind) {
     if (!toast_available() || text.empty()) return;
     {
