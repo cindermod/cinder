@@ -204,11 +204,14 @@ func removeFromDock() {
 
 // MARK: - Open Cinder when Discord opens (launcher/mac_takeover.py does the work)
 
-func takeoverEnabled() -> Bool {
+/// The user's choice: nil when never made (a new install, or a Cinder from before the option).
+func takeoverChoice() -> Bool? {
     guard let d = try? Data(contentsOf: URL(fileURLWithPath: takeoverState)),
-          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
-    return o["enabled"] as? Bool ?? false
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+    return o["enabled"] as? Bool
 }
+
+func takeoverEnabled() -> Bool { takeoverChoice() ?? false }
 
 /// The redirect watcher runs from Cinder.app: stop it before the app is replaced or removed.
 func stopWatcher() { runTool("/bin/launchctl", ["bootout", "gui/\(getuid())/\(agentLabel)"]) }
@@ -397,7 +400,7 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Removing Cinder...")
     removeFromDock()
     for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old",
-              cinderHome + "/takeover", cinderHome + "/stock-allowed"]
+              cinderHome + "/takeover", cinderHome + "/stock-allowed", takeoverState]
         where exists(p) {
         do { try fm.removeItem(atPath: p) } catch { failed.append(p) }
     }
@@ -513,7 +516,7 @@ final class InstallerView: FlippedView {
         super.init(frame: frame)
         refresh()
         dock = !inDock() && installed == nil
-        takeover = installed == nil ? true : takeoverEnabled()   // on by default for a new install
+        takeover = takeoverChoice() ?? true   // on by default, until the user switches it off
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow,
                                                                .inVisibleRect, .cursorUpdate], owner: self))
     }

@@ -458,7 +458,8 @@ def agent_start(exe):
 
 # ---------------------------------------------------------------- state
 
-def load_state(path=STATE_PATH):
+def load_state(path=None):
+    path = path or STATE_PATH
     try:
         with open(path, encoding="utf-8") as f:
             s = json.load(f)
@@ -467,7 +468,8 @@ def load_state(path=STATE_PATH):
         return {}
 
 
-def save_state(state, path=STATE_PATH):
+def save_state(state, path=None):
+    path = path or STATE_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -660,10 +662,10 @@ def takeover_off(app=None):
     restored = login_items_restore(state, app)
     if restored:
         lines.append("login item: " + ", ".join(restored) + " opens Discord again")
-    try:
-        os.remove(STATE_PATH)
-    except FileNotFoundError:
-        pass
+    # The choice stays recorded ("off" is not "never chosen", which the installer ticks by
+    # default). What is left to undo is kept only if something could not be undone.
+    state["enabled"] = False
+    save_state(state if not ok else {"enabled": False})
     return ok, lines
 
 

@@ -256,3 +256,17 @@ def test_pack_keeps_dock_data_through_json(tmp_path):
     tk.save_state({"dock": tk.pack({"index": 3, "item": item})}, p)
     assert tk.unpack(tk.load_state(p)["dock"]) == {"index": 3, "item": item}
     assert tk.unpack("not base64 plist") is None
+
+
+def test_takeover_off_records_the_choice(tmp_path, monkeypatch):
+    p = str(tmp_path / "takeover.json")
+    monkeypatch.setattr(tk, "STATE_PATH", p)
+    monkeypatch.setattr(tk, "AGENT_PATH", str(tmp_path / "agent.plist"))
+    monkeypatch.setattr(tk, "agent_stop", lambda: None)
+    monkeypatch.setattr(tk, "url_handler", lambda *a: "com.hnc.discord")
+    monkeypatch.setattr(tk, "dock_read", lambda: None)
+    monkeypatch.setattr(tk, "login_items_restore", lambda state, app: [])
+    tk.save_state({"enabled": True, "app": CINDER, "url_prev": None})
+    ok, _ = tk.takeover_off()
+    assert ok
+    assert tk.load_state() == {"enabled": False}   # off, not "never chosen"
