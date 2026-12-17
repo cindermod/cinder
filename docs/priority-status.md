@@ -107,6 +107,7 @@ Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
 | UserVoiceShow | done | `runtime/plugins/userVoiceShow` |
 | ValidReply | done | `runtime/plugins/validReply` |
 | ValidUser | done | `runtime/plugins/validUser` |
+| ViewIcons | partial | `runtime/plugins/viewIcons`: Vencord's View Avatar / Server Avatar / Avatar Decoration (user menu), View Icon / Banner (server menu) and View Icon (group DM menu), with its format and size settings; the URLs are built as Discord's web client builds them (its IconUtils, copied into the plugin). Checked against Vencord's own plugin running on Discord's own IconUtils: 46 of 58 menu cases identical, the other 12 are default avatars (the CDN's embed/avatars file in place of the web client's own /assets copy, same picture index). Not ported: clicking avatars, banners and DM icons to open them (component patches) and the profile editor's avatar menu (none on Phoenix). Not checked live yet |
 | ViewRaw | done | `runtime/plugins/viewRaw`: Vencord's modal from the server, channel, thread, group DM, user, role and message menus; no message popover yet, so the message menu always has View Raw and Copy Raw |
 | VoiceDownload | done | `runtime/plugins/voiceDownload` |
 | VoiceMessages | partial | /voicemessage sends a chosen Ogg Opus file as a voice message (estimated waveform); recording is stock on Phoenix ("Record Voice Message" in the + menu) |
