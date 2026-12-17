@@ -341,6 +341,10 @@ JSValue n_append_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst
     ui_inject_append_draft(arg_str(ctx, argv[0]));
     return JS_TRUE;
 }
+// messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp, set
+// once it has drawn one; never on macOS). MessageAccessories puts { top: true } accessories there.
+std::atomic<bool> g_message_top{false};
+JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
     if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
@@ -517,6 +521,7 @@ void install_native() {
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"messageTopSlot", n_message_top_slot, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -705,6 +710,11 @@ void js_thread() {
 } // namespace
 
 // ---- public ------------------------------------------------------------------------------------------
+// From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
+void cinder_message_top_set(bool on) {
+    if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
+}
+
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
     g_rt = JS_NewRuntime();

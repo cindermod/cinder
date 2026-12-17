@@ -281,3 +281,73 @@ UserVoiceShow. The member list is the natural third target (same 2 plugins plus 
 4. When do bodies re-run (scroll a row out and back, edit a message, switch channel)? Find an invalidation path.
 5. B: hook `0xc026b10`, log calls with and without the gate patch; check the empty-row spacing with the patch.
 6. Author id: compare the gateway cache lookup against the message rendered (DMs and a guild).
+
+## 11. Above the message text: `message-top:<id>` (runtime/ui/message_top.cpp)
+
+Elements between the author header and the message text, at the text's inset (MessageLogger's edit history,
+where Vencord draws it). Added later than the sections above; static work on 2.0.101321 and 2.0.101652, **not
+run live yet**.
+
+**Why not a returned-element slot.** The message *content* (header, text, embeds, reactions) is not built from
+returned gpui elements. The MessageContent component (render `0x6d6e650`, props built by `0x6a41fc0` /
+`0x6d6cc20`, `Rc<dyn Any>` with TypeId dispatch in `0x690c8d9`) builds a tree with Phoenix's **node API**: node
+handles in rax, `new_node()` (`0x226ae10` -> `0x9202620`, an `Rc` of 0x110 bytes), `add_child(node, child)`
+`0x8197b8c`, `add_opt_child` `0x75eb3e4`, style setters node -> node. A `Site`/`decorate` wrap cannot reach inside.
+
+**The text builder.** `0x6d6e650` -> `0x6c54824` (the message body; the only function using the string
+"age-verification-retry") -> thunk `0x6bb20b4` -> **`msg_text_build` `0x6baa7f2`** (`0x6fdcfb6` on 2.0.101652,
+called directly there): `node fn(node parent, Env* env)`. `parent` is the content column, already holding the
+header (`0x6bb230e` -> `0x6bac96d`, "message-header-"); the function builds the markdown text (`0x74ee518`),
+keys it `"message-content-{id}"` (props+0x198), adds it to `parent`, then the optional slot after it, and
+returns `parent`. `env+8` is MessageContentProps; the message id is props+0x1f8 on both builds (`mov rdx,
+[r15 + 0x1f8]` at `0x6baaa56` / `0x6fdd27c`, the fields.py anchor `content_props_message_id`). A child added to
+`parent` *before* calling the original lands between the header and the text. Both calls of `0x6c54824` in
+`0x6d6e650` (`0x6d709cd`, `0x6d70a7f`: two branches, probably with and without the header) go through it, so it
+should hold for grouped messages too (not checked which branch is which).
+
+**The element: a keyed element whose closure is ours.** The reaction bar (`0x69517e4`, key "reaction-bar-",
+`0x6952200`-`0x6952301`) shows how a gpui element becomes a node child:
+
+    node = new_node(); box = alloc(8, 8); *box = node; block = {5, box}   // placeholder: a boxed node
+    keyed_element(&out, &key String, Rc<env>, closure vtable, &block)       // 0xa12d567 (0x7ff6e1b)
+    add_cached(parent, &out)                                                // 0x8197bb1 (0x8ce1da0): child tag 0xa
+
+- The key is a Rust `String {cap, ptr, len}` the callee converts to a SmolStr and frees (`0x18425`, `0x7360`).
+- The env is an `Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>`: the callee keeps the RcBox pointer; its
+  vtable is `{drop, size, align, call_once, call_mut, call}` and the body is
+  `AnyElement* body(out, &env, window, cx)` (`0x6c537d0`, `0x7087700` on 2.0.101652), returning an element made
+  by the same `into_any` family as `ui_div_into_any`.
+- Sizes differ per build: the block is 0xe0 / 0xf8 bytes, the element 0x148 / 0x160 (the runtime uses zeroed
+  0x200 / 0x400 buffers and writes only `{5, box}`). Tag 5 takes the box and frees it with (8, 8) on both builds
+  (`0x819c827`, `0x8ce730d`).
+
+Cinder's closure (`{u64 message id}`, RcBox 0x18 bytes from Phoenix's allocator, a no-op drop) builds the slot
+`message-top:<id>` with `native_tree_build` each time Phoenix calls it, or an empty column when the slot is
+empty, under `__try`; it must always leave an element in `out`.
+
+**When the child is added.** Only while plugins want it (the slot `message-top`, set by MessageAccessories while
+an accessory has `{ top: true }`) and for a message whose slot is set or that MessageLogger has edits of
+(`msglog_menu_state(id).edited`: an edit is logged from the gateway before Phoenix redraws the message, the slot
+comes from the JS thread a moment later). The JS side keeps such accessories under the message until the
+closure has drawn once (`__native.messageTopSlot()`); a fault (building the tree, adding the element, or 64 ids
+that are not snowflakes with no good one) turns it off and back to under-the-message.
+
+**Locators** (`patcher/phxpatch.py`, optional symbols; each is one hit on 2.0.101321 and 2.0.101652):
+
+| symbol | 2.0.101321 | 2.0.101652 | anchor |
+|---|---|---|---|
+| `msg_text_build` | 0x6baa7f2 | 0x6fdcfb6 | the one callee (or callee of a thunk) of the "age-verification-retry" function that holds the immediate 0x41b0000041800000 (font sizes 16 and 22) |
+| `ui_node_new_node` | 0x226ae10 | 0x7d1d5e0 | reaction bar (smol "reaction-bar-", 1 function): the call whose result is stored into the placeholder box |
+| `ui_node_keyed_element` | 0xa12d567 | 0x7ff6e1b | the reaction bar wrapper (first call after `mov qword ptr [r], 5`): its one call preceded by `lea r9, [rip + vtable]` |
+| `ui_node_add_cached` | 0x8197bb1 | 0x8ce1da0 | the call after the wrapper |
+| `content_props_message_id` (field) | 0x1f8 | 0x1f8 | fields.py window in `msg_text_build` |
+
+**Verify live** (not done: needs a logged-in Phoenix):
+1. The log line `message top: drawn above message <id>`, then an edited message: old versions dimmed above the
+   text, under the name, at the text's left edge; Phoenix's own "(edited)" still at the end of the current text.
+2. An edit arriving while the channel is open: the history appears without scrolling or hovering (does the
+   content component re-run on redraw, or is it memoized until its props change?).
+3. Grouped messages (no header), compact mode, replies, messages with embeds or attachments only.
+4. No gap or shift on messages without history; MessageLogger off leaves no trace (the `message-top` slot gone).
+5. Turning `inlineEdits` off with an edited message on screen: the element stays (empty) until the next redraw
+   of that message; check that an empty column adds no visible gap.

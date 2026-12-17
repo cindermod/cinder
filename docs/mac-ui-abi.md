@@ -350,6 +350,28 @@ the message, lined up with its text; when the plugin changed the accessory every
 showed the new text 0.2 s later without any input (ui_inject_set's forced frames rebuild the row:
 no cached-row staleness).
 
+### Above the message text: not ported
+
+Windows draws `{ top: true }` accessories (MessageLogger's edit history) between the author header
+and the text (runtime/ui/message_top.cpp, docs/ui-inject-research.md section 11). On macOS
+`__native.messageTopSlot()` stays false (core/js.cpp), so they are drawn under the message here.
+A port needs, on the mac build:
+
+* `msg_text_build`: the content text builder, `node fn(node parent, Env* env)` (x0, x1; node in
+  x0). Windows anchor: the callee of the "age-verification-retry" function holding the font sizes
+  16.0/22.0 as one x86 immediate (arm64 likely builds that constant differently: check, or anchor
+  on the call graph from the "age-verification-retry" function instead).
+* `content_props_message_id`: `[env+8]` is MessageContentProps, the id at +0x1f8 on Windows.
+* The node API, from the reaction bar ("reaction-bar-"): `ui_node_new_node()` -> node,
+  `ui_node_keyed_element(out, &key String, RcBox*, vtable, &placeholder)` (check whether `out` comes
+  in x8 on arm64, as other sret functions do), `ui_node_add_cached(node, &element)` -> node; the
+  placeholder variant 5 (a boxed node) and the block/element sizes.
+* The closure ABI: `body(out, &env, window, cx)` with `out` in x8 or x0 (Phoenix's closures
+  that return an AnyElement on macOS), so the vtable entries need an arm64 entry stub like
+  `mac_sret_entry`.
+* Then a mac message_top (hook with the platform's detour, `cinder_message_top_set(true)` once the
+  closure drew).
+
 ## Chat bar buttons (platform/mac/ui_inject_mac.cpp)
 
 ChatBarButton API: the slot "chatbar-buttons" goes to the left of the first chat bar button drawn
