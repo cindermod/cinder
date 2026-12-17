@@ -428,11 +428,24 @@ def dock_read():
         return None
 
 
-def dock_write(domain):
-    rc, _ = _run(["/usr/bin/defaults", "import", "com.apple.dock", "-"], inp=plistlib.dumps(domain))
-    if rc == 0:
+def dock_paths(domain):
+    return [dock_item_path(i) for i in (domain or {}).get("persistent-apps") or []]
+
+
+def dock_write(domain, tries=4, settle=1.5):
+    """Write the Dock's preferences and restart it. A Dock that is still starting (from a change
+    a moment ago) can write its old tiles back, so check what it kept and write again."""
+    want = dock_paths(domain)
+    for _ in range(tries):
+        rc, _ = _run(["/usr/bin/defaults", "import", "com.apple.dock", "-"], inp=plistlib.dumps(domain))
+        if rc != 0:
+            return False
         _run(["/usr/bin/killall", "Dock"])
-    return rc == 0
+        time.sleep(settle)
+        if dock_paths(dock_read()) == want:
+            return True
+        log.info("Dock wrote its old tiles back; again")
+    return False
 
 
 def gui_domain():
