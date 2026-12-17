@@ -148,6 +148,9 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
 const RolesAndUsersPermissions = ErrorBoundary.wrap(RolesAndUsersPermissionsComponent);
 
 export default function openRolesAndUsersPermissionsModal(permissions: any[], guild: any, header: string) {
+    // Vencord sorts the list by type in an effect (roles, then members, then the owner); sorted here
+    // before the first render. The sort is stable, so roles keep their order.
+    permissions.sort((a, b) => a.type - b.type);
     return openModal(modalProps => (
         <RolesAndUsersPermissions
             modalProps={modalProps}
