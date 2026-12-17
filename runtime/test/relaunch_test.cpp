@@ -1,5 +1,6 @@
-// platform/linux/relaunch.cpp's test: GPUI's restart call, as Phoenix makes it, with the interposer
-// preloaded (as libcinder.so is). Built and run by test/relaunch_test.sh.
+// platform/linux/relaunch.cpp's test: Phoenix's restart calls (its --phoenix-linux-relaunch helper,
+// and GPUI's restart script), with the interposer preloaded (as libcinder.so is). Built and run by
+// test/relaunch_test.sh.
 #include <spawn.h>
 #include <cstdio>
 #include <cstdlib>
@@ -29,11 +30,8 @@ static std::string slurp(const std::string& p) {
     return s;
 }
 
-// Runs the restart for app with posix_spawnp (fork = false) or fork + execvp; waits for it.
-static void restart(const char* app, bool fork_exec) {
-    std::string pid = "1";   // init: `kill -0 1` fails for us, so the script does not wait
-    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)pid.c_str(),
-                    (char*)app, (char*)"--arg", nullptr};
+// Starts argv with posix_spawnp (fork_exec = false) or fork + execvp; waits for it.
+static void run(char* const argv[], bool fork_exec) {
     pid_t p = -1;
     if (fork_exec) {
         p = fork();
@@ -45,7 +43,28 @@ static void restart(const char* app, bool fork_exec) {
     waitpid(p, &st, 0);
 }
 
+// GPUI's restart script for app.
+static void restart(const char* app, bool fork_exec) {
+    // pid 1 (init): `kill -0 1` fails for us, so the script does not wait
+    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)"1",
+                    (char*)app, (char*)"--arg", nullptr};
+    run(argv, fork_exec);
+}
+
+// Phoenix's helper for app, as Phoenix 2.0.101686 starts it: <phoenix> --phoenix-linux-relaunch <pid> <app> 0.
+// Here <phoenix> is this program, which records the <app> it was given (see main).
+static void helper(const char* self, const char* flag, const char* app, bool fork_exec) {
+    char* argv[] = {(char*)self, (char*)flag, (char*)"1", (char*)app, (char*)"0", nullptr};
+    run(argv, fork_exec);
+}
+
 int main(int argc, char** argv) {
+    if (argc > 3 && (strcmp(argv[1], "--phoenix-linux-relaunch") == 0 || strcmp(argv[1], "--other") == 0)) {
+        FILE* f = fopen((std::string(getenv("MARK_DIR")) + "/helper").c_str(), "a");   // the helper's <app>
+        fprintf(f, "%s\n", argv[3]);
+        fclose(f);
+        return 0;
+    }
     if (argc > 1 && strcmp(argv[1], "--arg") == 0) {   // this program started as <app> itself
         FILE* f = fopen((std::string(getenv("MARK_DIR")) + "/app").c_str(), "a");
         fputs("app\n", f);
@@ -64,6 +83,18 @@ int main(int argc, char** argv) {
         unlink((dir + "/launcher").c_str());
         restart("/bin/true", fork_exec);   // another program: unchanged
         CHECK(slurp(dir + "/launcher").empty());
+    }
+    std::string launcher = getenv("CINDER_LAUNCHER");
+    for (bool fork_exec : {false, true}) {
+        unlink((dir + "/helper").c_str());
+        helper(self, "--phoenix-linux-relaunch", self, fork_exec);   // restarting itself: the launcher instead
+        CHECK(slurp(dir + "/helper") == launcher + "\n");
+        unlink((dir + "/helper").c_str());
+        helper(self, "--phoenix-linux-relaunch", "/bin/true", fork_exec);   // another program: unchanged
+        CHECK(slurp(dir + "/helper") == "/bin/true\n");
+        unlink((dir + "/helper").c_str());
+        helper(self, "--other", self, fork_exec);   // not the helper: unchanged
+        CHECK(slurp(dir + "/helper") == std::string(self) + "\n");
     }
     // Not the restart script: unchanged (the launcher is never run)
     char* echo[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)"exit 0", (char*)"1", self, nullptr};
