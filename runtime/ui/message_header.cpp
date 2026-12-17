@@ -13,6 +13,7 @@
 // Plugins answer once per message, cached for a few seconds; the JS runtime is only asked when it
 // is free (never waited on while Phoenix draws).
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -79,13 +80,13 @@ std::string decoration_for(uint64_t id) {
 struct RString { u64 cap; char* ptr; u64 len; };
 
 bool read_rstring(u64 p, RString* s, char* text /*257*/) {
-    __try {
+    SEH_TRY {
         memcpy(s, (const void*)p, sizeof *s);
         if (s->len > 256 || s->len > s->cap || !s->ptr) return false;
         memcpy(text, s->ptr, s->len);
         text[s->len] = 0;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 std::atomic<int> g_clock{0};   // Phoenix's clock in message headers: 0 not seen yet, 12 or 24
@@ -161,13 +162,13 @@ std::string author_name_for(uint64_t id, const std::string& name) {
 }
 
 bool read_arc_str(u64 arc, u64 len, std::string* out) {
-    __try {
+    SEH_TRY {
         if (len > 512) return false;
         u64 strong = *(const u64*)arc;
         if (strong == 0 || strong > (1ull << 40)) return false;
         out->assign((const char*)(arc + 16), (size_t)len);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // A message id is a snowflake: a millisecond timestamp since 2015 in the top 42 bits. The producer has

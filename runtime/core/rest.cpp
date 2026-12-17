@@ -10,6 +10,7 @@
 //     is ready. Polls go through the unhooked poll, so plugin HTTP handlers never see these.
 //   - Nothing here runs on a Phoenix thread except the capture, and nothing blocks one.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -134,31 +135,31 @@ bool set_body(uint8_t* o, const std::string& body) {
 
 // ---- Calls into Phoenix, each guarded: a Rust panic or fault must not take Discord down.
 uint8_t* safe_request(void* method, const std::string& path, uint8_t* opts) {
-    __try {
+    SEH_TRY {
         return g_request(&g_client_slot, method, path.data(), path.size(), nullptr, opts);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
 bool safe_poll(int64_t* out, uint8_t* fut) {
-    __try {
+    SEH_TRY {
         cinder_rest_poll_raw(out, fut, g_cx);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool safe_free(uint8_t* fut) {
-    __try {
+    SEH_TRY {
         g_future_drop(fut);
         g_dealloc(fut, g_future_size, 8);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool safe_enter(void* guard) {
-    __try {
+    SEH_TRY {
         g_enter(guard, &g_handle);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Err payload of an API error (variant 1, seen for 404s): i64 Discord error code at +0x10, message
@@ -166,7 +167,7 @@ bool safe_enter(void* guard) {
 // are reported as status 0. The payload is not freed (no drop fn located yet): a small leak.
 struct ApiErr { int status; int64_t code; char msg[256]; };
 bool read_api_err(const int64_t* out, ApiErr* e) {
-    __try {
+    SEH_TRY {
         if (out[1] != 1) return false;
         int status = *(const uint16_t*)((const uint8_t*)out + 0x78);
         size_t len = (size_t)out[5];
@@ -177,7 +178,7 @@ bool read_api_err(const int64_t* out, ApiErr* e) {
         memcpy(e->msg, (const void*)out[4], n);
         e->msg[n] = 0;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 std::string json_str(const char* s) {
@@ -192,12 +193,12 @@ std::string json_str(const char* s) {
 }
 
 bool take_body(int64_t* out, std::string* body) {
-    __try {
+    SEH_TRY {
         uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
         body->assign((const char*)b[1], (size_t)b[2]);
         ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void finish(Job& j, int status, std::string body, std::string error) {
@@ -285,14 +286,14 @@ DWORD WINAPI worker(LPVOID) {
 }
 
 void* read_client(const uint8_t* future) {
-    __try {
+    SEH_TRY {
         void* const* slot = *(void* const* const*)(future + 0x18);
         return slot ? *slot : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
 void safe_try_current(Handle* h) {
-    __try { g_try_current(h); } __except (EXCEPTION_EXECUTE_HANDLER) { h->tag = 2; }
+    SEH_TRY { g_try_current(h); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { h->tag = 2; }
 }
 }  // namespace
 

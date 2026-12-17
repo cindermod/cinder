@@ -7,6 +7,7 @@
 #include "core/probe.h"
 #include "core/prehook.h"
 #include <windows.h>
+#include "core/seh.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -43,7 +44,7 @@ bool plausible(uintptr_t v) { return v > 0x10000 && v < 0x00007FFFFFFFFFFFull; }
 
 // where: -1 = arg points at marker directly; k>=0 = *(arg + 8k) points at it
 int scan_arg(uintptr_t a, int* where, int* at) {
-    __try {
+    SEH_TRY {
         if (!plausible(a)) return 0;
         int o = find_marker((const uint8_t*)a, 192);
         if (o >= 0) { *where = -1; *at = o; return 1; }
@@ -53,17 +54,17 @@ int scan_arg(uintptr_t a, int* where, int* at) {
             o = find_marker((const uint8_t*)q, 192);
             if (o >= 0) { *where = k; *at = o; return 1; }
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return 0;
 }
 
 void dump_hex(const char* tag, uintptr_t a) {
     char buf[200]; buf[0] = 0;
-    __try {
+    SEH_TRY {
         const uint8_t* p = (const uint8_t*)a;
         int n = 0;
         for (int i = 0; i < 64; i++) n += sprintf_s(buf + n, sizeof buf - n, "%02x", p[i]);
-    } __except (EXCEPTION_EXECUTE_HANDLER) { strcpy_s(buf, "(unreadable)"); }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { strcpy_s(buf, "(unreadable)"); }
     vp_log("      %s %p: %s", tag, (void*)a, buf);
 }
 
@@ -74,7 +75,7 @@ void dump_deep(const char* tag, uintptr_t a, int bytes, int follow) {
     if (!follow) return;
     for (int k = 0; k < follow; k++) {
         uintptr_t q = 0;
-        __try { q = ((const uintptr_t*)a)[k]; } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+        SEH_TRY { q = ((const uintptr_t*)a)[k]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
         if (!plausible(q)) continue;
         char t[48]; sprintf_s(t, "%s[%02x]->", tag, k * 8);
         dump_deep(t, q, 128, 0);

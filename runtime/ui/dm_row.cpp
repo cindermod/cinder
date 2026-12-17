@@ -12,6 +12,7 @@
 // live on a styled-name DM, a bot and Discord's system DM. (Putting Phoenix's back after the call is
 // wrong: the render has dropped the field by then.)
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -70,16 +71,16 @@ std::string decoration_for(u64 channel, u64 user) {
 }
 
 bool read_ids(const uint8_t* view, u64* channel, u64* user) {
-    __try {
+    SEH_TRY {
         *channel = *(const u64*)(view + kViewChannel);
         *user = *(const u64*)(view + kViewUser);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // The row's name: an Arc<str> whose counts look alive, holding up to 512 bytes.
 bool read_name(const uint8_t* row, u64* arc, u64* len, std::string* out) {
-    __try {
+    SEH_TRY {
         *arc = *(const u64*)(row + kRowName);
         *len = *(const u64*)(row + kRowName + 8);
         if (*arc < 0x10000 || *len > 512) return false;
@@ -87,7 +88,7 @@ bool read_name(const uint8_t* row, u64* arc, u64* len, std::string* out) {
         if (strong == 0 || strong > (1ull << 32) || weak == 0 || weak > (1ull << 32)) return false;
         out->assign((const char*)*arc + 16, (size_t)*len);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void release_arc(u64 arc, u64 len) {

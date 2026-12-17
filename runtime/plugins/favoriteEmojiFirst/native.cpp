@@ -8,6 +8,7 @@
 // sorts the same way). The favourite list comes from JS (EmojiStore, read from the frecency
 // settings proto through Phoenix's own REST client).
 #include <windows.h>
+#include "core/seh.h"
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -44,9 +45,9 @@ std::unordered_set<std::string> g_favs;
 
 struct Result { u64 kind, id; const char* name; size_t name_len; const char* sur; size_t sur_len; };
 
-// SEH-guarded read of one result (POD only: no C++ unwinding in a __try function).
+// SEH-guarded read of one result (POD only: no C++ unwinding in a SEH_TRY function).
 bool read_result(const uint8_t* e, Result* r) {
-    __try {
+    SEH_TRY {
         r->kind = *(const u64*)e;
         r->id = *(const u64*)(e + 0x08);
         r->name = *(const char* const*)(e + 0x18);
@@ -57,7 +58,7 @@ bool read_result(const uint8_t* e, Result* r) {
         if (r->name_len) (void)*(volatile const char*)r->name;
         if (r->kind == 0 && r->sur_len) (void)*(volatile const char*)r->sur;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void refresh_favorites() {

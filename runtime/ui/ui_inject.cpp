@@ -9,6 +9,8 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/seh.h"
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -16,6 +18,7 @@
 #include <mutex>
 #include <vector>
 #include <string>
+#include <string_view>
 #include "MinHook.h"
 #include "json.hpp"
 #include "core/symbols.h"
@@ -29,7 +32,19 @@ bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 namespace {
 
 std::mutex g_mu;
-std::map<std::string, std::shared_ptr<const nlohmann::json>> g_slots;
+// std::less<> lets find() take the const char* names the hooks pass, without building a string.
+std::map<std::string, std::shared_ptr<const nlohmann::json>, std::less<>> g_slots;
+// The slots Phoenix's hooks ask for: they run on the UI thread every frame (once per server list
+// item, per chat bar button, ...), so which of these are set is kept in a mask read without the
+// lock, and an unset one costs a few string compares.
+const char* const kHookSlots[] = {"serverlist-above", "accountpanel-above", "account-panel:context", "typing-above",
+                                  "typing-below", "settings-footer", "chatbar-buttons"};
+std::atomic<uint32_t> g_hook_slots{0};
+int hook_slot_bit(std::string_view name) {
+    for (int i = 0; i < (int)(sizeof kHookSlots / sizeof kHookSlots[0]); i++)
+        if (name == kHookSlots[i]) return i;
+    return -1;
+}
 void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
@@ -37,8 +52,10 @@ std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
 std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
 std::shared_ptr<const nlohmann::json> slot(const char* name) {
+    int bit = hook_slot_bit(name);
+    if (bit >= 0 && !(g_hook_slots.load(std::memory_order_relaxed) & (1u << bit))) return nullptr;
     std::lock_guard<std::mutex> lk(g_mu);
-    auto it = g_slots.find(name);
+    auto it = g_slots.find(std::string_view(name));
     return it == g_slots.end() ? nullptr : it->second;
 }
 
@@ -51,9 +68,9 @@ void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (lea
 }
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
-    __try {
+    SEH_TRY {
         return native_tree_wrap(any, *node, after, &add_press, horizontal);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -97,12 +114,12 @@ using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_
 // comes from the symbol map's fields (2.0.101652: +0x358).
 int64_t g_rail_items = 0x348;
 bool rail_home(void* rail, void* ix) {
-    __try {
+    SEH_TRY {
         uint8_t* r = (uint8_t*)rail;
         uint8_t* items = *(uint8_t**)(r + g_rail_items);
         size_t n = *(size_t*)(r + g_rail_items + 8), i = (size_t)ix;
         return items && i < n && *(uint32_t*)(items + i * 16) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -125,6 +142,8 @@ const Site kSites[] = {
      nullptr, "settings-footer", nullptr},
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
+int g_footer_site = -1;          // kSites index of settings_footer
+bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
 thread_local const char* t_site = nullptr;   // the site whose original is running on this thread
 
@@ -135,11 +154,16 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
     t_site = kSites[I].name;
     void* r = g_orig[I](sret, a1, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
     t_site = outer;
-    if (kSites[I].context && !g_failed && native_page_ready() && slot((std::string(kSites[I].context) + ":context").c_str())) {
+    static const std::string context_slot = kSites[I].context ? std::string(kSites[I].context) + ":context" : "";
+    if (kSites[I].context && !g_failed && native_page_ready() && slot(context_slot.c_str())) {
         // Before the slots, so the listener covers Phoenix's element only.
-        if (!click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press))
-            vp_log("ui: wrapping %s for its context menu failed", kSites[I].name);
+        static bool context_failed = false;   // once per site: not retried every frame
+        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press)) {
+            context_failed = true;
+            vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
+        }
     }
+    if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
     if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }
@@ -206,7 +230,7 @@ size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: 
 const uint8_t* g_composer_type = nullptr;
 
 bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
-    __try {
+    SEH_TRY {
         if (!g_composer_type || memcmp((uint8_t*)pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return false;
         void* app = *(void**)cx;
         uint8_t* st = g_entity_read((uint8_t*)pane + g_pane_composer, app);
@@ -214,11 +238,11 @@ bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
         *ptr = *(const char**)(st + kStateText + 8);
         *len = *(const size_t*)(st + kStateText + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool copy_guarded(char* dst, const char* src, size_t n) {
-    __try { if (n) memcpy(dst, src, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { if (n) memcpy(dst, src, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Writing the message box (Vencord's insertTextIntoChatInputBox): the JS thread queues the text,
@@ -253,10 +277,10 @@ void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app
 const void* const kSetTextVtable[5] = {nullptr, (void*)sizeof(SetTextEnv), (void*)alignof(SetTextEnv), (void*)&set_text_call, (void*)&set_text_call};
 
 bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
-    __try {
+    SEH_TRY {
         g_update_entity(app, handle, kRichTextStateType, sizeof kRichTextStateType - 1, env, kSetTextVtable);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Appends the queued texts to the live text of the pane being built.
@@ -337,6 +361,170 @@ void* chat_hook_for(int i) { return chat_hooks_of(i, typename MakeSeq<kChatKindC
 
 }  // namespace
 
+#ifdef __linux__
+// The settings footer on Linux: the "settings-footer" slot goes inside Discord's build line element
+// ("settings-footer-version", Click to copy version), under its text and above the links, where
+// Vencord's info rows are. Each line is drawn with Phoenix's own Text in the build line's
+// typography variant and colour (so it follows the theme), and is added to the text the element
+// copies. Two of the footer's own pieces are changed (phxpatch _lx_footer_text finds them):
+//   - the call that puts the build line's row into the element (footer_version_child_call) goes to
+//     footer_child, which hands it a column of that row and Cinder's lines instead;
+//   - footer_copy_text (called by the footer alone) is hooked: it reads the version info whose
+//     field footer_copy_field is the text the element copies (its pieces joined with " "), and
+//     Cinder's lines are appended to that String first, the same way.
+void* cinder_near_slot(void* origin);                                   // platform/linux/minhook.cpp
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
+namespace {
+using ChildFn = void* (*)(void* out, void* parent, void* child);
+using TextNewFn = void (*)(void* out, uint32_t variant, void* string, const void* loc);
+using TextAnyFn = void (*)(void* out, void* text, const void* loc);
+using CopyTextFn = void* (*)(void* out, void* info);
+struct RString { size_t cap; char* ptr; size_t len; };   // Rust's String on this build
+ChildFn g_foot_child = nullptr;
+TextNewFn g_text_new = nullptr;
+TextAnyFn g_text_any = nullptr;
+CopyTextFn g_copy_text_orig = nullptr;
+uint32_t g_text_variant = 0, g_text_colour = 0;
+size_t g_text_colour_off = 0, g_text_bytes = 0, g_copy_field = 0;
+const void* g_text_loc = nullptr;
+constexpr size_t kTextMax = 0x400;
+
+// The slot's text, one line per box: the text runs of a box joined, its child boxes after it.
+void footer_lines(const nlohmann::json& n, std::vector<std::string>& out, int depth) {
+    auto c = n.find("c");
+    if (depth > 8 || c == n.end() || !c->is_array()) return;
+    std::string line;
+    for (const auto& k : *c) {
+        if (!k.is_object()) continue;
+        if (k.value("t", std::string()) == "text") { line += k.value("s", std::string()); continue; }
+        if (!line.empty()) { out.push_back(line); line.clear(); }
+        footer_lines(k, out, depth + 1);
+    }
+    if (!line.empty()) out.push_back(line);
+}
+std::vector<std::string> footer_slot_lines() {
+    std::vector<std::string> lines;
+    if (g_failed || !native_page_ready()) return lines;
+    auto node = slot("settings-footer");
+    if (node && node->is_object()) footer_lines(*node, lines, 0);
+    lines.erase(std::remove(lines.begin(), lines.end(), std::string()), lines.end());
+    return lines;
+}
+
+// One line as Phoenix's Text, appended to a Div. Text::new takes the String (and frees it: the
+// Linux build allocates with malloc), into_any moves the Text.
+bool footer_line(void* div, const char* s, size_t n) {
+    char* p = (char*)native_alloc(1, n);
+    if (!p) return false;
+    memcpy(p, s, n);
+    RString str{n, p, n};
+    alignas(16) uint8_t text[kTextMax];
+    alignas(16) uint8_t any[0x40];
+    g_text_new(text, g_text_variant, &str, g_text_loc);
+    memcpy(text + g_text_colour_off, &g_text_colour, 4);
+    g_text_any(any, text, g_text_loc);
+    return native_div_append(div, any);
+}
+
+bool footer_rows_guarded(void* row, const std::vector<std::string>& lines) {
+    SEH_TRY {
+        if (!native_div_wrap_column(row)) return false;
+        for (const std::string& l : lines)
+            if (!footer_line(row, l.data(), l.size())) return false;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void* footer_child(void* out, void* parent, void* row) {
+    std::vector<std::string> lines = footer_slot_lines();
+    if (!lines.empty() && !footer_rows_guarded(row, lines)) {
+        g_failed = true;   // the row may be half built: Phoenix's call still gets a Div
+        vp_log("ui: building the settings footer rows faulted, plugin elements off");
+    }
+    return g_foot_child(out, parent, row);
+}
+
+// "stable 694497 (881f4ee) Host 0.0.120 x64 ..." + " Cinder <hash>" per line, in Phoenix's allocator.
+bool append_copy_guarded(RString* s, const std::string& add) {
+    SEH_TRY {
+        size_t n = s->len + add.size();
+        char* p = (char*)native_alloc(1, n);
+        if (!p) return false;
+        if (s->len) memcpy(p, s->ptr, s->len);
+        memcpy(p + s->len, add.data(), add.size());
+        if (s->cap) free(s->ptr);
+        *s = RString{n, p, n};
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void* copy_text_hook(void* out, void* info) {
+    std::string add;
+    for (const std::string& l : footer_slot_lines()) add += " " + l;
+    if (!add.empty() && !append_copy_guarded((RString*)((uint8_t*)info + g_copy_field), add))
+        vp_log("ui: adding Cinder's lines to the copied version failed");
+    return g_copy_text_orig(out, info);
+}
+
+bool footer_inline_install(uint8_t* exe) {
+    uint8_t* at = cinder_symbol_opt("footer_version_child_call");
+    uint8_t* callee = cinder_symbol_opt("footer_version_child");
+    uint8_t* copy = cinder_symbol_opt("footer_copy_text");
+    g_text_new = (TextNewFn)cinder_symbol_opt("footer_text_new");
+    g_text_any = (TextAnyFn)cinder_symbol_opt("footer_text_into_any");
+    int64_t variant = cinder_field("footer_text_variant", kNoField), colour = cinder_field("footer_text_colour", kNoField);
+    int64_t off = cinder_field("footer_text_colour_off", kNoField), bytes = cinder_field("footer_text_bytes", kNoField);
+    int64_t loc = cinder_field("footer_text_loc", kNoField), row = cinder_field("footer_row_bytes", kNoField);
+    int64_t copy_field = cinder_field("footer_copy_field", kNoField);
+    if (!at || !callee || !g_text_new || !g_text_any || variant < 0 || variant > 0xffff || colour < 0 || colour > 0xff ||
+        bytes <= 0 || (size_t)bytes > kTextMax || off <= 0 || off + 4 > bytes || loc <= 0 || row != (int64_t)native_div_bytes()) {
+        vp_log("ui: the settings footer's text not found on this build, Cinder's rows go under the footer");
+        return false;
+    }
+    // The call: `call rel32` or `call [rip + GOT slot]` (filled at load); its callee must be the one found.
+    void* target = nullptr;
+    size_t n = 0;
+    if (at[0] == 0xe8) { target = at + 5 + *(const int32_t*)(at + 1); n = 5; }
+    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
+    if (target != callee) {
+        vp_log("ui: the settings footer's row call is not as found on this build, Cinder's rows go under the footer");
+        return false;
+    }
+    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);   // movabs rax, footer_child; jmp rax
+    if (!thunk) return false;
+    void* to = (void*)&footer_child;
+    thunk[0] = 0x48; thunk[1] = 0xb8;
+    memcpy(thunk + 2, &to, 8);
+    thunk[10] = 0xff; thunk[11] = 0xe0;
+    __builtin___clear_cache((char*)thunk, (char*)thunk + 12);
+    g_foot_child = (ChildFn)target;
+    g_text_variant = (uint32_t)variant;
+    g_text_colour = (uint32_t)colour;
+    g_text_colour_off = (size_t)off;
+    g_text_bytes = (size_t)bytes;
+    g_text_loc = exe + loc;
+    // call thunk (+ nop for the GOT form's sixth byte). The footer only runs while User Settings
+    // is open, never this early, so the bytes are not executing while they change.
+    int32_t rel = (int32_t)(thunk - (at + 5));
+    uint8_t code[6] = {0xe8, 0, 0, 0, 0, 0x90};
+    memcpy(code + 1, &rel, 4);
+    if (!cinder_write_code(at, code, n)) {
+        vp_log("ui: patching the settings footer's row call failed, Cinder's rows go under the footer");
+        return false;
+    }
+    g_copy_field = (size_t)copy_field;
+    MH_STATUS st = copy && copy_field >= 0 && copy_field <= 0x400 && copy_field % 8 == 0 ? MH_CreateHook(copy, (void*)&copy_text_hook, (void**)&g_copy_text_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+    if (st == MH_OK) st = MH_EnableHook(copy);
+    vp_log("ui: settings footer rows inside the build line (call at +%#llx), copied with it: %s",
+           (unsigned long long)(at - exe), MH_StatusToString(st));
+    return true;
+}
+}  // namespace
+#endif
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -347,6 +535,9 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         std::lock_guard<std::mutex> lk(g_mu);
         bool had = g_slots.count(name) != 0;
         if (node) g_slots[name] = node; else g_slots.erase(name);
+        if (int bit = hook_slot_bit(name); bit >= 0) {
+            if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
+        }
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
@@ -399,6 +590,7 @@ bool ui_inject_install(uint8_t* exe) {
     for (int i = 0; i < kSiteCount; i++) {
         const Site& s = kSites[i];
         if (!s.name) continue;
+        if (strcmp(s.name, "settings_footer") == 0) g_footer_site = i;
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_%s", s.name);
         uint8_t* p = cinder_symbol_opt(sym);
@@ -458,6 +650,9 @@ bool ui_inject_install(uint8_t* exe) {
             if (!p) vp_log("ui: %s not found on this build, insertTextIntoChatInputBox uses the clipboard", f.sym);
         }
     }
+#ifdef __linux__
+    if (native_page_ready()) g_footer_inline = footer_inline_install(exe);
+#endif
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

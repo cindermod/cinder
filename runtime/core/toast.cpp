@@ -15,6 +15,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include <windows.h>
+#include "core/seh.h"
 #include "MinHook.h"
 #include <atomic>
 #include <cstring>
@@ -51,10 +52,10 @@ bool show_one(void* app, Item& it) {
     uint8_t text[24];
     if (!cinder_smolstr_make(text, it.text.data(), it.text.size())) return false;
     uint64_t target[3] = {0, 0, 0};
-    __try {
+    SEH_TRY {
         g_show(target, app, text, it.kind);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

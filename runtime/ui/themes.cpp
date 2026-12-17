@@ -1,5 +1,7 @@
 // Themes for Phoenix: see themes.h and docs/themes-research.md.
 #include <windows.h>
+#include "core/seh.h"
+#include "core/wpath.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -448,7 +450,7 @@ void load_all() {
             std::wstring w = fd.cFileName;
             std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
             if (ext != "json" && ext != "css") continue;
-            std::ifstream f(dir + L"\\" + w, std::ios::binary);
+            std::ifstream f(wpath(dir + L"\\" + w), std::ios::binary);
             std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
             ThemeInfo info;
@@ -481,7 +483,7 @@ void load_all() {
 bool writable(void* p, size_t n) {
     MEMORY_BASIC_INFORMATION mi;
     if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
-    DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;   // (Linux: see VirtualQuery in platform/linux)
     return (mi.Protect & w) && (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
 }
 
@@ -517,14 +519,14 @@ void patch_table(uint32_t* t, int base) {
 }
 
 int base_of_theme(uint8_t* theme) {
-    __try {
+    SEH_TRY {
         uint64_t tag = *(uint64_t*)theme;
         uint8_t* p = *(uint8_t**)(theme + 8);
         uint8_t* def = tag == 0 ? p : tag == 1 ? p + 0x10 : nullptr;
         if (!def) return 0;
         uint8_t id = def[kIdOff];
         return id < kBases ? id : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
 }
@@ -532,7 +534,7 @@ int base_of_theme(uint8_t* theme) {
 void patch_builtins() {
     for (int b = 0; b < kBases; b++) {
         uint8_t* def = nullptr;
-        __try { def = ((Builtin)g_fn[T_BUILTIN])(b); } __except (EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
+        SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(b); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
         if (def) patch_table((uint32_t*)(def + kTableOff), b);
     }
 }
@@ -557,29 +559,33 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
 
 // cx.theme() and its live table handle (+0x10 tag, +0x18 ptr); null on a fault.
 uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
-    __try {
+    SEH_TRY {
         uint8_t* theme = ((Current)g_fn[T_CURRENT])(app);
         tag = *(uint64_t*)(theme + 0x10);
         p = *(uint8_t**)(theme + 0x18);
         return theme;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
 }
 
 bool repaint(void* app) {
-    __try {
+    SEH_TRY {
         ((AppFn)g_fn[T_REBUILD])(app);    // fonts, shadows and the colours cached outside the table
         ((AppFn)g_fn[T_REFRESH])(app);    // re-render every window
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
 uint8_t* resolve_fn(int i, uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt(kFns[i].name);
+#ifdef _WIN32   // the fixed table holds Windows RVAs; Linux takes only the patcher's symbols
     if (!p && memcmp(exe + kFns[i].rva, kFns[i].head, 16) == 0) p = exe + kFns[i].rva;
+#else
+    (void)exe;
+#endif
     return p;
 }
 
@@ -605,6 +611,26 @@ bool themes_init(uint8_t* exe) {
 }
 
 bool themes_ready() { return g_ready; }
+
+// Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
+static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {
+    SEH_TRY {
+        uint32_t* t = table_of(tag, p, false);
+        return t ? t[idx] : fallback;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return fallback;
+    }
+}
+
+uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
+    if (!g_ready || !app || !name) return fallback;
+    auto it = g_token_idx.find(name);
+    if (it == g_token_idx.end()) return fallback;
+    uint64_t tag = 0;
+    uint8_t* p = nullptr;
+    if (!current_handle(app, tag, p)) return fallback;
+    return read_token(tag, p, (size_t)it->second, fallback);
+}
 
 void themes_reload() {
     if (g_ready) load_all();

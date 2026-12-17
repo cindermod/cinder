@@ -40,3 +40,30 @@ Developer flow (builds into the repo's `build/`):
 python patcher\update.py [--force] [--out DIR] [--version 2.0.x] [--runtime DLL]
 python -m pytest launcher\tests      (or: python launcher\tests\test_launcher.py)
 ```
+
+## Linux (early)
+Cinder runs on the Linux Phoenix build too (x86-64), loaded with `LD_PRELOAD` instead of a patched binary; the Phoenix install is never modified. It expects a Phoenix build from Vendicated's DiscordPhoenixPatcher (https://discord-phoenix-patcher.vendicated.workers.dev/), which already opens the access gate; Cinder does not patch it on Linux, and it only uses a Phoenix install you already have (it never downloads one). Phoenix builds expire after a few weeks ("This build has expired" in `~/.local/state/discord-phoenix/logs/discord-desktop.log`; `cinder --status` and `--doctor` point it out): get a new one from the patcher and unpack it over the old folder; the next start rescans it.
+
+Install (needs gcc/g++, node/npm 18+, Python 3.9+ with `venv`, and git; the script says what is missing and how to install it on apt, pacman, dnf and zypper systems):
+```
+git clone --recursive https://github.com/InimicalPart/cinder && cd cinder
+./install-linux.sh [--phoenix ~/Applications/discord-phoenix]
+```
+It builds the runtime and runs `python3 patcher/linux.py --install`, which:
+- copies `libcinder.so` and the patcher into `~/.local/share/cinder/app`, so the install keeps working if the checkout moves or is deleted (`--dev` loads `runtime/out/libcinder.so` from the checkout instead, for development),
+- sets up the scanner's Python packages (numpy, capstone, pefile, pyelftools) in `~/.local/share/cinder/venv`,
+- writes the `~/.local/bin/cinder` launcher (`--bindir` for elsewhere) and the Discord menu entry and `discord://` handler under Phoenix's desktop id (`com.discord.libdiscord`; `--desktop-id ID` for another, `--desktop-id none` to leave the menu alone); entries it replaces are kept and put back on uninstall,
+- finds Phoenix: `--phoenix`, `$CINDER_PHOENIX`, or a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt` and `~` for a folder with `discord-packaging.json` (a folder or any executable in it is accepted). If Phoenix later moves, the launcher finds it again.
+
+The launcher:
+```
+cinder [ARGS...]      start Discord with Cinder (ARGS, e.g. a discord:// link, go to Discord)
+cinder --status       version, paths, Discord build, what the last scan found
+cinder --doctor       helper programs Cinder uses (notify-send, wl-copy/xclip, zenity/kdialog, xdg-open, libcurl) and how to install missing ones
+cinder --rescan       scan Discord again (normally automatic)
+cinder --update       git pull the checkout it was installed from and reinstall
+cinder --uninstall    remove Cinder, keep settings, themes and user plugins (--purge removes those too)
+```
+It execs Phoenix straight away while Phoenix and the runtime are unchanged; after either changes it rescans the binary first (2 to 3 minutes once per Discord build, with a notification; cached by hash in `~/.local/share/cinder/symbols-cache.json`). If the scan fails, Discord starts without Cinder and `cinder --status` says why (`launcher.log`). Only the main process loads Cinder (`CINDER_TARGET`); helpers stay unmodded. Phoenix points the `discord://` handler back at itself on start; Cinder restores it while it runs. Data and `vpcore.log` go to `$CINDER_DATA_DIR` (default `~/.local/share/cinder`); `CINDER_DIAG=1` logs how often the gateway hooks fire and what they cost.
+
+Working: the runtime, JS plugins, the gateway (incoming events and rewrites, via `from_utf8`'s GOT slot), the Cinder settings pages inside Discord's settings (Cinder, Plugins, Themes, plugin settings modals) and themes. Not yet on Linux (`vpcore.log` lists each as off): REST, instant event delivery, outgoing rewrites, message decorations and other rendering hooks, context-menu items, composer and chat-bar hooks, toasts. Win32 calls go through `runtime/platform/linux/` (a small `windows.h` shim, a MinHook-compatible hooker and desktop helpers: `notify-send`, `xdg-open`, `zenity`/`kdialog`, `wl-copy`/`xclip`).

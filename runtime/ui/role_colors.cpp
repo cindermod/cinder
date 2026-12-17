@@ -11,6 +11,7 @@
 // the way the leaf itself does (a later text_color replaces the earlier one). Speaking keeps
 // Phoenix's colour.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -67,10 +68,10 @@ int32_t color_for(const char* kind, u64 guild, u64 user) {
 }
 
 bool read_u64(u64 p, u64* out) {
-    __try { *out = *(const u64*)p; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { *out = *(const u64*)p; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool read_u8(u64 p, uint8_t* out) {
-    __try { *out = *(const uint8_t*)p; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { *out = *(const uint8_t*)p; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 u64 __fastcall row_hook(ARGS12) {

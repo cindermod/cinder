@@ -9,6 +9,8 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/deferred.h"
+#include <memory>
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -140,10 +142,14 @@ void put(const std::string& id, json full) {
 
 void emit(const json& rec) {
     if (!g_out || !cinder_setting_bool("MessageLogger", "logToFile", true)) return;
-    std::string line = rec.dump(-1, ' ', false, json::error_handler_t::replace);
-    fwrite(line.data(), 1, line.size(), g_out);
-    fputc('\n', g_out);
-    fflush(g_out);
+    // The write happens on Cinder's background thread: emit can run on Phoenix's gateway thread.
+    auto line = std::make_shared<std::string>(rec.dump(-1, ' ', false, json::error_handler_t::replace));
+    FILE* out = g_out;
+    cinder_defer([out, line] {
+        fwrite(line->data(), 1, line->size(), out);
+        fputc('\n', out);
+        fflush(out);
+    });
 }
 
 std::string now_iso() {
@@ -463,11 +469,7 @@ bool msglog_wants(const std::string& t) {
     return t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK";
 }
 
-std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
-    if (!msglog_wants(t)) return {};
-    // READY is read even while the plugin is off: the user's id decides which messages are their
-    // own once it is turned on (their own edits are never rewritten).
-    if (t != "READY" && !cinder_plugin_enabled("MessageLogger", true)) return {};
+static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
     json frame = json::parse(p, p + n, nullptr, false);
     std::lock_guard<std::mutex> lk(g_mu);
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
@@ -475,6 +477,24 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
         return {};
     }
     return process(t, frame);
+}
+
+// Runs on Phoenix's gateway thread, so only what can change the frame stays there. READY (Cinder
+// reads the user id from megabytes of JSON) and MESSAGE_CREATE (cached) never change it: they are
+// copied and parsed on Cinder's background thread. An edit or delete may be rewritten, so it is
+// handled here, after the queued messages are in the cache.
+std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
+    if (!msglog_wants(t)) return {};
+    // READY is read even while the plugin is off: the user's id decides which messages are their
+    // own once it is turned on (their own edits are never rewritten).
+    if (t != "READY" && !cinder_plugin_enabled("MessageLogger", true)) return {};
+    if (t == "READY" || t == "MESSAGE_CREATE") {
+        auto copy = std::make_shared<std::string>((const char*)p, n);
+        cinder_defer([t, copy] { handle(t, (const uint8_t*)copy->data(), copy->size()); });
+        return {};
+    }
+    cinder_defer_drain();
+    return handle(t, p, n);
 }
 
 MsgLogStats msglog_stats() {

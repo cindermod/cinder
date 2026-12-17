@@ -1,30 +1,42 @@
 // A "Cinder Settings" category in Phoenix's User Settings sidebar, with Cinder, Plugins and Themes
 // rows (Vencord adds its own section to Discord's settings the same way).
 //
-// Phoenix has a fixed set of 31 settings pages, so Cinder borrows the Staff Only category and its
-// pages (Experiments, Build Overrides, Developer Options), which only staff accounts see:
+// Phoenix has a fixed set of 31 settings pages (a u8 that Phoenix indexes tables with all over, so
+// new page ids would crash it), so Cinder borrows the Staff Only category and its pages
+// (Experiments, Build Overrides, Developer Options), which normally only staff accounts see.
+// Where they are visible anyway (staff, or Vendicated's Linux builds, which enable Experiments by
+// default), Experiments stays and Cinder takes the other two: "Cinder" (with themes) and "Plugins".
 //   - page_visible: the borrowed pages are visible,
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
 //     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
-// in their place too, or Cinder would have no settings UI there. Everything stays off unless
-// every piece is found. See docs/settings-injection-research.md.
+// in their place too, or Cinder would have no settings UI there (one can be kept: the Cinder
+// setting keepStaffPage). Everything stays off unless every piece is found. See
+// docs/settings-injection-research.md.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
+#include <filesystem>
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
+#include "core/settings.h"
+std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_symbol(const char* name);
 extern bool cinder_hook(const char* name, void* detour, void** orig);
+extern int64_t cinder_field(const char* name, int64_t baseline);
+extern uint8_t* cinder_exe_base();
 
 namespace {
 constexpr int kMaxPages = 3;
 const char* const kNames[kMaxPages] = {"Cinder", "Plugins", "Themes"};
 const char* const kIcons[kMaxPages] = {"Fire", "PuzzlePiece", "PaintbrushThin"};
+int g_keep_page = -1;   // the staff page left alone when the staff pages are visible (Experiments)
 const char kHeader[] = "Cinder Settings";
 constexpr uint8_t kDevOptions = 24;   // a page of the borrowed category (the patcher checks this id)
 
@@ -49,7 +61,7 @@ int32_t g_jump_old[kMaxPages] = {};
 int32_t g_jump_empty = 0;
 
 std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
-std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages, 2 = staff (stay out)
+std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages (decided on first use)
 std::atomic<int> g_shown{-1};           // Cinder page index on screen, -1 = none
 
 int index_of(uint8_t page) {
@@ -72,13 +84,24 @@ bool patch_rel32(int32_t* at, int32_t v) {
     return true;
 }
 
-// First time a borrowed page's visibility is asked: decide whether this account is staff.
+// First time a borrowed page's visibility is asked. Cinder takes all three pages (Cinder, Plugins,
+// Themes). An account that sees the staff pages can keep Experiments (setting Cinder.keepStaffPage);
+// Cinder then uses the other two and themes are part of the Cinder page.
 void decide(bool real_visible) {
     int expect = 0;
     // An account that already sees the borrowed pages (staff, or a build/experiment that shows
     // them) still gets the Cinder category: otherwise Cinder has no settings UI at all there.
     if (!g_mode.compare_exchange_strong(expect, 1)) return;
-    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
+    native_page_set_staff_visible(real_visible);
+    if (real_visible && cinder_setting_bool("Cinder", "keepStaffPage", false)) {
+        int keep = g_keep_page >= 0 ? g_keep_page : g_pages[0];
+        int n = 0;
+        for (int i = 0; i < g_npages; i++) if (g_pages[i] != keep) g_pages[n++] = g_pages[i];
+        g_npages = n;
+        vp_log("settings entry: the staff pages are visible, page %d stays, Cinder takes %d", keep, n);
+    } else if (real_visible) {
+        vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
+    }
     uint16_t* icons = (uint16_t*)cinder_symbol("settings_page_icons");
     for (int i = 0; i < g_npages; i++) {
         int icon = phoenix_icon(kIcons[i]);
@@ -89,6 +112,7 @@ void decide(bool real_visible) {
         }
         patch_rel32(g_jump + g_pages[i], g_jump_empty);
     }
+    native_page_set_themes_inline(g_npages < 3);
     vp_log("settings entry: Cinder category on (%d pages)", g_npages);
 }
 
@@ -117,7 +141,23 @@ uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
     return out;
 }
 
+// Development: a file "dev-page" in Cinder's data folder holding 0..2 makes the next page change in
+// Settings (opening it included) go to that Cinder tab, then the file is removed. For checking the
+// pages without clicking (screenshots); without the file nothing changes.
+int take_dev_page() {
+    std::filesystem::path f = std::filesystem::path(native_page_cinder_dir()) / "dev-page";
+    std::error_code ec;
+    if (!std::filesystem::exists(f, ec)) return -1;
+    int p = -1;
+    if (FILE* fp = fopen(f.string().c_str(), "r")) { if (fscanf(fp, "%d", &p) != 1) p = -1; fclose(fp); }
+    std::filesystem::remove(f, ec);
+    return p;
+}
 void hook_changed(uint8_t* state, void* cx) {
+    if (g_active) {   // before decide() too: Settings may report its first page before the sidebar
+        int dev = take_dev_page();
+        if (dev >= 0 && dev < g_npages) state[g_page_off] = g_pages[dev];
+    }
     if (ours()) {
         int i = index_of(state[g_page_off]);
         int was = g_shown.exchange(i);
@@ -128,6 +168,7 @@ void hook_changed(uint8_t* state, void* cx) {
 
 // The settings body: Cinder's pages are built from Phoenix's widgets. If that is off or fails,
 // the original runs and the jump-table patch gives the borrowed page an empty body.
+#ifdef _WIN32
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
     if (ours() && native_page_ready()) {
         int i = index_of(state[g_page_off]);
@@ -135,7 +176,20 @@ void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* windo
     }
     return g_dispatch(out, state, data, vt, window, cx);
 }
+#else
+// Linux: the dispatcher is a closure, (out, id, &{state, data, vtable, window, cx}).
+using DispatchLx = void* (*)(void* out, uint32_t id, void** caps);
+DispatchLx g_dispatch_lx = nullptr;
+void* hook_dispatch(void* out, uint32_t id, void** caps) {
+    if (ours() && native_page_ready()) {
+        int i = index_of(((uint8_t*)caps[0])[g_page_off]);
+        if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
+    }
+    return g_dispatch_lx(out, id, caps);
+}
+#endif
 
+#ifdef _WIN32
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
 // [rbx + disp32]` after `mov cl, byte ptr [rbx + page]` in on_page_changed the previous page.
 bool decode_offsets() {
@@ -174,11 +228,12 @@ const uint8_t* category_table() {
     return nullptr;
 }
 
+#endif
+
 // The category holding Developer Options (Staff Only), and its pages.
-bool find_category() {
-    const uint8_t* table = category_table();
+bool find_category(const uint8_t* table) {
     if (!table) return false;
-    __try {
+    SEH_TRY {
         for (int k = 0; k < 8 && !g_category; k++) {
             const uint8_t* e = table + 0x40 * k;
             const uint8_t* pages = *(const uint8_t* const*)(e + 0x30);
@@ -190,10 +245,11 @@ bool find_category() {
             g_category = e;
             for (size_t i = 0; i < n && g_npages < kMaxPages; i++) g_pages[g_npages++] = pages[i];
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
     return g_category && g_npages > 0;
 }
 
+#ifdef _WIN32
 // Body dispatcher: `movzx eax, byte ptr [r + PAGE_OFF]`, `lea rcx, [rip + table]`, `movsxd`.
 // Page 1 (Account) is drawn elsewhere, so its case only returns an Empty element:
 // `mov rcx, [rbp + out]; call Empty; nop; jmp merge`. Borrowed pages are pointed at that case.
@@ -227,6 +283,34 @@ bool find_jump_table() {
     }
     return false;
 }
+#endif
+#ifndef _WIN32
+// Linux: the patcher reads the layout with a disassembler and passes it as fields (see
+// _linux_settings in patcher/phxpatch.py). The jump table is only patched if every one of its 31
+// entries lands inside the dispatcher.
+bool layout_from_fields() {
+    int64_t page = cinder_field("settings_page_off", -1), prev = cinder_field("settings_prev_off", -1);
+    int64_t table = cinder_field("settings_category_table", -1), jump = cinder_field("settings_jump_table", -1);
+    if (page <= 0 || page > 0x10000 || prev <= 0 || prev > 0x10000 || table <= 0 || jump <= 0) return false;
+    g_page_off = (uint32_t)page;
+    g_prev_off = (uint32_t)prev;
+    uint8_t* exe = cinder_exe_base();
+    if (!find_category(exe + table)) return false;
+    g_jump = (int32_t*)(exe + jump);
+    const uint8_t* lo = cinder_symbol("settings_page_dispatch");
+    if (!lo) return false;
+    const uint8_t* hi = lo + 0x10000;
+    for (int p = 0; p < 31; p++) {
+        const uint8_t* t = (const uint8_t*)g_jump + g_jump[p];
+        if (t < lo || t >= hi) return false;
+    }
+    g_jump_empty = g_jump[1];
+    for (int k = 0; k < g_npages; k++) g_jump_old[k] = g_jump[g_pages[k]];
+    int64_t keep = cinder_field("settings_keep_page", -1);
+    if (keep >= 0 && keep < 31) g_keep_page = (int)keep;
+    return true;
+}
+#endif
 }  // namespace
 
 void settings_entry_install() {
@@ -234,7 +318,12 @@ void settings_entry_install() {
                                         "settings_category_header", "settings_page_icons", "settings_page_dispatch"};
     for (const char* s : kSyms)
         if (!cinder_symbol(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
-    if (!decode_offsets() || !find_category() || !find_jump_table()) {
+#ifdef _WIN32
+    bool layout = decode_offsets() && find_category(category_table()) && find_jump_table();
+#else
+    bool layout = layout_from_fields();
+#endif
+    if (!layout) {
         vp_log("settings entry: layout not recognised (page %#x, prev %#x, %d pages, table %p), no Cinder category",
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
@@ -248,8 +337,13 @@ void settings_entry_install() {
         return;
     }
     extern uint8_t* cinder_exe_base();
+#ifdef _WIN32
+    void** dispatch_orig = (void**)&g_dispatch;
+#else
+    void** dispatch_orig = (void**)&g_dispatch_lx;
+#endif
     if (native_page_init(cinder_exe_base()) &&
-        !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, (void**)&g_dispatch))
+        !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, dispatch_orig))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
     g_active = true;
 }

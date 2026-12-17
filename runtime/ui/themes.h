@@ -20,6 +20,9 @@ struct ThemeInfo {
 // theme resolver. Call once at startup, before Phoenix builds its first theme.
 bool themes_init(uint8_t* exe_base);
 bool themes_ready();
+// The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
+// with Phoenix's App*.
+uint32_t themes_token(void* app, const char* name, uint32_t fallback);
 
 // Re-reads the theme files and the enabled list (no colours change until themes_apply).
 void themes_reload();

@@ -87,13 +87,30 @@ function styleOf(type, p) {
 
 const clickFns = new Map();   // id -> handler, for the slot that registered it
 let nextClick = 1;
+// Click ids stay the same from one render to the next for the same element (the slot's prefix and
+// the element's place among its clickable ones): an unchanged slot then describes the same, is not
+// sent to the native side again (no rebuild, no redraw), and an element Phoenix still shows from
+// an earlier frame reports an id that is still registered.
+const clickIds = new Map();   // "<prefix>#<n>" -> id
+const clickKeys = new Map();  // id -> "<prefix>#<n>"
+let clickSeq = 0;
+function clickIdFor(key) {
+    let id = clickIds.get(key);
+    if (id === undefined) { id = nextClick++; clickIds.set(key, id); clickKeys.set(id, key); }
+    return id;
+}
+function forgetClick(id) {
+    clickFns.delete(id);
+    const key = clickKeys.get(id);
+    if (key !== undefined) { clickKeys.delete(id); clickIds.delete(key); }
+}
 
 // Text inputs: <input>/<textarea> become {t:"input"} nodes, each backed by a Phoenix text field
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
 let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
-// Hover: the native side reports the state it sees for each click id (ids are new each render), so
+// Hover: the native side reports the state it sees for each click id, so
 // what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
 // run when that changes.
 const hovered = new Set();
@@ -134,7 +151,7 @@ function handlers(p, clicks) {
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
     if (!ptr && !hv) return null;
     if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
-    const click = nextClick++;
+    const click = clickIdFor(inputPrefix + "#" + clickSeq++);
     clickFns.set(click, fns);
     clicks.push(click);
     return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
@@ -207,6 +224,7 @@ export function describe(tree, clicks = [], prefix = "") {
     inputSeq = 0;
     scrollSeq = 0;
     hoverSeq = 0;
+    clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
     // Elements gone from this slot are not hovered any more (React gives an unmounted element no
     // onMouseLeave either); forget them so one rendered there later starts unhovered.
@@ -256,7 +274,7 @@ export function removeSlotRenderer(slot, fn) {
     s.renderers.delete(fn);
     if (!s.renderers.size) {
         // Forget the slot: its clicks and inputs go, and a later slot of this name starts fresh.
-        for (const id of s.clicks) clickFns.delete(id);
+        for (const id of s.clicks) forgetClick(id);
         const prefix = prefixOf(slot, s);
         for (const id of inputFns.keys()) if (id.startsWith(prefix)) inputFns.delete(id);
         C.dropHookScope(prefix);
@@ -279,7 +297,8 @@ function renderSlot(name, s) {
         return describe(trees, clicks, prefix);
     });
     const json = d ? JSON.stringify(d) : "";
-    for (const id of s.clicks) clickFns.delete(id);
+    const now = new Set(clicks);
+    for (const id of s.clicks) if (!now.has(id)) forgetClick(id);
     s.clicks = clicks;
     if (json !== s.last) {
         s.last = json;
@@ -294,7 +313,7 @@ export function addSlotProvider(fn) { providers.set(fn, new Map()); schedule(); 
 export function removeSlotProvider(fn) {
     const had = providers.get(fn);
     providers.delete(fn);
-    for (const [name, s] of had ?? []) { for (const id of s.clicks) clickFns.delete(id); C.dropHookScope(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
+    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
 
 function renderProvider(fn, had) {
@@ -302,7 +321,7 @@ function renderProvider(fn, had) {
     try { want = fn(); } catch (e) { C.report?.("ui slots", e); return; }
     for (const [name, s] of had) {
         if (want?.has(name)) continue;
-        for (const id of s.clicks) clickFns.delete(id);
+        for (const id of s.clicks) forgetClick(id);
         C.dropHookScope(prefixOf(name, s));
         if (s.last) N.uiSet?.(name, "");
         had.delete(name);

@@ -14,6 +14,7 @@
 //     against ChatPaneView's type id before use.
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -57,6 +58,10 @@ constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move 
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
+// The two above and the mouse-down list as used: Windows' constants, or (Linux) the symbol map's
+// fields. Linux has no verified mouse-move offset, so onMouseEnter/Leave stay off there.
+size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate;
+bool g_hover_ok = true;
 
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
                                         uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
@@ -103,18 +108,18 @@ std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
 
-// ---- guarded memory access (no C++ objects in __try functions)
+// ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
-    __try { return *(const uint64_t*)p; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    SEH_TRY { return *(const uint64_t*)p; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 bool read_bytes(const uint8_t* p, void* out, size_t n) {
-    __try { memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { memcpy(out, p, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 long scan_type(const uint8_t* base, size_t len) {
-    __try {
+    SEH_TRY {
         for (size_t o = 0x10; o + 16 <= len; o += 8)
             if (memcmp(base + o, g_pane_type, 16) == 0) return (long)o;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return -1;
 }
 
@@ -146,13 +151,13 @@ bool loads(const uint8_t* exe, const uint8_t* fn, size_t len, uint32_t want) {
 
 // ---- running a command (Phoenix's own Edit / Reply), inside the listener
 uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window, uint8_t* shift, int shift_val) {
-    __try {
+    SEH_TRY {
         uint8_t saved = 0;
         if (shift && shift_val >= 0) { saved = *shift; *shift = (uint8_t)shift_val; }
         uintptr_t r = f(pane, app, id, window);
         if (shift && shift_val >= 0) *shift = saved;
         return r;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         g_failed = true;
         return (uintptr_t)-2;
     }
@@ -188,18 +193,18 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app) 
 }
 
 bool stop_guarded(void* app) {
-    __try { *((uint8_t*)app + kAppPropagate) = 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { *((uint8_t*)app + g_app_propagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
 Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
     Press p{};
-    __try {
+    SEH_TRY {
         p.clicks = *(const uint64_t*)(ev + kEvClicks);
         p.button = ev[kEvButton];
         p.hovered = ((hovered_t)g_fn[S_HOVERED])(hitbox, window);
         p.ok = true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return p;
 }
 
@@ -237,7 +242,7 @@ void (*g_ui_hover)(uint64_t id, bool on) = nullptr;
 std::unordered_map<uint64_t, bool> g_hovered;   // id -> hovered as last reported (UI thread only)
 std::atomic<int> g_move_logs{0};
 int hovered_guarded(const void* hitbox, void* window) {
-    __try { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    SEH_TRY { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     uint64_t id = (uint64_t)(uintptr_t)data;
@@ -263,7 +268,7 @@ void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
     if (!p.ok || !p.hovered) return;
-    __try { g_last_press = *(const uint64_t*)(ev + kEvPosition); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { g_last_press = *(const uint64_t*)(ev + kEvPosition); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, p.button == kButtonLeft ? 0 : 2, p.clicks);
     stop_guarded(app);
 }
@@ -275,26 +280,26 @@ void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbo
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
     if (!p.ok || !p.hovered || p.button == kButtonLeft) return;
-    __try { g_last_press = *(const uint64_t*)(ev + kEvPosition); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    SEH_TRY { g_last_press = *(const uint64_t*)(ev + kEvPosition); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, 2, p.clicks);
     stop_guarded(app);
 }
 const void* const kUiCtxPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_ctx_press, (void*)&ui_ctx_press, (void*)&ui_ctx_press};
 void add_ctx_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + kMouseDownList, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
 }
 
 struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + kMouseDownList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
 }
 bool wrap_guarded(void* sret, uint64_t id) {
-    __try {
+    SEH_TRY {
         WrapCtx c{id};
         return native_page_wrap(sret, &add_listener, &c);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -337,9 +342,40 @@ void click_actions_note_menu(uint8_t* ctx) {
     if (p && read_bytes(p, h, 0x20) && valid_handle(h)) note_pane(h, "message menu");
 }
 
+#ifdef __linux__
+// Clicks on plugin elements (ui_inject) on Linux, apart from message clicks: Phoenix's
+// Hitbox::is_hovered and the listener offsets from the symbol map (phxpatch _lx_listener_fields),
+// and Cinder's own push (Phoenix's Linux build allocates with malloc/free).
+static void* lx_alloc8(size_t align, size_t size) {
+    void* p = nullptr;
+    return posix_memalign(&p, align < sizeof(void*) ? sizeof(void*) : align, size) == 0 ? p : nullptr;
+}
+static void lx_free(void* p, size_t, size_t) { free(p); }
+static void plugin_clicks_linux() {
+    uint8_t* hovered = cinder_symbol_opt("click_hitbox_is_hovered");
+    int64_t down = cinder_field("listeners_mouse_down", kNoField), prop = cinder_field("app_propagate", kNoField);
+    if (!hovered || down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
+        vp_log("clicks: Hitbox::is_hovered or the listener offsets not found, plugin elements take no clicks");
+        return;
+    }
+    g_fn[S_HOVERED] = hovered;
+    g_mouse_down_list = (size_t)down;
+    g_app_propagate = (size_t)prop;
+    g_hover_ok = false;
+    g_alloc = &lx_alloc8;
+    g_dealloc = &lx_free;
+    g_push = &own_push;
+    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx)",
+           (unsigned long long)down, (unsigned long long)prop);
+}
+#endif
+
 bool click_actions_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
+#ifdef __linux__
+    plugin_clicks_linux();
+#endif
     char name[sizeof kPaneName - 1];
     for (uint8_t* id : {cinder_symbol_opt("chat_pane_type_id"), exe + kPaneTypeIdRva}) {
         if (id && read_bytes(id + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0) {
@@ -367,6 +403,8 @@ bool click_actions_install() {
     }
     if (g_fn[S_PUSH]) {
         g_push = (push_t)g_fn[S_PUSH];
+    } else if (g_push == &own_push && g_alloc && g_dealloc) {
+        // Linux: already Cinder's push with malloc/free (plugin_clicks_linux)
     } else {
         g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
         g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
@@ -392,24 +430,24 @@ bool click_actions_install() {
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
     if (!g_push || !g_fn[S_HOVERED]) return false;
     g_ui_press = handler;
-    __try {
+    SEH_TRY {
         uint8_t* inter = *(uint8_t**)(div + 8);
-        g_push(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
+        g_push(inter + g_mouse_down_list, (void*)(uintptr_t)id, kUiPressVtable);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
-    if (!g_push || !g_fn[S_HOVERED]) return false;
+    if (!g_push || !g_fn[S_HOVERED] || !g_hover_ok) return false;
     g_ui_hover = handler;
-    __try {
+    SEH_TRY {
         uint8_t* inter = *(uint8_t**)(div + 8);
         g_push(inter + kMouseMoveList, (void*)(uintptr_t)id, kUiMoveVtable);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -428,9 +466,9 @@ bool click_actions_last_press(float* x, float* y) {
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
     if (!g_push || !g_fn[S_HOVERED]) return false;
     g_ui_press = handler;
-    __try {
+    SEH_TRY {
         return native_page_wrap_bottom(sret, height, &add_ctx_listener, &id);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

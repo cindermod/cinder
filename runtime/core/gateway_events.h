@@ -13,3 +13,6 @@ std::string cinder_gateway_event_name(const uint8_t* p, size_t len);
 void cinder_gateway_set_injecting(bool on);
 // Keeps a frame alive like the replacements (Phoenix may borrow from it); returns its stable copy.
 const std::string* cinder_gateway_keep(std::string frame);
+// CINDER_DIAG: time spent per frame (by event type) on the gateway thread; report logs the totals.
+void cinder_gateway_diag(bool on);
+void cinder_gateway_diag_report();

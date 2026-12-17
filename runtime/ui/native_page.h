@@ -8,6 +8,10 @@ bool native_page_ready();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);
+// With only two pages (Cinder, Plugins), the themes go at the end of the Cinder page.
+void native_page_set_themes_inline(bool inline_);
+// The account sees Discord's staff pages (shows the "keep Experiments" switch).
+void native_page_set_staff_visible(bool visible);
 // Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
 void native_page_request_redraw();
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
@@ -15,6 +19,11 @@ void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Same for an absolutely positioned element: the wrapper is absolute at the bottom of the parent,
 // full width and `height` tall (see native_page.cpp).
+// Phoenix's Div size, and wrapping one of its Divs in place in a column (to append under it).
+size_t native_div_bytes();
+bool native_div_wrap_column(void* div);
+// Appends an AnyElement to one of Phoenix's Divs in place.
+bool native_div_append(void* div, void* any);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.

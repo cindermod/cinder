@@ -4,7 +4,10 @@
 #include "core/gateway_events.h"
 #include "core/js.h"
 #include "plugins/messageLogger/logger.h"
+#include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <vector>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -35,24 +38,85 @@ std::string event_name(const uint8_t* p, size_t len) {
 
 thread_local bool g_injecting = false;   // our own injected frame: already final
 
-const std::string* on_frame(const uint8_t* ptr, size_t len) {
-    if (g_injecting) return nullptr;   // our own frame: already in its final form
+// CINDER_DIAG: time Cinder spends on each frame on Phoenix's gateway thread, per event type.
+bool g_diag = false;
+struct DiagTime { unsigned n = 0; double total_us = 0, max_us = 0; size_t max_len = 0; };
+std::mutex g_diag_mu;
+std::unordered_map<std::string, DiagTime> g_diag_times;
+double g_diag_step[3];   // js rewrite, js event hand-off, MessageLogger (gateway thread only)
+double us_of(std::chrono::steady_clock::duration d) { return std::chrono::duration<double, std::micro>(d).count(); }
+
+// Top-level "s" (dispatch sequence) from the frame header, or -1. Phoenix writes t, s, op, d in
+// that order, so it sits in the first few dozen bytes.
+long long frame_seq(const uint8_t* p, size_t len) {
+    const char key[] = "\"s\":";
+    size_t lim = len < 96 ? len : 96;
+    const uint8_t* k = nullptr;
+    for (size_t i = 0; i + sizeof key - 1 <= lim; i++)
+        if (memcmp(p + i, key, sizeof key - 1) == 0) { k = p + i; break; }
+    if (!k) return -1;
+    long long v = 0; bool any = false;
+    for (const uint8_t* q = k + sizeof key - 1; q < p + lim && *q >= '0' && *q <= '9'; q++) { v = v * 10 + (*q - '0'); any = true; }
+    return any ? v : -1;
+}
+
+const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     std::string name = event_name(ptr, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
         vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
+    auto t0 = std::chrono::steady_clock::now();
     std::string js = cinder_js_gateway_rewrite(name, ptr, len);
     if (!js.empty()) {
         ptr = (const uint8_t*)js.data(); len = js.size();
         name = event_name(ptr, len);
     }
+    auto t1 = std::chrono::steady_clock::now();
     cinder_js_gateway_event(name, ptr, len);
+    auto t2 = std::chrono::steady_clock::now();
     std::string repl = msglog_on_event(name, ptr, len);
+    if (g_diag) {
+        g_diag_step[0] += us_of(t1 - t0); g_diag_step[1] += us_of(t2 - t1);
+        g_diag_step[2] += us_of(std::chrono::steady_clock::now() - t2);
+    }
     if (repl.empty()) repl = std::move(js);
     if (repl.empty()) return nullptr;
     vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
     return cinder_gateway_keep(std::move(repl));
+}
+
+// Phoenix checks some frames twice (on Linux, frames over 1 MiB pass two from_utf8 sites): the
+// same dispatch again (same sequence number and size, right after) is not handed to plugins a
+// second time but gets the same answer, so a rewrite applies to whichever parse Phoenix keeps.
+const std::string* on_frame(const uint8_t* ptr, size_t len) {
+    if (g_injecting) return nullptr;   // our own frame: already in its final form
+    static std::mutex mu;
+    static long long last_seq = -1;
+    static size_t last_len = 0;
+    static const std::string* last_repl = nullptr;
+    long long seq = frame_seq(ptr, len);
+    if (seq > 0) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (seq == last_seq && len == last_len) return last_repl;
+    }
+    const std::string* r;
+    if (g_diag) {
+        auto t0 = std::chrono::steady_clock::now();
+        r = on_frame_once(ptr, len);
+        double us = us_of(std::chrono::steady_clock::now() - t0);
+        std::lock_guard<std::mutex> lk(g_diag_mu);
+        DiagTime& t = g_diag_times[event_name(ptr, len)];
+        t.n++; t.total_us += us;
+        if (us > t.max_us) { t.max_us = us; t.max_len = len; }
+    } else {
+        r = on_frame_once(ptr, len);
+    }
+    if (seq > 0) {
+        std::lock_guard<std::mutex> lk(mu);
+        last_seq = seq; last_len = len; last_repl = r;
+    }
+    return r;
 }
 }  // namespace
 
@@ -64,4 +128,19 @@ const std::string* cinder_gateway_keep(std::string frame) {
     g_kept.push_back(std::move(frame));
     if (g_kept.size() > kKeptFrames) g_kept.pop_front();   // deque keeps element addresses stable on push/pop at the ends
     return &g_kept.back();
+}
+
+void cinder_gateway_diag(bool on) { g_diag = on; }
+void cinder_gateway_diag_report() {
+    std::lock_guard<std::mutex> lk(g_diag_mu);
+    std::vector<std::pair<std::string, DiagTime>> v(g_diag_times.begin(), g_diag_times.end());
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.total_us > b.second.total_us; });
+    double all = 0; unsigned n = 0;
+    for (auto& [k, t] : v) { all += t.total_us; n += t.n; }
+    vp_log("diag: time in Cinder on the gateway thread: %u frames, %.1f ms total (js rewrite %.1f, js hand-off %.1f, "
+           "MessageLogger %.1f ms)", n, all / 1000, g_diag_step[0] / 1000, g_diag_step[1] / 1000, g_diag_step[2] / 1000);
+    for (size_t i = 0; i < v.size() && i < 8; i++)
+        vp_log("diag:   %-28s n=%-5u total %8.2f ms  avg %7.1f us  max %8.1f us (%zu bytes)", v[i].first.c_str(),
+               v[i].second.n, v[i].second.total_us / 1000, v[i].second.total_us / v[i].second.n, v[i].second.max_us,
+               v[i].second.max_len);
 }

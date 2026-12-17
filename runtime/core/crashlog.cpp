@@ -1,7 +1,8 @@
 // Logs fatal-looking exceptions (access violations etc.) with the module and offset where they
 // happened, so a Phoenix crash caused by a hook leaves a trace in vpcore.log. First-chance:
-// handled exceptions (our own __try blocks) are logged too, at most a few times.
+// handled exceptions (our own SEH_TRY blocks) are logged too, at most a few times.
 #include <windows.h>
+#include "core/seh.h"
 #include <cstdint>
 #include <cstdio>
 extern void vp_log(const char* fmt, ...);
@@ -39,7 +40,7 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
     int shown = 0;
     for (int i = 0; i < 64 && shown < 8; i++) {
         uint64_t v;
-        __try { v = sp[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+        SEH_TRY { v = sp[i]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { break; }
         MEMORY_BASIC_INFORMATION mi;
         if (v < 0x10000 || !VirtualQuery((void*)v, &mi, sizeof mi)) continue;
         if (!(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) continue;
