@@ -34,7 +34,8 @@ static std::vector<const NativeHelper*>& native_helpers() {
     static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
     return list;
 }
-NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f) : plugin(p), name(n), fn(f) {
+NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f, bool portable)
+    : plugin(p), name(n), fn(f), portable(portable) {
     native_helpers().push_back(this);
 }
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name) {

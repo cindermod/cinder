@@ -1,10 +1,16 @@
 // MessageLogger: keeps recent messages from the gateway in memory, writes a record
-// to msglog.jsonl when one is deleted or edited, and (optionally) rewrites the
-// gateway frame so Phoenix keeps showing the message:
-//   MESSAGE_DELETE  -> MESSAGE_UPDATE with the cached message + "deleted" marker
-//   MESSAGE_UPDATE  -> same update with the previous text appended
+// to msglog.jsonl when one is deleted or edited, and keeps a deleted message in chat:
+//   MESSAGE_DELETE  -> MESSAGE_UPDATE with the cached message (red word markers when the paint
+//                      hook is live; a deleted message cannot be edited any more)
+//   MESSAGE_UPDATE  -> passed through unchanged. The edit history is kept here and drawn under
+//                      the message by index.tsx (a message accessory), never written into the
+//                      message's text: Phoenix's edit box starts from that text, so history in it
+//                      would be sent to Discord with the next edit. Only the editsInContent
+//                      fallback (off by default, other people's messages only) still writes it.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+// msglog_guard_outgoing strips any history text Cinder wrote from an outgoing message body.
 #include "plugins/messageLogger/logger.h"
+#include "core/plugins.h"
 #include "core/settings.h"
 #include <chrono>
 #include <cstdio>
@@ -23,6 +29,7 @@
 #include "json.hpp"
 
 using json = nlohmann::json;
+void vp_log(const char* fmt, ...);
 
 namespace {
 
@@ -41,6 +48,42 @@ FILE* g_out = nullptr;
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
+
+// Every text Cinder wrote into a message's content instead of Discord's: the whole content it put
+// there and, for the editsInContent fallback, the history prefix in front of the real text. The
+// outgoing guard strips exactly these, nothing that merely looks like them. Newest last, bounded.
+struct Written { std::string id, full, prefix, original; };
+std::deque<Written> g_written;
+constexpr size_t kMaxWritten = 2000;
+void note_written(const std::string& id, const std::string& full, const std::string& prefix, const std::string& original) {
+    if (full == original) return;
+    g_written.push_back({id, full, prefix, original});
+    if (g_written.size() > kMaxWritten) g_written.pop_front();
+}
+
+// Settings, with Vencord's names and defaults (index.tsx). showDeleted is Cinder's old name for
+// logDeletes and is still honoured when set.
+bool opt(const char* key, bool def) { return cinder_setting_bool("MessageLogger", key, def); }
+bool log_deletes() { return opt("logDeletes", opt("showDeleted", true)); }
+bool log_edits() { return opt("logEdits", true); }
+bool edits_in_content() { return opt("editsInContent", false); }
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids.
+bool listed(const char* key, const std::string& id) {
+    if (id.empty()) return false;
+    json v = cinder_setting("MessageLogger", key);
+    if (!v.is_string()) return false;
+    const std::string s = v.get<std::string>();
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t comma = s.find(',', pos);
+        std::string part = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        size_t a = part.find_first_not_of(" \t\r\n"), b = part.find_last_not_of(" \t\r\n");
+        if (a != std::string::npos && part.substr(a, b - a + 1) == id) return true;
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return false;
+}
 
 std::string str(const json& j, const char* k) {
     auto it = j.find(k);
@@ -66,6 +109,14 @@ json trim(const json& d) {
         if (!at.empty()) m["attachments"] = at;
     }
     return m;
+}
+
+// The message without Cinder's own fields, as Phoenix may see it.
+json clean(const json& full) {
+    json d = full;
+    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off", "_cinder_in_content", "_cinder_marked"})
+        d.erase(k);
+    return d;
 }
 
 Cached* find(const std::string& id) {
@@ -115,12 +166,15 @@ bool own_message(const json& msg) {
     return a && !g_self_id.empty() && str(*a, "id") == g_self_id;
 }
 
+// Vencord's ignore settings. ignoreSelf (default false): the user's own messages get their edit
+// history and stay when deleted, like everyone else's (shown, never written into their text).
 bool ignored(const json& msg) {
+    if (listed("ignoreChannels", str(msg, "channel_id")) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
-    if (cinder_setting_bool("MessageLogger", "ignoreBots", true) && a->value("bot", false)) return true;
-    if (cinder_setting_bool("MessageLogger", "ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
-    return false;
+    if (opt("ignoreBots", true) && a->value("bot", false)) return true;
+    if (opt("ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
+    return listed("ignoreUsers", str(*a, "id"));
 }
 
 std::string one_line(std::string s, size_t max) {
@@ -262,17 +316,36 @@ std::string mark_lines(const std::string& s, Mark mark, const char* suffix = "")
     return out;
 }
 
-// Old versions first (oldest at the top), each faded with "(edited)", then the current text.
-std::string compose(const json& hist, const std::string& current, bool deleted) {
+// An edit history entry: {content, timestamp} (Vencord's editHistory), or a bare string.
+std::string hist_text(const json& h) {
+    if (h.is_object()) return str(h, "content");
+    return h.is_string() ? h.get<std::string>() : std::string();
+}
+
+// The editsInContent fallback's text in front of the current content: each old version, oldest
+// first, ending in "(edited)" (faded by render.cpp when the paint hook is live).
+std::string history_prefix(const json& hist) {
     std::string out;
-    if (!g_styled) {   // Vencord's order: each old version above, ending in "(edited)"
-        for (const json& h : hist) out += "-# " + one_line(h.get<std::string>(), 300) + " (edited)\n";
-        out += current;
-        if (deleted) out = (out.empty() ? std::string() : out + "\n") + "-# \xF0\x9F\x97\x91\xEF\xB8\x8F deleted";
-        return out;
-    }
-    for (const json& h : hist) out += mark_lines(h.get<std::string>(), kMarkOld, "(edited)") + "\n";
-    return out + (deleted ? mark_lines(current, kMarkDeleted) : current);
+    for (const json& h : hist)
+        out += g_styled ? mark_lines(hist_text(h), kMarkOld, "(edited)") + "\n"
+                        : "-# " + one_line(hist_text(h), 300) + " (edited)\n";
+    return out;
+}
+
+// The editsInContent fallback: only for other people's messages, only once the user's id is known.
+bool history_in_content(const json& msg) {
+    return edits_in_content() && !g_self_id.empty() && !own_message(msg);
+}
+
+// The content for a cached message as Phoenix should show it now (deleted marker, fallback history),
+// noted for the outgoing guard.
+std::string content_for(const std::string& id, Cached* c, bool deleted) {
+    json hist = c->full.value("_cinder_in_content", false) ? c->full.value("_cinder_history", json::array()) : json::array();
+    if (!hist.is_array()) hist = json::array();
+    std::string prefix = history_prefix(hist);
+    std::string out = prefix + (deleted && g_styled ? mark_lines(c->original, kMarkDeleted) : c->original);
+    note_written(id, out, prefix, c->original);
+    return out;
 }
 
 // Returns a replacement frame, or empty if the frame should pass through untouched.
@@ -287,17 +360,18 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
         emit(rec);
         return {};
     }
-    if (ignored(c->full)) return {};
+    if (ignored(c->full) || !log_deletes()) return {};
     rec["message"] = trim(c->full);
     rec["message"]["content"] = c->original;
     emit(rec);
     g_stats.deletes_logged++;
-    if (!cinder_setting_bool("MessageLogger", "showDeleted", true) || c->full.value("_cinder_deleted", false)) return {};
-    json d = c->full;
-    d.erase("_cinder_deleted");
-    d.erase("_cinder_history");
-    d["content"] = compose(c->full.value("_cinder_history", json::array()), c->original, true);
+    if (c->full.value("_cinder_deleted", false)) return {};
+    // The fallback's history stays in a deleted message only where it was already in its content.
+    if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
+    c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
+    json d = clean(c->full);
+    d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
     g_stats.frames_rewritten++;
@@ -331,22 +405,28 @@ std::string process(const std::string& t, const json& frame) {
         for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
         if (before == after) return {};
         c->original = after;
-        if (ignored(c->full)) return {};
+        // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
+        // the content any more unless the fallback below writes it again.
+        c->full.erase("_cinder_in_content");
+        if (ignored(c->full) || !log_edits()) return {};
         json rec = {{"type", "edit"}, {"at", now_iso()}, {"id", id}, {"channel_id", str(d, "channel_id")},
                     {"before", before}, {"after", after}, {"message", trim(c->full)}};
         if (d.contains("edited_timestamp")) rec["edited_timestamp"] = d["edited_timestamp"];
         emit(rec);
         g_stats.edits_logged++;
+        // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
         json hist = c->full.value("_cinder_history", json::array());
-        hist.push_back(before);
+        json at = d.value("edited_timestamp", json());
+        hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
         c->full["_cinder_history"] = hist;
-        if (!cinder_setting_bool("MessageLogger", "showEdits", true)) return {};
-        // Never put the history into the user's own message: Phoenix's edit box starts from the
-        // stored content, so editing it again would send the old versions to Discord as part of
-        // the new text. Logged above, shown as Discord shows it.
-        if (own_message(c->full) || g_self_id.empty()) return {};
+        // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
+        // edit box starts from the stored content, so history there would be sent to Discord with
+        // the next edit. The editsInContent fallback (off by default) writes it into other people's
+        // messages only, which the user cannot edit.
+        if (!history_in_content(c->full)) return {};
+        c->full["_cinder_in_content"] = true;
         json nd = d;
-        nd["content"] = compose(hist, after, false);
+        nd["content"] = content_for(id, c, false);
         json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", nd}};
         if (frame.contains("s")) out["s"] = frame["s"];
         g_stats.frames_rewritten++;
@@ -407,11 +487,6 @@ MsgLogStats msglog_stats() {
 void msglog_set_styled(bool on) { g_styled = on; }
 
 namespace {
-json clean(const json& full) {
-    json d = full;
-    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off"}) d.erase(k);
-    return d;
-}
 std::string dump_frame(const char* t, const json& d) {
     return json({{"t", t}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
 }
@@ -427,7 +502,7 @@ std::string msglog_message_json(const std::string& id) {
     for (const json& h : d.value("_cinder_history", json::array()))
         hist.push_back(h.is_object() ? h : json{{"content", h}});
     d["editHistory"] = hist;
-    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off"}) d.erase(k);
+    d = clean(d);
     d["content"] = c->original;
     return d.dump(-1, ' ', false, json::error_handler_t::replace);
 }
@@ -461,8 +536,10 @@ std::string msglog_toggle_highlight(const std::string& id) {
     if (!c || !c->full.value("_cinder_deleted", false)) return {};
     bool off = !c->full.value("_cinder_hl_off", false);
     c->full["_cinder_hl_off"] = off;
+    // Without the paint hook the red is index.tsx's label, which reads the flag: nothing to send.
+    if (!c->full.value("_cinder_marked", false)) return {};
     json d = clean(c->full);
-    d["content"] = compose(c->full.value("_cinder_history", json::array()), c->original, !off);
+    d["content"] = content_for(id, c, !off);
     return dump_frame("MESSAGE_UPDATE", d);
 }
 
@@ -471,6 +548,8 @@ std::string msglog_clear_history(const std::string& id) {
     Cached* c = find(id);
     if (!c) return {};
     if (c->full.value("_cinder_deleted", false)) {
+        // Vencord: a deleted message leaves the chat. Forgotten here at once (its label and history
+        // go on the next draw); the MESSAGE_DELETE removes the row where Cinder can inject it.
         json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
         if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
         g_order.erase(c->lru);
@@ -478,6 +557,10 @@ std::string msglog_clear_history(const std::string& id) {
         return dump_frame("MESSAGE_DELETE", d);
     }
     c->full.erase("_cinder_history");
+    // The history is drawn from the cache, so it is gone on the next draw. Only the fallback's
+    // history in the content needs a frame to take it out again.
+    if (!c->full.value("_cinder_in_content", false)) return {};
+    c->full.erase("_cinder_in_content");
     json d = clean(c->full);
     d["content"] = c->original;
     return dump_frame("MESSAGE_UPDATE", d);
@@ -487,11 +570,80 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    json d = c->full;
-    d.erase("_cinder_deleted");
-    d.erase("_cinder_history");
+    json d = clean(c->full);
     d["content"] = content;
-    return json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}}).dump(-1, ' ', false, json::error_handler_t::replace);
+    return dump_frame("MESSAGE_UPDATE", d);
+}
+
+std::string msglog_entries_json(const std::string& channel_id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    json out = json::object();
+    for (const auto& [id, c] : g_cache) {
+        bool deleted = c.full.value("_cinder_deleted", false);
+        json hist = c.full.value("_cinder_history", json::array());
+        if (!deleted && hist.empty()) continue;
+        if (str(c.full, "channel_id") != channel_id) continue;
+        json e = json::object();
+        json edits = json::array();
+        if (!c.full.value("_cinder_in_content", false))   // else the fallback already shows it
+            for (const json& h : hist) edits.push_back(h.is_object() ? h : json{{"content", hist_text(h)}});
+        e["edits"] = edits;
+        e["deleted"] = deleted;
+        e["label"] = deleted && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
+        out[id] = e;
+    }
+    return out.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+namespace {
+// "/api/v9/channels/1/messages/2?x" -> {"1", "2"}; {"1", ""} for ".../channels/1/messages".
+bool message_path(const std::string& path, std::string* channel, std::string* message) {
+    std::vector<std::string> seg;
+    std::string p = path.substr(0, path.find('?'));
+    size_t pos = 0;
+    while (pos < p.size()) {
+        size_t sl = p.find('/', pos);
+        if (sl == std::string::npos) sl = p.size();
+        if (sl > pos) seg.push_back(p.substr(pos, sl - pos));
+        pos = sl + 1;
+    }
+    for (size_t i = 0; i + 2 < seg.size(); i++) {
+        if (seg[i] != "channels" || seg[i + 2] != "messages") continue;
+        if (i + 4 < seg.size()) return false;   // .../messages/<id>/reactions etc.
+        *channel = seg[i + 1];
+        *message = i + 3 < seg.size() ? seg[i + 3] : std::string();
+        return true;
+    }
+    return false;
+}
+} // namespace
+
+std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
+    std::string channel, message;
+    if (!message_path(path, &channel, &message)) return {};
+    bool patch = method == "PATCH" && !message.empty(), post = method == "POST" && message.empty();
+    if (!patch && !post) return {};
+    if (body.find("content") == std::string::npos) return {};
+    json j = json::parse(body, nullptr, false);
+    if (!j.is_object() || !j.contains("content") || !j["content"].is_string()) return {};
+    std::string content = j["content"].get<std::string>(), was = content;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (auto it = g_written.rbegin(); it != g_written.rend(); ++it) {
+            if (patch && it->id != message) continue;
+            if (content == it->full) { content = it->original; break; }
+            if (!it->prefix.empty() && content.compare(0, it->prefix.size(), it->prefix) == 0) {
+                content.erase(0, it->prefix.size());
+                break;
+            }
+        }
+        if (content == was) return {};
+        g_stats.outgoing_stripped++;
+    }
+    vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s (message %s)",
+           was.size() - content.size(), method.c_str(), patch ? "edit" : "message", patch ? message.c_str() : "new");
+    j["content"] = content;
+    return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 void msglog_remember(const json& messages) {
@@ -511,3 +663,48 @@ void msglog_mark_own_delete(const std::string& id) {
     if (g_own_deletes.size() > 500) g_own_deletes.clear();
     g_own_deletes.insert(id);
 }
+
+// ---- Helpers for index.tsx (VencordNative.pluginHelpers.MessageLogger) -------------------------
+// They only touch the cache above, so they are portable (macOS included). A frame for Phoenix
+// (Windows: native.cpp's injector) is sent where Cinder can inject one; the drawn history and the
+// "deleted" label need none, index.tsx draws them again from the cache.
+namespace {
+bool (*g_injector)(const std::string& frame) = nullptr;
+
+std::string arg_id(const json& args) {
+    if (!args.is_array() || args.empty()) return {};
+    return args[0].is_string() ? args[0].get<std::string>() : args[0].dump();
+}
+void send(const std::string& frame) {
+    if (!frame.empty() && g_injector) g_injector(frame);
+}
+// toggleHighlight(messageId): Vencord's "Toggle Deleted Highlight".
+json h_toggle(const json& args) { send(msglog_toggle_highlight(arg_id(args))); return true; }
+// clearHistory(messageId): Vencord's clearMessageHistory (the edits go; a deleted message leaves).
+json h_clear(const json& args) { send(msglog_clear_history(arg_id(args))); return true; }
+// historyIds(channelId): the cached messages of a channel that have history (deleted or edited).
+json h_ids(const json& args) { return msglog_history_ids(arg_id(args)); }
+// entries(channelId): {id: {edits: [{content, timestamp}], deleted, label}} for drawing.
+json h_entries(const json& args) { return json::parse(msglog_entries_json(arg_id(args)), nullptr, false); }
+// remember(messages): channel history Phoenix loaded over REST.
+json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0]); return nullptr; }
+// ownDelete(messageId): the user is deleting the message (index.tsx's httpRequest).
+json h_own_delete(const json& args) { msglog_mark_own_delete(arg_id(args)); return nullptr; }
+// guardOutgoing(method, path, body): the body without Cinder's history text, or null if unchanged.
+json h_guard(const json& args) {
+    if (!args.is_array() || args.size() < 3 || !args[0].is_string() || !args[1].is_string()) return nullptr;
+    std::string body = args[2].is_string() ? args[2].get<std::string>() : args[2].dump();
+    std::string out = msglog_guard_outgoing(args[0].get<std::string>(), args[1].get<std::string>(), body);
+    if (out.empty()) return nullptr;
+    return json::parse(out, nullptr, false);
+}
+NativeHelper h1{"MessageLogger", "toggleHighlight", h_toggle, true};
+NativeHelper h2{"MessageLogger", "clearHistory", h_clear, true};
+NativeHelper h3{"MessageLogger", "historyIds", h_ids, true};
+NativeHelper h4{"MessageLogger", "entries", h_entries, true};
+NativeHelper h5{"MessageLogger", "remember", h_remember, true};
+NativeHelper h6{"MessageLogger", "ownDelete", h_own_delete, true};
+NativeHelper h7{"MessageLogger", "guardOutgoing", h_guard, true};
+} // namespace
+
+void msglog_set_injector(bool (*fn)(const std::string& frame)) { g_injector = fn; }

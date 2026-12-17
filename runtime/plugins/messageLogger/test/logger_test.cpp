@@ -1,78 +1,214 @@
-// Offline test: feed synthetic gateway frames to the message logger and check the rewrites.
+// Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
+// the history kept for drawing, the outgoing guard and the settings' defaults.
 #include "plugins/messageLogger/logger.h"
+#include "core/plugins.h"
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 void vp_log(const char*, ...) {}
+using json = nlohmann::json;
 static int fails = 0;
 static std::string feed(const char* t, const std::string& frame) {
     return msglog_on_event(t, (const uint8_t*)frame.data(), frame.size());
 }
 static void check(bool c, const char* what) { printf("%s %s\n", c ? "ok  " : "FAIL", what); if (!c) fails++; }
+static json parse(const std::string& s) { return json::parse(s, nullptr, false); }
+static json entry(const char* channel, const char* id) {
+    json e = parse(msglog_entries_json(channel));
+    return e.is_object() && e.contains(id) ? e[id] : json();
+}
+static void settings(const char* opts) {
+    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
+    fclose(f);
+    Sleep(1100);   // the settings file is re-read when its time changes
+}
+static std::string create(const char* id, const char* author, const char* content, bool bot = false) {
+    json d = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"author", {{"id", author}, {"username", "u"}}}};
+    if (bot) d["author"]["bot"] = true;
+    return feed("MESSAGE_CREATE", json({{"t", "MESSAGE_CREATE"}, {"op", 0}, {"d", d}}).dump());
+}
+static std::string edit(const char* id, const char* author, const char* content, bool bot = false) {
+    json d = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"edited_timestamp", "2026-12-14T02:00:00Z"},
+              {"author", {{"id", author}, {"username", "u"}}}};
+    if (bot) d["author"]["bot"] = true;
+    return feed("MESSAGE_UPDATE", json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}}).dump());
+}
+static std::string del(const char* id) {
+    return feed("MESSAGE_DELETE", json({{"t", "MESSAGE_DELETE"}, {"op", 0}, {"d", {{"id", id}, {"channel_id", "900"}}}}).dump());
+}
+static std::string content_of(const std::string& frame) {
+    json j = parse(frame);
+    return j.is_object() && j["d"].contains("content") ? j["d"]["content"].get<std::string>() : std::string("<none>");
+}
+static std::string guard(const char* method, const char* path, const json& body) {
+    std::string r = msglog_guard_outgoing(method, path, body.dump());
+    return r.empty() ? std::string("<unchanged>") : parse(r)["content"].get<std::string>();
+}
+// "key: { ... default: X," in index.tsx -> "X"
+static std::string tsx_default(const std::string& tsx, const char* key) {
+    size_t k = tsx.find(std::string("    ") + key + ": {");
+    if (k == std::string::npos) return "<missing>";
+    size_t d = tsx.find("default: ", k), end = tsx.find("},", k);
+    if (d == std::string::npos || d > end) return "<no default>";
+    size_t e = tsx.find_first_of(",\n", d);
+    return tsx.substr(d + 9, e - d - 9);
+}
+
 int main() {
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
     msglog_open(L"msglog_test.jsonl");
     feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
+
+    // ---- Defaults (empty settings file): Vencord's -------------------------------------------
+    {
+        std::ifstream in("..\\index.tsx");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        std::string tsx = ss.str();
+        check(tsx_default(tsx, "logDeletes") == "true" && tsx_default(tsx, "logEdits") == "true" &&
+              tsx_default(tsx, "inlineEdits") == "true" && tsx_default(tsx, "ignoreBots") == "true" &&
+              tsx_default(tsx, "ignoreSelf") == "false" && tsx_default(tsx, "ignoreUsers") == "\"\"" &&
+              tsx_default(tsx, "ignoreChannels") == "\"\"" && tsx_default(tsx, "ignoreGuilds") == "\"\"",
+              "index.tsx: Vencord's settings and defaults (ignoreSelf false, ignoreBots true, inlineEdits true)");
+        check(tsx.find("\"Whether to ignore messages by yourself\"") != std::string::npos, "index.tsx: Vencord's ignoreSelf description");
+        check(tsx_default(tsx, "editsInContent") == "false", "index.tsx: the content fallback is off by default");
+    }
+    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete"}) {
+        const NativeHelper* n = cinder_native_helper("MessageLogger", h);
+        if (!n || !n->portable) { check(false, h); }
+    }
+    check(true, "native helpers registered and portable (macOS can call them)");
+
+    // ---- Other people's messages ----------------------------------------------------------------
     check(feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","s":5,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800","content":"hello there","timestamp":"2026-12-14T01:00:00Z","author":{"id":"42","username":"alice","global_name":"Alice"},"attachments":[{"id":"1","filename":"cat.png","url":"https://cdn/cat.png","size":123}],"embeds":[],"mentions":[{"id":"7"}]}})J").empty(), "create passes through");
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"112","channel_id":"901","content":"dm text","author":{"id":"43","username":"bob"}}})J");
     check(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"111","channel_id":"900","embeds":[{"type":"image"}]}})J").empty(), "unfurl passes through");
-    std::string e = feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","s":6,"op":0,"d":{"id":"111","channel_id":"900","content":"hello there (edited)","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J");
-    auto ej = nlohmann::json::parse(e, nullptr, false);
-    check(!ej.is_discarded() && ej["t"] == "MESSAGE_UPDATE" && ej["s"] == 6 &&
-          ej["d"]["content"] == "-# hello there (edited)\nhello there (edited)", "edit shows old text above");
+    check(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","s":6,"op":0,"d":{"id":"111","channel_id":"900","content":"hello there (edited)","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J").empty(),
+          "edit passes through untouched (history is drawn, not written)");
+    json e = entry("900", "111");
+    check(e.is_object() && e["edits"].size() == 1 && e["edits"][0]["content"] == "hello there" &&
+          e["edits"][0]["timestamp"] == "2026-12-14T01:01:00Z" && e["deleted"] == false,
+          "edit history kept for drawing: old text + time of the edit");
+    json mj = parse(msglog_message_json("111"));
+    check(mj["content"] == "hello there (edited)" && mj["editHistory"].size() == 1 && !mj.contains("_cinder_history"), "message json: Vencord's editHistory");
     std::string d = feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","s":7,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800"}})J");
-    auto dj = nlohmann::json::parse(d, nullptr, false);
+    json dj = parse(d);
     check(!dj.is_discarded() && dj["t"] == "MESSAGE_UPDATE" && dj["s"] == 7 && dj["d"]["id"] == "111" &&
           dj["d"]["author"]["username"] == "alice" && dj["d"]["attachments"].size() == 1 &&
-          !dj["d"].contains("_cinder_history") && !dj["d"].contains("_cinder_deleted") &&
-          dj["d"]["content"].get<std::string>().find("-# hello there (edited)\nhello there (edited)\n-# ") == 0, "delete becomes update");
-    printf("     %s\n", dj.dump().c_str());
+          !dj["d"].contains("_cinder_history") && !dj["d"].contains("_cinder_deleted") && !dj["d"].contains("_cinder_marked") &&
+          dj["d"]["content"] == "hello there (edited)", "delete becomes update, content unchanged (no paint hook)");
+    e = entry("900", "111");
+    check(e["deleted"] == true && e["label"] == true && e["edits"].size() == 1, "deleted: drawn label + history");
     check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"111","channel_id":"900"}})J").empty(), "second delete passes through");
-    check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"999","channel_id":"900"}})J").empty(), "uncached delete passes through");
+    check(del("999").empty(), "uncached delete passes through");
     feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["112"],"channel_id":"901"}})J");
     feed("MESSAGE_CREATE", "{broken json");
     feed("PRESENCE_UPDATE", R"J({"t":"PRESENCE_UPDATE","d":{}})J");
-    // settings: turn showDeleted off -> delete passes through
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"113","channel_id":"900","content":"x","author":{"id":"44","username":"c"}}})J");
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
-    fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":false}}})", f); fclose(f);
-    Sleep(1100);
-    check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"113","channel_id":"900"}})J").empty(), "showDeleted=false respected");
-    // own message: the edit is logged but the frame is left alone (the edit box starts from it)
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"114","channel_id":"900","content":"mine","author":{"id":"41","username":"me"}}})J");
-    check(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"114","channel_id":"900","content":"mine2","author":{"id":"41","username":"me"}}})J").empty(), "own edit not rewritten");
-    MsgLogStats s = msglog_stats();
-    printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu\n",
-           s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten);
-    check(s.deletes_logged == 4 && s.deletes_uncached == 1 && s.edits_logged == 2 && s.parse_errors == 1 && s.frames_rewritten == 2, "stats");
-    // styled mode (paint hook live): old versions above, invisible line-end markers, no text badges
-    f = _wfopen(L"settings_test.json", L"wb");
-    fputs(R"({"plugins":{"MessageLogger":{"enabled":true,"showDeleted":true}}})", f); fclose(f);
-    Sleep(1100);
+
+    // ---- The user's own messages: history recorded and drawn, the frame never touched ---------
+    create("114", "41", "mine");
+    check(edit("114", "41", "mine2").empty() && edit("114", "41", "mine3").empty(), "own edits pass through untouched");
+    e = entry("900", "114");
+    check(e.is_object() && e["edits"].size() == 2 && e["edits"][0]["content"] == "mine" && e["edits"][1]["content"] == "mine2",
+          "own edits: history recorded (ignoreSelf off by default)");
+    msglog_mark_own_delete("114");
+    json od = parse(del("114"));
+    check(od["t"] == "MESSAGE_CREATE" && od["d"]["content"] == "mine3", "own delete: added back, content exactly Discord's");
+
+    // bots are ignored by default
+    create("115", "50", "b1", true);
+    edit("115", "50", "b2", true);
+    check(entry("900", "115").is_null(), "ignoreBots by default");
+
+    // ---- Clear Message History / Toggle Deleted Highlight -------------------------------------
+    std::string cleared = msglog_clear_history("114");
+    check(parse(cleared)["t"] == "MESSAGE_DELETE" && entry("900", "114").is_null(), "clear deleted: forgotten at once, MESSAGE_DELETE to inject");
+    create("116", "42", "a");
+    edit("116", "42", "b");
+    check(!entry("900", "116").is_null(), "116 has history");
+    check(msglog_clear_history("116").empty() && entry("900", "116").is_null() && !msglog_menu_state("116").edited,
+          "clear edits: gone from the drawn history, no frame needed");
+    check(msglog_toggle_highlight("111").empty() && entry("900", "111")["label"] == false, "toggle highlight (no paint hook): label off");
+    msglog_toggle_highlight("111");
+    check(entry("900", "111")["label"] == true, "toggle highlight again: label on");
+
+    // ---- Old setting name still honoured ------------------------------------------------------
+    create("113", "44", "x");
+    settings(R"("showDeleted":false)");
+    check(del("113").empty(), "showDeleted=false respected");
+    settings(R"("logDeletes":false)");
+    create("117", "44", "x");
+    check(del("117").empty(), "logDeletes=false respected");
+
+    // ---- The editsInContent fallback: other people's messages only ------------------------------
+    settings(R"("editsInContent":true)");
+    create("130", "42", "v1");
+    check(content_of(edit("130", "42", "v2")) == "-# v1 (edited)\nv2", "fallback: other's edit written above");
+    check(entry("900", "130")["edits"].empty(), "fallback: not drawn twice");
+    create("131", "41", "o1");
+    check(edit("131", "41", "o2").empty(), "fallback: own edit still never rewritten");
+    check(entry("900", "131")["edits"].size() == 1, "fallback: own edit drawn instead");
+
+    // ---- Outgoing guard ---------------------------------------------------------------------------
+    check(guard("PATCH", "/api/v9/channels/900/messages/130", {{"content", "-# v1 (edited)\nv2 more"}}) == "v2 more", "guard: PATCH strips Cinder's prefix");
+    check(guard("PATCH", "/channels/900/messages/130", {{"content", "-# v1 (edited)\nv2"}}) == "v2", "guard: whole rewritten content -> Discord's");
+    check(guard("PATCH", "/channels/900/messages/130", {{"content", "v2"}}) == "<unchanged>", "guard: clean content untouched");
+    check(guard("PATCH", "/channels/900/messages/130", {{"content", "-# v0 (edited)\nv2"}}) == "<unchanged>", "guard: look-alike text untouched");
+    check(guard("PATCH", "/channels/900/messages/131", {{"content", "-# v1 (edited)\nx"}}) == "<unchanged>", "guard: another message's prefix untouched on PATCH");
+    std::string post = msglog_guard_outgoing("POST", "/channels/900/messages", json({{"content", "-# v1 (edited)\nhey"}, {"nonce", "5"}}).dump());
+    check(parse(post)["content"] == "hey" && parse(post)["nonce"] == "5", "guard: POST strips it, rest of the body kept");
+    check(msglog_guard_outgoing("PUT", "/channels/900/messages/130/reactions/x/@me", "{\"content\":\"-# v1 (edited)\\n\"}").empty() &&
+          msglog_guard_outgoing("POST", "/channels/900/messages", "not json").empty(), "guard: other routes and bodies untouched");
+    check(content_of(msglog_clear_history("130")) == "v2" && entry("900", "130").is_null(), "fallback: clear restores Discord's text");
+
+    // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
+    settings("");
     msglog_set_styled(true);
     const std::string M = "\xE2\x80\x8C", D = "\xEF\xB8\x8E";   // after each word: ZWNJ = old version, VS15 = deleted
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"120","channel_id":"900","content":"line one\nline two","author":{"id":"45","username":"d"}}})J");
-    auto se = nlohmann::json::parse(feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"120","channel_id":"900","content":"new","author":{"id":"45","username":"d"}}})J"), nullptr, false);
-    check(!se.is_discarded() && se["d"]["content"] == HIST + "new", "styled edit: old version above, faded markers");
-    auto sd = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"120","channel_id":"900"}})J"), nullptr, false);
-    check(!sd.is_discarded() && sd["d"]["content"] == HIST + "new" + D, "styled delete: red marker, no badge line");
+    create("120", "45", "line one\nline two");
+    check(edit("120", "45", "new").empty(), "styled: edit passes through");
+    check(entry("900", "120")["edits"][0]["content"] == "line one\nline two", "styled: history drawn");
+    check(content_of(del("120")) == "new" + D, "styled delete: red markers, no history in the content");
+    check(entry("900", "120")["label"] == false, "styled delete: no label (the red is painted)");
+    check(content_of(msglog_toggle_highlight("120")) == "new", "styled toggle: markers off");
+    check(content_of(msglog_toggle_highlight("120")) == "new" + D, "styled toggle: markers on");
+    check(guard("PATCH", "/channels/900/messages/120", {{"content", "new" + D}}) == "new", "guard: marked deleted content -> Discord's");
+    settings(R"("editsInContent":true)");
+    create("125", "45", "line one\nline two");
+    check(content_of(edit("125", "45", "new")) == HIST + "new", "styled fallback: old version above, faded markers");
+    check(content_of(del("125")) == HIST + "new" + D, "styled fallback delete: red marker, history kept");
+    check(guard("PATCH", "/channels/900/messages/125", {{"content", HIST + "new!"}}) == "new!", "guard: styled prefix stripped");
+    create("126", "41", "line one\nline two");
+    edit("126", "41", "new");
+    msglog_mark_own_delete("126");
+    check(content_of(del("126")) == "new" + D, "own deleted message: never any history in it");
     // markdown syntax and URLs keep working
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"121","channel_id":"900","content":"# big https://x.y/z","author":{"id":"45","username":"d"}}})J");
-    auto su = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"121","channel_id":"900"}})J"), nullptr, false);
-    check(!su.is_discarded() && su["d"]["content"] == "# big" + D + " https://x.y/z", "heading kept, URL left alone");
-    // code blocks, inline code, emoji
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"122","channel_id":"900","content":"see `a b` now \ud83d\ude00\n```js\nlet x = 1;\n```\nend","author":{"id":"45","username":"d"}}})J");
-    auto sc = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"122","channel_id":"900"}})J"), nullptr, false);
-    check(!sc.is_discarded() && sc["d"]["content"] == "see" + D + " `a" + D + " b" + D + "` now" + D + " \xF0\x9F\x98\x80\n```js\nlet x = 1;" + D + "\n```\nend" + D,
+    create("121", "45", "# big https://x.y/z");
+    check(content_of(del("121")) == "# big" + D + " https://x.y/z", "heading kept, URL left alone");
+    create("122", "45", "see `a b` now \xF0\x9F\x98\x80\n```js\nlet x = 1;\n```\nend");
+    check(content_of(del("122")) == "see" + D + " `a" + D + " b" + D + "` now" + D + " \xF0\x9F\x98\x80\n```js\nlet x = 1;" + D + "\n```\nend" + D,
           "fences untouched, code lines marked at the end, code span marked inside, emoji unmarked");
-    feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"123","channel_id":"900","content":"**bold** ~~x~~ **","author":{"id":"45","username":"d"}}})J");
-    auto sb = nlohmann::json::parse(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"123","channel_id":"900"}})J"), nullptr, false);
-    check(!sb.is_discarded() && sb["d"]["content"] == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
+    create("123", "45", "**bold** ~~x~~ **");
+    check(content_of(del("123")) == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
+
+    // ---- Vencord's ignore lists -------------------------------------------------------------------
+    settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
+    create("140", "46", "x");
+    edit("140", "46", "y");
+    check(entry("900", "140").is_null(), "ignoreUsers");
+
+    MsgLogStats s = msglog_stats();
+    printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
+           s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
+    check(s.parse_errors == 1 && s.deletes_uncached == 1 && s.outgoing_stripped == 5, "stats");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }
