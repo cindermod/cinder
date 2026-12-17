@@ -18,12 +18,14 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <vector>
 
 void vp_log(const char* fmt, ...);
 
 namespace {
 
-NSString* const kKey = @"cinder.notify";   // userInfo key: the notification's Cinder id
+NSString* const kKey = @"cinder.notify";     // userInfo key: the notification's Cinder id
+NSString* const kToken = @"cinder.process";  // userInfo key: which Cinder process posted it
 
 std::mutex g_mu;
 std::map<uint64_t, std::function<void()>> g_click;   // by Cinder id; the newest 64
@@ -33,21 +35,32 @@ uint64_t g_next_id = 1;
 struct Orig { IMP present = nullptr, respond = nullptr; };
 std::map<Class, Orig> g_orig;   // under g_mu
 IMP g_orig_set_delegate = nullptr;
-std::atomic<bool> g_installed{false};
+std::atomic<bool> g_install_requested{false};
+std::atomic<bool> g_installed{false};   // set on the main thread
+// Ids restart at 1 in every process: a notification left from an earlier run (still in
+// Notification Center) carries another token, and its click is dropped.
+const uint64_t g_token = (((uint64_t)arc4random() << 32) | arc4random()) >> 2;   // fits a signed plist integer
 std::atomic<int> g_passed{0};
 std::atomic<int> g_logged_status{-1};   // the authorization status last logged
 std::atomic<bool> g_asked{false};       // Cinder asked for authorization in this process
 std::atomic<bool> g_said_denied{false};
+std::atomic<bool> g_said_not_hooked{false};
+std::atomic<bool> g_said_presented{false};
 
 typedef void (*PresentFn)(id, SEL, UNUserNotificationCenter*, UNNotification*, void (^)(UNNotificationPresentationOptions));
 typedef void (*RespondFn)(id, SEL, UNUserNotificationCenter*, UNNotificationResponse*, void (^)(void));
 SEL sel_present() { return @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:); }
 SEL sel_respond() { return @selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:); }
 
-// The Cinder id of a notification, or 0 for one that isn't Cinder's.
-uint64_t cinder_id(UNNotification* n) {
-    id v = n.request.content.userInfo[kKey];
-    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber*)v unsignedLongLongValue] : 0;
+// Whether a notification is Cinder's; its id goes to *nid, 0 when an earlier process posted it.
+bool is_cinder(UNNotification* n, uint64_t* nid) {
+    NSDictionary* info = n.request.content.userInfo;
+    id v = info[kKey], t = info[kToken];
+    if (!v) return false;
+    bool ours = [v isKindOfClass:[NSNumber class]] && [t isKindOfClass:[NSNumber class]] &&
+                [(NSNumber*)t unsignedLongLongValue] == g_token;
+    *nid = ours ? [(NSNumber*)v unsignedLongLongValue] : 0;
+    return true;
 }
 
 Orig orig_for(id self) {
@@ -63,12 +76,13 @@ void note_passed(const char* what, id self) {
 }
 
 void present_cinder(void (^done)(UNNotificationPresentationOptions)) {
+    if (!g_said_presented.exchange(true)) vp_log("notify: a Cinder notification shown while Discord is in front");
     done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound);
 }
 
 void respond_cinder(uint64_t nid, UNNotificationResponse* r, void (^done)(void)) {
     std::function<void()> fn;
-    if ([r.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
+    if (nid && [r.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (auto it = g_click.find(nid); it != g_click.end()) { fn = std::move(it->second); g_click.erase(it); }
     }
@@ -78,14 +92,16 @@ void respond_cinder(uint64_t nid, UNNotificationResponse* r, void (^done)(void))
 }
 
 void hooked_present(id self, SEL cmd, UNUserNotificationCenter* c, UNNotification* n, void (^done)(UNNotificationPresentationOptions)) {
-    if (cinder_id(n)) return present_cinder(done);
+    uint64_t nid;
+    if (is_cinder(n, &nid)) return present_cinder(done);
     note_passed("presentation", self);
     if (IMP f = orig_for(self).present) ((PresentFn)f)(self, cmd, c, n, done);
     else done(UNNotificationPresentationOptionNone);   // what the system does when there is no such method
 }
 
 void hooked_respond(id self, SEL cmd, UNUserNotificationCenter* c, UNNotificationResponse* r, void (^done)(void)) {
-    if (uint64_t nid = cinder_id(r.notification)) return respond_cinder(nid, r, done);
+    uint64_t nid;
+    if (is_cinder(r.notification, &nid)) return respond_cinder(nid, r, done);
     note_passed("response", self);
     if (IMP f = orig_for(self).respond) ((RespondFn)f)(self, cmd, c, r, done);
     else done();
@@ -123,7 +139,7 @@ void patch_delegate_class(id delegate) {
 
 }  // namespace
 
-// Cinder's own delegate, only when Phoenix has none (see ensure_delegate_on_main). Empty:
+// Cinder's own delegate, only when Phoenix has none (see install_on_main). Empty:
 // patch_delegate_class gives it the two methods.
 @interface CinderNotifyDelegate : NSObject <UNUserNotificationCenterDelegate>
 @end
@@ -132,6 +148,25 @@ void patch_delegate_class(id delegate) {
 
 namespace {
 CinderNotifyDelegate* g_own_delegate = nil;
+
+// Phoenix removes all of Discord's delivered notifications as it starts, just before it sets its
+// delegate: notifications wait (on the main thread) until that has happened, or 5 s have passed.
+struct Waiting { NSString* title; NSString* body; uint64_t nid; };
+std::vector<Waiting> g_waiting;   // main thread
+bool g_ready = false;             // main thread
+void request_when_allowed(NSString* title, NSString* body, uint64_t nid);
+
+// On the main thread, as a task of its own (after the one that set the delegate, which may still
+// be clearing notifications).
+void set_ready() {
+    if (g_ready) return;
+    g_ready = true;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        std::vector<Waiting> w;
+        w.swap(g_waiting);
+        for (Waiting& n : w) request_when_allowed(n.title, n.body, n.nid);
+    });
+}
 
 // On the main thread.
 void install_on_main() {
@@ -145,25 +180,28 @@ void install_on_main() {
     IMP hook = imp_implementationWithBlock(^(id obj, id<UNUserNotificationCenterDelegate> d) {
         patch_delegate_class(d);
         ((void (*)(id, SEL, id))g_orig_set_delegate)(obj, @selector(setDelegate:), d);
+        if (d && d != (id)g_own_delegate) set_ready();
     });
     g_orig_set_delegate = method_setImplementation(m, hook);
+    g_installed = true;
     // No delegate of Cinder's here: a click that launched Discord waits for Phoenix's delegate,
     // and must not be taken by another one first.
     if (id current = center.delegate) {
         vp_log("notify: Phoenix's delegate is %s", class_getName(object_getClass(current)));
         center.delegate = current;   // through the hook: patches its class, and the center sees the new methods
+        return;
     }
-    g_installed = true;
-}
-
-// At the first notification, on the main thread: Phoenix has had time to set its delegate. If it
-// has none, Cinder's own gets the clicks (a later setDelegate: of Phoenix's replaces it).
-void ensure_delegate_on_main() {
-    UNUserNotificationCenter* center = [UNUserNotificationCenter currentNotificationCenter];
-    if (center.delegate) return;
-    vp_log("notify: Phoenix has no notification delegate, Cinder sets its own");
-    g_own_delegate = [CinderNotifyDelegate new];   // the center holds its delegate weakly
-    center.delegate = g_own_delegate;
+    // Still none after 5 s: Cinder's own gets the clicks (a later setDelegate: of Phoenix's
+    // replaces it), and waiting notifications go out.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (g_ready) return;
+        if (!center.delegate) {
+            vp_log("notify: Phoenix has no notification delegate, Cinder sets its own");
+            g_own_delegate = [CinderNotifyDelegate new];   // the center holds its delegate weakly
+            center.delegate = g_own_delegate;
+        }
+        set_ready();
+    });
 }
 
 void post_request(NSString* title, NSString* body, uint64_t nid) {
@@ -171,7 +209,7 @@ void post_request(NSString* title, NSString* body, uint64_t nid) {
     content.title = title;
     content.body = body;
     content.sound = [UNNotificationSound defaultSound];
-    content.userInfo = @{kKey: @(nid)};
+    content.userInfo = @{kKey: @(nid), kToken: @(g_token)};
     NSString* ident = [NSString stringWithFormat:@"cinder.%d.%llu", (int)getpid(), (unsigned long long)nid];
     UNNotificationRequest* req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:req withCompletionHandler:^(NSError* err) {
@@ -184,31 +222,9 @@ void forget(uint64_t nid) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_click.erase(nid);
 }
-}  // namespace
 
-// From install_hooks (main_mac.cpp): patch the delegate as early as possible, so a click on a
-// notification from an earlier Cinder process never reaches Phoenix's delegate.
-void notify_mac_install() {
-    dispatch_async(dispatch_get_main_queue(), ^{ install_on_main(); });
-}
-
-void cinder_notify(const std::string& title_utf8, const std::string& body_utf8, std::function<void()> on_click) {
-    if (!g_installed.load()) {
-        static std::once_flag once;
-        std::call_once(once, [] { vp_log("notify: off (hooks are off)"); });
-        return;
-    }
-    static std::once_flag delegate_once;
-    std::call_once(delegate_once, [] { dispatch_async(dispatch_get_main_queue(), ^{ ensure_delegate_on_main(); }); });
-    NSString* title = [[NSString alloc] initWithBytes:title_utf8.data() length:title_utf8.size() encoding:NSUTF8StringEncoding] ?: @"Cinder";
-    NSString* body = [[NSString alloc] initWithBytes:body_utf8.data() length:body_utf8.size() encoding:NSUTF8StringEncoding] ?: @"";
-    uint64_t nid;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        nid = g_next_id++;
-        if (on_click) g_click[nid] = std::move(on_click);
-        while (g_click.size() > 64) g_click.erase(g_click.begin());
-    }
+// Posts when Discord may show notifications; asks once while that is undetermined.
+void request_when_allowed(NSString* title, NSString* body, uint64_t nid) {
     [[UNUserNotificationCenter currentNotificationCenter] getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings* s) {
         int status = (int)s.authorizationStatus;
         if (g_logged_status.exchange(status) != status) vp_log("notify: authorization status %d", status);
@@ -237,4 +253,40 @@ void cinder_notify(const std::string& title_utf8, const std::string& body_utf8, 
         }
         }
     }];
+}
+}  // namespace
+
+// From install_hooks (main_mac.cpp): patch the delegate as early as possible, so a click on a
+// notification from an earlier Cinder process never reaches Phoenix's delegate.
+void notify_mac_install() {
+    g_install_requested = true;
+    dispatch_async(dispatch_get_main_queue(), ^{ install_on_main(); });
+}
+
+void cinder_notify(const std::string& title_utf8, const std::string& body_utf8, std::function<void()> on_click) {
+    if (!g_install_requested.load()) {
+        static std::once_flag once;
+        std::call_once(once, [] { vp_log("notify: off (hooks are off)"); });
+        return;
+    }
+    NSString* title = [[NSString alloc] initWithBytes:title_utf8.data() length:title_utf8.size() encoding:NSUTF8StringEncoding] ?: @"Cinder";
+    NSString* body = [[NSString alloc] initWithBytes:body_utf8.data() length:body_utf8.size() encoding:NSUTF8StringEncoding] ?: @"";
+    uint64_t nid;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        nid = g_next_id++;
+        if (on_click) g_click[nid] = std::move(on_click);
+        while (g_click.size() > 64) g_click.erase(g_click.begin());
+    }
+    // On the main thread, behind install_on_main (queued first by notify_mac_install), so a
+    // notification from a plugin's start() isn't lost while the install is still waiting.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!g_installed.load()) {
+            if (!g_said_not_hooked.exchange(true)) vp_log("notify: off (the notification center could not be hooked)");
+            forget(nid);
+            return;
+        }
+        if (g_ready) request_when_allowed(title, body, nid);
+        else g_waiting.push_back({title, body, nid});
+    });
 }
