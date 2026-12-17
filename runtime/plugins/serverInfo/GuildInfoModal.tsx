@@ -3,12 +3,13 @@
  * records keep Discord's own (snake_case) field names; the camelCase ones are tried first.
  */
 
+import { Settings } from "@api/Settings";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { useAwaiter } from "@utils/react";
-import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState } from "@webpack/common";
 
 import { UserRow } from "./UserRow";
 
@@ -36,6 +37,10 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
 
     const [currentTab, setCurrentTab] = useState(Tabs.ServerInfo);
 
+    const banner = field(guild, "banner", "banner");
+    const bannerUrl = banner
+        ? `https://cdn.discordapp.com/banners/${guild.id}/${banner}.${String(banner).startsWith("a_") ? "gif" : "png"}?size=1024`
+        : null;
     const icon = field(guild, "icon", "icon");
     const iconUrl = icon
         ? `https://cdn.discordapp.com/icons/${guild.id}/${icon}.${String(icon).startsWith("a_") ? "gif" : "png"}?size=128`
@@ -90,6 +95,14 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                 </TabBar>
             }
         >
+            {bannerUrl && currentTab === Tabs.ServerInfo && (
+                // Vencord: 334px high, 240:135 (the banner's own 16:9, so nothing is cropped).
+                <img
+                    src={bannerUrl}
+                    style={{ width: 594, height: 334 }}
+                    onClick={() => openImageModal({ url: bannerUrl, width: 1024 })}
+                />
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {currentTab === Tabs.ServerInfo && <ServerInfoTab guild={guild} />}
                 {currentTab === Tabs.Friends && <UserList guild={guild} ids={RelationshipStore.getFriendIDs()} setCount={setFriendCount} />}
@@ -100,9 +113,21 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
     );
 }
 
+// owner may be a plain REST user (UserUtils.getUser), so the avatar URL is built here.
+function avatarUrl(user: any, size: number) {
+    return user.avatar
+        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${String(user.avatar).startsWith("a_") ? "gif" : "png"}?size=${size}`
+        : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
+}
+
 function Owner({ owner }: { owner: any; }) {
     return (
-        <div style={{ display: "flex", flexDirection: "row" }}>
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 3 }}>
+            <img
+                src={avatarUrl(owner, 128)}
+                style={{ width: 20, height: 20, borderRadius: "50%" }}
+                onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
+            />
             <span style={{ background: "rgba(88, 101, 242, 0.3)", color: "#c9cdfb", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
             </span>
@@ -119,8 +144,11 @@ function ServerInfoTab({ guild }: { guild: any; }) {
 
     const joinedAt = field(guild, "joinedAt", "joined_at");
     const vanity = field(guild, "vanityURLCode", "vanity_url_code");
+    // Vencord counts GuildChannelStore's channels: the ones you can see (all of them with
+    // ShowHiddenChannels), threads not included.
+    const showHidden = Settings.plugins.ShowHiddenChannels?.enabled;
     const channels = Object.values(ChannelStore.getMutableGuildChannelsForGuild(guild.id) ?? {})
-        .filter((c: any) => !c.isThread?.()).length;
+        .filter((c: any) => !c.isThread?.() && (showHidden || PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c))).length;
 
     const Fields = {
         "Server Owner": owner ? <Owner owner={owner} /> : "Loading...",
