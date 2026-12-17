@@ -1,0 +1,135 @@
+// core/symbols.cpp without Phoenix: the map parser, lookups, the head check and fields.
+//   sh test/symbols_test.sh [map.json ...]   (from runtime/; Linux or macOS)
+// Each map given (e.g. an installed vp-symbols.json) is also read with the parser symbols.cpp used
+// before (substring search, kept below as old_*), and every symbol and field must read the same.
+#include "core/symbols.h"
+#include <MinHook.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include "json.hpp"
+
+// What symbols.cpp links against, stubbed.
+void vp_log(const char* fmt, ...) { (void)fmt; }
+uint8_t* cinder_exe_hi() { return nullptr; }
+MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
+MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
+
+// The parser symbols.cpp used until the map was parsed with nlohmann (for the differential check).
+static bool old_find_symbol(const std::string& json, const char* name, uintptr_t& rva, std::string& head) {
+    std::string key = std::string("\"") + name + "\"";
+    size_t at = json.find(key);
+    if (at == std::string::npos) return false;
+    size_t r = json.find("\"rva\"", at), h = json.find("\"head\"", at);
+    if (r == std::string::npos || h == std::string::npos) return false;
+    rva = strtoull(json.c_str() + json.find(':', r) + 1, nullptr, 10);
+    size_t q1 = json.find('"', json.find(':', h) + 1), q2 = json.find('"', q1 + 1);
+    head = json.substr(q1 + 1, q2 - q1 - 1);
+    return rva != 0 && !head.empty();
+}
+static bool old_field(const std::string& json, const char* name, int64_t& out) {
+    size_t at = json.find("\"fields\"");
+    if (at == std::string::npos) return false;
+    std::string key = std::string("\"") + name + "\":";
+    size_t k = json.find(key, at);
+    if (k == std::string::npos) return false;
+    const char* p = json.c_str() + k + key.size();
+    while (*p == ' ') p++;
+    char* end = nullptr;
+    long long v = strtoll(p, &end, 10);
+    if (end == p) return false;
+    out = v;
+    return true;
+}
+
+// A fake image: lookups only add the rva to it; the head check reads the bytes there.
+static uint8_t g_image[0x100];
+
+static void differential(const char* path) {
+    std::ifstream f(path);
+    if (!f) { fprintf(stderr, "%s: cannot read\n", path); g_fail++; return; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string text = ss.str();
+    nlohmann::json j = nlohmann::json::parse(text);
+    cinder_symbols_load(text, g_image);
+    size_t n = 0;
+    for (auto& [name, e] : j["symbols"].items()) {
+        uintptr_t rva = 0;
+        std::string head;
+        CHECK(old_find_symbol(text, name.c_str(), rva, head));
+        CHECK(cinder_symbol_head(name.c_str()) == head);
+        CHECK(cinder_symbol_unchecked(name.c_str()) == g_image + rva);
+        n++;
+    }
+    size_t nf = 0;
+    for (auto& [name, v] : j["fields"].items()) {
+        int64_t old = 0;
+        CHECK(old_field(text, name.c_str(), old));
+        CHECK(cinder_field(name.c_str(), kNoField) == old);
+        nf++;
+    }
+    CHECK(std::string(cinder_build()) == j.value("version", std::string()));
+    printf("%s: %zu symbols and %zu fields read the same as before\n", path, n, nf);
+}
+
+int main(int argc, char** argv) {
+    // Lookups, the head check, and symbols vs fields as separate names.
+    memcpy(g_image + 0x10, "\x55\x48\x89\xe5", 4);
+    cinder_symbols_load(R"({"version": "phoenix-2.0.999",
+        "fields": {"ui_div": 136, "neg": -8},
+        "symbols": {"ui_div": {"rva": 16, "head": "554889e5"},
+                    "moved": {"rva": 16, "head": "90909090"},
+                    "no_head": {"rva": 32},
+                    "zero": {"rva": 0, "head": "55"},
+                    "odd": {"rva": 16, "head": "554"}}})", g_image);
+    CHECK(std::string(cinder_build()) == "phoenix-2.0.999");
+    CHECK(cinder_symbol("ui_div") == g_image + 0x10);
+    CHECK(cinder_symbol_opt("ui_div") == g_image + 0x10);
+    CHECK(cinder_symbol("moved") == nullptr);               // bytes differ on this build
+    CHECK(cinder_symbol_unchecked("moved") == g_image + 0x10);
+    CHECK(cinder_symbol_head("moved") == "90909090");
+    CHECK(cinder_symbol_opt("no_head") == nullptr);
+    CHECK(cinder_symbol_opt("zero") == nullptr);
+    CHECK(cinder_symbol_opt("odd") == nullptr);
+    CHECK(cinder_symbol_opt("absent") == nullptr);
+    CHECK(cinder_field("ui_div", 1) == 136);
+    CHECK(cinder_field("neg", 1) == -8);
+    CHECK(cinder_field("absent", 1) == kNoField);           // not the baseline build
+    CHECK(!cinder_is_baseline());
+    // A name that is only a field, written before the symbols: the old parser found the field's
+    // name, then took the next symbol's "rva" and "head" as its own.
+    const char* clash = R"({"fields": {"only_field": 5}, "symbols": {"y": {"rva": 16, "head": "55"}}})";
+    uintptr_t rva = 0;
+    std::string head;
+    CHECK(old_find_symbol(clash, "only_field", rva, head) && rva == 16);   // the old bug
+    cinder_symbols_load(clash, g_image);
+    CHECK(cinder_symbol_opt("only_field") == nullptr);
+    CHECK(cinder_symbol_opt("y") == g_image + 0x10);
+    // Fields first, symbols after (the old parser needed "fields" after "symbols").
+    cinder_symbols_load(R"({"fields": {"x": 7}, "symbols": {"x": {"rva": 16, "head": "55"}}, "version": "phoenix-2.0.101321"})", g_image);
+    CHECK(cinder_symbol("x") == g_image + 0x10);
+    CHECK(cinder_field("x", 1) == 7);
+    // The baseline build: a field the map lacks is the caller's baseline value.
+    CHECK(cinder_is_baseline());
+    CHECK(cinder_field("absent", 42) == 42);
+    // Not JSON: no symbols, no crash.
+    cinder_symbols_load("{\"symbols\": {\"a\": ", g_image);
+    CHECK(cinder_symbol_opt("a") == nullptr);
+    CHECK(*cinder_build() == 0);
+#ifdef __linux__
+    CHECK(cinder_symbol_opt("rust_dealloc") != nullptr);    // built in on Linux, never in the map
+#endif
+
+    for (int i = 1; i < argc; i++) differential(argv[i]);
+    printf("%d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? 1 : 0;
+}

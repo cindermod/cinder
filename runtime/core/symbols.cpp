@@ -6,23 +6,44 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <string_view>
+#include "json.hpp"
 
 void vp_log(const char* fmt, ...);
 
-// --- tiny lookup in our own generated JSON: "name": {"rva": N, "head": "hex"}
+// The map, parsed once by cinder_symbols_load: {"version": "...", "symbols": {name: {"rva": N,
+// "head": "hex"}}, "fields": {name: N}} (patcher/update.py, patcher/linux.py, mac_symbols.build_map).
+// Symbols and fields are separate namespaces: a field never answers a symbol lookup.
 struct Symbol { uintptr_t rva = 0; std::string head; };
+static std::map<std::string, Symbol, std::less<>> g_syms;
+static std::map<std::string, int64_t, std::less<>> g_fields;
+static std::string g_build;
 
-static bool find_symbol(const std::string& json, const char* name, Symbol& out) {
-    std::string key = std::string("\"") + name + "\"";
-    size_t at = json.find(key);
-    if (at == std::string::npos) return false;
-    size_t r = json.find("\"rva\"", at), h = json.find("\"head\"", at);
-    if (r == std::string::npos || h == std::string::npos) return false;
-    out.rva = strtoull(json.c_str() + json.find(':', r) + 1, nullptr, 10);
-    size_t q1 = json.find('"', json.find(':', h) + 1), q2 = json.find('"', q1 + 1);
-    out.head = json.substr(q1 + 1, q2 - q1 - 1);
-    return out.rva != 0 && !out.head.empty();
+static bool find_symbol(const char* name, Symbol& out) {
+    auto it = g_syms.find(std::string_view(name));
+    if (it == g_syms.end()) return false;
+    out = it->second;
+    return true;
+}
+
+static void parse_map(const std::string& text) {
+    g_syms.clear(); g_fields.clear(); g_build.clear();
+    nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
+    if (auto v = j.find("version"); v != j.end() && v->is_string()) g_build = v->get<std::string>();
+    if (auto s = j.find("symbols"); s != j.end() && s->is_object())
+        for (auto& [name, e] : s->items()) {
+            if (!e.is_object()) continue;
+            auto r = e.find("rva"), h = e.find("head");
+            if (r == e.end() || h == e.end() || !r->is_number_unsigned() || !h->is_string()) continue;
+            Symbol sym{r->get<uintptr_t>(), h->get<std::string>()};
+            if (sym.rva && !sym.head.empty() && sym.head.size() % 2 == 0) g_syms.emplace(name, std::move(sym));
+        }
+    if (auto f = j.find("fields"); f != j.end() && f->is_object())
+        for (auto& [name, v] : f->items())
+            if (v.is_number_integer()) g_fields.emplace(name, v.get<int64_t>());
 }
 
 static bool head_matches(const uint8_t* p, const std::string& hex) {
@@ -32,7 +53,6 @@ static bool head_matches(const uint8_t* p, const std::string& hex) {
     return true;
 }
 
-static std::string g_symbols_json;
 static uint8_t* g_exe = nullptr;
 uint8_t* cinder_exe_base() { return g_exe; }
 
@@ -60,13 +80,13 @@ static uint8_t* builtin_symbol(const char*) { return nullptr; }
 
 std::string cinder_symbol_head(const char* name) {
     Symbol s;
-    return find_symbol(g_symbols_json, name, s) ? s.head : std::string();
+    return find_symbol(name, s) ? s.head : std::string();
 }
 
 uint8_t* cinder_symbol(const char* name) {
     if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
-    if (!g_exe || !find_symbol(g_symbols_json, name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
+    if (!g_exe || !find_symbol(name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
     if (!head_matches(g_exe + s.rva, s.head)) { vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva); return nullptr; }
     return g_exe + s.rva;
 }
@@ -75,27 +95,17 @@ uint8_t* cinder_symbol(const char* name) {
 uint8_t* cinder_symbol_opt(const char* name) {
     if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
-    if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
+    if (!g_exe || !find_symbol(name, s)) return nullptr;
     return cinder_symbol(name);
 }
 
 uint8_t* cinder_symbol_unchecked(const char* name) {
     Symbol s;
-    if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
+    if (!g_exe || !find_symbol(name, s)) return nullptr;
     return g_exe + s.rva;
 }
 
-static std::string g_build;
-
-const char* cinder_build() {
-    if (g_build.empty() && !g_symbols_json.empty()) {
-        size_t k = g_symbols_json.find("\"version\"");
-        size_t q1 = k == std::string::npos ? k : g_symbols_json.find('"', g_symbols_json.find(':', k) + 1);
-        size_t q2 = q1 == std::string::npos ? q1 : g_symbols_json.find('"', q1 + 1);
-        if (q2 != std::string::npos) g_build = g_symbols_json.substr(q1 + 1, q2 - q1 - 1);
-    }
-    return g_build.c_str();
-}
+const char* cinder_build() { return g_build.c_str(); }
 
 bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
 
@@ -107,18 +117,7 @@ bool cinder_offsets_checked(const char* what) {
 }
 
 int64_t cinder_field(const char* name, int64_t baseline) {
-    size_t at = g_symbols_json.find("\"fields\"");
-    if (at != std::string::npos) {
-        std::string key = std::string("\"") + name + "\":";
-        size_t k = g_symbols_json.find(key, at);
-        if (k != std::string::npos) {
-            const char* p = g_symbols_json.c_str() + k + key.size();
-            while (*p == ' ') p++;
-            char* end = nullptr;
-            long long v = strtoll(p, &end, 10);
-            if (end != p) return v;
-        }
-    }
+    if (auto it = g_fields.find(std::string_view(name)); it != g_fields.end()) return it->second;
     if (cinder_is_baseline()) return baseline;
     vp_log("field %s: not found for %s", name, *cinder_build() ? cinder_build() : "this build");
     return kNoField;
@@ -134,7 +133,6 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
 }
 
 void cinder_symbols_load(std::string json, uint8_t* image_base) {
-    g_symbols_json = std::move(json);
+    parse_map(json);
     g_exe = image_base;
-    g_build.clear();
 }
