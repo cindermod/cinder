@@ -462,7 +462,7 @@ keyed_element with vtable 0x189f20a8) and `add_cached(parent, &out)`. Cinder cal
 directly through `mac_sret_thunk` with its own RcBox {1, 1, id} (0x18 bytes) and closure vtable
 `{drop, size 8, align 8, call_once, call_mut, call}`. Phoenix calls the closure body as
 `x8 = out AnyElement, x0 = &env, x1 = window, x2 = cx` (the reaction bar's body 0x50f045c keeps x8
-in x19 and ends with `mov x8, x19; bl ...into_any`), so the vtable entries are an asm stub
+in x19 and ends with `mov x8, x19; bl 0xa00a518`), so the vtable entries are an asm stub
 (`cinder_mtop_call_entry`) that moves x8 to the first argument. The calls into Phoenix run under
 `mac_guarded`; a fault turns the feature off (the history then stays under the message).
 
@@ -550,7 +550,7 @@ written, Tooltip's zero-size layer lost its width, height and margin and the bub
 down and left, so hover waited for the full style. **Checked live** with the full style
 (SilentMessageToggle in cinder forge #general, `pointer 1` and `move` over the button): the
 bubble "Enable Silent Message" is drawn centred above the button, and the button stays where it
-was without hover (same pixel position in both grabs).
+was without hover (within 2 px, measured in two differently cropped grabs).
 
 ChatButtons.js itself (`chatBarButton` / `addChatBarButton`) works on the mac now that the
 IDENTIFY rewrite runs there (see Gateway): `chatProps()` needs the channel from ChannelStore, which
@@ -735,5 +735,10 @@ The docstrings in `patcher/mac_ui_symbols.py` are the reference. In short:
   field_state_text), select_new (call sites of select_label), the line-paint wrappers (callers of
   paint_line), rich_text_glyph_runs (caller of shaped_line_paint_runs), message_menu_collect
   (caller of message_menu_item), rust_alloc (via mac_symbols.rust_dealloc's allocator static).
+* Debug impls: the StyleRefinement layout and its enums (`_style_layout`, see "The whole
+  StyleRefinement layout"); the element id from the "mana-scroll" functions.
+* Message top: msg_text_build (the "age-verification-retry" function's callee holding the
+  16.0/22.0 immediate), the node API from the reaction bar ("\rreaction-bar-"), the message id
+  from msg_text_build's `ldr x1, [props, #K]` (see "Above the message text").
 * Ties between identical monomorphised copies are broken by caller count (the same rule as
   phxpatch). A locator raises when the top candidate doesn't clearly beat the next one.
