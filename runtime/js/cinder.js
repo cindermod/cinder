@@ -226,7 +226,22 @@
         return wrap(root);
     }
 
+    // Vencord's isSettingHidden / isSettingDisabled for settings with a hidden() or disabled()
+    // function: the keys they hide or disable now go to the settings page (N.optionState). Static
+    // `hidden` options are left out in describe().
+    function refreshHidden(s) {
+        if (!s?.pluginName || !N.optionState) return;
+        const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
+            if (typeof d?.[prop] !== "function") return false;
+            try { return !!d[prop].call(s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
+        }).map(([key]) => key);
+        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function")) return;
+        N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
+    }
+
     function definePluginSettings(def, checks) {
+        // As Vencord: the checks (hidden(), disabled(), isValid()) are merged into the definitions.
+        if (checks) for (const [name, check] of Object.entries(checks)) if (def[name]) Object.assign(def[name], check);
         const cache = new Map();   // key -> { raw, proxy } for object settings
         const s = {
             def, checks, pluginName: undefined,
@@ -255,6 +270,7 @@
                     cache.delete(key);
                     N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { def[key]?.onChange?.(value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
+                    refreshHidden(s);
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -737,10 +753,21 @@
     globalThis.__cinder = {
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+
+        // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
+        // onChange as Vencord does for every change, then update which options hidden() hides.
+        settingChanged(name, key) {
+            const s = byName.get(name)?.settings;
+            const d = s?.def?.[key];
+            if (!d) return;
+            try { d.onChange?.(s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
+            refreshHidden(s);
+        },
 
         // Metadata for the native plugin registry and settings page.
         describe() {
+            for (const p of plugins) refreshHidden(p.settings);
             return JSON.stringify(plugins.map(p => ({
                 name: p.name,
                 description: p.description ?? "",

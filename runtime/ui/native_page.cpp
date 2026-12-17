@@ -210,6 +210,18 @@ const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With sett
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
+
+// A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
+// not only the plugin's own writes) and answers with the options its hidden() now hides.
+void (*g_setting_cb)(const std::string& plugin, const std::string& key) = nullptr;
+void option_changed(const PluginDef* p, const PluginOption* o) {
+    if (p && o && g_setting_cb) g_setting_cb(p->name, o->key);
+}
+// Options a Vencord hidden() / disabled() function hides or disables now, per plugin (set from the
+// JS thread).
+struct OptionState { std::unordered_set<std::string> hidden, disabled; };
+std::mutex g_option_state_mu;
+std::unordered_map<std::string, OptionState> g_option_state;
 std::unordered_set<size_t> g_in_modal;   // ... of those, the ones shown in a Phoenix modal
 std::string modal_key(const PluginDef& p) { return std::string("plugin:") + p.name; }
 
@@ -256,7 +268,10 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) cinder_setting_set_bool(p->name, o->key, checked != 0);
+        if (const PluginOption* o = option_at(p, opt_of(a))) {
+            cinder_setting_set_bool(p->name, o->key, checked != 0);
+            option_changed(p, o);
+        }
     }
     native_page_request_redraw();
 }
@@ -453,6 +468,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
                     if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
             }
             cinder_setting_set_number(p->name, o->key, next);
+            option_changed(p, o);
         }
     }
     native_page_request_redraw();
@@ -488,6 +504,7 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
     if (v.empty() || i >= o->choices.size()) return;
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
+    option_changed(p, o);
     native_page_request_redraw();
 }
 
@@ -1072,9 +1089,21 @@ void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOptio
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric = false);
 
 // One option, as in Vencord's plugin modal: switches as a row, everything else a label over its control.
-void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi, bool disabled) {
     std::string title = title_of(o.key);
     std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
+    if (disabled) {
+        // Vencord greys the control out; here the value is shown as muted text, with no control.
+        nlohmann::json v = option_value(p, o);
+        std::string shown = v.is_boolean() ? (v.get<bool>() ? "On" : "Off") : json_text(v);
+        for (const SelectChoice& c : o.choices) if (c.value == v) shown = c.label;
+        DivBuf b;
+        stack(b, 8);
+        text_block(b, pooled(title), o.description);
+        add_label(b, pooled((shown.empty() ? std::string("(empty)") : shown) + " (disabled)"), 14, 0, g_look.muted);
+        add_div(root, b);
+        return;
+    }
     switch (o.type) {
         case OptionType::Boolean: {
             nlohmann::json v = option_value(p, o);
@@ -1206,12 +1235,12 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     };
     std::string stored = stored_text();
     auto save = [&](const std::string& text) {
-        if (!numeric) { cinder_setting_set_string(p.name, o.key, text); return; }
+        if (!numeric) { cinder_setting_set_string(p.name, o.key, text); option_changed(&p, &o); return; }
         const char* s = text.c_str();
         char* end = nullptr;
         double d = strtod(s, &end);
         while (end && *end == ' ') end++;
-        if (!text.empty() && end && *end == 0 && std::isfinite(d)) cinder_setting_set_number(p.name, o.key, d);
+        if (!text.empty() && end && *end == 0 && std::isfinite(d)) { cinder_setting_set_number(p.name, o.key, d); option_changed(&p, &o); }
     };
     std::string key = std::string(p.name) + '\0' + o.key;
     StringField*& f = g_string_fields[key];
@@ -1447,8 +1476,16 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         DivBuf box;
         stack(box, 16);
         add_label(box, "Settings", 16, 600, g_look.text);
-        for (size_t k = 0; k < p.options.size(); k++) add_option(box, p, i, p.options[k], k);
-        for (const char* key : p.components) add_component(box, p, key);
+        OptionState st;
+        {
+            std::lock_guard<std::mutex> lk(g_option_state_mu);
+            auto it = g_option_state.find(p.name);
+            if (it != g_option_state.end()) st = it->second;
+        }
+        for (size_t k = 0; k < p.options.size(); k++)
+            if (!st.hidden.count(p.options[k].key)) add_option(box, p, i, p.options[k], k, st.disabled.count(p.options[k].key) > 0);
+        for (const char* key : p.components)
+            if (!st.hidden.count(key)) add_component(box, p, key);
         add_div(c, box);
     }
 }
@@ -2347,6 +2384,18 @@ bool native_page_new_entity(void* out, void* app, void* window) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
+void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
+void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
+                                  const std::vector<std::string>& disabled) {
+    {
+        std::lock_guard<std::mutex> lk(g_option_state_mu);
+        OptionState next{{hidden.begin(), hidden.end()}, {disabled.begin(), disabled.end()}};
+        OptionState& cur = g_option_state[plugin];
+        if (next.hidden == cur.hidden && next.disabled == cur.disabled) return;
+        cur = std::move(next);
+    }
+    native_page_request_redraw();
+}
 
 // Test drivers (platform/mac/debug_mac.mm), so a test needs no clicks on the page: the Plugins
 // page's search text (set at its next build) and a plugin's settings opened or closed as its

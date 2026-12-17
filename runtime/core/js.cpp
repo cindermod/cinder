@@ -50,6 +50,9 @@ bool click_actions_last_press(float* x, float* y);                 // ui/click_a
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
+void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
+void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
+                                  const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
 namespace {
 
@@ -291,6 +294,20 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     notice_show((uint64_t)id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
     return JS_TRUE;
 }
+// optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
+// Vencord hidden() / disabled() function hides or disables now.
+JSValue n_option_state(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_UNDEFINED;
+    json st = json::parse(arg_str(ctx, argv[1]), nullptr, false);
+    auto keys = [&](const char* name) {
+        std::vector<std::string> list;
+        if (st.is_object() && st[name].is_array())
+            for (const json& k : st[name]) if (k.is_string()) list.push_back(k.get<std::string>());
+        return list;
+    };
+    native_page_set_option_state(arg_str(ctx, argv[0]), keys("hidden"), keys("disabled"));
+    return JS_UNDEFINED;
+}
 JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_UNDEFINED;
     static bool listening = false;
@@ -522,7 +539,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -654,6 +671,10 @@ JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 }
 
 void register_plugins() {
+    // A plugin option changed on the settings page: its onChange and hidden() run in JS.
+    native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
+        post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
+    });
     json list = json::parse(call_cinder("describe", {}), nullptr, false);
     if (!list.is_array()) return;
     for (const json& p : list) {

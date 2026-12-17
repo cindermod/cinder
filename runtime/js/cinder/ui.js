@@ -383,6 +383,7 @@ C.uiInput = (id, text) => {
 const settingRenderers = new Map();   // slot -> fn
 C.settingsExpanded = (name, open) => {
     const plugin = [...(C.plugins ?? [])].find(p => p.name === name);
+    if (open) C.refreshHidden?.(plugin?.settings);   // a setting may have been changed from elsewhere
     for (const [key, def] of Object.entries(plugin?.settings?.def ?? {})) {
         if (def?.type !== C.OptionType?.COMPONENT || typeof def.component !== "function") continue;
         const slot = `setting:${name}:${key}`;
