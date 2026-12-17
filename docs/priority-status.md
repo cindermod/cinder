@@ -5,7 +5,10 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 54, partial 20, n/a 13, stock 4, todo 5
+Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
+Also in the table, ported from `vencord-triage.md` (8): done 3, partial 3, todo 2 (CopyUserURLs,
+CustomRPC, EditUsers, FakeProfileThemes, NoProfileThemes, OverrideForumDefaults,
+UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
