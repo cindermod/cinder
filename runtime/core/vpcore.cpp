@@ -536,8 +536,15 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // function comes from the symbol map and every struct offset from its fields (or the baseline),
     // each part turning itself off when one is missing.
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
-    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
+#ifdef _WIN32
+    // Plugin items in the user, channel, group DM and server menus: every function from the symbol
+    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
     { extern bool nav_menus_install(); nav_menus_install(); }
+#endif
+    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
+#ifndef _WIN32
+    { extern bool nav_menus_install(); nav_menus_install(); }
+#endif
     for (const PluginDef& p : cinder_plugins())
         if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
     cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)

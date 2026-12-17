@@ -2535,6 +2535,382 @@ def sym_shown_notice_dismiss_click(img):
     return hits[0]
 
 
+# ---- nav menus (runtime/ui/nav_menus.cpp) on builds where the 2.0.101321 patterns no longer fit.
+# 2.0.101652 inlined the menus' Vec::push into the builders (`if len == cap { grow_one(&vec) }
+# memcpy(ptr + len * size, item, size); len += 1`), grew the user/channel item 0x210 -> 0x218 and
+# the server menu record 0x488 -> 0x498, and called the u64-capturing item constructor directly
+# (the old 3-argument wrapper is gone). Every finder below works from the builders (found by
+# their strings) and the shape of what they do with the item list, and holds on both builds.
+
+def _menu_fn(img, name):
+    """A menu builder (or other nav-menus symbol): its pattern, else its reference rule."""
+    cache = img.__dict__.setdefault("_menu_cache", {})
+    if name not in cache:
+        try:
+            cache[name] = pattern_copies(img, name)[0]
+        except PatchError as e:
+            rva, why = _anchor(img, name)
+            if rva is None:
+                raise PatchError(f"{name} not found ({e}; anchors: {why})")
+            cache[name] = rva
+    return cache[name]
+
+
+def _menu_ins(img, f):
+    cache = img.__dict__.setdefault("_menu_ins", {})
+    if f not in cache:
+        b, e = img.func_of(f)
+        cache[f] = list(img.disasm(b, e))
+    return cache[f]
+
+
+def _imm(op):
+    try:
+        return int(op, 16)
+    except ValueError:
+        return None
+
+
+def _rbp_slot(op_str, prefix):
+    """D of `<prefix>[rbp + D]` (an operand string), else None."""
+    if not op_str.startswith(prefix + "[rbp + ") or not op_str.endswith("]"):
+        return None
+    return _imm(op_str[len(prefix) + 7:-1])
+
+
+def _grow_one_size(img, f):
+    """Element size of a RawVec::grow_one (`sub rsp, 0x28; mov rdx, [rcx]; mov qword ptr
+    [rsp + 0x20], size; mov r8d, 1; mov r9d, align; call finish_grow ...`), else None."""
+    try:
+        b, e = img.func_of(f)
+    except PatchError:
+        return None
+    if b != f or e - b > 0x60:
+        return None
+    ins = list(img.disasm(b, min(e, b + 0x20)))
+    ops = [(x.mnemonic, x.op_str) for x in ins[:5]]
+    if len(ops) < 5 or ops[0] != ("sub", "rsp, 0x28") or ops[1] != ("mov", "rdx, qword ptr [rcx]") \
+            or ops[3] != ("mov", "r8d, 1") or ops[2][0] != "mov" \
+            or not ops[2][1].startswith("qword ptr [rsp + 0x20], "):
+        return None
+    return _imm(ops[2][1].split(", ")[1])
+
+
+def _push_sites(img, f):
+    """Vec::push sites in f: [(index of the grow_one call, grow_one, element size)]: a call of a
+    grow_one followed within 4 instructions by `imul r, r, size` of that size."""
+    ins = _menu_ins(img, f)
+    out = []
+    for i, x in enumerate(ins):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        g = int(x.op_str, 16)
+        for y in ins[i + 1:i + 5]:
+            parts = y.op_str.split(", ")
+            if y.mnemonic == "imul" and len(parts) == 3:
+                size = _imm(parts[2])
+                if size and 0x100 <= size <= 0x800 and _grow_one_size(img, g) == size:
+                    out.append((i, g, size))
+                break
+    return out
+
+
+def _small_callees(img, f, limit=0x80):
+    out = []
+    for x in _menu_ins(img, f):
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            t = int(x.op_str, 16)
+            try:
+                b, e = img.func_of(t)
+            except PatchError:
+                continue
+            if b == t and e - b <= limit and t not in out:
+                out.append(t)
+    return out
+
+
+def _menu_grow(img, builders):
+    """(grow_one, element size) of the item list the builders push to: inline pushes in the
+    builders (2.0.101652) or in a small push function they call (2.0.101321). All must agree."""
+    cache = img.__dict__.setdefault("_menu_grow", {})
+    key = tuple(builders)
+    if key in cache:
+        return cache[key]
+    found = {}
+    for name in builders:
+        f = _menu_fn(img, name)
+        for g in [f] + _small_callees(img, f):
+            for _, grow, size in _push_sites(img, g):
+                found[(grow, size)] = found.get((grow, size), 0) + 1
+    if len(found) != 1:
+        raise PatchError(f"{'/'.join(builders)}: expected 1 item list grow_one, found "
+                         f"{[(hex(g), hex(s), n) for (g, s), n in found.items()]}")
+    cache[key] = next(iter(found))
+    return cache[key]
+
+
+def sym_menu_items_grow(img):
+    """RawVec<item>::grow_one(&vec) of the user, channel and group DM menus' item list."""
+    return _menu_grow(img, ("menu_channel_build", "menu_gdm_build"))[0]
+
+
+def sym_menu_guild_items_grow(img):
+    """RawVec<record>::grow_one(&vec) of the server menu's record list."""
+    return _menu_grow(img, ("menu_guild_build",))[0]
+
+
+def _is_item_ctor(img, f, size):
+    """A user/channel menu item constructor writing a `size`-byte item: Rc'd closure data at
+    out+0x10 and its vtable (a RIP address) at out+0x18, and the item body (size - 0x30 bytes:
+    0x1e0 of 0x210 on 2.0.101321, 0x1e8 of 0x218 on 2.0.101652) copied to out+0x20."""
+    try:
+        b, e = img.func_of(f)
+    except PatchError:
+        return False
+    if b != f or e - b > 0x100:
+        return False
+    body = size - 0x30
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+    copies = ("mov", f"ecx, {body:#x}") in ops or ("mov", f"r8d, {body:#x}") in ops
+    plus20 = any(m == "lea" and o.endswith(" + 0x20]") for m, o in ops)
+    data = any(m == "mov" and o.startswith("qword ptr [r") and "+ 0x10], r" in o for m, o in ops)
+    vt = any(a[0] == "lea" and "[rip + " in a[1] and b_[0] == "mov" and "+ 0x18], " in b_[1]
+             for a, b_ in zip(ops, ops[1:]))
+    return copies and plus20 and data and vt
+
+
+def _rc_u64_new(img, f):
+    """True for Rc::new(u64): allocates an 0x18-byte RcBox and stores the value at +0x10."""
+    try:
+        b, e = img.func_of(f)
+    except PatchError:
+        return False
+    if b != f or e - b > 0x60:
+        return False
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+    return any(o in (("mov", "ecx, 0x18"), ("mov", "edx, 0x18")) for o in ops) and \
+        ("mov", "qword ptr [rax + 0x10], rsi") in ops and ("mov", "qword ptr [rax + 8], rcx") in ops
+
+
+def sym_menu_item_new_inner(img):
+    """fn(out, &label, flag: u8, flag: u8, capture: u64 (5th, on the stack)) -> out: an item whose
+    click closure captures a u64 (Rc::new(u64) at out+0x10), as the channel menu builds it.
+    Phoenix has one copy per closure type, identical but for the vtable; Cinder replaces the
+    click anyway, so the copy the channel builder calls will do. 2.0.101321's builder calls it
+    through a wrapper (out, &label, u64) (menu_item_new_u64: `mov [rsp + 0x20], r8; xor r8d,
+    r8d; call`), 2.0.101652's directly."""
+    _, size = _menu_grow(img, ("menu_channel_build", "menu_gdm_build"))
+    def u64_ctor(t):
+        if not _is_item_ctor(img, t, size):
+            return False
+        b, e = img.func_of(t)
+        return any(_rc_u64_new(img, c) for c in _calls_in(img, b, e))
+    cands = set()
+    for x in _menu_ins(img, _menu_fn(img, "menu_channel_build")):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        t = int(x.op_str, 16)
+        if u64_ctor(t):
+            cands.add(t)
+            continue
+        try:   # the wrapper
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if b != t or e - b > 0x30:
+            continue
+        w = list(img.disasm(b, e))
+        ops = [(y.mnemonic, y.op_str) for y in w]
+        if ("mov", "qword ptr [rsp + 0x20], r8") in ops and ("xor", "r8d, r8d") in ops:
+            inner = [int(y.op_str, 16) for y in w if y.mnemonic == "call" and y.op_str.startswith("0x")]
+            if len(inner) == 1 and u64_ctor(inner[0]):
+                cands.add(inner[0])
+    cands = sorted(cands)
+    # Copies for different closures: the same instructions, other targets (their vtables).
+    same = cands and all(_norm_code(img, c)[0] == _norm_code(img, cands[0])[0] and
+                         [r for r, _ in _norm_code(img, c)[1]] == [r for r, _ in _norm_code(img, cands[0])[1]]
+                         for c in cands)
+    if not same:
+        raise PatchError(f"menu_item_new_inner: expected 1 u64 item constructor in the channel menu, found {[hex(c) for c in cands]}")
+    return cands[0]
+
+
+def _thunk_target(img, f):
+    """f, or the function a `jmp` thunk at f leads to."""
+    ins = list(img.disasm(f, f + 8))
+    if ins and ins[0].mnemonic == "jmp" and ins[0].op_str.startswith("0x"):
+        return int(ins[0].op_str, 16)
+    return f
+
+
+def _vec_moves(img, f):
+    """Calls in f that get a Vec moved into a temporary as their second argument:
+    `mov rax, [rbp + V + 0x10]; lea rdx, [rbp + T]; mov [rdx + 0x10], rax; movups xmm0, [rbp + V];
+    movaps [rdx], xmm0; ...; call F`. Returns [(V, F)] (F with thunks followed)."""
+    ins = _menu_ins(img, f)
+    out = []
+    for i, x in enumerate(ins):
+        if x.mnemonic != "movaps" or x.op_str != "xmmword ptr [rdx], xmm0" or i < 4:
+            continue
+        v = _rbp_slot(ins[i - 1].op_str, "xmm0, xmmword ptr ") if ins[i - 1].mnemonic == "movups" else None
+        if v is None or ins[i - 2].op_str != "qword ptr [rdx + 0x10], rax" or not ins[i - 3].op_str.startswith("rdx, "):
+            continue
+        if _rbp_slot(ins[i - 4].op_str, "rax, qword ptr ") != v + 0x10:
+            continue
+        for y in ins[i + 1:i + 9]:
+            if y.mnemonic == "call" and y.op_str.startswith("0x"):
+                out.append((v, _thunk_target(img, int(y.op_str, 16))))
+                break
+            if y.mnemonic == "call":
+                break
+    return out
+
+
+def _pushed_vecs(img, f):
+    """V of `lea rcx, [rbp + V]` right before the inlined pushes' grow_one calls in f."""
+    ins = _menu_ins(img, f)
+    out = set()
+    for i, _, _ in _push_sites(img, f):
+        v = _rbp_slot(ins[i - 1].op_str, "rcx, ") if ins[i - 1].mnemonic == "lea" else None
+        if v is not None:
+            out.add(v)
+    return out
+
+
+def _menu_finisher(img, builders):
+    """The function each builder hands its item list to (moved, as the second argument). Where
+    the builders push inline, only moves of the list they push to count."""
+    found = None
+    for name in builders:
+        f = _menu_fn(img, name)
+        vecs = _pushed_vecs(img, f)
+        got = {F for v, F in _vec_moves(img, f) if not vecs or v in vecs}
+        found = got if found is None else found & got
+    if not found or len(found) != 1:
+        raise PatchError(f"{'/'.join(builders)}: expected 1 finishing function, found {[hex(x) for x in found or ()]}")
+    return found.pop()
+
+
+def sym_menu_finish(img):
+    """fn(out, Vec<item>) finishing the channel and group DM menus (called through a thunk)."""
+    return _menu_finisher(img, ("menu_channel_build", "menu_gdm_build"))
+
+
+def sym_menu_guild_finish(img):
+    """fn(out, Vec<record>) finishing the server menu (and its "Move to" submenu)."""
+    return _menu_finisher(img, ("menu_guild_build",))
+
+
+def sym_menu_user_collect(img):
+    """fn(out, &Vec<item>): collects the user menu's items inside its builder: the callee called
+    twice there (the list's address in rdx) and nowhere else that strides by the item size
+    (2.0.101652 has a generic Vec<item> collector of the same shape with 46 callers)."""
+    _, size = _menu_grow(img, ("menu_channel_build", "menu_gdm_build"))
+    f = _menu_fn(img, "menu_user_build")
+    ins = _menu_ins(img, f)
+    calls = {}
+    for i, x in enumerate(ins):
+        if x.mnemonic == "call" and x.op_str.startswith("0x") and i >= 2 and \
+                any(y.mnemonic == "lea" and y.op_str.startswith("rdx, [rbp + ") for y in ins[i - 2:i]):
+            t = int(x.op_str, 16)
+            calls[t] = calls.get(t, 0) + 1
+    cands = []
+    for t, n in calls.items():
+        if n != 2:
+            continue
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if b == t and e - b <= 0x400 and len(_call_sites(img, t)) == 2 and any(y.mnemonic == "imul" and y.op_str.endswith(f", {size:#x}")
+                                             for y in img.disasm(b, e)):
+            cands.append(t)
+    if len(cands) != 1:
+        raise PatchError(f"menu_user_collect: expected 1 collector, found {[hex(c) for c in cands]}")
+    return cands[0]
+
+
+def _reg_slot(ins, k, reg, back=16):
+    """D of the [rbp + D] that `reg` holds at instruction k: a `lea reg, [rbp + D]`, possibly
+    through `mov reg, r`. None if a call or another write to reg comes first."""
+    for j in range(k - 1, max(k - back, -1), -1):
+        x = ins[j]
+        if x.mnemonic == "call":
+            return None
+        if x.op_str.startswith(reg + ", "):
+            if x.mnemonic == "lea":
+                return _rbp_slot(x.op_str, reg + ", ")
+            src = x.op_str[len(reg) + 2:]
+            if x.mnemonic == "mov" and src.isalnum():
+                return _reg_slot(ins, j, src, back)
+            return None
+    return None
+
+
+def sym_menu_guild_item_new(img):
+    """fn(out, id: *const u8, len, &label) -> out: the server menu's record constructor: the
+    function most pushed records come from (the call that writes the record the push copies,
+    following copies of it)."""
+    f = _menu_fn(img, "menu_guild_build")
+    _, size = _menu_grow(img, ("menu_guild_build",))
+    ins = _menu_ins(img, f)
+    srcs = []   # (index of the push, Y): each push copies the record at [rbp + Y]
+    for i, _, _ in _push_sites(img, f):   # inline: ...; mov r8d, size; call memcpy (rdx = record)
+        for j in range(i + 1, min(i + 12, len(ins))):
+            if ins[j].mnemonic == "call":
+                if any(z.op_str == f"r8d, {size:#x}" for z in ins[max(j - 4, 0):j]):
+                    y = _reg_slot(ins, j, "rdx")
+                    if y is not None:
+                        srcs.append((i, y))
+                break
+    if not srcs:   # outlined (2.0.101321): push(&vec, &record)
+        push = {g for g in _small_callees(img, f) if _push_sites(img, g)}
+        for i, x in enumerate(ins):
+            if x.mnemonic == "call" and x.op_str.startswith("0x") and int(x.op_str, 16) in push:
+                y = _reg_slot(ins, i, "rdx")
+                if y is not None:
+                    srcs.append((i, y))
+    counts = {}
+    for i, y in srcs:
+        for k in range(i - 1, max(i - 80, 0), -1):
+            x = ins[k]
+            copy_n = any(z.op_str in (f"r8d, {size:#x}", f"ecx, {size:#x}") for z in ins[max(k - 4, 0):k])
+            if x.mnemonic in ("rep movsb", "movsb") or x.op_str.startswith("byte ptr [rdi], byte ptr [rsi]"):
+                if copy_n and _reg_slot(ins, k, "rdi") == y:
+                    y = _reg_slot(ins, k, "rsi")
+                    if y is None:
+                        break
+                continue
+            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                continue
+            if _reg_slot(ins, k, "rcx") != y:
+                continue
+            if copy_n:   # memcpy(&record, &other, size): follow the other
+                y = _reg_slot(ins, k, "rdx")
+                if y is None:
+                    break
+                continue
+            t = int(x.op_str, 16)
+            counts[t] = counts.get(t, 0) + 1
+            break
+    ranked = sorted(((n, t) for t, n in counts.items()), reverse=True)
+    if not ranked or ranked[0][0] < 5 or (len(ranked) > 1 and ranked[0][0] < 2 * ranked[1][0]):
+        raise PatchError(f"menu_guild_item_new: no dominant record constructor: {[(hex(t), n) for n, t in ranked[:4]]}")
+    return ranked[0][1]
+
+
+def sym_menu_guild_click(img):
+    """fn(..., id: *const u8 (5th), len (6th), ...): the server menu's click dispatcher, the one
+    function using the id prefixes "move-to-folder-" and "guild-notify-"."""
+    sets = []
+    for text in ("move-to-folder-", "guild-notify-"):
+        sets.append({img.func_of(r)[0] for h in img.strings(text) for r in img.refs(h)})
+    both = sets[0] & sets[1]
+    if len(both) != 1:
+        raise PatchError(f"menu_guild_click: expected 1 function using both id prefixes, found {[hex(f) for f in both]}")
+    return both.pop()
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -2587,6 +2963,12 @@ NATIVE_FALLBACKS = {
     "entity_read_rich_text": sym_entity_read_rich_text,
     "rich_text_set_text": sym_rich_text_set_text,
     "reset_composer": sym_reset_composer,
+    # nav menus on builds the 2.0.101321 patterns no longer fit (2.0.101652)
+    "menu_user_collect": sym_menu_user_collect,
+    "menu_finish": sym_menu_finish,
+    "menu_guild_finish": sym_menu_guild_finish,
+    "menu_guild_click": sym_menu_guild_click,
+    "menu_guild_item_new": sym_menu_guild_item_new,
 }
 
 
@@ -2669,6 +3051,11 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
+# Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
+# constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
+SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
+SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
+SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
 
 
 def _workspace_hooks(img):

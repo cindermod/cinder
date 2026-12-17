@@ -99,6 +99,14 @@ own check before they ship.
 - port_symbols.py found 31 of the 51 functions the runtime uses that were still missing, every
   one passing both checks; 8 more are ranked but undecided and 12 have no candidates (mostly small
   helpers inlined or merged on the new build).
+- The user, channel, group DM and server menus changed shape: items grew (0x210 to 0x218, server
+  records 0x488 to 0x498), both Vec::push functions were inlined into the builders, and the u64
+  item constructor lost its (out, label, u64) wrapper. phxpatch now finds the finishing functions,
+  the user menu's collector, the server menu's record constructor and click dispatcher, each
+  list's grow_one and the constructor itself from the builders' code (same answers on 2.0.101321,
+  where the old map is unchanged). The runtime pushes as the builders do and reads back the label
+  and the captured u64 of every item it makes before using it; the emoji, role, profile and search
+  result menus stay baseline-only.
 
 ## Discord's own updates
 
