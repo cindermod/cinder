@@ -666,6 +666,18 @@ void register_plugins() {
     }
 }
 
+// Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
+// its own: QuickJS's interrupt (a start() that runs past its budget) cannot be caught in JS, so one
+// runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
+void sync_plugins() {
+    for (const JsPlugin& p : g_js_plugins) {
+        JsScope js(3000);
+        bool threw = false;
+        call_cinder("syncOne", {p.name}, &threw);
+        if (threw) vp_log("js: plugin %s did not start/stop cleanly (see the error above)", p.name.c_str());
+    }
+}
+
 // ---- the JS thread ---------------------------------------------------------------------------------
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
@@ -683,7 +695,7 @@ void js_thread() {
         { std::lock_guard<std::mutex> lk(g_q_mu); work.swap(g_queue); }
         for (auto& fn : work) fn();
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; call_cinder("sync", {}); }
+        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
         std::string next = call_cinder("tick", {});
         double ms = next.empty() ? -1 : atof(next.c_str());
         wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
@@ -722,6 +734,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         // plugins/<name>/index.js is a plugin's entry; other files are its modules
         if (p.rfind("plugins/", 0) != 0 || p.size() < 9 || p.compare(p.size() - 9, 9, "/index.js") != 0) continue;
         if (p.find('/', 8) != p.size() - 9) continue;
+        JsScope one(3000);   // a budget per plugin: a looping module must not use up the others'
         (eval_entry(p, std::string(e->data, e->size)) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
@@ -732,6 +745,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         else if (path.extension() != ".js") continue;
         std::string src;
         if (!read_file(path, src)) continue;
+        JsScope one(3000);
         (eval_entry("user:" + ustr(path), src) ? loaded : failed)++;
     }
     register_plugins();
@@ -778,10 +792,7 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    {
-        JsScope js(10000);
-        call_cinder("sync", {});
-    }
+    sync_plugins();
     plat::start_thread(1 << 20, js_thread);
 }
 

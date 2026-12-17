@@ -31,11 +31,15 @@ for s in platform/mac/*.mm; do
 done
 for s in platform/mac/*.cpp; do
     [ -e "$s" ] || continue
+    [ "$s" = platform/mac/init_last.cpp ] && continue
     clang++ "${CXXFLAGS[@]}" -c "$s" -o "$OUT/obj/$(basename "${s%.*}").o"
 done
+# Linked last on purpose: its constructor starts Cinder's thread once every initialiser has run
+# (dyld runs them in link order; see init_last.cpp).
+clang++ "${CXXFLAGS[@]}" -c platform/mac/init_last.cpp -o "$OUT/init_last.o"
 
 clang++ -arch arm64 -mmacosx-version-min=13.0 -dynamiclib -o "$OUT/libcinder.dylib" \
-    "$OUT"/obj/*.o "$OUT"/qjs/*.o \
+    "$OUT"/obj/*.o "$OUT"/qjs/*.o "$OUT/init_last.o" \
     -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics -framework QuartzCore -framework Metal -framework UserNotifications \
     -install_name @rpath/libcinder.dylib
 echo "built $OUT/libcinder.dylib"
