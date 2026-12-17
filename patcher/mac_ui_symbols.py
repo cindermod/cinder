@@ -25,6 +25,7 @@ Things to know about the mac build when reading the locators:
 """
 import os
 import re
+import struct
 import sys
 from collections import Counter
 
@@ -1312,6 +1313,217 @@ def smolstr_new(c):
     return _top(scored, "smolstr_new", ratio=5, floor=3000)
 
 
+# ============================================================================ footer typography
+
+@_cached
+def _footer_text(c):
+    """How the settings footer draws its build line ("stable 693288 (5d078b9) · 0.0.421 arm64"),
+    for ui_inject_mac.cpp to draw the "settings-footer" slot's text the same way:
+    (font size px, theme palette offset of its colour).
+      - The footer builds it with the design system's Text::new(w0 = typography variant, x1 =
+        &String, x2 = Location) (the callee that writes `strh w21, [x20, #0x320]` (variant) and
+        `str wzr, [x20, #0x2d8]` (colour)), then sets the colour itself: `mov w8, #k; str w8, [..]`.
+      - The variant's font size is entry +0x10 (f32) of the typography table the footer's row
+        metrics read (`adrp+add` table, `mov w10, #0x28; umaddl`, `ldr sN, [xM, #0x10]`).
+      - Text's render picks the colour with a byte jump table on the colour (`ldrb w12, [x10,
+        x22]`, `adr x11`), each case `mov w9, #off`: off is the u32 0xRRGGBBAA at palette + off,
+        palette = theme_current()->[+0x18] (+0x10 when [+0x10] is 2, +0x70 unless it is 0)."""
+    foot = ui_site_settings_footer(c)
+    ins = c.ins(foot)
+    new = None
+    callees = []
+    for t in set(c.calls(foot)):
+        try:
+            c.size(t)
+        except M.MachOError:
+            continue
+        callees.append(t)
+    for t in callees:
+        ops = c.ops(t)
+        if c.size(t) <= 0x200 and ("str", "wzr, [x20, #0x2d8]") in ops and any(
+                m == "strh" and o.endswith(", [x20, #0x320]") for m, o in ops):
+            if new is not None and new != t:
+                raise M.MachOError("footer text: two Text::new candidates")
+            new = t
+    if new is None:
+        raise M.MachOError("footer text: no Text::new")
+    variant = colour = None
+    for k, x in enumerate(ins):
+        if x.mnemonic == "bl" and x.op_str.startswith("#") and c.resolve(int(x.op_str[1:], 16)) == new:
+            back = [y for y in ins[max(0, k - 8):k] if y.mnemonic == "mov" and y.op_str.startswith("w0, #")]
+            fwd = ins[k + 1:k + 4]
+            for j in range(len(fwd) - 1):
+                if fwd[j].mnemonic == "mov" and fwd[j].op_str.startswith("w8, #") and \
+                        fwd[j + 1].mnemonic == "str" and fwd[j + 1].op_str.startswith("w8, [sp"):
+                    if back and (variant, colour) not in ((None, None), (_imm(back[-1].op_str), _imm(fwd[j].op_str))):
+                        raise M.MachOError("footer text: Text::new calls disagree")
+                    if back:
+                        variant, colour = _imm(back[-1].op_str), _imm(fwd[j].op_str)
+    if variant is None:
+        raise M.MachOError("footer text: no Text::new call with a colour")
+    # font size: the typography table (stride 0x28) in a footer callee
+    size = None
+    for t in callees:
+        tins = c.ins(t)
+        ops = [(y.mnemonic, y.op_str) for y in tins]
+        if ("mov", "w10, #0x28") not in ops or not any(m == "umaddl" for m, _ in ops):
+            continue
+        for k, y in enumerate(tins):
+            if y.mnemonic == "umaddl":
+                tables = [a for s, a in c.adr_pairs(t) if s < y.address]
+                if not tables:
+                    continue
+                base = tables[-1] + variant * 0x28
+                o = c.img.rva_to_off(base + 0x10)
+                v = struct.unpack("<f", bytes(c.img.data[o:o + 4]))[0]
+                if size is not None and size != v:
+                    raise M.MachOError("footer text: two typography tables")
+                size = v
+    if size is None or not 6 <= size <= 30 or size != int(size):
+        raise M.MachOError(f"footer text: font size {size}")
+    # colour: Text's render
+    tc = theme_current(c)
+    off = None
+    for f in c.scan(0xFFFFFC00, 0xB942D800):
+        if tc not in c.calls(f):
+            continue
+        fins = c.ins(f)
+        for k, y in enumerate(fins):
+            if y.mnemonic != "ldrb" or not re.match(r"w\d+, \[x\d+, x\d+\]$", y.op_str):
+                continue
+            pre = fins[max(0, k - 4):k]
+            tb = [a for s, a in c.adr_pairs(f) if pre and pre[0].address - 8 <= s < y.address]
+            adr = [z for z in pre if z.mnemonic == "adr"]
+            if len(tb) != 1 or len(adr) != 1:
+                continue
+            seq = [(z.mnemonic, z.op_str) for z in fins[max(0, k - 14):k]]
+            if ("ldp", "x9, x8, [x0, #0x10]") not in seq or ("add", "x8, x8, #0x70") not in seq:
+                continue
+            o = c.img.rva_to_off(tb[0] + colour)
+            tgt = _imm(adr[0].op_str) + c.img.data[o] * 4
+            mv = c.img.disasm(tgt, tgt + 4)
+            if mv and mv[0].mnemonic == "mov" and mv[0].op_str.startswith("w9, #"):
+                if off is not None and off != _imm(mv[0].op_str):
+                    raise M.MachOError("footer text: two colour tables")
+                off = _imm(mv[0].op_str)
+    if off is None:
+        raise M.MachOError("footer text: colour case not found")
+    return int(size), off
+
+
+# ============================================================================ notices (notice_mac.cpp)
+
+_DESKTOP = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+
+
+def shown_notice_clear(c):
+    """shown_notice_clear(x0 = &{u64 1, a, b}, w1 = flag, x2 = App*): as on Windows, the one function
+    with at most 8 callers called both from the workspace's shown_notice.rs functions and from
+    platform/rpc_modals.rs functions."""
+    a = c.location_funcs(_DESKTOP + "discord-desktop-workspace/src/shown_notice.rs")
+    b = c.location_funcs(_DESKTOP + "discord-desktop/src/platform/rpc_modals.rs")
+    ca, cb = set(), set()
+    for f in a:
+        ca |= set(c.calls(f))
+    for f in b:
+        cb |= set(c.calls(f))
+    return _one([t for t in ca & cb if c.ncallers(t) <= 8], "shown_notice_clear")
+
+
+@_cached
+def _notice_slot_users(c):
+    """Small functions (<= 0x100 bytes) that load an address shown_notice_clear also loads (the
+    App-global shown-notice slot table it passes to its lookup)."""
+    out = set()
+    for _, at in c.adr_pairs(shown_notice_clear(c)):
+        for site in c.img.refs(at):
+            try:
+                b, e = c.img.func_of(site)
+            except M.MachOError:
+                continue
+            if e - b <= 0x100:
+                out.add(b)
+    return out
+
+
+def shown_notice_get(c):
+    """shown_notice_get(x0 = a, x1 = b, x2 = App*, x8 = out Option<ShownNotice> 0x30; None = first
+    word -1): a slot user of at most 0x80 bytes that keeps x8 (`mov x19, x8`) and stores -1 to it."""
+    hits = []
+    for f in _notice_slot_users(c):
+        ops = c.ops(f)
+        if c.size(f) <= 0x80 and ("mov", "x19, x8") in ops and ("mov", "x8, #-1") in ops:
+            hits.append(f)
+    return _one(hits, "shown_notice_get")
+
+
+def shown_notice_set(c):
+    """shown_notice_set(x0 = a, x1 = b, x2 = &ShownNotice (moved), x3 = App*): a slot user of at
+    most 0x80 bytes that keeps all four argument registers (`mov x19, x3` ... `mov x22, x0`)."""
+    hits = []
+    for f in _notice_slot_users(c):
+        ops = c.ops(f)
+        if c.size(f) <= 0x80 and ("mov", "x19, x3") in ops and ("mov", "x22, x0") in ops:
+            hits.append(f)
+    return _one(hits, "shown_notice_set")
+
+
+@_cached
+def _notice_render(c):
+    """(renderer, get call site): the caller of shown_notice_get that references "shown-notice"."""
+    get = shown_notice_get(c)
+    users = c.funcs_ref("shown-notice")
+    sites = [s for s in c.sites(get) if c.img.func_of(s)[0] in users]
+    if len(sites) != 1:
+        raise M.MachOError(f"expected 1 notice renderer call of shown_notice_get, found {len(sites)}")
+    return c.img.func_of(sites[0])[0], sites[0]
+
+
+def shown_notice_render_ret(c):
+    """The return address of the notice renderer's shown_notice_get call (not a function)."""
+    return _notice_render(c)[1] + 4
+
+
+def message_notice_new(c):
+    """message_notice_new(x0 = id, x1 = id_len, w2 = colour, x3 = &String text, x4 = &SmolStr label,
+    x8 = out MessageNotice 0x98): the renderer's callee passed the 12-byte id "shown-notice"
+    (`mov w1, #0xc` before the bl). Writes +0x58 = 0xff (no second button), +0x80 = 0 (no close
+    handler), +0x90 = colour."""
+    r, _ = _notice_render(c)
+    ins = c.ins(r)
+    hits = set()
+    for k, x in enumerate(ins):
+        if x.mnemonic != "bl" or not x.op_str.startswith("#"):
+            continue
+        back = [(y.mnemonic, y.op_str) for y in ins[max(0, k - 8):k]]
+        if ("mov", "w1, #0xc") in back:
+            t = c.resolve(int(x.op_str[1:], 16))
+            ops = c.ops(t)
+            if any(m == "strb" and o.endswith(", #0x90]") for m, o in ops) and \
+                    any(m == "strb" and o.endswith(", #0x58]") for m, o in ops):
+                hits.add(t)
+    return _one(list(hits), "message_notice_new")
+
+
+def shown_notice_dismiss(c):
+    """The Dismiss button's work (x0 = a, x1 = b, x2 = App*): reached only by `b` from the 16-byte
+    click closures `mov x2, x3; ldp x8, x1, [x0]; mov x0, x8; b f` (the Windows symbol
+    shown_notice_dismiss_click is that closure; here the target is hooked, with no BL callers).
+    Anchor: the slot user that calls shown_notice_get and is the target of such a closure."""
+    get = shown_notice_get(c)
+    hits = []
+    for f in _notice_slot_users(c):
+        if get not in c.calls(f) or c.ncallers(f):
+            continue
+        for s in c.img.callers(f, "b"):
+            b, e = c.img.func_of(s)
+            ops = c.ops(b)
+            if e - b == 16 and ops[0] == ("mov", "x2, x3") and ops[1][0] == "ldp" and ops[1][1].endswith("[x0]"):
+                hits.append(f)
+                break
+    return _one(hits, "shown_notice_dismiss")
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1338,6 +1550,9 @@ SYMBOLS = [
     "message_menu_item", "message_menu_collect",
     # toasts (platform/mac/toast_mac.cpp)
     "toast_show", "theme_current", "smolstr_new",
+    # notices (platform/mac/notice_mac.cpp)
+    "shown_notice_clear", "shown_notice_get", "shown_notice_set", "shown_notice_render_ret",
+    "message_notice_new", "shown_notice_dismiss",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
@@ -1374,6 +1589,10 @@ def fields(img):
     out = {"settings_page_off": page, "settings_prev_off": prev}
     try:
         out["menu_ctx_message"] = _menu_ctx_message(c)
+    except M.MachOError:
+        pass
+    try:
+        out["footer_text_size"], out["footer_text_colour"] = _footer_text(c)
     except M.MachOError:
         pass
     return out

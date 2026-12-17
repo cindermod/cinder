@@ -4,10 +4,14 @@
 // with the slot's elements (native_tree_wrap, ui/native_page.cpp).
 //
 // Sites on the mac: the User Settings sidebar footer (nav/settings/user/footer.rs), whose
-// "settings-footer" slot holds the Settings plugin's "Cinder <version> (<hash>)". Clicks and
-// hovers on plugin elements are not wired yet (ui_inject_add_press / _hover do nothing).
+// "settings-footer" slot holds the Settings plugin's "Cinder <hash>". Its text is drawn like
+// Phoenix's build line just above it: the font size and theme colour the footer gives that line
+// (fields footer_text_size / footer_text_colour, read out of the footer's code by
+// patcher/mac_ui_symbols.py) replace the slot's own. Clicks and hovers on plugin elements are not
+// wired yet (ui_inject_add_press / _hover do nothing).
 #include "core/symbols.h"
 #include "json.hpp"
+#include "platform/mac/guard_mac.h"
 #include "platform/mac/native_page_mac.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
@@ -36,6 +40,39 @@ std::shared_ptr<const nlohmann::json> slot(const std::string& name) {
 using Site = void* (*)(void* out, void* a, void* b, void* c, void* d, void* e, void* f);
 Site g_footer = nullptr;
 
+// The build line's colour in the current theme: the u32 0xRRGGBBAA at palette + footer_text_colour,
+// palette = theme_current(app)->[+0x18], moved by +0x10 when [+0x10] is 2 and by +0x70 unless it
+// is 0 (as both the footer and the design system's Text render pick it). 0 if unreadable.
+uint32_t footer_colour(void* app) {
+    // toast_mac.cpp has hooked theme_current by now (its first bytes are a jump, so the checked
+    // lookup fails); calling the hooked entry is fine.
+    static auto current = (uint8_t* (*)(void*))(cinder_symbol_opt("theme_current") ?: cinder_symbol_unchecked("theme_current"));
+    int64_t off = cinder_field("footer_text_colour", kNoField);
+    if (!current || !app || off < 0 || off > 0x10000) return 0;
+    uint8_t* theme = current(app);
+    uint64_t tag = 0, base = 0;
+    uint32_t rgba = 0;
+    if (!theme || !mac_safe_read(&tag, theme + 0x10, 8) || !mac_safe_read(&base, theme + 0x18, 8) || !base) return 0;
+    base += tag == 0 ? 0 : tag == 2 ? 0x10 : 0x70;
+    return mac_safe_read(&rgba, (uint8_t*)base + off, 4) ? rgba : 0;
+}
+
+// The slot's tree with every text style set to the build line's size and colour.
+void restyle(nlohmann::json& n, float size, uint32_t colour, bool root) {
+    if (!n.is_object()) return;
+    auto st = n.find("st");
+    bool styled = st != n.end() && st->is_object() && (st->contains("size") || st->contains("color"));
+    if (styled || root) {
+        nlohmann::json& s = n["st"];
+        if (!s.is_object()) s = nlohmann::json::object();
+        s["size"] = size;
+        s["color"] = colour;
+    }
+    for (auto& [k, v] : n.items())
+        if (v.is_array()) for (auto& c : v) restyle(c, size, colour, false);
+        else if (v.is_object() && k != "st") restyle(v, size, colour, false);
+}
+
 void* hook_footer(void* out, void* a, void* b, void* c, void* d, void* e, void* f) {
     void* r = g_footer(out, a, b, c, d, e, f);
     if (g_failed || !native_page_ready()) return r;
@@ -43,8 +80,20 @@ void* hook_footer(void* out, void* a, void* b, void* c, void* d, void* e, void* 
     if (!node || !node->is_object()) return r;
     static thread_local bool armed = mac_guard_thread();
     (void)armed;
+    // footer(x0, x1 = Window*, x2 = App*): the theme comes from the App, as in the footer.
+    const nlohmann::json* tree = node.get();
+    nlohmann::json styled;
+    int64_t size = cinder_field("footer_text_size", kNoField);
+    uint32_t colour = size > 0 && size < 40 ? footer_colour(c) : 0;
+    if (colour) {
+        styled = *node;
+        restyle(styled, (float)size, colour, true);
+        tree = &styled;
+    }
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) vp_log("ui: settings footer text %lld px, colour %08x", (long long)size, colour);
     bool ok = false;
-    if (!mac_guarded([&] { ok = native_tree_wrap(out, *node, true, nullptr); }) || !ok) {
+    if (!mac_guarded([&] { ok = native_tree_wrap(out, *tree, true, nullptr); }) || !ok) {
         g_failed = true;
         vp_log("ui: building slot settings-footer failed, plugin elements off");
     }

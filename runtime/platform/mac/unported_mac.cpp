@@ -21,11 +21,6 @@ bool gateway_can_inject() { return false; }
 // core/inline_icons.cpp
 std::string inline_icon_marker(const std::string&, const std::string&, uint32_t, float) { return {}; }
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
-// core/notice.cpp
-bool notice_available() { return false; }
-void notice_show(uint64_t, const std::string&, const std::string&, int) {}
-void notice_clear(uint64_t) {}
-void notice_set_listener(NoticeListener) {}
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }
