@@ -31,6 +31,7 @@ void http_mac_install();                                             // platform
 void rest_mac_install();                                             // platform/mac/rest_mac.cpp
 void notify_mac_install();                                           // platform/mac/notify_mac.mm
 void settings_entry_mac_install();                                   // platform/mac/settings_entry_mac.cpp
+bool context_menu_install();                                         // core/context_menu.cpp
 void debug_mac_start();                                              // platform/mac/debug_mac.mm (test builds)
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
@@ -139,6 +140,7 @@ void install_hooks() {
     rest_mac_install();
     notify_mac_install();
     settings_entry_mac_install();
+    context_menu_install();
 }
 
 void cinder_main() {

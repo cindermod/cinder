@@ -21,7 +21,7 @@ python3 tools/embed_js.py
 
 # The parts of the runtime that are already portable; the rest joins as it gets a platform layer.
 SRCS=(core/settings.cpp core/plugins.cpp core/import_vencord.cpp core/js.cpp core/symbols.cpp core/gateway_events.cpp
-      plugins/messageLogger/logger.cpp ui/native_page.cpp out/gen/js_bundle.cpp)
+      core/context_menu.cpp plugins/messageLogger/logger.cpp ui/native_page.cpp out/gen/js_bundle.cpp)
 rm -f "$OUT"/obj/*.o
 for s in "${SRCS[@]}"; do
     clang++ "${CXXFLAGS[@]}" -c "$s" -o "$OUT/obj/$(basename "${s%.*}").o"

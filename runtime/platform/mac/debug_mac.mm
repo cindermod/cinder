@@ -18,7 +18,15 @@
 //   slot <name>        the JSON of a plugin element slot
 //   draw [n]           make GPUI draw n frames now (its display link does not run while this
 //                      macOS session is not the one on screen); each frame is a displayLayer: call
+//   rclick <x> <y>     right click at window coordinates (opens a context menu)
+//   menutest           adds a native message-menu patch ("CinderDebug"): one local item whose
+//                      action only logs ("debug: menu item clicked on <message id>")
+//   toast <kind> <text> toast_show (kind 0 message, 1 success, 2 failure)
+//   notice <colour> <text> | notice clear   notice_show / notice_clear (id 4242, button "Test")
 // Results go to cinder.log ("debug: ...").
+#include "core/context_menu.h"
+#include "core/notice.h"
+#include "core/toast.h"
 #include "core/platform.h"
 #include "json.hpp"
 #include "ui/native_page.h"
@@ -133,6 +141,23 @@ void mouse(NSEventType type, double x, double y, int clicks) {
     [NSApp postEvent:e atStart:NO];
 }
 
+// A right-button event: GPUI reads the button from buttonNumber, which an NSEvent made with
+// mouseEventWithType leaves at 0 (left). Made as a CGEvent with the button set, like scroll().
+void right_mouse(bool down, double x, double y) {
+    NSWindow* w = main_window();
+    if (!w) return;
+    NSPoint p = [w convertPointToScreen:at(w, x, y)];
+    CGFloat sh = NSScreen.screens.firstObject.frame.size.height;
+    CGEventRef ce = CGEventCreateMouseEvent(nullptr, down ? kCGEventRightMouseDown : kCGEventRightMouseUp,
+                                            CGPointMake(p.x, sh - p.y), kCGMouseButtonRight);
+    CGEventSetIntegerValueField(ce, kCGMouseEventClickState, 1);
+    NSEvent* e = [NSEvent eventWithCGEvent:ce];
+    CFRelease(ce);
+    if (e) [w sendEvent:e];
+    vp_log("debug: right %s: button %ld at %.0f,%.0f", down ? "down" : "up", e ? (long)e.buttonNumber : -1L,
+           e ? e.locationInWindow.x : -1.0, e ? e.locationInWindow.y : -1.0);
+}
+
 void scroll(double x, double y, int dy) {
     NSWindow* w = main_window();
     if (!w) return;
@@ -189,6 +214,45 @@ void run(const std::string& line) {
         mouse(NSEventTypeLeftMouseDown, x, y, 1);
         mouse(NSEventTypeLeftMouseUp, x, y, 1);
         vp_log("debug: click %.0f,%.0f", x, y);
+    } else if (cmd == "rclick") {
+        in >> x >> y;
+        mouse(NSEventTypeMouseMoved, x, y, 0);
+        right_mouse(true, x, y);
+        right_mouse(false, x, y);
+        vp_log("debug: right click %.0f,%.0f", x, y);
+    } else if (cmd == "menutest") {
+        context_menu_add_message_patch("CinderDebug", [](MessageMenu& m) {
+            MenuItem it;
+            it.id = "cinder-debug";
+            it.label = "Cinder test item";
+            it.icon = "Eye";
+            it.action = [](uint64_t id) { vp_log("debug: menu item clicked on %llu", (unsigned long long)id); };
+            m.add.push_back(std::move(it));
+        }, "debug");
+        vp_log("debug: menu test patch added");
+    } else if (cmd == "toast") {
+        int kind = 0;
+        in >> kind;
+        std::string rest;
+        std::getline(in, rest);
+        if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        vp_log("debug: toast available %d", (int)toast_available());
+        toast_show(rest, kind);
+    } else if (cmd == "notice") {
+        std::string rest;
+        std::getline(in, rest);
+        if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        vp_log("debug: notice available %d", (int)notice_available());
+        if (rest == "clear") {
+            notice_clear(4242);
+        } else {
+            int colour = atoi(rest.c_str());
+            size_t sp = rest.find(' ');
+            notice_set_listener([](uint64_t id, const char* what) {
+                vp_log("debug: notice %llu: %s", (unsigned long long)id, what);
+            });
+            notice_show(4242, sp == std::string::npos ? "" : rest.substr(sp + 1), "Test", colour);
+        }
     } else if (cmd == "move") {
         in >> x >> y;
         mouse(NSEventTypeMouseMoved, x, y, 0);
@@ -214,8 +278,14 @@ void run(const std::string& line) {
         int n = 1;
         in >> n;
         SEL sel = NSSelectorFromString(@"displayLayer:");
-        NSView* v = main_window().contentView;
-        while (v && ![v respondsToSelector:sel] && v.subviews.count) v = v.subviews.firstObject;
+        // GPUI's view, wherever it is among the subviews (web views join them once a page needs one)
+        std::function<NSView*(NSView*)> find = [&](NSView* v) -> NSView* {
+            if ([v respondsToSelector:sel]) return v;
+            for (NSView* c in v.subviews)
+                if (NSView* r = find(c)) return r;
+            return nil;
+        };
+        NSView* v = find(main_window().contentView);
         if (!v || ![v respondsToSelector:sel]) { vp_log("debug: draw: no view with displayLayer:"); return; }
         for (int i = 0; i < n && i < 120; i++) {
             ((void (*)(id, SEL, id))objc_msgSend)(v, sel, v.layer);

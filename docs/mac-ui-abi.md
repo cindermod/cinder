@@ -178,7 +178,10 @@ server never updates the test window and gpui's display link does not run. platf
 (only with `CINDER_DEBUG_CMD=1` in the environment) reads commands from `debug-cmd.txt` in the
 Cinder folder: `settings` (the app menu's "," item), `click x y`, `scroll x y dy`, `type text`,
 `key code`, `draw n` (calls the gpui view's `displayLayer:` n times) and `grab path` (reads the last
-frame back from gpui's Metal drawable). `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` makes the first Cinder
+frame back from gpui's Metal drawable), `rclick x y` (a right click: gpui reads the button from
+`buttonNumber`, which an NSEvent from `mouseEventWithType` leaves at 0, so it is made as a CGEvent
+with the right button), `menutest` (a native message-menu item that only logs), `toast kind text`
+and `notice colour text` / `notice clear`. `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` makes the first Cinder
 page drawn show that page instead.
 
 **Not checked on the mac** (native_page.cpp writes these directly; they match Windows only if the
@@ -213,6 +216,25 @@ read for kind 3 must become a read of x3/x4 at the hook on the mac.
 
 The other caller of `message_menu_item`, 0x53191c8, is `Vec::extend` (`x0 = &mut Vec, x1 = iter`).
 Items are moved with `memcpy(0x210)` plus the tag word.
+
+Field `menu_ctx_message` (`fields()`): **0x40**, as on Windows 2.0.101652. message_menu_item loads
+the context with `ldr x24, [x0]`; `[x24, #0x40]` is its most loaded field (27 loads, next is
++0x10 with 10) and is dereferenced at +0 in several cases. **Checked live**: a right click on a
+message in a test channel gave the id of that message (compared with the channel's messages
+over REST).
+
+The item layout is learned at runtime by core/context_menu.cpp (`discover`, as on any
+non-baseline build). Seen live on the mac: label (static SmolStr) **+0xb0**, id (inline SmolStr)
+**+0xc8**, icon u16 **+0x1f0**, the danger-variant byte found after it. Kinds seen: 3 reply,
+4 forward, 5 thread, 6 copy-text, 8 pin, 11 bookmark, 15 mark-unread, 17 copy-link,
+18 share-link, 19 tts, 24 delete, 25 report, 28 copy-id. A plugin item (kind 0xc0 + n, answered
+by the builder hook from a converted donor item) shows at the end of the main group with its icon,
+and its click reaches the plugin's action with the message id (checked live).
+
+The runtime's hooks enter through `mac_sret_entry` (x8 -> first argument) and call the originals
+through `mac_sret_thunk`, so `build_hook(out, arg, kind, flag)` and `collect_hook(vec, iter)` keep
+the Windows shape. Phoenix does not zero-extend `kind`/`flag` (the builder masks `x1` itself), so
+the mac entry takes them as full registers and narrows them in C.
 
 ## Not on the mac, or not mapped
 

@@ -28,7 +28,18 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+// macOS (arm64): the builder and collector return through x8; their hooks keep the Windows shape
+// through the entry/call thunks of platform/mac/native_page_mac.cpp. Reads of Phoenix memory use
+// mac_safe_read instead of __try. See docs/mac-ui-abi.md.
+#include "platform/mac/native_page_mac.h"
+#include <mach-o/loader.h>
+#include <time.h>
+using ULONGLONG = unsigned long long;
+static ULONGLONG GetTickCount64() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000; }
+#endif
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -177,6 +188,7 @@ uint64_t* vtable_for(const uint64_t* donor) {
 }
 
 // ---- reading Phoenix memory (no C++ objects in __try functions)
+#ifdef _WIN32
 uint8_t* read_iter_ctx(const uint8_t* iter) {
     __try { return *(uint8_t* const*)(iter + kIterCtx); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
@@ -202,6 +214,33 @@ bool read_inline_id(const uint8_t* item, char* buf /*24*/) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+#else
+uint8_t* read_iter_ctx(const uint8_t* iter) {
+    uint8_t* p = nullptr;
+    return mac_safe_read(&p, iter + kIterCtx, sizeof p) ? p : nullptr;
+}
+
+uint64_t read_message_id(const uint8_t* ctx) {
+    const uint64_t* m = nullptr;
+    uint64_t id = 0;
+    if (!mac_safe_read(&m, ctx + kCtxMessage, sizeof m) || !m) return 0;
+    return mac_safe_read(&id, m, sizeof id) ? id : 0;
+}
+
+bool read_inline_id(const uint8_t* item, char* buf /*24*/) {
+    uint8_t s[24];
+    if (!mac_safe_read(s, item + kId, sizeof s)) return false;
+    uint8_t n = s[0];
+    if (n > kSmolInlineMax) return false;
+    for (uint8_t i = 0; i < n; i++) {
+        char c = (char)s[1 + i];
+        if (c < 0x20 || c > 0x7e) return false;
+        buf[i] = c;
+    }
+    buf[n] = 0;
+    return true;
+}
+#endif
 
 // ---- per-menu patch results (the menu rebuilds every frame while open)
 struct MenuCache { uint64_t message = 0; ULONGLONG at = 0; MessageMenu menu; std::set<std::string> hide; };
@@ -246,9 +285,13 @@ uint8_t g_reply_item[kScan], g_report_item[kScan];
 bool g_have_reply = false, g_have_report = false;
 uint8_t* g_exe_lo_cm = nullptr; uint8_t* g_exe_hi_cm = nullptr;
 
+#ifdef _WIN32
 bool copy_item(const uint8_t* out, uint8_t* buf) {
     __try { memcpy(buf, out, kScan); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+#else
+bool copy_item(const uint8_t* out, uint8_t* buf) { return mac_safe_read(buf, out, kScan); }
+#endif
 
 bool id_at(const uint8_t* it, size_t o, std::string* id) {
     uint8_t n = it[o];
@@ -383,7 +426,12 @@ bool build_extra(uint8_t* out, uint8_t* arg, size_t n);
 // `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
 uint8_t* ctx_of(uint8_t* arg) {
     if (!g_ctx_indirect) return arg;
+#ifdef _WIN32
     __try { return *(uint8_t**)arg; } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+#else
+    uint8_t* p = nullptr;
+    return mac_safe_read(&p, arg, sizeof p) ? p : nullptr;
+#endif
 }
 
 uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
@@ -393,7 +441,9 @@ uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_
     }
     uint8_t* ctx = ctx_of(arg);
     if (!ctx) return g_build_orig(out, arg, kind, flag);
+#ifdef _WIN32
     click_actions_note_menu(ctx);
+#endif
     if (kind < kKinds) {
         g_kind_flag[kind] = flag;
         if (hidden(ctx, kind_id(kind))) {
@@ -524,6 +574,7 @@ bool build_extra(uint8_t* out, uint8_t* arg, size_t n) {
 constexpr size_t kMaxPairs = kKinds;
 
 // Copies the iterator's pairs; returns their number, 0 if they are not as expected.
+#ifdef _WIN32
 size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
     __try {
         const uint8_t* p = *(const uint8_t* const*)(iter + kIterPtr);
@@ -535,6 +586,19 @@ size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
         return n;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+#else
+size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
+    const uint8_t* pe[3];   // iter+8: cur, iter+0x10, iter+0x18: end
+    if (!mac_safe_read(pe, iter + kIterPtr, sizeof pe)) return 0;
+    const uint8_t* p = pe[0];
+    const uint8_t* e = pe[(kIterEnd - kIterPtr) / 8];
+    if (!p || e <= p || (e - p) % 2 || (size_t)(e - p) > 2 * kMaxPairs) return 0;
+    size_t n = (e - p) / 2;
+    if (!mac_safe_read(buf, p, 2 * n)) return 0;
+    for (size_t i = 0; i < n; i++) if (buf[2 * i] >= kKinds) return 0;
+    return n;
+}
+#endif
 
 uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
     // Must live until the original returns. The iterator frees its own buffer (start and capacity,
@@ -599,6 +663,60 @@ void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, 
     g_patches.push_back({plugin, source, std::move(patch)});
 }
 
+#ifndef _WIN32
+namespace {
+// Phoenix (Rust) does not zero-extend narrow arguments (the builder masks w1 itself); clang
+// assumes the caller did. The hook entry takes full registers and narrows them here.
+uint8_t* build_hook_mac(uint8_t* out, uint8_t* arg, uint64_t kind, uint64_t flag) {
+    return build_hook(out, arg, (uint8_t)kind, (uint32_t)flag);
+}
+
+// Phoenix's image range (every segment after __PAGEZERO), for label_at.
+void image_range(uint8_t* exe) {
+    const auto* h = (const mach_header_64*)exe;
+    const uint8_t* lc = (const uint8_t*)(h + 1);
+    uint64_t text = 0, end = 0;
+    for (uint32_t i = 0; i < h->ncmds; i++, lc += ((const load_command*)lc)->cmdsize) {
+        const auto* seg = (const segment_command_64*)lc;
+        if (seg->cmd != LC_SEGMENT_64 || !strcmp(seg->segname, "__PAGEZERO")) continue;
+        if (!strcmp(seg->segname, "__TEXT")) text = seg->vmaddr;
+        if (seg->vmaddr + seg->vmsize > end) end = seg->vmaddr + seg->vmsize;
+    }
+    g_exe_lo_cm = exe;
+    g_exe_hi_cm = end > text ? exe + (end - text) : exe;
+}
+
+// A hook on a function that returns through x8: Phoenix enters through an entry thunk (x8 -> first
+// argument), the original is called through a call thunk (first argument -> x8).
+template <class T>
+bool hook_sret(const char* name, void* c_fn, T* orig_call) {
+    void* entry = mac_sret_entry(c_fn);
+    void* tramp = nullptr;
+    if (!entry || !cinder_hook(name, entry, &tramp)) return false;
+    *orig_call = (T)mac_sret_thunk(tramp);
+    return *orig_call != nullptr;
+}
+}  // namespace
+
+// macOS: message_menu_item(x8 = out, x0 = &ctx, w1 = kind, w2 = flag) and
+// message_menu_collect(x8 = out Vec, x0 = iter) (docs/mac-ui-abi.md); there is no
+// message_menu_next. The item layout is learned from built items (this is never the baseline).
+bool context_menu_install() {
+    image_range(cinder_exe_base());
+    int64_t cm = cinder_field("menu_ctx_message", 0x38);
+    if (cm == kNoField) { vp_log("menu: message offset unknown on this build, plugin menu items off"); return false; }
+    kCtxMessage = (size_t)cm;
+    if (!cinder_symbol_opt("message_menu_item") || !cinder_symbol_opt("message_menu_collect")) {
+        vp_log("menu: message_menu_item/collect not in the symbol map, plugin menu items off");
+        return false;
+    }
+    g_ctx_indirect = true;
+    bool ok = hook_sret("message_menu_item", (void*)&build_hook_mac, &g_build_orig) &&
+              hook_sret("message_menu_collect", (void*)&collect_hook, &g_collect_orig);
+    if (!ok) vp_log("menu: message context menu hooks missing, plugin menu items off");
+    return ok;
+}
+#else
 bool context_menu_install() {
     {
         HMODULE exe = GetModuleHandleW(nullptr);
@@ -622,3 +740,4 @@ bool context_menu_install() {
     if (!b) vp_log("menu: message context menu hooks missing, plugin menu items off");
     return b;
 }
+#endif
