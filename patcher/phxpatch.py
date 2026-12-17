@@ -4196,6 +4196,31 @@ def _lx_element_id(img):
     return {"ui_element_id": _one(offs, "ui_element_id (mana-scroll)")}
 
 
+def _lx_request_frame_force(img):
+    """The force_render byte of GPUI's RequestFrameOptions on Linux (field request_frame_force), as
+    patcher/mac_ui_symbols.py finds it on macOS: the per-frame closure (window_request_frame) keeps
+    the options pointer, and while the App is borrowed it remembers the byte in its env
+    (`movzx eA, byte ptr [rO + F]; or byte ptr [rE + L], aL`); the draw decision reads the remembered
+    byte again and clears it (`mov byte ptr [rE + L], 0`). F is the option byte (0x11 on
+    2.0.101686, as on macOS). The runtime sets it to force a draw (native_page_request_redraw)."""
+    import re
+    f = _linux_modal(img)["window_request_frame"]
+    ins = _lx_body(img, f, 0x800)
+    cleared = {m.group(1) for x in ins if x.mnemonic == "mov"
+               for m in [re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], 0$", x.op_str)] if m}
+    hits = set()
+    for a, b in zip(ins, ins[1:]):
+        ma = re.match(r"^e(\w+), byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", a.op_str)
+        mb = re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], (\w+)$", b.op_str)
+        if a.mnemonic == "movzx" and b.mnemonic == "or" and ma and mb and mb.group(1) in cleared \
+                and mb.group(2) in (ma.group(1)[0] + "l", ma.group(1) + "b"):
+            hits.add(int(ma.group(2), 16))
+    off = _one(hits, "request_frame_force")
+    if not 0x10 <= off < 0x18:
+        raise PatchError(f"request_frame_force: {off:#x} is outside the options' flag bytes")
+    return {"request_frame_force": off}
+
+
 def _lx_viewport(img):
     """gpui Window's viewport_size (Size<Pixels>: width, height as f32) on Linux: of the offsets that
     code reads as an f32 pair (`movss xmm, [reg + X]` and `[reg + X + 4]` in one function), the one
@@ -4271,7 +4296,8 @@ def linux_fields(img):
     for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
-               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img)):
+               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
+               lambda: _lx_request_frame_force(img)):
         try:
             out.update(fn())
         except PatchError as e:
