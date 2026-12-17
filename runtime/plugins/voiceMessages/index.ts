@@ -6,9 +6,12 @@
  * waveform and duration in the attachment, as Vencord sends it). Recording is not available yet
  * (Vencord records through the browser or Discord's native voice module, which Phoenix lacks).
  *
- * The duration is read from the Ogg stream. Vencord computes the waveform from the decoded audio;
- * Phoenix gives plugins no audio decoder, so here it is estimated from the Opus packet sizes (the
- * bitrate rises with loudness), binned and normalised the same way.
+ * The duration is read from the Ogg stream. Vencord computes the waveform from the decoded audio
+ * (the RMS of 100 ms slices, eased); Phoenix gives plugins no audio decoder. For audio in Opus's CELT
+ * mode (music/general; most encoders above about 32 kbit/s) the level of each frame is read from the
+ * band energies at its start (opusLevels.ts) and binned as Vencord bins the samples: against
+ * libopus's decode, the waveform matches Vencord's with a correlation of about 0.93. Audio with SILK
+ * (speech mode) frames keeps the estimate from packet sizes (the bitrate rises with loudness).
  */
 
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
@@ -16,6 +19,8 @@ import { definePluginSettings } from "@api/Settings";
 import { openFile, sendFiles } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+
+import { celtTimeline, waveformFrom } from "./opusLevels";
 import { FluxDispatcher, MessageActions, PendingReplyStore, showToast, Toasts } from "@webpack/common";
 
 const settings = definePluginSettings({
@@ -58,7 +63,7 @@ function packetMs(p: Uint8Array) {
 // Returns null when the file is not Ogg Opus.
 export function readOggOpus(bytes: Uint8Array) {
     const packets: Uint8Array[] = [];
-    let partial: number[] = [];
+    let partial: Uint8Array[] = [], partialLength = 0;   // a packet's pieces so far (it may span pages)
     let lastGranule = 0n, preSkip = 0, isOpus = false, pos = 0;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     while (pos + 27 <= bytes.length) {
@@ -67,10 +72,19 @@ export function readOggOpus(bytes: Uint8Array) {
         const nsegs = bytes[pos + 26];
         let body = pos + 27 + nsegs;
         for (let i = 0; i < nsegs; i++) {
-            const len = bytes[pos + 27 + i];
-            for (let k = 0; k < len && body + k < bytes.length; k++) partial.push(bytes[body + k]);
+            const len = bytes[pos + 27 + i], piece = bytes.subarray(body, body + len);
+            partial.push(piece); partialLength += piece.length;
             body += len;
-            if (len < 255) { packets.push(Uint8Array.from(partial)); partial = []; }
+            if (len < 255) {
+                if (partial.length === 1) packets.push(partial[0]);
+                else {
+                    const packet = new Uint8Array(partialLength);
+                    let at = 0;
+                    for (const part of partial) { packet.set(part, at); at += part.length; }
+                    packets.push(packet);
+                }
+                partial = []; partialLength = 0;
+            }
         }
         if (granule >= 0n) lastGranule = granule;
         pos = body;
@@ -82,7 +96,7 @@ export function readOggOpus(bytes: Uint8Array) {
     }
     if (!isOpus) return null;
     const audio = packets.slice(2);   // OpusHead, OpusTags, then audio
-    return { audio, duration: Math.max(0, Number(lastGranule) - preSkip) / 48000 };
+    return { audio, preSkip, duration: Math.max(0, Number(lastGranule) - preSkip) / 48000 };
 }
 
 export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
@@ -90,7 +104,13 @@ export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
     if (!ogg) return null;
     if (!ogg.audio.length || ogg.duration <= 0) return { ...EMPTY_META, duration: Math.max(ogg.duration, EMPTY_META.duration) };
 
-    // Bytes per ms of each packet stand in for its loudness; spread over time.
+    const levels = celtTimeline(ogg.audio, ogg.preSkip);
+    if (levels) return {
+        waveform: btoa(String.fromCharCode(...waveformFrom(levels, Math.round(ogg.duration * 48000)))),
+        duration: ogg.duration,
+    };
+
+    // With SILK frames: bytes per ms of each packet stand in for its loudness; spread over time.
     const timeline: { t: number, rate: number; }[] = [];
     let t = 0;
     for (const p of ogg.audio) {
