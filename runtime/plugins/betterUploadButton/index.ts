@@ -11,5 +11,6 @@ import definePlugin from "@utils/types";
 export default definePlugin({
     name: "BetterUploadButton",
     authors: [Devs.fawn, Devs.Ven],
+    tags: ["Utility", "Shortcuts"],
     description: "Upload with a single click, open menu with right click",
 });

@@ -1,6 +1,6 @@
 /*
  * Cinder port of Vencord's FakeNitro (Devs.Arjix, Devs.D3SOX, Devs.Ven, Devs.fawn, Devs.captain,
- * Devs.Nuckyz, Devs.AutumnVN).
+ * Devs.Nuckyz, Devs.AutumnVN, Devs.sadan).
  *
  * Vencord patches Discord's client checks. On Phoenix:
  * - READY reports your account as Nitro to Phoenix (not to Discord), so its emoji and sticker
@@ -181,9 +181,9 @@ function transformIncoming(m: any) {
 
 export default definePlugin({
     name: "FakeNitro",
-    authors: [Devs.Arjix, Devs.D3SOX, Devs.Ven, Devs.fawn, Devs.captain, Devs.Nuckyz, Devs.AutumnVN],
+    authors: [Devs.Arjix, Devs.D3SOX, Devs.Ven, Devs.fawn, Devs.captain, Devs.Nuckyz, Devs.AutumnVN, Devs.sadan],
     description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
-    tags: ["Emotes", "Customisation", "Utility"],
+    tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
     gateway: {
