@@ -6,9 +6,9 @@
 //                      the message by index.tsx (a message accessory), never written into the
 //                      message's text: Phoenix's edit box starts from that text, so history in it
 //                      would be sent to Discord with the next edit. Only the editsInContent
-//                      fallback (off by default, other people's messages only) still writes it.
+//                      fallback (off by default, other people's messages only) still writes it;
+//                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
-// msglog_guard_outgoing strips any history text Cinder wrote from an outgoing message body.
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/settings.h"
