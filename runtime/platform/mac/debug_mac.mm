@@ -4,8 +4,11 @@
 // from <Cinder dir>/debug-cmd.txt (one per line; the file is removed once read) and runs them on
 // the main queue, on this process's own windows only:
 //   shot <path>        PNG of the main window (an app may capture its own windows)
-//   grab <path>        PNG of the last frame GPUI rendered (read back from its Metal drawable:
-//                      the window server does not update a window of a session not on screen)
+//   grab <path> [x y w h]  PNG of the last frame GPUI rendered (read back from its Metal drawable:
+//                      the window server does not update a window of a session not on screen),
+//                      or of that rectangle of it (drawable pixels)
+//   grabpage <path> x y w h  the same rectangle, only if a Cinder settings page was drawn in the
+//                      last 500 ms (otherwise nothing is written)
 //   click <x> <y>      left click at window coordinates (points, origin top left)
 //   move <x> <y>       mouse move there
 //   pointer 1|0|-1     pin what plat::pointer_inside answers (-1: the real pointer)
@@ -30,6 +33,14 @@
 //   gwfake <frame json>  a gateway dispatch as if the server sent it: through Cinder's inbound
 //                      pipeline (plugins, MessageLogger), then handed to Phoenix by gateway_inject
 //   msglogclear <id>   MessageLogger's "Clear Message History" on a message (what the menu item runs)
+//   settings cinder|plugins  opens User Settings straight on that Cinder page (the page byte is
+//                      written before the first settings frame, so My Account is never shown)
+//   page [cinder|plugins]  with a page: switch to it (settings open); without: log the page the
+//                      settings sidebar last drew ("debug: settings page 22 (Cinder) ...")
+//   plugsearch [text]  the Plugins page's search text (empty: clear it)
+//   plugexpand <Plugin> [0]  open (or close) a plugin's settings on the Plugins page
+//   setopt <Plugin> <key> <json>  a Cinder setting (settings.json only), e.g. setopt X enabled true
+//   openurl <url>      hands a URL to this app as macOS would (a discord:// link opens in Phoenix)
 // Results go to cinder.log ("debug: ...").
 #include "core/context_menu.h"
 #include "core/gateway.h"
@@ -38,6 +49,7 @@
 #include "core/notice.h"
 #include "core/toast.h"
 #include "core/platform.h"
+#include "core/settings.h"
 #include "json.hpp"
 #include <atomic>
 #include "ui/native_page.h"
@@ -59,6 +71,10 @@ void mac_backup_import_from(const std::string& file);
 
 void vp_log(const char* fmt, ...);
 long settings_entry_mac_dispatches();   // platform/mac/settings_entry_mac.cpp
+bool settings_entry_mac_debug_page(int i);
+int settings_entry_mac_seen_page(int* cinder_index, long* age_ms);
+void native_page_debug_search(const std::string& text);              // ui/native_page.cpp
+bool native_page_debug_expand(const std::string& plugin, bool open);
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // platform/mac/ui_inject_mac.cpp
 
 namespace plat { extern std::atomic<int> g_debug_pointer; }   // platform_mac.mm
@@ -108,7 +124,8 @@ id next_drawable(CAMetalLayer* self, SEL sel) {
     return d;
 }
 
-void grab(const std::string& path) {
+// rect (drawable pixels, origin top left; w 0 = the whole frame): only that part is written.
+void grab(const std::string& path, CGRect rect = CGRectZero) {
     id<CAMetalDrawable> d = g_last_drawable;
     vp_log("debug: grab: %ld drawables (%ld nil)", g_drawables, g_nil_drawables);
     if (!d) return;
@@ -131,6 +148,13 @@ void grab(const std::string& path) {
     CGContextRef ctx = CGBitmapContextCreate(buf.contents, w, h, 8, row, cs,
                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGImageRef img = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+    if (img && rect.size.width > 0) {
+        CGImageRef part = CGImageCreateWithImageInRect(img, rect);
+        CGImageRelease(img);
+        img = part;
+        w = (size_t)rect.size.width;
+        h = (size_t)rect.size.height;
+    }
     bool ok = false;
     if (img) {
         NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
@@ -254,10 +278,22 @@ void run(const std::string& line) {
         std::string p;
         in >> p;
         shot(p);
-    } else if (cmd == "grab") {
+    } else if (cmd == "grab" || cmd == "grabpage") {
+        // grab <path> [x y w h]; grabpage <path> x y w h: only when the settings sidebar drew a
+        // Cinder page in the last 500 ms (draw first), so nothing else is captured
         std::string p;
-        in >> p;
-        grab(p);
+        double rx = 0, ry = 0, rw = 0, rh = 0;
+        in >> p >> rx >> ry >> rw >> rh;
+        if (cmd == "grabpage") {
+            int idx = -1;
+            long age = -1;
+            int page = settings_entry_mac_seen_page(&idx, &age);
+            if (idx < 0 || age < 0 || age > 500 || rw <= 0) {
+                vp_log("debug: grabpage: not taken (page %d, Cinder index %d, drawn %ld ms ago)", page, idx, age);
+                return;
+            }
+        }
+        grab(p, CGRectMake(rx, ry, rw, rh));
     } else if (cmd == "click") {
         in >> x >> y;
         mouse(NSEventTypeMouseMoved, x, y, 0);
@@ -428,8 +464,54 @@ void run(const std::string& line) {
         std::string f = msglog_clear_history(id, gateway_can_inject());
         if (!f.empty()) gateway_inject(f);
         vp_log("debug: msglogclear %s: %s", id.c_str(), f.empty() ? "no frame" : cinder_gateway_event_name((const uint8_t*)f.data(), f.size()).c_str());
-    } else if (cmd == "settings") {
-        if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
+    } else if (cmd == "settings" || cmd == "page") {
+        std::string which;
+        in >> which;
+        int want = which == "cinder" ? 0 : which == "plugins" ? 1 : -1;
+        if (!which.empty() && want < 0) { vp_log("debug: %s: unknown page %s", cmd.c_str(), which.c_str()); return; }
+        if (want >= 0 && !settings_entry_mac_debug_page(want)) { vp_log("debug: %s: Cinder pages are off", cmd.c_str()); return; }
+        if (cmd == "settings") {
+            if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
+        } else if (want >= 0) {
+            native_page_request_redraw();
+            vp_log("debug: page %s requested", which.c_str());
+        } else {
+            int idx = -1;
+            long age = -1;
+            int p = settings_entry_mac_seen_page(&idx, &age);
+            vp_log("debug: settings page %d (%s), drawn %ld ms ago", p, idx == 0 ? "Cinder" : idx == 1 ? "Plugins" : "not Cinder's", age);
+        }
+    } else if (cmd == "plugsearch") {
+        std::string rest;
+        std::getline(in, rest);
+        if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        native_page_debug_search(rest);
+        vp_log("debug: plugsearch \"%s\" queued", rest.c_str());
+    } else if (cmd == "plugexpand") {
+        std::string name;
+        int open = 1;
+        in >> name >> open;
+        vp_log("debug: plugexpand %s %d: %s", name.c_str(), open, native_page_debug_expand(name, open != 0) ? "ok" : "no such plugin");
+    } else if (cmd == "setopt") {
+        std::string plugin, key, rest;
+        in >> plugin >> key;
+        std::getline(in, rest);
+        nlohmann::json v = nlohmann::json::parse(rest, nullptr, false);
+        if (plugin.empty() || key.empty() || v.is_discarded()) { vp_log("debug: setopt: bad arguments"); return; }
+        bool ok = cinder_setting_set(plugin.c_str(), key.c_str(), v);
+        native_page_request_redraw();
+        vp_log("debug: setopt %s.%s = %s: %s", plugin.c_str(), key.c_str(), v.dump().c_str(), ok ? "saved" : "NOT saved");
+    } else if (cmd == "openurl") {
+        std::string u;
+        in >> u;
+        NSURL* url = [NSURL URLWithString:[NSString stringWithUTF8String:u.c_str()]];
+        id<NSApplicationDelegate> d = NSApp.delegate;
+        if (!url || ![d respondsToSelector:@selector(application:openURLs:)]) {
+            vp_log("debug: openurl: %s", url ? "the app delegate takes no URLs" : "bad URL");
+            return;
+        }
+        [d application:NSApp openURLs:@[url]];
+        vp_log("debug: openurl %s handed to %s", u.c_str(), class_getName([(id)d class]));
     } else if (!cmd.empty()) {
         vp_log("debug: unknown command %s", cmd.c_str());
     }

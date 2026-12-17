@@ -181,8 +181,41 @@ Cinder folder: `settings` (the app menu's "," item), `click x y`, `scroll x y dy
 frame back from gpui's Metal drawable), `rclick x y` (a right click: gpui reads the button from
 `buttonNumber`, which an NSEvent from `mouseEventWithType` leaves at 0, so it is made as a CGEvent
 with the right button), `menutest` (a native message-menu item that only logs), `toast kind text`
-and `notice colour text` / `notice clear`. `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` makes the first Cinder
-page drawn show that page instead.
+and `notice colour text` / `notice clear`.
+
+Opening Cinder's pages without clicks (debug_mac.mm, settings_entry_mac.cpp):
+* `settings cinder` / `settings plugins` opens User Settings straight on that page, and `page cinder`
+  / `page plugins` switches while it is open. My Account (page 1) is drawn without the body
+  dispatcher (its count stays 0 while it shows), so the dispatcher hook alone cannot leave it.
+  Instead, with `CINDER_DEBUG_CMD=1` only, a pre-hook on `settings_sidebar` (0x2fab08) writes the
+  page as set_page does (page byte, page-1 = 0, page-3 = 1; no page_changed) before the sidebar's
+  first frame. The sidebar's **x0 is the settings state** (`stp x0, x2, [sp, #0xe0]`, then
+  `ldr x8, [sp, #0xe0]; ldrb w8, [x8, #0x614]`), and x3 is the Context (`ldr x28, [x20]`, App). Its
+  one caller is 0x159630. `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` does the same at start.
+* `page` (no argument) logs the page byte the sidebar last drew and how long ago;
+  `grabpage <path> x y w h` writes that rectangle of the frame only when a Cinder page was drawn in
+  the last 500 ms. `grab <path> x y w h` crops in process too, so no full-window file is written.
+* `plugsearch <text>` sets the Plugins page's search field (through FieldState's set_value at the
+  next build), `plugexpand <Plugin> [0]` opens or closes a plugin's settings as its button does,
+  `setopt <Plugin> <key> <json>` writes a Cinder setting (settings.json only).
+* `openurl <url>` hands a URL to the app delegate's `application:openURLs:` in-process, as macOS
+  does: `discord://-/channels/<guild>/<channel>` opens that channel in Phoenix (the deep link is
+  never given to LaunchServices).
+
+Note: on the mac, User Settings is a panel over the main view, not the whole window: the main
+view's header and lists show above and below it. Crop inside the panel.
+
+**Checked live** with full styles (2.0.101652, `native_tree_style_ok()` true): the Cinder page (text,
+the two folder buttons, the Notification Style select with its border and chevron, Backup &
+Restore with its two buttons), the Plugins page (search field, the Show select, switches with
+descriptions, the brand "Settings"/"Hide settings" buttons), AnonymiseFileNames' settings (a bool
+switch, the Method select, Randomised Length as a number field, a string field) and Translate's
+(selects, switch, the DeepL key field and its COMPONENT setting, Vencord's full-width "Customize
+translation languages" button drawn by the element tree). `plugsearch` filters the list;
+`setopt` of enabled, a bool, the select and the number redrew the switches, the select's value and
+the number field (an outside change pushed into the field). A real click on a switch, select or
+number field was not driven (no coordinate clicks inside settings in these tests); the Settings
+buttons' click path was checked earlier.
 
 ### The whole StyleRefinement layout, from the map (native_tree_style_ok)
 
@@ -437,6 +470,15 @@ own frame, then `cinder_row_post(out, row)`, which wraps the element with the sl
 the message, lined up with its text; when the plugin changed the accessory every 15 s, the row
 showed the new text 0.2 s later without any input (ui_inject_set's forced frames rebuild the row:
 no cached-row staleness).
+
+**With full styles, checked live** (cinder forge #general, opened with `openurl`; the rows built
+were the newest ids of the REST page Cinder's MessageStore holds for that channel): a local test
+accessory (a flex row with background, corner radius, padding and gap, a bold red label, grey
+12 px text and a link-coloured span) is drawn under each of the two newest messages, below their
+embeds, with every style applied. Found on the way: Cinder's MessageStore kept messages in arrival
+order, and a REST page arrives newest first, so `getMessages()` was not oldest first (Discord's
+order: MessageAccessories' "newest 80" and `last()` read the wrong end) and the 100-per-channel cap
+dropped the newest. js/cinder/stores.js now orders by id and drops the oldest.
 
 ### Above the message text (platform/mac/message_top_mac.cpp)
 
