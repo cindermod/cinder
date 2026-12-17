@@ -2615,7 +2615,7 @@ def _push_sites(img, f):
     return out
 
 
-def _small_callees(img, f, limit=0x80):
+def _menu_small_callees(img, f, limit=0x80):
     out = []
     for x in _menu_ins(img, f):
         if x.mnemonic == "call" and x.op_str.startswith("0x"):
@@ -2639,7 +2639,7 @@ def _menu_grow(img, builders):
     found = {}
     for name in builders:
         f = _menu_fn(img, name)
-        for g in [f] + _small_callees(img, f):
+        for g in [f] + _menu_small_callees(img, f):
             for _, grow, size in _push_sites(img, g):
                 found[(grow, size)] = found.get((grow, size), 0) + 1
     if len(found) != 1:
@@ -2864,7 +2864,7 @@ def sym_menu_guild_item_new(img):
                         srcs.append((i, y))
                 break
     if not srcs:   # outlined (2.0.101321): push(&vec, &record)
-        push = {g for g in _small_callees(img, f) if _push_sites(img, g)}
+        push = {g for g in _menu_small_callees(img, f) if _push_sites(img, g)}
         for i, x in enumerate(ins):
             if x.mnemonic == "call" and x.op_str.startswith("0x") and int(x.op_str, 16) in push:
                 y = _reg_slot(ins, i, "rdx")
