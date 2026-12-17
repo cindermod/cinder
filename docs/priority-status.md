@@ -47,7 +47,7 @@ UserMessagesPronouns, ViewIcons).
 | FixSpotifyEmbeds | n/a | Electron webview audio |
 | FixYoutubeEmbeds | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
 | ForceOwnerCrown | done | native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
-| FriendInvites | done | `runtime/plugins/friendInvites` |
+| FriendInvites | done | `runtime/plugins/friendInvites`: Vencord's three slash commands, run when sent (Phoenix's picker does not list them); needs the multi-word command names in `js/@api/Commands.js` (not checked live) |
 | FriendsSince | stock | now a stock Discord feature (removed from Vencord 2026-06-24) |
 | FullSearchContext | partial | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Missing: Phoenix's stock message-menu items (Reply, Copy Text, reactions, ...), not attempted yet |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
