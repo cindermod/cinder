@@ -13,6 +13,8 @@
 //     header builder with 19 arguments; argument 10 (the 2nd on the stack) is the time.
 //   member_row_a/b/c(x0 = &MemberRowProps, ...; x8 = out): +0x08 guild id, +0x240 name (SmolStr),
 //     +0x270 user id, +0x29e is_owner, as on Windows (all three read +0x240, +0x270 and +0x29e).
+//   dm_row_render(x0 = &DmRowView: +0x18 DM channel id, x1 = &row: +0x48 name Arc<str> {ArcInner*,
+//     len} (owned by the render, which drops it), x2 = Window*, x3 = Context; x8 = out).
 //   text_paint(x0 = TextLayout state, w1 = pass, x2 = Window*, x3 = App*).
 //   paint_svg(x0 = Window*, x1 = &Bounds<f32>, x2 = &SharedString path (moved), x3 = svg bytes or
 //     NULL, x4 = len, x5 = &[f32; 6] transform, x6 = &Hsla, x7 = App*) -> anyhow::Error* or NULL.
@@ -39,6 +41,7 @@ void vp_log(const char* fmt, ...);
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);
+bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);
 
 // ---- pre-hook entries ---------------------------------------------------------------------------
 using PreFn = void (*)(uint64_t* regs /* x0..x8 */, uint64_t* stack /* the caller's stack arguments */);
@@ -113,6 +116,8 @@ uint64_t now_ms() {
     return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+
+template <class T> bool rd(T* out, uint64_t addr) { return addr >= 0x10000 && mac_safe_read(out, (void*)addr, sizeof(T)); }
 
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 using Alloc = void* (*)(size_t size, size_t align);
@@ -258,6 +263,9 @@ void row_pre(int which, uint64_t props) {
     if (!snowflake(guild) || !snowflake(user) || p[kIsOwner] > 1) return;
     static std::atomic<bool> seen[3];
     if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn", "abc"[which]);
+    // As on Windows, only b (the server member list) is changed: a and c were not seen drawn, so
+    // their guild id at +0x08 is unchecked.
+    if (which != 1) return;
     uint8_t* live = (uint8_t*)props;
     if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
         uint64_t owner = owner_of(guild);
@@ -287,6 +295,68 @@ void row_pre(int which, uint64_t props) {
 void row_a(uint64_t* r, uint64_t*) { row_pre(0, r[0]); }
 void row_b(uint64_t* r, uint64_t*) { row_pre(1, r[0]); }
 void row_c(uint64_t* r, uint64_t*) { row_pre(2, r[0]); }
+
+// ================================================================================ DM list rows
+// As ui/dm_row.cpp: the row's name Arc<str> becomes "name  decoration" (a new Arc<str> from
+// Phoenix's allocator, counts 1/1; the render drops it with the row) and Phoenix's reference is
+// released here. The user id is left to JS (the channel's recipient), so only the channel id is read
+// from the view; a wrong id finds no channel and gives no decoration.
+std::mutex g_dm_mu;
+std::unordered_map<uint64_t, Entry> g_dm;
+std::atomic<bool> g_dm_failed{false};
+
+std::string dm_decoration(uint64_t channel) {
+    uint64_t now = now_ms();
+    {
+        std::lock_guard<std::mutex> lk(g_dm_mu);
+        auto it = g_dm.find(channel);
+        if (it != g_dm.end() && now - it->second.at < kTtlMs) return it->second.text;
+    }
+    std::string text;
+    bool asked = cinder_js_dm_decoration(channel, 0, text);
+    std::lock_guard<std::mutex> lk(g_dm_mu);
+    if (!asked) { auto it = g_dm.find(channel); return it != g_dm.end() ? it->second.text : std::string(); }
+    if (g_dm.size() > 2000) g_dm.clear();
+    if (text.size() > 200) {
+        size_t cut = 200;
+        while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
+        text.resize(cut);
+    }
+    g_dm[channel] = {text, now};
+    return text;
+}
+
+void dm_pre(uint64_t* regs, uint64_t*) {
+    if (g_dm_failed.load(std::memory_order_relaxed)) return;
+    uint64_t view = regs[0], row = regs[1], channel = 0;
+    if (!rd(&channel, view + 0x18) || !snowflake(channel)) return;
+    std::string deco = dm_decoration(channel);
+    if (deco.empty()) return;
+    uint64_t nm[2], counts[2];
+    if (!rd(&nm, row + 0x48) || nm[0] < 0x10000 || nm[1] > 512 || !rd(&counts, nm[0]) ||
+        counts[0] == 0 || counts[0] > (1ull << 32) || counts[1] == 0 || counts[1] > (1ull << 32)) {
+        g_dm_failed = true;
+        vp_log("dm row: unexpected row layout, DM decorators off");
+        return;
+    }
+    std::string name(nm[1], '\0');
+    if (nm[1] && !mac_safe_read(&name[0], (void*)(nm[0] + 16), nm[1])) return;
+    std::string ours = name + "  " + deco;
+    size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counts, then the bytes
+    uint8_t* arc = (uint8_t*)g_alloc(size, 8);
+    if (!arc) return;
+    ((uint64_t*)arc)[0] = 1;
+    ((uint64_t*)arc)[1] = 1;
+    memcpy(arc + 16, ours.data(), ours.size());
+    uint64_t* live = (uint64_t*)(row + 0x48);
+    live[0] = (uint64_t)arc;
+    live[1] = ours.size();
+    int64_t* old = (int64_t*)nm[0];   // release Phoenix's reference, as the render would have
+    if (__atomic_sub_fetch(old, 1, __ATOMIC_ACQ_REL) == 0 && __atomic_sub_fetch(old + 1, 1, __ATOMIC_ACQ_REL) == 0)
+        g_dealloc(old, (16 + nm[1] + 7) & ~7ull, 8);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 2) vp_log("dm row: decorators on a DM name (%zu bytes)", ours.size());
+}
 
 // ================================================================================ inline icons
 // As core/inline_icons.cpp: a decorator's icon is the marker U+2003 EM SPACE, U+E0100+slot, U+2009
@@ -334,8 +404,6 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len) {
 }
 
 struct Draw { float b[4]; int slot; float hsla[4]; };
-
-template <class T> bool rd(T* out, uint64_t addr) { return addr >= 0x10000 && mac_safe_read(out, (void*)addr, sizeof(T)); }
 
 // Colour of the decoration run (0x5c bytes: +0x48 length, +0x4c Hsla) covering byte `at` of a line.
 bool run_color(const uint8_t* line, size_t at, float out[4]) {
@@ -436,13 +504,16 @@ size_t line_rows(const uint8_t* line) {
     return n > 4096 ? 1 : n + 1;
 }
 
-// Whether a line's text may hold a marker (the EM SPACE it starts with), cheaply: inline texts are
-// read in place, longer ones with mac_safe_read.
+// Whether a line's text may hold a marker (the EM SPACE it starts with), read in place: the text
+// is what text_paint shaped (inline, or {ptr, len} with the bytes 16 further for an Arc<str>).
 bool may_hold_marker(const uint8_t* line) {
     uint8_t tag = line[0x18];
     if (tag <= 23) return tag >= 7 && memmem(line + 0x19, tag, "\xE2\x80\x83", 3);
-    std::string text;
-    return smol_text(line + 0x18, text) && text.find("\xE2\x80\x83") != std::string::npos;
+    if (tag != 24 && tag != 25) return false;
+    const uint8_t* p = *(const uint8_t* const*)(line + 0x20);
+    size_t n = *(const size_t*)(line + 0x28);
+    if ((uintptr_t)p < 0x10000 || n < 7 || n > 100000) return false;
+    return memmem(tag == 25 ? p + 16 : p, n, "\xE2\x80\x83", 3) != nullptr;
 }
 
 // The state and its lines are read directly: text_paint reads the same fields right after (the
@@ -550,4 +621,5 @@ void decor_mac_install() {
     vp_log("header: message decorations %s", hdr ? "ready" : "off (header_time_build missing)");
     int rows = pre_hook("member_row_a", &row_a) + pre_hook("member_row_b", &row_b) + pre_hook("member_row_c", &row_c);
     vp_log("member row: %d/3 hooks", rows);
+    vp_log("dm row: DM decorators %s", pre_hook("dm_row_render", &dm_pre) ? "ready" : "off (dm_row_render missing)");
 }
