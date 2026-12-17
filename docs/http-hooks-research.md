@@ -358,6 +358,6 @@ Checked from mac code: future vtable `{drop, 0x3138, 8, poll}`, state byte at +0
 `{-1, kind 1, Bytes at +0x10}`; Bytes `{vtable, ptr, len, data}` at response +0x68 (a route's
 drop sequence). Live: response status at +0x60 (200 for `GET /users/@me`), the Err payload
 (variant 1, code +0x10, message +0x18, status +0x78) on a 403. Phoenix catches crashes with
-signal handlers on an alternate stack (SEGV, BUS, ILL, TRAP, ABRT); its only task exception port
-is EXC_RESOURCE. Cinder's REST thread has a thread-level Mach exception port that recovers faults
+signal handlers on an alternate stack (SEGV, BUS, ILL, TRAP, ABRT); with crash reports off, the
+only task exception port seen was EXC_RESOURCE (probably the system's). Cinder's REST thread has a thread-level Mach exception port that recovers faults
 inside guarded calls (tested: bad access and `brk` caught) and passes all others on.
