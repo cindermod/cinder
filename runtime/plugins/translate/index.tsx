@@ -1,5 +1,5 @@
 /*
- * Cinder port of Vencord's Translate (Devs.Ven, Devs.AshtonMemer).
+ * Cinder port of Vencord's Translate (Devs.Ven, Devs.AshtonMemer, Devs.koish1).
  * "Translate" in the message menu shows the translation under the message (Vencord's
  * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it.
  * The chat bar button opens Vencord's Translate modal (the four languages and Auto Translate); a
@@ -20,18 +20,9 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useMemo } from "@webpack/common";
 
-import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages } from "./languages";
+import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
 
 const settings = definePluginSettings({
-    service: {
-        type: OptionType.SELECT,
-        description: "Translation provider",
-        options: [
-            { label: "Google Translate", value: "google", default: true },
-            { label: "DeepL Free - API key required", value: "deepl" },
-            { label: "DeepL Pro - API key required", value: "deepl-pro" },
-        ],
-    },
     receivedInput: {
         type: OptionType.STRING,
         description: "Language incoming messages are translated from",
@@ -56,16 +47,31 @@ const settings = definePluginSettings({
         default: "en",
         hidden: true,
     },
+    service: {
+        type: OptionType.SELECT,
+        description: "Translation provider",
+        options: [
+            { label: "Google Translate", value: "google", default: true },
+            { label: "DeepL Free - API key required", value: "deepl" },
+            { label: "DeepL Pro - API key required", value: "deepl-pro" },
+            { label: "Kagi Translate - API key required", value: "kagi" },
+        ],
+        onChange: resetLanguageDefaults,
+    },
+    deeplApiKey: {
+        type: OptionType.STRING,
+        description: "Your DeepL API key (from deepl.com/your-account)",
+        default: "",
+    },
+    kagiSession: {
+        type: OptionType.STRING,
+        description: "Your Kagi session token (from kagi.com/settings?p=user_details)",
+        default: "",
+    },
     autoTranslate: {
         type: OptionType.BOOLEAN,
         description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
         default: false,
-    },
-    dismissedAutoTranslateAlert: {
-        type: OptionType.BOOLEAN,
-        description: "Hide the notice shown when Auto Translate is turned on",
-        default: false,
-        hidden: true,
     },
     manageTranslateSettings: {
         type: OptionType.COMPONENT,
@@ -76,12 +82,22 @@ const settings = definePluginSettings({
             </Button>
         ),
     },
-    deeplApiKey: {
-        type: OptionType.STRING,
-        description: "Your DeepL API key (from deepl.com/your-account)",
-        default: "",
+    dismissedAutoTranslateAlert: {   // a private setting in Vencord
+        type: OptionType.BOOLEAN,
+        description: "Hide the notice shown when Auto Translate is turned on",
+        default: false,
+        hidden: true,
     },
 });
+
+// Vencord: each service has its own language codes, so changing service resets the four languages.
+function resetLanguageDefaults() {
+    const deepl = settings.store.service === "deepl" || settings.store.service === "deepl-pro";
+    settings.store.receivedInput = deepl ? "" : "auto";
+    settings.store.receivedOutput = deepl ? "en-us" : "en";
+    settings.store.sentInput = deepl ? "" : "auto";
+    settings.store.sentOutput = deepl ? "en-us" : "en";
+}
 
 interface TranslationValue { sourceLanguage: string; text: string; }
 
@@ -119,10 +135,30 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
     return { sourceLanguage: DeeplLanguages[src] ?? src, text: translations[0].text };
 }
 
+async function kagiTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
+    let status: number, data: any;
+    try {
+        const res = await fetch("https://translate.kagi.com/api/translate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Cookie": `kagi_session=${settings.store.kagiSession}` },
+            body: JSON.stringify({ text, from: sourceLang, to: targetLang, model: "standard" }),
+        });
+        status = res.status;
+        data = await res.json();
+    } catch (e) {
+        status = -1;
+        data = String(e);
+    }
+    if (status === 401) throw "Invalid or expired Kagi session token";
+    if (status !== 200) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+    return { sourceLanguage: data.detected_language.label, text: data.translation };
+}
+
 export function translate(text: string, kind: "received" | "sent" = "received"): Promise<TranslationValue> {
     const s = settings.store;
     const [from, to] = kind === "sent" ? [s.sentInput, s.sentOutput] : [s.receivedInput, s.receivedOutput];
-    return (s.service === "google" ? googleTranslate : deeplTranslate)(text, from || "auto", to || "en");
+    const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
+    return service(text, from || "auto", to || "en");
 }
 
 export const TranslateIcon = ({ height = 20, width = 20, color }: { height?: number; width?: number; color?: string; }) => (
@@ -131,7 +167,8 @@ export const TranslateIcon = ({ height = 20, width = 20, color }: { height?: num
     </svg>
 );
 
-const getLanguages = (): Record<string, string> => settings.store.service === "google" ? GoogleLanguages : DeeplLanguages;
+const getLanguages = (): Record<string, string> =>
+    settings.store.service === "google" ? GoogleLanguages : settings.store.service === "kagi" ? KagiLanguages : DeeplLanguages;
 
 // Vencord's TranslateModal
 const LanguageSettingKeys = ["receivedInput", "receivedOutput", "sentInput", "sentOutput"] as const;
@@ -251,8 +288,9 @@ function TranslationAccessory({ message }: { message: any; }) {
 
 export default definePlugin({
     name: "Translate",
-    description: "Translate messages with Google Translate or DeepL",
-    authors: [Devs.Ven, Devs.AshtonMemer],
+    description: "Translate messages with Google Translate, DeepL or Kagi.",
+    authors: [Devs.Ven, Devs.AshtonMemer, Devs.koish1],
+    tags: ["Chat", "Utility"],
     settings,
 
     contextMenus: {

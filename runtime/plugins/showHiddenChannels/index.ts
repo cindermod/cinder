@@ -1,6 +1,6 @@
 /*
  * Cinder port of Vencord's ShowHiddenChannels (Devs.BigDuck, Devs.AverageReactEnjoyer,
- * Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.dzshn).
+ * Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini).
  *
  * Discord sends every channel of a guild, including the ones you cannot see. Vencord patches the
  * client's permission checks; here each hidden channel gets a local overwrite letting you view it
@@ -14,7 +14,8 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildMemberStore, GuildStore, UserStore } from "@webpack/common";
 
-const enum ChannelFilter { All = "all", VoiceChannels = "voice", VoiceChannelsWithUsers = "voiceWithUsers" }
+// Vencord's values, so a Vencord settings import carries the choice over.
+const enum ChannelFilter { All, VoiceChannels, VoiceChannelsWithUsers }
 const enum ShowMode { LockIcon, HiddenIconWithMutedStyle }
 
 export const settings = definePluginSettings({
@@ -114,10 +115,16 @@ function rolesFromStore(guildId: string, me: string) {
 
 export default definePlugin({
     name: "ShowHiddenChannels",
-    description: "Show channels that you do not have access to view.",
-    authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.dzshn],
+    description: "Shows hidden channels. Discord heavily limited this functionality.",
+    authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini],
     tags: ["Servers", "Utility"],
     settings,
+
+    start() {
+        // Cinder stored this choice as "all" / "voice" / "voiceWithUsers" before it used Vencord's values.
+        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[settings.store.channelFilter as any];
+        if (old !== undefined) settings.store.channelFilter = old;
+    },
 
     gateway: {
         READY(d: any) {
