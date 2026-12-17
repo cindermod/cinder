@@ -305,6 +305,49 @@ bool close_cinder_discord() {
     return cinder_discord_pids().empty();
 }
 
+// The background watcher ("Cinder.exe --watch", started at sign-in) keeps Cinder\app\Cinder.exe
+// open: stop it (it holds no state) before the app folder is replaced or removed.
+void stop_cinder_watcher() {
+    std::wstring exe = app_dir() + L"\\Cinder.exe";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe{sizeof pe};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, L"Cinder.exe") != 0) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (!p) continue;
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &n) && _wcsicmp(path, exe.c_str()) == 0) {
+            TerminateProcess(p, 0);
+            WaitForSingleObject(p, 5000);
+        }
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
+}
+
+// Sign-in entry for the watcher, which patches each Discord update as soon as Discord installs
+// it (so starting Cinder after an update never waits for the patcher, or falls back to stock).
+const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const wchar_t kRunValue[] = L"Cinder";
+
+void set_watcher_autostart(const std::wstring& exe) {
+    std::wstring cmd = L"\"" + exe + L"\" --watch";
+    RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, REG_SZ, cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+}
+
+void start_watcher(const std::wstring& exe, const std::wstring& dir) {
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + exe + L"\" --watch";
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+                       nullptr, dir.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 // ---- work (runs on a worker thread) ---------------------------------------------------------
 void post_status(const std::wstring& s) { PostMessageW(S.wnd, kMsgStatus, 0, (LPARAM) new std::wstring(s)); }
 void post_percent(int pct) { PostMessageW(S.wnd, kMsgPercent, (WPARAM)pct, 0); }
@@ -347,6 +390,7 @@ std::wstring do_install(bool desktop) {
         return L"!Could not copy the installer";
     }
     post_status(L"Replacing the old version...");
+    stop_cinder_watcher();
     remove_tree(old);
     if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
         remove_tree(fresh);
@@ -393,6 +437,8 @@ std::wstring do_install(bool desktop) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    set_watcher_autostart(exe);
+    start_watcher(exe, app);
     if (code != 0)
         return L"!Cinder is installed, but patching this Discord version failed. Details: " + cinder_home() + L"\\launcher.log";
     return L"+Cinder is installed. Start \"Cinder\" from the Start Menu.";
@@ -400,6 +446,8 @@ std::wstring do_install(bool desktop) {
 
 std::wstring do_uninstall(bool purge) {
     post_status(L"Removing Cinder...");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunValue);
+    stop_cinder_watcher();
     DeleteFileW(start_menu_lnk().c_str());
     DeleteFileW(desktop_lnk().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);

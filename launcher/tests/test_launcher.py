@@ -338,6 +338,48 @@ def test_shortcut_never_has_app_access(tmp_path):
     assert target.lower().endswith(("pythonw.exe", "python.exe"))
 
 
+# ---------------------------------------------------------------- watch mode
+
+class _Stop(Exception):
+    pass
+
+
+def _watch(tmp_path, rcs, rounds):
+    """Runs watch() for `rounds` looks at the folder; each child build exits with the next of rcs."""
+    src_dir, runtime, build = _setup(tmp_path)
+    calls, left = [], [rounds]
+
+    def fake_call(cmd, **kw):
+        calls.append(cmd)
+        return rcs[len(calls) - 1]
+
+    def fake_sleep(_):
+        left[0] -= 1
+        if left[0] <= 0:
+            raise _Stop
+
+    a = cinder.parse_args(["--watch", "--source", os.path.dirname(src_dir), "--out", os.path.dirname(build),
+                           "--runtime", runtime])
+    with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder.subprocess, "call", fake_call), \
+            mock.patch.object(cinder.time, "sleep", fake_sleep):
+        try:
+            cinder.watch(a)
+        except _Stop:
+            pass
+    return calls
+
+
+def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
+    calls = _watch(tmp_path, [0], 1)
+    assert len(calls) == 1 and "--build-only" in calls[0]
+
+
+def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
+    calls = _watch(tmp_path, [1, 1, 1], 3)
+    assert len(calls) == 1
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     import inspect, pathlib, tempfile, traceback
     failed = 0
@@ -353,3 +395,4 @@ if __name__ == "__main__":  # minimal runner when pytest is not installed
                 traceback.print_exc()
     print(f"{len(tests) - failed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
+

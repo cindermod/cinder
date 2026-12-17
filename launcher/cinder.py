@@ -338,6 +338,56 @@ def launch(a):
     return 0
 
 
+WATCH_INTERVAL = 120   # seconds between looks at the Discord folder
+
+
+def self_command(*args):
+    """The command line that runs this launcher again (installed Cinder.exe or cinder.py)."""
+    if buildinfo.FROZEN:
+        return [sys.executable, *args]
+    return [sys.executable, os.path.join(HERE, "cinder.py"), *args]
+
+
+def watch(a):
+    """Background mode (started at sign-in): Discord updates itself, which installs a new
+    phoenix-<ver> next to the old one and never touches Cinder's builds. Patch each new build as
+    soon as it appears, so the next start of Cinder is instant and never falls back to stock.
+    Each build runs in a child launcher (--build-only, below normal priority), so the patcher's
+    memory is returned as soon as it is done. A build that failed is retried only when the
+    Discord build, the runtime or the patcher changes. One watcher per user."""
+    try:
+        lock = single_instance(os.path.join(CINDER_HOME, "watch.lock"), timeout=0)
+        lock.__enter__()
+    except TimeoutError:
+        log.info("watch: another watcher is running")
+        return 0
+    log.info("watch: started, every %d s", a.interval)
+    failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
+    while True:
+        try:
+            name = buildinfo.pick_version(a.source)
+            if name:
+                src, dst = os.path.join(a.source, name), os.path.join(a.out, name)
+                phash = buildinfo.patcher_hash()
+                key = (phash, os.path.getmtime(a.runtime) if os.path.isfile(a.runtime) else 0)
+                reason = check_build(dst, src, runtime=a.runtime, app_access=False, patcher_hash=phash)
+                if reason and failed.get(name) != key:
+                    log.info("watch: %s needs a build (%s)", name, reason)
+                    args = ["--build-only", "--source", a.source, "--out", a.out, "--runtime", a.runtime]
+                    BELOW_NORMAL = 0x00004000
+                    rc = subprocess.call(self_command(*args), creationflags=BELOW_NORMAL | 0x08000000,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if rc == 0:
+                        log.info("watch: built %s", name)
+                        failed.pop(name, None)
+                    else:
+                        log.error("watch: build of %s failed (exit %d)", name, rc)
+                        failed[name] = key
+        except Exception:
+            log.error("watch: %s", traceback.format_exc())
+        time.sleep(a.interval)
+
+
 def parse_args(argv):
     argv = list(argv)
     extra = []
@@ -352,6 +402,9 @@ def parse_args(argv):
     ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
     ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
     ap.add_argument("--install-shortcut", action="store_true", help='create Start Menu shortcut "Cinder" and exit')
+    ap.add_argument("--watch", action="store_true",
+                    help="stay running and patch each new Discord build as soon as Discord installs it")
+    ap.add_argument("--interval", type=int, default=WATCH_INTERVAL, help=argparse.SUPPRESS)
     ap.add_argument("--app-access", action="store_true",
                     help="TEMPORARY, test accounts only: also bypass the phoenix-app-access gate")
     a = ap.parse_args(argv)
@@ -368,6 +421,8 @@ def main(argv=None):
             lnk = install_shortcut(a.source, a.out)
             print(f"created {lnk}")
             return 0
+        if a.watch:
+            return watch(a)
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
             return launch(a)
     except Exception as e:

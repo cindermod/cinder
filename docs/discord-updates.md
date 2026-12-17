@@ -85,6 +85,21 @@ own check before they ship.
   one passing both checks; 8 more are ranked but undecided and 12 have no candidates (mostly small
   helpers inlined or merged on the new build).
 
+## Discord's own updates
+
+Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
+host's updater does it; a copy outside that folder logs "updater: selected none ... This is the
+integrated build, which updates only inside an Electron install", so Cinder's patched copies never
+update themselves and never change the official install). Cinder follows Discord instead:
+
+- The launcher patches the newest installed build (the one `install-state` points at) on every
+  start, so an update can never leave Cinder running an old build or drop the user into stock.
+- The installer registers `Cinder.exe --watch` at sign-in (HKCU Run, value "Cinder"; removed on
+  uninstall). The watcher looks at the Discord folder every two minutes and patches a new build
+  as soon as Discord installs it, in a child launcher at below normal priority, so the next start
+  of Cinder is instant. A build that failed is retried only when the Discord build, the runtime or
+  the patcher changes.
+
 ## On a new Phoenix build
 
 1. Copy the new `Discord.exe` next to the old one under `_ref/` (gitignored) and run the symbol

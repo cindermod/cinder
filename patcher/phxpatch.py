@@ -44,7 +44,9 @@ class Image:
     def strings(self, text):
         """RVAs of every occurrence of a literal in .rdata (Rust strs are not NUL-terminated)."""
         s = self.secs[".rdata"]
-        blob = bytes(self.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+        blob = self.__dict__.get("_rdata_blob")
+        if blob is None:   # copied once: finders look up hundreds of strings
+            blob = self._rdata_blob = bytes(self.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
         out, i, needle = [], -1, text.encode()
         while (i := blob.find(needle, i + 1)) >= 0:
             out.append(s.VirtualAddress + i)
@@ -98,6 +100,8 @@ class Image:
     def write(self, rva, raw):
         off = self.rva_to_off(rva)
         self.data[off:off + len(raw)] = raw
+        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache"):   # scans see the patched bytes
+            self.__dict__.pop(k, None)
 
 
 def rip_target(insn):
@@ -240,28 +244,41 @@ def sym_gateway_peek(img):
     return beg
 
 
-def _call_sites(img, target):
-    """RVAs of every `call rel32` (E8) in .text that lands on target."""
+def _rel32_index(img, opcode):
+    """Every `opcode rel32` in .text (E8 call, E9 jmp) as (targets, sites), sorted by target and
+    built once per image: finders ask for the callers of hundreds of functions, and scanning all
+    of .text for each of them made a full symbol run on a new build take half an hour."""
+    cache = img.__dict__.setdefault("_rel32_cache", {})
+    if opcode in cache:
+        return cache[opcode]
     b = img.text
     n = len(b) - 5
-    idx = np.nonzero(b[:n] == 0xE8)[0]
+    idx = np.nonzero(b[:n] == opcode)[0]
     rel = (b[idx + 1].astype(np.int64) | (b[idx + 2].astype(np.int64) << 8) |
            (b[idx + 3].astype(np.int64) << 16) | (b[idx + 4].astype(np.int64) << 24))
     rel = np.where(rel >= 1 << 31, rel - (1 << 32), rel)
     site = idx.astype(np.int64) + img.text_rva
-    return [int(x) for x in site[site + 5 + rel == target]]
+    target = site + 5 + rel
+    del idx, rel
+    order = np.argsort(target, kind="stable")
+    cache[opcode] = (target[order], site[order])
+    return cache[opcode]
+
+
+def _rel32_sites(img, opcode, target):
+    t, s = _rel32_index(img, opcode)
+    lo, hi = np.searchsorted(t, target, "left"), np.searchsorted(t, target, "right")
+    return sorted(int(x) for x in s[lo:hi])
+
+
+def _call_sites(img, target):
+    """RVAs of every `call rel32` (E8) in .text that lands on target."""
+    return _rel32_sites(img, 0xE8, target)
 
 
 def _jmp_sites(img, target):
     """RVAs of every `jmp rel32` (E9) in .text that lands on target."""
-    b = img.text
-    n = len(b) - 5
-    idx = np.nonzero(b[:n] == 0xE9)[0]
-    rel = (b[idx + 1].astype(np.int64) | (b[idx + 2].astype(np.int64) << 8) |
-           (b[idx + 3].astype(np.int64) << 16) | (b[idx + 4].astype(np.int64) << 24))
-    rel = np.where(rel >= 1 << 31, rel - (1 << 32), rel)
-    site = idx.astype(np.int64) + img.text_rva
-    return [int(x) for x in site[site + 5 + rel == target]]
+    return _rel32_sites(img, 0xE9, target)
 
 
 def _gateway_parsers(img):
@@ -2498,11 +2515,35 @@ def symbols(img, progress=None):
             progress(i, len(todo), name)
         try:
             rva = fn(img)
-            off = img.rva_to_off(rva)
-            out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
         except PatchError as err:
-            errors.append((name, str(err)))
+            # The finder (scan or byte pattern) no longer fits: find the function by the source
+            # files and strings it references instead (anchor_rules.py; checked on every build
+            # the rules were made on, and every rule must name the same function).
+            rva, why = _anchor(img, name)
+            if rva is None:
+                errors.append((name, str(err) + (f"; anchors: {why}" if why else "")))
+                continue
+        off = img.rva_to_off(rva)
+        out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
     return out, errors
+
+
+def _load_anchors():
+    try:
+        import native_anchors as m
+    except ImportError:
+        return {}
+    return m.ANCHORS
+
+
+ANCHORS = _load_anchors()
+
+
+def _anchor(img, name):
+    if name not in ANCHORS:
+        return None, None
+    import anchor_rules
+    return anchor_rules.resolve_symbol(img, ANCHORS[name])
 
 
 # ---------------------------------------------------------------- runtime loader
@@ -2606,7 +2647,9 @@ APP_ACCESS_EXPERIMENTS = [
 
 
 def _qwords(img):
-    out = []
+    if "_qwords_cache" in img.__dict__:
+        return img._qwords_cache
+    out = img._qwords_cache = []
     for sn in (".rdata", ".data"):
         s = img.secs.get(sn)
         if s is None:
