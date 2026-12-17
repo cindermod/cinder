@@ -14,4 +14,5 @@ export default definePlugin({
     name: "FavoriteEmojiFirst",
     description: "Puts your favorite emoji first in the emoji autocomplete.",
     authors: [Devs.Aria, Devs.Ven],
+    tags: ["Emotes", "Customisation"],
 });
