@@ -293,7 +293,7 @@ void probes_install(const std::wstring&, uint8_t*) {}
 void probes_report() {}
 
 // --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
-// com.discord.libdiscord.url-handler.desktop on every start, with Exec= its own executable, so a
+// <desktop id>.url-handler.desktop (com.discord.libdiscord) on every start, with Exec= its own executable, so a
 // link would start Discord without Cinder. While Cinder runs, that file is put back to the Cinder
 // launcher (CINDER_LAUNCHER, set by the launcher script) whenever it changes. Nothing happens
 // when Discord was started without the launcher.
@@ -305,13 +305,16 @@ std::string apps_dir() {
     return h ? std::string(h) + "/.local/share/applications" : std::string();
 }
 
+// The desktop id the installer took over (CINDER_DESKTOP_ID from the launcher; Phoenix's own by default).
+std::string g_desktop_id = "com.discord.libdiscord";
+
 void restore_url_handler(const std::string& dir, const std::string& launcher) {
-    static const char kName[] = "com.discord.libdiscord.url-handler.desktop";
-    std::string path = dir + "/" + kName;
+    std::string path = dir + "/" + g_desktop_id + ".url-handler.desktop";
     std::string want =
         "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"
-        "Exec=\"" + launcher + "\" %u\nTryExec=" + launcher + "\nIcon=com.discord.libdiscord\n"
-        "MimeType=x-scheme-handler/discord;\nTerminal=false\nX-Discord-Phoenix-Url-Handler=true\n";
+        "Exec=\"" + launcher + "\" %u\nTryExec=" + launcher + "\nIcon=" + g_desktop_id + "\n"
+        "MimeType=x-scheme-handler/discord;\nTerminal=false\nX-Discord-Phoenix-Url-Handler=true\n"
+        "X-Cinder=true\n";   // same bytes as patcher/linux.py URL_HANDLER
     std::string have;
     if (FILE* f = fopen(path.c_str(), "rb")) {
         char buf[4096]; size_t n;
@@ -334,6 +337,10 @@ void restore_url_handler(const std::string& dir, const std::string& launcher) {
 void links_install() {
     const char* l = getenv("CINDER_LAUNCHER");
     if (!l || !*l || access(l, X_OK) != 0) return;
+    if (const char* id = getenv("CINDER_DESKTOP_ID")) {
+        if (!*id) return;   // --desktop-id none: Cinder leaves the menu entries alone
+        g_desktop_id = id;
+    }
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;
     std::thread([launcher, dir] {
@@ -346,7 +353,7 @@ void links_install() {
             if (n <= 0) { if (errno == EINTR) continue; return; }
             for (char* p = buf; p < buf + n;) {
                 auto* ev = (inotify_event*)p;
-                if (ev->len && strcmp(ev->name, "com.discord.libdiscord.url-handler.desktop") == 0) {
+                if (ev->len && g_desktop_id + ".url-handler.desktop" == ev->name) {
                     usleep(200 * 1000);   // let a writer finish its rename/update-desktop-database
                     restore_url_handler(dir, launcher);
                 }

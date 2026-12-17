@@ -3847,7 +3847,8 @@ LINUX_SYMBOLS = [
     ("settings_page_changed", _lxs("settings_page_changed")),
 ] + [(n, _lxn(n)) for n in LINUX_NATIVE_NAMES] + [(n, (lambda n: lambda img: _linux_themes(img)[n])(n))
                                                    for n in LINUX_THEME_NAMES] + [(n, (lambda n: lambda img: _linux_modal(img)[n])(n)) for n in LINUX_MODAL_NAMES] + [
-    ("scroll_handle_new", lambda img: _lx_scroll_handle_new(img))]
+    ("scroll_handle_new", lambda img: _lx_scroll_handle_new(img))] + [
+    ("crash_reports_gate_branch" + (f"_{i + 1}" if i else ""), (lambda i: lambda img: _lx_crash_gate_n(i)(img))(i)) for i in range(4)]
 
 
 def _lx_scroll_handle_new(img):
@@ -3866,6 +3867,56 @@ def _lx_scroll_handle_new(img):
                     any(mn == "movups" and o.startswith(f"xmmword ptr [{r} + 0x50]") for mn, o in ops)):
                 hits.add(f)
     return _one(hits, "scroll_handle_new")
+
+
+def _lx_crash_gate(img):
+    """The crash-report gate's DSN-is-None checks on Linux (`cmp qword [rsp + X], -1; je NO_DSN`),
+    one per path through the CRASH_REPORTS variable. NO_DSN is the block that builds the status
+    "no DSN in this build" (a 0x14-byte string copied with movups, so no plain lea refers to it).
+    The runtime makes each je unconditional before Phoenix's main() runs: status Disabled, no crash
+    report (listing libcinder.so) leaves the machine. The Linux counterpart of crash-reports-off
+    (Windows) and mac_symbols.crash_gate_branches."""
+    import re
+    nodsn = set(img.strings("no DSN in this build"))
+    if not nodsn:
+        raise PatchError("crash gate: no 'no DSN in this build' string")
+    d = _text_bytes(img)
+    sites = []
+    # movups/movaps/lea with a rip-relative operand (optional REX), target = end of instruction + disp
+    for m in re.finditer(rb"[\x40-\x4f]?(?:\x0f[\x10\x28]|\x8d)[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)", d, re.S):
+        if img.text_rva + m.end() + int.from_bytes(m.group(1), "little", signed=True) in nodsn:
+            sites.append(img.text_rva + m.start())
+    fns = {_lx_fn(img, a) for a in sites} - {None}
+    if len(fns) != 1:
+        raise PatchError(f"crash gate: {len(fns)} functions load 'no DSN in this build'")
+    beg, end = fns.pop()
+    ins = list(img.disasm(beg, end))
+    site = max(a for a in sites if beg <= a < end)
+    targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+    before = [t for t in targets if beg <= t <= site]
+    if not before:
+        raise PatchError("crash gate: no branch into the no-DSN block")
+    block = max(before)
+    if not any(x.mnemonic == "mov" and x.op_str == "esi, 0x14" for x in ins if block <= x.address < site):
+        raise PatchError("crash gate: the no-DSN block does not allocate its 20-byte message")
+    hits = [y.address for x, y in zip(ins, ins[1:])
+            if y.mnemonic == "je" and y.op_str == hex(block) and x.mnemonic == "cmp" and x.op_str.endswith(", -1")]
+    if not 1 <= len(hits) <= 4:
+        raise PatchError(f"crash gate: {len(hits)} DSN checks into the no-DSN block")
+    return hits
+
+
+class Absent(PatchError):
+    """An optional symbol this build simply does not have (not a failed search)."""
+
+
+def _lx_crash_gate_n(i):
+    def find(img):
+        hits = _lx_crash_gate(img)
+        if i >= len(hits):
+            raise Absent(f"crash gate: no branch {i + 1}")
+        return hits[i]
+    return find
 
 
 def _lx_element_id(img):
@@ -3944,7 +3995,8 @@ def linux_fields(img):
         except PatchError as e:
             errors.append(("fields", str(e)))
     return out, errors
-LINUX_OPTIONAL_SYMBOLS = set(LINUX_NATIVE_NAMES) | set(LINUX_THEME_NAMES) | set(LINUX_MODAL_NAMES) | {"scroll_handle_new"}
+LINUX_OPTIONAL_SYMBOLS = set(LINUX_NATIVE_NAMES) | set(LINUX_THEME_NAMES) | set(LINUX_MODAL_NAMES) | {"scroll_handle_new"} \
+    | {f"crash_reports_gate_branch_{i}" for i in (2, 3, 4)}
 
 
 def symbols(img, progress=None):
@@ -3958,6 +4010,8 @@ def symbols(img, progress=None):
             try:
                 rva = fn(img)
                 out[name] = {"rva": rva, "head": bytes(img.data[rva:rva + 16]).hex()}
+            except Absent:
+                pass
             except PatchError as err:
                 errors.append((name, str(err)))
         return out, errors

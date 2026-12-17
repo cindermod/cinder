@@ -11,6 +11,7 @@
 #else
 #include <dlfcn.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include "core/platform.h"
@@ -300,6 +301,63 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 }
 
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+static bool g_map_early = false, g_crash_off = false;
+
+// Writes over Phoenix's code (constructor time: no other thread runs it yet).
+static bool patch_code(uint8_t* at, const uint8_t* bytes, size_t n) {
+    long pg = sysconf(_SC_PAGESIZE);
+    uint8_t* lo = (uint8_t*)((uintptr_t)at & ~(uintptr_t)(pg - 1));
+    size_t len = (size_t)(at + n - lo);
+    if (mprotect(lo, len, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
+    memcpy(at, bytes, n);
+    mprotect(lo, len, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache((char*)at, (char*)at + n);
+    return true;
+}
+
+// Phoenix's crash reporter uploads to Sentry with every loaded library listed, Cinder's included.
+// Its gate has a "no DSN in this build" outcome: the DSN checks into it (crash_reports_gate_branch,
+// _2..., one per path through CRASH_REPORTS; phxpatch _lx_crash_gate) become unconditional, so
+// Phoenix logs "crash reports off". cinder_symbol has already checked each site's bytes.
+static bool crash_reports_off() {
+    int patched = 0;
+    for (int i = 0; i < 4; i++) {
+        std::string name = i ? "crash_reports_gate_branch_" + std::to_string(i + 1) : "crash_reports_gate_branch";
+        uint8_t* at = i ? cinder_symbol_opt(name.c_str()) : cinder_symbol(name.c_str());
+        if (!at) break;
+        uint8_t b[6];
+        size_t n;
+        if (at[0] == 0x0f && at[1] == 0x84) {   // je rel32 -> jmp rel32; nop
+            int32_t rel;
+            memcpy(&rel, at + 2, 4);
+            int32_t to = rel + 1;   // same target from an instruction one byte shorter
+            b[0] = 0xe9; memcpy(b + 1, &to, 4); b[5] = 0x90; n = 6;
+        } else if (at[0] == 0x74) {             // je rel8 -> jmp rel8
+            b[0] = 0xeb; b[1] = at[1]; n = 2;
+        } else {
+            return false;
+        }
+        if (!patch_code(at, b, n)) return false;
+        patched++;
+    }
+    return patched > 0;
+}
+
+// Constructor time: the symbol map (beside libcinder.so), then the crash-report gate.
+static void load_map_early() {
+    std::string path = cinder_utf8(module_dir(nullptr) + L"/vp-symbols.json");
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return;
+    std::string json; char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
+    fclose(f);
+    cinder_symbols_load(std::move(json), cinder_exe_lo());
+    g_map_early = true;
+    g_crash_off = crash_reports_off();
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
     wchar_t* local = nullptr;
@@ -321,7 +379,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = plat::data_dir().wstring();
-    if (!g_dir.empty()) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
     uint8_t* exe = cinder_exe_lo();
     // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
     // arguments to the running client and exits. The lock goes with the process.
@@ -345,6 +403,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
+    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
+    // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
+    // reporter is off (as on Windows and macOS).
+    if (!g_crash_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return 0; }
+#else
     std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
     FILE* f = _wfopen(map.c_str(), L"rb");
     if (!f) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
@@ -353,6 +419,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     fclose(f);
 
     cinder_symbols_load(std::move(json), exe);
+#endif
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
@@ -521,6 +588,9 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
+        g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    load_map_early();
     cinder_fault_handler_install();
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
