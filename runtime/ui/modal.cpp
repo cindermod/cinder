@@ -17,6 +17,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -216,7 +217,19 @@ bool entity_alive(const uint8_t* h) {
     }
 }
 
+double g_build_ms = 0, g_build_max = 0;   // CINDER_DIAG: render_modal's own time (frame_diag)
+uint32_t g_build_n = 0;
+bool g_frame_diag = false;   // CINDER_DIAG (Linux: set in modal_install)
+void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app);
 void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
+    if (!g_frame_diag) return render_modal_inner(out, h, window, app);
+    auto t0 = std::chrono::steady_clock::now();
+    void* r = render_modal_inner(out, h, window, app);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    g_build_ms += ms; g_build_n++; if (ms > g_build_max) g_build_max = ms;
+    return r;
+}
+void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
     std::string key;
@@ -354,6 +367,41 @@ std::atomic<uint64_t> g_retry_at{0};
 uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
+// gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity. A scrolled
+// modal redraws through the Workspace (its modal layer draws the modal), so Phoenix's other
+// cached views are reused; refresh_windows re-renders everything (~115 ms a frame vs ~10).
+using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
+NotifyFn g_notify = nullptr;
+void redraw_modal(void* app) {
+    uint32_t id[2] = {0, 0};
+    if (g_notify && g_ws_ok) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        memcpy(id, g_ws, sizeof id);
+    }
+    if (id[0] | id[1]) g_notify(app, id[0], id[1]);
+    else g_refresh(app);
+}
+
+// CINDER_DIAG: while a modal is open, the time of each frame, split by whether Cinder asked for it
+// (a scroll redraw) or not, and render_modal's own time; logged every 2 s that had a redraw.
+struct FrameDiag { uint32_t n[2] = {0, 0}; double ms[2] = {0, 0}, max[2] = {0, 0}; uint64_t since = 0; } g_fd;
+bool g_refreshed = false;
+void frame_diag(double ms) {
+    int k = g_refreshed ? 1 : 0;
+    g_refreshed = false;
+    g_fd.n[k]++; g_fd.ms[k] += ms; if (ms > g_fd.max[k]) g_fd.max[k] = ms;
+    uint64_t now = GetTickCount64();
+    if (!g_fd.since) g_fd.since = now;
+    if (now - g_fd.since < 2000) return;
+    if (g_fd.n[1])
+        vp_log("diag: modal frames: %u after a scroll redraw (avg %.2f ms, max %.2f), %u others (avg %.2f, max %.2f)",
+               g_fd.n[1], g_fd.ms[1] / g_fd.n[1], g_fd.max[1], g_fd.n[0], g_fd.n[0] ? g_fd.ms[0] / g_fd.n[0] : 0.0, g_fd.max[0]);
+    if (g_fd.n[1])
+        vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f)", g_build_n, g_build_n ? g_build_ms / g_build_n : 0.0, g_build_max);
+    g_build_ms = g_build_max = 0; g_build_n = 0;
+    g_fd = FrameDiag{};
+    g_fd.since = now;
+}
 
 void frame_hook(void* self, void* opts) {
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
@@ -370,7 +418,13 @@ void frame_hook(void* self, void* opts) {
         }
         // A modal is open: repaint when its scrollbar is out of date (see native_page_modal_scroll_stale).
         if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-            if (void* app = g_app.load()) g_refresh(app);
+            if (void* app = g_app.load()) { redraw_modal(app); g_refreshed = true; }
+        if (g_frame_diag && g_polling.load(std::memory_order_relaxed)) {
+            auto t0 = std::chrono::steady_clock::now();
+            g_frame_orig(self, opts);
+            frame_diag(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            return;
+        }
     }
     g_frame_orig(self, opts);
 }
@@ -484,6 +538,8 @@ bool modal_install() {
 #ifndef _WIN32
     extern bool cinder_hook(const char* name, void* detour, void** orig);
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
+    g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
+    if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') g_frame_diag = true;
     if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))
         g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
