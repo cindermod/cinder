@@ -1,0 +1,41 @@
+#!/bin/bash
+# Builds out/mac/libcinder.dylib (arm64) from the portable core, the macOS platform layer and the
+# embedded JS. Run on a Mac with Xcode's command line tools; node (for esbuild) and python3 on PATH.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+OUT=out/mac
+QJ=third_party/quickjs
+CXXFLAGS=(-std=c++20 -O2 -fPIC -fvisibility=hidden -arch arm64 -mmacosx-version-min=13.0 -I. -Iplatform/mac/include -Ithird_party/json -I$QJ -Wno-deprecated-declarations)
+mkdir -p "$OUT/obj" "$OUT/qjs"
+
+# QuickJS (C) once; delete out/mac/qjs after updating it.
+if [ ! -f "$OUT/qjs/quickjs.o" ]; then
+    for f in quickjs libregexp libunicode dtoa; do
+        clang -std=c11 -O2 -fPIC -fvisibility=hidden -arch arm64 -mmacosx-version-min=13.0 -w -c "$QJ/$f.c" -o "$OUT/qjs/$f.o"
+    done
+fi
+
+[ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+node tools/build_plugins.mjs
+python3 tools/embed_js.py
+
+# The parts of the runtime that are already portable; the rest joins as it gets a platform layer.
+SRCS=(core/settings.cpp core/plugins.cpp core/import_vencord.cpp core/js.cpp core/symbols.cpp core/gateway_events.cpp
+      plugins/messageLogger/logger.cpp out/gen/js_bundle.cpp)
+rm -f "$OUT"/obj/*.o
+for s in "${SRCS[@]}"; do
+    clang++ "${CXXFLAGS[@]}" -c "$s" -o "$OUT/obj/$(basename "${s%.*}").o"
+done
+for s in platform/mac/*.mm; do
+    clang++ "${CXXFLAGS[@]}" -fobjc-arc -c "$s" -o "$OUT/obj/$(basename "${s%.*}").o"
+done
+for s in platform/mac/*.cpp; do
+    [ -e "$s" ] || continue
+    clang++ "${CXXFLAGS[@]}" -c "$s" -o "$OUT/obj/$(basename "${s%.*}").o"
+done
+
+clang++ -arch arm64 -mmacosx-version-min=13.0 -dynamiclib -o "$OUT/libcinder.dylib" \
+    "$OUT"/obj/*.o "$OUT"/qjs/*.o \
+    -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics \
+    -install_name @rpath/libcinder.dylib
+echo "built $OUT/libcinder.dylib"
