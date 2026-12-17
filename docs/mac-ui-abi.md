@@ -236,6 +236,21 @@ through `mac_sret_thunk`, so `build_hook(out, arg, kind, flag)` and `collect_hoo
 the Windows shape. Phoenix does not zero-extend `kind`/`flag` (the builder masks `x1` itself), so
 the mac entry takes them as full registers and narrows them in C.
 
+## Toasts (platform/mac/toast_mac.cpp)
+
+| symbol | mac RVA | mac ABI | Windows (2.0.101652) |
+|---|---|---|---|
+| `toast_show` | 0x86ee77c | `x0 = target {u64 tag, a, b}, x1 = App*, x2 = &SmolStr (moved), w3 = kind`, no result. Copies the text, `Toast::new` (0x893a2a0: `x0 = &text, x8 = out`), `strb w3, [toast, #0x7b]`, then show(`x0 = target, x1 = app, x2 = &toast`) (0x87657f4) | 0x8e353e9, same shape and the same +0x7b kind byte. 5 direct callers here, 7 there; the 228-caller wrapper 0x86ee874 builds a target `{1, x0, x1}` itself |
+| `theme_current` | 0x95460f4 | `x0 = App*` -> `x0 = &Theme`. The global lookups are inlined (Windows calls them); the ThemeDef indexing `mov w10, #0x180; madd; subs x20, x8, #0x180` and the 0xd0 table stride are the same | 0xa0e75a0. 5385 callers here, 5380 there. Its theme.rs:389 panic Location has no record on the mac (only line 134 is in the data) |
+| `smolstr_new` | 0xa149cac | `x8 = out SmolStr, x0 = ptr, x1 = len`. Inline try (an Option, tag 0xff = None), else Arc<str>: alloc, memcpy to +0x10, tag 0x19 | 0xa7ba007 (rcx out, rdx ptr, r8 len). 11740 callers |
+
+Target `{0, _, _}` (every window) is what Phoenix's own callers pass on the mac too (0x408c82c,
+0x5cab8ac: `str xzr, [sp, #N]; add x0, sp, #N`). **Checked live**: `toast 1 <text>` (heap SmolStr)
+and `toast 2 <text>` (inline) from the test driver show Phoenix's toast with the CircleCheck and
+CircleError icons. The toast is shown from the theme_current detour, so it appears on the next
+frame Phoenix renders; `native_page_request_redraw` only forces one once the settings view has
+rendered (App::notify needs a view entity).
+
 ## Not on the mac, or not mapped
 
 | Windows symbol | why |
@@ -258,7 +273,8 @@ They were out of this task's three priority groups and were **not attempted**:
   `env.field`), but this is unverified.
 * Icons and menus: `paint_svg` (inline_icons.cpp), `context_menu_open`, `context_menu_open_fn`,
   `modal_open`, `modal_open_fn`, `modal_close`, `modal_close_fn`, `modal_opts_vtable_lea`,
-  `toast_show`, `user_profile_open`, `slider_new`, `message_notice_new`.
+  `user_profile_open`, `slider_new`, `message_notice_new`. (`toast_show`, `theme_current` and
+  `smolstr_new` are mapped now: see Toasts.)
 * Chat / messages: `autocomplete_enter`, `chat_pane_type_id`, `click_hitbox_is_hovered`,
   `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
   `header_time_build`, `relative_time_bucket`, `submit_classify`, `shown_notice_clear`,

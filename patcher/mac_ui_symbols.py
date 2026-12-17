@@ -1239,6 +1239,79 @@ def _menu_ctx_message(c):
     return off
 
 
+# ============================================================================ toasts (toast_mac.cpp)
+
+@_cached
+def _toast_new(c):
+    """Toast::new(text: x0 = &SmolStr, out: x8 = Toast): a leaf that moves the text to out+0x48 and
+    sets out+0x78 = 0xffff (u32), out+0x60 = 0xff, out+0 = -2 (as Windows 2.0.101652's 0x8f5df19).
+    Candidates: leaves of at most 0x80 bytes storing `str wN, [x8, #0x78]` that also write
+    [x8, #0x48] and [x8, #0x60] and load #0xffff (several element constructors share this shape;
+    toast_show picks the one it calls)."""
+    hits = set()
+    for f in c.scan(0xFFFFFFE0, 0xB9000000 | (0x78 // 4) << 10 | 8 << 5, maxsize=0x80):
+        s = " | ".join(o for _, o in c.ops(f))
+        if "[x8, #0x48]" in s and "[x8, #0x60]" in s and "#0xffff" in s and not c.calls(f):
+            hits.add(f)
+    if not hits:
+        raise M.MachOError("Toast::new: no candidate")
+    return hits
+
+
+def toast_show(c):
+    """toast_show(target: x0, app: x1, text: x2 = &SmolStr (moved), kind: w3), no result; the same
+    shape as Windows. Body: copy the text, Toast::new, `strb w(kind), [sp, #0x7b]` (the Toast is at
+    sp), then show(target, app, &toast). Anchor: the one caller of a Toast::new candidate (<= 0x80
+    bytes) that keeps x3 (`mov xK, x3`), stores it with `strb wK, [sp, #0x7b]` and passes x2 = sp.
+    Its callers pass a target whose first word is 0 (`str xzr, [sp, #N]; add x0, sp, #N`) for every
+    window, as on Windows."""
+    hits = set()
+    for t in _toast_new(c):
+        for f in c.caller_funcs(t):
+            if c.size(f) > 0x80:
+                continue
+            ops = c.ops(f)
+            keep = [o.split(",")[0] for m, o in ops if m == "mov" and re.match(r"^x\d+, x3$", o)]
+            if any(m == "strb" and o == f"w{k[1:]}, [sp, #0x7b]" for k in keep for m, o in ops) and \
+                    ("mov", "x2, sp") in ops:
+                hits.add(f)
+    return _one(hits, "toast_show")
+
+
+def theme_current(c):
+    """theme_current(app: x0) -> &Theme (x0): what every themed element calls (5385 callers here,
+    5380 on Windows 2.0.101652). The global lookups are inlined on the mac (Windows calls them), but
+    the ThemeDef indexing is the same: `mov wN, #0x180; madd; subs xM, xK, #0x180`, and the 0xd0
+    stride of the second table. Anchor: of the functions with `subs xM, xK, #0x180` and a 0xd0
+    stride, the most called (more than 3000 callers, 5x the next)."""
+    cands = c.scan(0xFFFFFC00, 0xF1000000 | 0x180 << 10)
+    scored = []
+    for f in cands:
+        ops = c.ops(f)
+        if not any(m == "mov" and o.endswith(", #0x180") for m, o in ops):
+            continue
+        if not any(o.endswith("#0xd0") for _, o in ops):
+            continue
+        scored.append((c.ncallers(f), f))
+    return _top(scored, "theme_current", ratio=5, floor=3000)
+
+
+def smolstr_new(c):
+    """SmolStr::new(ptr: x0, len: x1, out: x8 = SmolStr 24 bytes): tries the inline form (an Option
+    whose tag 0xff is None), else allocates an Arc<str>, copies the bytes to +0x10 and writes tag
+    0x19 (as Windows 2.0.101652's 0xa7ba007). Anchor: among functions of at most 0x100 bytes with
+    `mov wN, #0x19` and `cmp wM, #0xff`, the most called (more than 3000 callers, 5x the next)."""
+    scored = []
+    for f in c.scan(0xFFFFFFE0, 0x52800320, maxsize=0x100):
+        ops = c.ops(f)
+        if not any(m == "cmp" and o.endswith("#0xff") for m, o in ops):
+            continue
+        if not any(m == "strb" and re.match(r"^w\d+, \[x\d+\]$", o) for m, o in ops):
+            continue
+        scored.append((c.ncallers(f), f))
+    return _top(scored, "smolstr_new", ratio=5, floor=3000)
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1263,6 +1336,8 @@ SYMBOLS = [
     "rich_text_glyph_runs", "icon_names",
     # message context menu (context_menu.cpp)
     "message_menu_item", "message_menu_collect",
+    # toasts (platform/mac/toast_mac.cpp)
+    "toast_show", "theme_current", "smolstr_new",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
