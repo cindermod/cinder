@@ -134,9 +134,112 @@ def test_launch_command_passes_only_cinder_env():
     assert "CINDER_REST_GET_ONLY=1" not in " ".join(cm.launch_command("/a", "/d", {"HOME": "/h"}))
 
 
+class FakeClock:
+    def __init__(self):
+        self.t = 0.0
+        self.sleeps = []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += s
+
+
+def test_wait_for_access_goes_on_once_allowed():
+    answers = iter([False, False, True])
+    clock = FakeClock()
+    assert cm.wait_for_access(lambda: next(answers), sleep=clock.sleep, clock=clock) is True
+    assert clock.sleeps == [2.0, 2.0]
+
+
+def test_wait_for_access_stop_and_timeout():
+    clock = FakeClock()
+    assert cm.wait_for_access(lambda: False, stop=lambda: clock.t >= 6, sleep=clock.sleep, clock=clock) is False
+    assert clock.t == 6
+    clock = FakeClock()
+    assert cm.wait_for_access(lambda: False, timeout=10, sleep=clock.sleep, clock=clock) is False
+    assert clock.t == 10
+    assert cm.wait_for_access(lambda: True, stop=lambda: True) is True   # allowed wins over stop
+
+
+def test_can_read_uses_a_new_process():
+    from types import SimpleNamespace
+    seen = []
+    def runner(cmd, **kw):
+        seen.append(cmd)
+        return SimpleNamespace(returncode=0 if cmd[-1] == "/ok" else 1)
+    assert cm.can_read("/ok", runner) is True and cm.can_read("/no", runner) is False
+    assert seen[0] == ["/bin/ls", "/ok"]
+    def broken(cmd, **kw):
+        raise OSError("no ls")
+    assert cm.can_read("/ok", broken) is False
+
+
+def test_relaunch_command():
+    assert cm.relaunch_command(["--build-only"], frozen=True, exe="/A/Cinder") == ["/A/Cinder", "--build-only"]
+    assert cm.relaunch_command(["-x"], frozen=False, exe="/py", script="/l.py") == ["/py", "/l.py", "-x"]
+
+
+def _redirect(monkeypatch, tmp_path):
+    for name in ("RESULT_PATH", "PROGRESS_PATH", "WAIT_CANCEL_PATH"):
+        monkeypatch.setattr(cm, name, str(tmp_path / name))
+    monkeypatch.setattr(cm, "CINDER_HOME", str(tmp_path))
+
+
+def test_blocked_reports_and_waits_then_starts_again(monkeypatch, tmp_path):
+    _redirect(monkeypatch, tmp_path)
+    monkeypatch.delenv("CINDERLAUNCH_RETRY", raising=False)
+    a = cm.parse_args(["--build-only", "--source", str(tmp_path / "discord")])
+    def blocked(_a):
+        raise cm.Blocked("Operation not permitted")
+    monkeypatch.setattr(cm, "launch_checked", blocked)
+    assert cm.launch(a) == cm.BLOCKED_EXIT
+    with open(cm.RESULT_PATH, encoding="utf-8") as f:
+        assert f.read().startswith("blocked\t")
+    # allowed on the third probe: the launcher runs again as a new process, marked as a retry
+    answers = iter([False, False, True])
+    monkeypatch.setattr(cm, "can_read", lambda path: next(answers))
+    monkeypatch.setattr(cm.time, "sleep", lambda s: None)
+    runs = []
+    from types import SimpleNamespace
+    monkeypatch.setattr(cm.subprocess, "run", lambda cmd, **kw: runs.append((cmd, kw["env"])) or SimpleNamespace(returncode=0))
+    assert cm.wait_blocked(a, ["--build-only"]) == 0
+    assert runs[0][0][-1] == "--build-only" and runs[0][1]["CINDERLAUNCH_RETRY"] == "1"
+    assert not os.path.exists(cm.RESULT_PATH)   # the installer stops showing "blocked"
+
+
+def test_blocked_wait_stops_when_the_installer_says_so(monkeypatch, tmp_path):
+    _redirect(monkeypatch, tmp_path)
+    a = cm.parse_args(["--build-only"])
+    monkeypatch.setattr(cm, "can_read", lambda path: False)
+    def sleep(s):   # the user closes the installer while it waits
+        write(cm.WAIT_CANCEL_PATH, "")
+    monkeypatch.setattr(cm.time, "sleep", sleep)
+    monkeypatch.setattr(cm.subprocess, "run", lambda *x, **k: (_ for _ in ()).throw(AssertionError("relaunched")))
+    write(cm.WAIT_CANCEL_PATH, "")   # an old one from a previous run is ignored
+    assert cm.wait_blocked(a, ["--build-only"]) == cm.BLOCKED_EXIT
+
+
+def test_main_waits_only_once(monkeypatch, tmp_path):
+    if sys.platform == "win32":   # the launcher lock is fcntl
+        return
+    _redirect(monkeypatch, tmp_path)
+    monkeypatch.setattr(cm, "setup_logging", lambda: None)
+    monkeypatch.setattr(cm, "launch", lambda a: cm.BLOCKED_EXIT)
+    waits = []
+    monkeypatch.setattr(cm, "wait_blocked", lambda a, argv: waits.append(argv) or 0)
+    monkeypatch.delenv("CINDERLAUNCH_RETRY", raising=False)
+    assert cm.main(["--build-only"]) == 0 and waits == [["--build-only"]]
+    monkeypatch.setenv("CINDERLAUNCH_RETRY", "1")
+    assert cm.main(["--build-only"]) == cm.BLOCKED_EXIT and len(waits) == 1
+
+
 if __name__ == "__main__":   # without pytest
     import inspect, pathlib, tempfile
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")
+             and "monkeypatch" not in inspect.signature(f).parameters]   # those need pytest
     for n, f in tests:
         f(*([pathlib.Path(tempfile.mkdtemp())] if inspect.signature(f).parameters else []))
     print(f"{len(tests)} passed")

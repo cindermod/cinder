@@ -11,7 +11,10 @@
 //      first start does not have to wait for the build; its steps come from progress.txt
 //      ("<percent>\t<step>") and its outcome from build-result.txt, both written by
 //      launcher/cinder_mac.py. If macOS privacy protection keeps Cinder from reading Discord's
-//      folder, it says how to allow that; nothing works around the protection.
+//      folder, Cinder writes "blocked" and waits; this window then shows one short message and an
+//      Open Settings button, and goes on by itself once the user has allowed Cinder. Nothing works
+//      around the protection. This app itself never reads Discord's folder (only Cinder.app does,
+//      so Cinder is the one app to allow), and on success it shows Cinder.app in Finder.
 // Uninstall removes ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
 // "Also delete my settings" is ticked. The official Discord app is never touched.
@@ -19,6 +22,7 @@
 // The same binary ships inside Cinder.app as CinderUI, the launcher's dialogs:
 //   --progress --pid N --text T          progress window until pid N exits (reads progress.txt)
 //   --alert --text T --ok L [--cancel L] [--error]   exit 0 if L was picked
+//   --wait-access --text T --ok L --url U [--reveal APP]   "needs your OK" window; exit 1 on Cancel
 // Build and test helpers:
 //   --render-icon out.png                the Cinder icon, 1024 px
 //   --install [--yes] [--dock] [--direct] | --uninstall [--yes] [--purge] | --launch | --status
@@ -70,34 +74,21 @@ func parseVersion(_ s: String) -> [Int]? {
     return parts.map { $0! }
 }
 
-/// Set when macOS privacy protection refused to list Discord's folder (stat still works there).
-var phoenixUnreadable = false
+let resultPath = cinderHome + "/build-result.txt"   // "<ok|failed|blocked|nodiscord>\t<text>", from the launcher
 
-/// The Phoenix build Cinder will patch, as "2.0.x", like launcher/cinder_mac.py find_source.
-/// macOS may refuse this app (not Cinder) the reads: then "installed" if the folder is there.
+func readResult() -> (String, String)? {
+    guard let s = try? String(contentsOfFile: resultPath, encoding: .utf8), let tab = s.firstIndex(of: "\t") else { return nil }
+    return (String(s[..<tab]), String(s[s.index(after: tab)...]))
+}
+
+/// Whether Discord's new app is set up for this Mac user: its version as Cinder last built it, or
+/// "found". This app never lists or reads Discord's folder (macOS guards it): only the installed
+/// Cinder.app does, so Cinder is the one app the user has to allow. A stat is not guarded.
 func findPhoenix() -> String? {
-    var best: [Int]? = nil
-    var names = Set<String>()
-    var listing: [String] = []
-    phoenixUnreadable = false
-    do { listing = try fm.contentsOfDirectory(atPath: discordRoot) } catch {
-        if exists(discordRoot + "/install-state/phoenix.toml") { phoenixUnreadable = true; return "installed" }
+    if exists(discordRoot + "/install-state/phoenix.toml") {
+        if let (code, text) = readResult(), code == "ok", text.hasPrefix("phoenix-") { return String(text.dropFirst(8)) }
+        return "found"
     }
-    for name in listing where name.hasPrefix("phoenix-") {
-        let v = String(name.dropFirst(8))
-        guard let pv = parseVersion(v), exists("\(discordRoot)/\(name)/Discord.app/Contents/MacOS/Discord") else { continue }
-        names.insert(v)
-        if best == nil || pv.lexicographicallyPrecedes(best!) == false { best = pv }
-    }
-    if let state = try? String(contentsOfFile: discordRoot + "/install-state/phoenix.toml", encoding: .utf8),
-       let r = state.range(of: #"(?m)^\s*next\s*=\s*"([^"]+)""#, options: .regularExpression) {
-        let line = String(state[r])
-        if let q1 = line.firstIndex(of: "\""), let q2 = line.lastIndex(of: "\""), q1 < q2 {
-            let v = String(line[line.index(after: q1)..<q2]).replacingOccurrences(of: "phoenix-", with: "")
-            if names.contains(v) { return v }
-        }
-    }
-    if let b = best { return b.map(String.init).joined(separator: ".") }
     for app in stockHosts {
         if let v = bundleVersion(app), let pv = parseVersion(v), pv[0] >= 2 { return v }
     }
@@ -202,17 +193,22 @@ func removeFromDock() {
 struct Reporter {
     var status: (String) -> Void
     var percent: (Int) -> Void
+    var blocked: (Bool) -> Void = { _ in }   // Cinder waits for the user's OK in System Settings
 }
 
-let resultPath = cinderHome + "/build-result.txt"   // "<ok|failed|blocked|nodiscord>\t<text>", from the launcher
-let privacyURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
-let blockedText = "macOS does not let Cinder read Discord's files yet. Open System Settings > Privacy & Security, "
-    + "allow Cinder to access data from other apps (Full Disk Access for Cinder works too), then click Repair / Update. "
-    + "Discord itself stays unchanged: Cinder only reads it to make its own copy."
+// macOS 27 never prompts for Discord's folder (Apple's app-protection rules; tccd: "does not allow
+// prompting; recording denied"). Cinder's denied read puts Cinder in Files & Folders with a switch
+// for Discord; Full Disk Access works too. Same wording as launcher/cinder_mac.py BLOCKED_TEXT.
+let privacyURL = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"
+let blockedText = "macOS needs your OK before Cinder can read Discord.\n\nClick Open Settings, then turn on "
+    + "Discord under Cinder. Not listed? Drag Cinder from the Finder window (Applications in your "
+    + "home folder) into Full Disk Access.\n\nCinder goes on by itself."
+let waitCancelPath = cinderHome + "/wait-cancel"   // tells a waiting Cinder (--build-only) to stop
 
-func readResult() -> (String, String)? {
-    guard let s = try? String(contentsOfFile: resultPath, encoding: .utf8), let tab = s.firstIndex(of: "\t") else { return nil }
-    return (String(s[..<tab]), String(s[s.index(after: tab)...]))
+/// System Settings at Files & Folders, and the app selected in Finder (to drag into Full Disk Access).
+func openPrivacySettings(reveal app: String) {
+    runTool("/usr/bin/open", [privacyURL])
+    if exists(app) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app)]) }
 }
 
 func readProgress() -> (Int, String)? {
@@ -260,9 +256,11 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     r.status("Preparing Discord (first start): starting...")
     try? fm.removeItem(atPath: progressPath)
     try? fm.removeItem(atPath: resultPath)
-    // The build reads Discord's folder, which macOS may guard ("data from other apps"). Started
-    // through LaunchServices it runs as Cinder, so the permission the user gives is Cinder's, the
-    // one every start needs. --direct (scripts) runs it as this process's child instead.
+    try? fm.removeItem(atPath: waitCancelPath)
+    // The build reads Discord's folder, which macOS guards. Started through LaunchServices it runs
+    // as Cinder (its own responsible app), so the OK the user gives is Cinder's, the one every start
+    // needs; this installer (often run from the DMG) never needs one. When blocked, Cinder writes
+    // "blocked", waits for the OK and goes on by itself. --direct (ssh tests) runs it as our child.
     let p = Process()
     if direct {
         p.executableURL = URL(fileURLWithPath: installedApp + "/Contents/MacOS/Cinder")
@@ -279,21 +277,31 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     }
     // Show each step of the build as the launcher reports it, so the window never looks stuck.
     var last: (Int, String)? = nil
+    var waiting = false
     let start = Date()
     while p.isRunning && Date().timeIntervalSince(start) < 15 * 60 {
         usleep(300_000)
-        if let (pct, t) = readProgress(), last == nil || last! != (pct, t) {
+        let blocked = readResult()?.0 == "blocked"
+        if blocked != waiting {
+            waiting = blocked
+            r.blocked(blocked)
+            last = nil
+            if blocked { r.percent(-1); r.status(blockedText) }
+        }
+        if !waiting, let (pct, t) = readProgress(), last == nil || last! != (pct, t) {
             last = (pct, t)
             r.percent(pct)
             r.status("Preparing Discord (first start): \(t) (\(pct)%)")
         }
     }
+    if waiting { r.blocked(false) }
     if p.isRunning { p.terminate() }
     p.waitUntilExit()
     r.percent(-1)
     switch readResult() {
     case ("ok", _)?: break
-    case ("blocked", _)?: return "!Cinder is installed, but " + blockedText.prefix(1).lowercased() + blockedText.dropFirst()
+    case ("blocked", _)?:
+        return "!Cinder is installed, but macOS has not allowed it to read Discord yet. Start Cinder: it asks again."
     case ("nodiscord", _)?:
         return "!Cinder is installed, but Discord's new app is not set up for this Mac user yet. Open Discord once, then click Repair / Update."
     case let (_, why)?:
@@ -395,14 +403,26 @@ func drawIcon() {
 
 class FlippedView: NSView { override var isFlipped: Bool { true } }
 
+/// Test aid: after a second, draw the view to a PNG and quit.
+func snapshot(_ content: NSView, _ path: String) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        exit(0)
+    }
+}
+
 // MARK: - installer window
 
-enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge }
+enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge, settings }
 
 final class InstallerView: FlippedView {
     var rects: [Btn: NSRect] = [:]
     var hot: Btn? = nil, down: Btn? = nil
     var busy = false, dock = false, purge = false
+    var waiting = false   // Cinder is blocked and waits for the user's OK in System Settings
     var status = "", statusError = false, statusOK = false
     var pct = -1, tick = 0
     var phoenix: String? = nil, installed: String? = nil, version = "dev"
@@ -424,6 +444,7 @@ final class InstallerView: FlippedView {
     }
 
     func enabled(_ b: Btn) -> Bool {
+        if b == .settings { return waiting }
         if busy { return false }
         switch b {
         case .uninstall, .launch, .purge: return installed != nil
@@ -492,7 +513,15 @@ final class InstallerView: FlippedView {
                 : "Cinder installs for your Mac user only. The official Discord app is never changed."
         }
         let sc = statusError ? kDangerHot : statusOK ? kOk : (status.isEmpty ? kMuted : kText)
-        drawText(st, NSRect(x: m, y: y, width: w - 2 * m, height: bounds.height - y - 12), font: .systemFont(ofSize: 13), color: sc)
+        let font = NSFont.systemFont(ofSize: 13)
+        drawText(st, NSRect(x: m, y: y, width: w - 2 * m, height: bounds.height - y - 12), font: font, color: sc)
+        rects[.settings] = nil
+        if waiting {   // the one button: under the message
+            let h = (st as NSString).boundingRect(with: NSSize(width: w - 2 * m, height: 1000), options: [.usesLineFragmentOrigin],
+                                                  attributes: [.font: font]).height
+            rects[.settings] = NSRect(x: m, y: min(y + ceil(h) + 10, bounds.height - 44), width: 170, height: 34)
+            button(.settings, "Open Settings", kAccent, kAccentHot)
+        }
     }
 
     func button(_ b: Btn, _ label: String, _ base: NSColor, _ hotC: NSColor) {
@@ -545,7 +574,21 @@ final class InstallerView: FlippedView {
             if !launchCinder() { setStatus("!Could not start Cinder.") } else { NSApp.terminate(nil) }
         case .dock: dock.toggle()
         case .purge: purge.toggle()
+        case .settings: openPrivacySettings(reveal: installedApp)
         }
+        needsDisplay = true
+    }
+
+    /// While Cinder waits for the user's OK the window is taller: the message and its button.
+    func setWaiting(_ b: Bool) {
+        if b != waiting, let win = window {
+            var f = win.frame
+            let dh: CGFloat = b ? 90 : -90
+            f.origin.y -= dh
+            f.size.height += dh
+            win.setFrame(f, display: true, animate: true)
+        }
+        waiting = b
         needsDisplay = true
     }
 
@@ -590,17 +633,19 @@ final class InstallerView: FlippedView {
         }
         let dockOn = dock, purgeOn = purge
         let rep = Reporter(status: { s in DispatchQueue.main.async { self.status = s; self.needsDisplay = true } },
-                           percent: { p in DispatchQueue.main.async { self.pct = p; self.needsDisplay = true } })
+                           percent: { p in DispatchQueue.main.async { self.pct = p; self.needsDisplay = true } },
+                           blocked: { b in DispatchQueue.main.async { self.setWaiting(b) } })
         Thread.detachNewThread {
             let result = install ? doInstall(dock: dockOn, rep) : doUninstall(purge: purgeOn, rep)
             DispatchQueue.main.async {
                 self.busy = false
                 self.timer?.invalidate()
                 self.timer = nil
+                self.setWaiting(false)
                 self.refresh()
                 self.setStatus(result)
-                if install && readResult()?.0 == "blocked" && self.confirm(blockedText, ok: "Open Privacy Settings") {
-                    runTool("/usr/bin/open", [privacyURL])
+                if install && result.hasPrefix("+") {   // show where Cinder is, so it is easy to find
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: installedApp)])
                 }
             }
         }
@@ -622,8 +667,9 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = kBg
-        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 600, height: 428))
+        let content = BgView(frame: NSRect(x: 0, y: 0, width: 600, height: 428))
         view.frame = NSRect(x: 0, y: 28, width: 600, height: 400)
+        view.autoresizingMask = [.height]
         content.addSubview(view)
         window.setContentSize(content.frame.size)
         window.contentView = content
@@ -631,19 +677,20 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if let shot = arg("--snapshot") {   // test aid: draw this window's content to a PNG and quit
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                if let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                    content.cacheDisplay(in: content.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
-                }
-                NSApp.terminate(nil)
-            }
-        }
+        if flag("--demo-blocked") { view.busy = true; view.setWaiting(true); view.status = blockedText }   // test aid
+        if let shot = arg("--snapshot") { snapshot(content, shot) }   // test aid
     }
-    func windowShouldClose(_ s: NSWindow) -> Bool { !view.busy }   // a half-done install is worse than waiting
+    // A half-done install is worse than waiting; but while Cinder only waits for the user's OK,
+    // closing is fine: Cinder is installed, it stops waiting and asks again on its next start.
+    func canClose() -> Bool {
+        if !view.busy { return true }
+        if !view.waiting { return false }
+        fm.createFile(atPath: waitCancelPath, contents: Data())
+        return true
+    }
+    func windowShouldClose(_ s: NSWindow) -> Bool { canClose() }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
-    func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply { view.busy ? .terminateCancel : .terminateNow }
+    func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply { canClose() ? .terminateNow : .terminateCancel }
 }
 
 func makeMenu() {
@@ -732,6 +779,79 @@ func runAlert() -> Int32 {
     return a.runModal() == .alertFirstButtonReturn ? 0 : 1
 }
 
+/// --wait-access: the launcher's "macOS needs your OK" window. Open Settings opens --url (and selects
+/// --reveal in Finder) and keeps the window; Cancel or closing exits 1. The launcher checks access
+/// itself and ends this window (SIGTERM) once Cinder may read Discord's folder.
+final class WaitDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var window: NSWindow!
+    let spinner = NSProgressIndicator()
+    let note = NSTextField(labelWithString: "")
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let w: CGFloat = 460, text = arg("--text") ?? ""
+        let body = NSTextField(wrappingLabelWithString: text)
+        body.font = .systemFont(ofSize: 13)
+        body.textColor = kText
+        body.preferredMaxLayoutWidth = w - 48
+        let th = ceil(body.fittingSize.height)
+        let h = 66 + th + 70
+        let content = BgView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        let title = NSTextField(labelWithString: "Cinder")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = kHeader
+        title.frame = NSRect(x: 56, y: 28, width: w - 80, height: 22)
+        let mark = MarkView(frame: NSRect(x: 20, y: 22, width: 32, height: 32))
+        body.frame = NSRect(x: 24, y: 66, width: w - 48, height: th)
+        let ok = NSButton(title: arg("--ok") ?? "Open Settings", target: self, action: #selector(openSettings))
+        ok.keyEquivalent = "\r"
+        ok.bezelColor = kAccent
+        ok.sizeToFit()
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.sizeToFit()
+        let by = 66 + th + 22
+        ok.frame.origin = NSPoint(x: w - 24 - ok.frame.width, y: by)
+        cancel.frame.origin = NSPoint(x: ok.frame.minX - 10 - cancel.frame.width, y: by)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.frame = NSRect(x: 24, y: by + 6, width: 16, height: 16)
+        spinner.isHidden = true
+        note.font = .systemFont(ofSize: 12)
+        note.textColor = kMuted
+        note.frame = NSRect(x: 46, y: by + 5, width: cancel.frame.minX - 56, height: 18)
+        for v in [mark, title, body, ok, cancel, spinner, note] as [NSView] { content.addSubview(v) }
+        window = NSWindow(contentRect: content.frame, styleMask: [.titled, .closable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = kBg
+        window.contentView = content
+        window.delegate = self
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let shot = arg("--snapshot") { snapshot(content, shot) }
+    }
+    @objc func openSettings() {
+        if let u = arg("--url") { runTool("/usr/bin/open", [u]) }
+        if let app = arg("--reveal"), exists(app) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app)]) }
+        spinner.isHidden = false
+        spinner.startAnimation(nil)
+        note.stringValue = "Waiting for your OK..."
+    }
+    @objc func cancel() { exit(1) }
+    func windowWillClose(_ n: Notification) { exit(1) }
+}
+
+final class BgView: FlippedView {
+    override func draw(_ dirty: NSRect) { kBg.setFill(); bounds.fill() }
+}
+
+final class MarkView: FlippedView {
+    override func draw(_ dirty: NSRect) { drawMark(cx: bounds.midX, cy: bounds.midY, s: bounds.height / 2) }
+}
+
 func renderIcon(_ path: String) -> Int32 {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -786,6 +906,12 @@ if let out = arg("--render-icon") {
     exit(runCLI())
 } else if flag("--alert") {
     exit(runAlert())
+} else if flag("--wait-access") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let d = WaitDelegate()
+    app.delegate = d
+    app.run()
 } else if flag("--progress") {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
