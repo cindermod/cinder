@@ -1,0 +1,200 @@
+# macOS (arm64) ABI of the UI, settings, text-paint and menu symbols
+
+Companion to `patcher/mac_ui_symbols.py`, which finds these symbols in the Mach-O build. Every
+address below is for Discord 2.0.101652 on macOS (`~/cinder-test/Discord.app`), as an RVA from the
+`__TEXT` segment (image base `0x100000000`), the same convention as `vp-symbols.json`. The addresses
+are only there to check the locator against. The runtime must take them from the symbol map,
+never from this file.
+
+Everything here comes from static analysis: disassembly of the call sites and of the functions
+themselves. Nothing was run. Where a register's role is inferred from the Windows signature and not
+seen in mac code, the entry says so.
+
+## General rules (read first)
+
+* **sret.** A result larger than 16 bytes is written through **x8**. Windows passes that pointer as
+  the *first* argument (rcx) and shifts the rest. So a Windows `fn(out, a, b, c)` is
+  `x8 = out, x0 = a, x1 = b, x2 = c` on the mac. Results of 16 bytes or less come back in x0:x1.
+  The callee does not return the out pointer in x0 reliably (Windows code returns rax = out).
+  Don't rely on it.
+* **Floats** go in s0..s7 and take no x register (Windows counts xmm and integer slots together, so
+  a float in the 3rd slot is xmm2 there and s0 here, with the integers moved up).
+* **Stack arguments**: arm64 has 8 integer argument registers, so the Windows calls that put
+  arguments 5..9 on the stack take them in x4..x7 here (e.g. `update_entity`'s env and vtable,
+  `shaped_line_paint_runs`'s runs slice).
+* **Branch islands.** `__text` is 237 MB, larger than the reach of BL (+-128 MB). Far calls go
+  through 4-byte functions that are just `b target` (64751 of them). Hooking a function at its
+  own address catches every caller, because islands branch to it. To count callers or follow a
+  call, resolve islands first (`_Ctx.resolve` in the locator).
+* **Moves.** The 0x88-byte Div is copied inline (`ldp/stp q` pairs plus `ldr/str x, [.., #0x80]`).
+  Larger values go through `memcpy` with the size in w2 (`mov w2, #size; bl memcpy`).
+* **SharedString** is 24 bytes, the same as on Windows: tag byte at +0 (0x18 = static &str,
+  0x19 = Arc<str>, < 0x18 = inline length), ptr +8, len +0x10. **AnyElement** is 0x20 bytes. Element
+  sizes are unchanged from Windows: Div 0x88, Switch 0x258 (inner part 0x1e8), Button 0x330,
+  Select 0x470, SelectOption 0x138, TextInput 0x310, Entity handle 0x20.
+* **Element arena.** `AnyElement::new::<T>` (every `*_into_any`) runs a TLS check, then
+  `adrp x1, <T arena vtable>; add x1, ...; bl arena_alloc` (`0xa11becc`, 1660 callers), and
+  stores `{arena ptr, ..., element vtable at +0x10}` to x8.
+
+## Settings (runtime/core/settings_entry.cpp)
+
+| symbol | mac RVA | ABI on mac | notes / Windows difference |
+|---|---|---|---|
+| `settings_sidebar` | 0x2fab08 | renders the sidebar; walks the category table | Same anchor as `native_anchors` ("sidebar.nitro.offer-badge"). |
+| `settings_category_table` (data, new) | 0x18635028 | `[Category; 7]`, 0x40 bytes each | Exported as a symbol on the mac so the runtime doesn't have to decode adrp/add in the sidebar. Entry: +8 name `&str` (ptr, len), +0x30 pages ptr (`*const u8`), +0x38 pages len. These are the same offsets as on Windows. The sidebar's loop bound is `cmp xN, #0x1c0` (7 entries). Entry 4 (0x18635128) is Staff Only, pages `[22, 23, 24]`. A **second copy** of the table is at 0x18b10238 and is referenced by 0x683369c (its purpose was not checked). Patch both if the page lists are rewritten. Both tables sit in `__DATA_CONST` (read-only after dyld), so writes need `vm_protect`/`mprotect`. |
+| `settings_page_vec` | 0x313cb8 | `x0 = &iter {cur, end, env, env}` over the category's page bytes, `x8 = out Vec<u8>` | Called right after `ldp x8, x9, [x20, #0x30]` (the entry's pages slice), with the iterator built at sp+0x1100. |
+| `settings_page_icons` (data) | 0xe2329b4 | `u16[page]` | Read with `ldrh w20, [x9, x8, lsl #1]` right after the title call. |
+| `settings_page_title` | 0x87421c0 | `w0 = page` (`and x9, x0, #0xff`); the result goes through **x8**, which the function passes on untouched to the intl lookup it tail-calls | A u16 jump table at 0x11f2cfde, cases at `0x87421e8 + 4*entry`. Each case loads `x0 = key/text ptr, w1 = len, x2 = hash, x3 = &args` and branches to the lookup. Checked: page 22 = "DESKTOP_EXPERIMENTS", 23 = "Build Overrides", 24 = "Developer Options". A hook must keep x8 intact. |
+| `settings_page_visible` | 0x8742888 | `w0 = page, x1 = gates (u64 bit set)`, returns bool in w0. Leaf | Tests `ubfx x8, x1, #0x28, #1`, `lsr x8, x1, #0x38`, `cmp w9, #0x19`. Called from the sidebar at 0x2fbf9c with `x1 = x20`. |
+| `settings_category_header` | 0x311f4c | `x0 = &category entry, x8 = out` | Starts `ldr x8, [x0], #8; cbz` (no name gives no header). Writes the tag as `str w8, [x19]` (#2 or #3) after an intl lookup. Called at 0x2fc1bc with x8 = sp+0x1100. |
+| `settings_set_page` | 0x2e7950 | `x0 = state, w1 = page, x2 = cx` | `strb w1, [x0, #0x614]; strb wzr, [x0, #0x613]; strb #1, [x0, #0x611]`, then `page_changed(x0 = state, x1 = cx)`. 0x60 bytes. |
+| `settings_page_changed` | 0x2e805c | `x0 = state, x1 = cx` | `ldrb w8, [x20, #0x614]; ldrb w9, [x20, #0x1c0]; cmp w8, w9`. |
+| `settings_page_dispatch` | 0x2ea888 | builds the page body; result AnyElement through **x8** (kept in x19) | `ldrb w8, [x22, #0x614]; adrp/add x9 = table; adr x10, base; ldrh w11, [x9, x8, lsl #1]; add x10, x10, x11, lsl #2; br x10`. |
+| `settings_page_dispatch_table` (data, new) | 0xe221a6a | `u16[page]`, target = base + 4 * entry | In `__TEXT,__const`. It is read-only and in the code signature's pages, so a patch needs `vm_protect` with VM_PROT_COPY (the same treatment as code patches). |
+| `settings_page_dispatch_base` (code, new) | 0x2eabb0 | the `adr` base | An entry value of 0 lands on the base itself, the shared "Empty" case (`mov x8, x19; bl Empty (0xa00a518 via island 0x7c12ee4); b merge`). Page 1 and other unused pages use it (entries 1, 3, 10, 11, 15, 17, 19, 29 are 0). To hide a page, as the Windows runtime does with the page-1 case, set `table[page] = table[1]` (0). |
+
+Struct offsets (`fields(img)`):
+
+| field | mac | Windows |
+|---|---|---|
+| settings state: current page byte (`PAGE_OFF`) | **0x614** | 0x65c (read from code at runtime by settings_entry.cpp) |
+| settings state: previous page byte (`PREV_OFF`) | **0x1c0** | 0x1d0 on 2.0.101321 (also read at runtime) |
+| set_page also writes | +0x613 = 0, +0x611 = 1 | same pattern relative to PAGE_OFF |
+
+The Windows runtime finds PAGE_OFF and PREV_OFF by scanning x86 bytes (`88 91 ..`, `8A 8B .. 3A 8B`).
+Those scans don't work on arm64. Take the values from `fields()`, or scan for `strb w1, [x0, #imm12]`
+in set_page and `ldrb wA, [xS, #P]; ldrb wB, [xS, #Q]; cmp wA, wB` in page_changed.
+
+The Developer Options switch handler is at 0x69476d0 on the mac. It is not inside the dispatcher
+(on Windows 2.0.101321 it was).
+
+## Native page builders (runtime/ui/native_page.cpp)
+
+The receiver ("self", a Div or widget passed by pointer and moved out) is **x0**. The out pointer
+is **x8**. Windows has rcx = out, rdx = self.
+
+| symbol | mac RVA | mac ABI | Windows ABI | callers mac / Win |
+|---|---|---|---|---|
+| `ui_div` | 0x9fe8108 | `x0 = &'static Location, x8 = out Div` | rcx out, rdx Location | 21865 / 21855 |
+| `ui_flex` | 0xa00aa70 | `x0 = div, x8 = out` (sets Style+0x277 = 1) | rcx out, rdx div | 8309 / 8311 |
+| `ui_flex_col` | 0xa00ae58 | same (Style+0x278 = 1) | | 3587 / 3580 |
+| `ui_style_mut` | 0x9ffaaf4 | `x0 = div` -> `x0 = &mut StyleRefinement` (`[[div+8] + 0x410]`) | rcx div -> rax | 916 / 661 |
+| `ui_items_center` | 0x9b434e0 | `x0 = div, x8 = out` (Style+0x279 = 4) | | 3335 (+ identical copies) / 3882 |
+| `ui_gap` | 0x94cb228 | `x0 = div, s0 = px, x8 = out` (`stp x8, x8, [style, #0x1b8]`, value `px << 32`) | rcx out, rdx div, **xmm2** px | 3951 / 3955 |
+| `ui_spacing` | 0x9d25efc | `w0 = token (u8)` -> `s0` | cl -> xmm0 | 15876 / 15899 |
+| `ui_div_into_any` | 0x9f19de4 | `x0 = div, x8 = out AnyElement` | rcx out, rdx div | 318 / 324 |
+| `ui_child_div` | 0x9f59414 | `x0 = parent, x1 = child Div, x8 = out Div` | rcx out, rdx parent, r8 child | 7967 / 7985 |
+| `ui_child_str` | 0x9f5949c | `x0 = parent, x1 = &SharedString, x8 = out` | | 446 / 445 |
+| `ui_child_any` | 0x9b22b7c | `x0 = parent, x1 = &AnyElement, x8 = out` | | 4893 / 5962 (mac has an identical copy 0x9b21724 with 1052 callers; either works) |
+| `ui_child_button` | 0x8c90ad8 | `x0 = parent, x1 = Button, x8 = out` | | 1052 / 1051 |
+| `ui_child_text_input` | 0x7c8f56c | `x0 = parent, x1 = TextInput, x8 = out` | | 101 / 108 |
+| `ui_child_switch` (new) | 0x712b8e0 | `x0 = parent, x1 = Switch, x8 = out` | not mapped on Windows | 83 |
+| `ui_select_into_any` | 0x8fb9418 | `x0 = Select, x8 = out AnyElement` | | 44 / 43 |
+| `ui_deferred_into_any` | 0x9ae4a30 | `x0 = &Deferred {child AnyElement (0x20), priority usize at +0x20}, x8 = out` | rcx out, rdx deferred | 21 / 15 |
+| `ui_switch_new` | 0x71f7bb0 | `x0 = id ptr, x1 = id len, w2 = checked, x8 = out Switch` | rcx out, rdx/r8 id, r9b checked | 124 / 124 |
+| `ui_switch_inner_label` | 0x8fdcbec | `x0 = inner, x1 = &SharedString, x8 = out inner` (by the sret rule; the body checks `ldrb w8, [x23, #0x98]!`) | rcx out, rdx inner, r8 label | 219 / 218 |
+| `ui_switch_inner_description` | 0x70e9a0c | same shape, field at inner+0xb0 | | 101 / 101 |
+| `ui_switch_row` | 0x126650 | `x0 = Switch, x8 = out` (forms.rs row: div, gap(spacing(12)), child::<Switch>) | rcx out, rdx switch | 10 / 10 |
+| `ui_button_new` | 0x8aceefc | `x0 = id ptr, x1 = id len, x2 = &SharedString label, x8 = out Button`. Leaf | | 1277 / 1272 |
+| `ui_select_new` | 0x70f14dc | `x0 = id ptr, x1 = id len, x8 = out Select` | | 133 / 133 |
+| `ui_select_label` | 0x70f1c0c | `x0 = select, x1 = &SharedString, x8 = out` (field +0x2f8) | | 81 / 81 |
+| `ui_select_value` | 0x70f1d94 | `x0 = select, x1 = &Option<SharedString>` (tag 0xff = None), `x8 = out` (field +0x298) | | 41 / 41 |
+| `ui_select_options` | 0x70f1f80 | `x0 = select, x1 = &Vec<SelectOption>, x8 = out` (field +0x1f8) | | 46 / 46 |
+| `ui_select_option_new` | 0x76b6c70 | `x0/x1 = value &str (made into a SharedString at +0x28), x2 = &SharedString label (copied to +0x40), x8 = out SelectOption` | | 60 / 60 |
+| `ui_text_input_new` | 0x8d8f4d0 | `x0 = &Entity<FieldState>` (cloned into out+0x298), `x8 = out TextInput` | rcx out, rdx entity | 176 / 174 |
+| `ui_text_input_placeholder` | 0x569b4ac | `x0 = input, x1 = &SharedString, x8 = out` (field +0x1d8) | | 15 / 15 |
+| `ui_field_state_new` | 0x47e9e04 | `x0 = App*, x1 = Window*, x8 = out Entity<FieldState> (0x20)` | rcx out, rdx app, r8 window | 18 / 18 |
+| `ui_field_state_text` | 0x9512198 | `x0 = &FieldState, x1 = App*, x8 = out SharedString` | rcx out, rdx field, r8 app | 10 / 9 |
+| `ui_entity_map_get` | 0xa0d0398 | `x0 = App+0x28 (EntityMap), w1 = id lo, w2 = id hi` -> `x0 = *T` or null | rcx, edx, r8d | 5776 / 5752 |
+| `ui_update_entity` | 0xa0e9fdc | `x0 = App*, x1 = &Entity, x2 = type name ptr, x3 = len, x4 = env, x5 = FnMut vtable` | 5th/6th on the stack | 17096 / 17948 |
+| `ui_field_set_value_call` | 0x362f1b8 | call_mut: `x0 = &env, x1 = any data, x2 = any vtable (type_id at +0x18), x3 = extra` | | closure |
+| `ui_field_set_value_vtable` (data, new) | 0x18888188 | `{drop 0, size 0x18, align 8, call_once 0x36694f4, call_mut 0x362f1b8}` | found at runtime on Windows | |
+| `rust_alloc` (replaces `ui_alloc_or_oom`) | 0x5cac3ec | `__rust_alloc(x0 = size, x1 = align)` -> ptr or **null** | alloc_or_oom(rcx = **align**, rdx = size), aborts on OOM, returns align for size 0 | 64368 |
+
+Offsets used by native_page.cpp that were checked in mac code:
+
+* App: pending-update counter at **+0x5e0** (Windows +0x5e8: `inc qword [rcx+0x5e8]`). EntityMap at
+  App+0x28 is unchanged. Cinder doesn't write either of these directly, but anything that reads
+  App fields past +0x28 must be checked again.
+* `Div`: children SmallVec at +0x40 (push through `add x0, x0, #0x40; b push`, thunk 0x9f522a0 ->
+  0x9f55cfc). Interactivity pointer at Div+8, and its StyleRefinement pointer at Interactivity+0x410:
+  both unchanged.
+* StyleRefinement flags: +0x277 flex, +0x278 column, +0x279 align-items (4 = center), +0x1b8/+0x1c0
+  gap. Unchanged.
+* Switch: inner part at +0 (0x1e8 bytes), id SharedString at +0x1e8 (tag 0x18), `checked` at
+  +0x250, +0x251 = 0 (u16), +0x253 = 2, 0xff at +0x210/+0x228, +0x240 zeroed (on_change, as on
+  Windows +0x240/+0x248). Inner label at inner+0x98 (Option, 0xff = None), description at
+  inner+0xb0.
+* Button: id SharedString at +0x1b0 (tag), +0x1b8 ptr, +0x1c0 len. Label at +0x1d0.
+  `+0x1a8 = 2`, `+0x312 = 0xffff`. The on_click slot is at +0x2c0 on Windows. Its mac offset was
+  not checked; the field-zeroing (`str xzr, [x8, #0x290/#0x2b0/#0x2c0]`) suggests it is unchanged.
+* Select: label +0x2f8, value +0x298, options +0x1f8, 0x470 total. The on_change offset (+0x398 on
+  Windows) was not checked.
+* TextInput: Entity<FieldState> at +0x298, placeholder at +0x1d8, +0x2fc set from `0x00010101`.
+* FieldState: the RichTextState entity id is at +0xb0/+0xb4 (`ldp w8, w2, [x0, #0xb0]`). The
+  RichTextState text {ptr, len} is at +0x38/+0x40 of the entity. Both unchanged.
+* set_value closure env: `{&Option<String> value, &Entity field, &u8 done}`, the same as on Windows.
+  The String is taken by reading `[env.value]` and writing `-1` over its cap (`cmn x9, #1` = None
+  panics). `done` is set to 1 at the end. FieldState's TypeId on this build is
+  `0x06237f22d4feac32, 0x3d868b327a2af5bd` (16 bytes at 0xe232e10). The closure compares it as
+  two `mov/movk` immediates.
+* `ui_switch_row` is `div(Location in discord-desktop-kit/src/forms.rs)`, then 0x9b438cc, 0xa00ac5c,
+  `spacing(12)`, `0x9b226cc` (gap), `memcpy(0x258)`, `child::<Switch>`.
+
+## Text paint (runtime/core/vpcore.cpp, plugins/messageLogger/render.cpp)
+
+| symbol | mac RVA | mac ABI | Windows |
+|---|---|---|---|
+| `text_paint` | 0x9fad744 | `x0 = TextLayout state (RefCell; borrow count at +0x10), w1 = pass, x2 = Window*, x3 = App*` | rcx, dl, r8, r9. Line stride 0x38, run stride 0x5c (both checked) |
+| `wrapped_line_paint` | 0x9f94d2c | `x0 = self (WrappedLine), x1, x2 (option-like ptr, [x2] tested), x3, x4, s0..s2` | wrap-boundary SmallVec compared with `cmp x11, #1` (Windows `cmp rcx, 2`) |
+| `shaped_line_paint` | 0x9f76a54 | `x0 = self (ShapedLine), w1 (bool), w2 (u32), x3, x4, s0..s3` | runs SmallVec<[_; 32]>: capacity at **self+0xba0** (`ldr x9, [self+0x20, #0xb80]; cmp x9, #0x20`), the same as Windows |
+| `shaped_line_paint_runs` | 0x9f8529c | `x0 = self, w1, w2, s0..s3, **x3 = runs ptr, x4 = runs len**, x5 = Window*, x6 = App*` | Windows: runs slice at entry **rsp+0x40/+0x48** |
+| `rich_text_glyph_runs` | 0x8d8d53c | `x0 = span self`: +0x20 Arc<LineLayout>, +0x28 SmolStr text (`add x0, x25, #0x28`) | the same layout |
+| `icon_names` (data) | 0xe42709c | space-separated icon names from variant 1 | the same |
+
+paint_line (`text_system/line.rs` :834/:835) is 0xa02b2c0. render.cpp's `entry_rsp + 0x40/+0x48`
+read for kind 3 must become a read of x3/x4 at the hook on the mac.
+
+## Message context menu (context_menu)
+
+| symbol | mac RVA | mac ABI | Windows |
+|---|---|---|---|
+| `message_menu_item` | 0x55acab8 | `x0 = &&ctx` (`ldr x24, [x0]`), `w1 = kind (u8)`, `w2 = flag`, `x8 = out item` (0x218 bytes; `[out] == -1` means none) | rcx out, rdx &&ctx, r8b kind, r9b flag. Jump table on the kind: `ldrh w11, [0xe576128, x8, lsl #1]` |
+| `message_menu_collect` | 0x556d7f4 | `x0 = iter, x8 = out Vec<Item> {cap, ptr, len}`. Pairs `(kind, flag)` read from `[iter+8]` up to `[iter+0x18]`, ctx = iter+0x20. Empty result `{0, 8, 0}` | rcx out, rdx iter. The same iterator layout |
+
+The other caller of `message_menu_item`, 0x53191c8, is `Vec::extend` (`x0 = &mut Vec, x1 = iter`).
+Items are moved with `memcpy(0x210)` plus the tag word.
+
+## Not on the mac, or not mapped
+
+| Windows symbol | why |
+|---|---|
+| `ui_gpui_wndproc` | It is the Win32 WndProc. gpui's macOS platform layer has none. native_page.cpp uses it to find the redraw token offset (`find_token_offset`), so the mac runtime needs a different source for that token. Not located here. |
+| `ui_alloc_or_oom` | Inlined on the mac build: no `alloc(align, size)` wrapper with an abort exists. `rust_alloc` is mapped instead: `__rust_alloc(size, align)`, the function before `__rust_dealloc` that uses the same allocator static (0x192edac0). Note the **swapped argument order**. Also handle size 0 (pass back `align` as the dangling pointer) and null (OOM) in the runtime. |
+| `ui_switch_label`, `ui_switch_description` | Inlined into callers, as on Windows 2.0.101652. native_page.cpp already falls back to `ui_switch_inner_label`/`_description`. |
+| `message_menu_next` | No Iterator::next over the menu pairs: it is inlined into `message_menu_collect` and Vec::extend, as on Windows 2.0.101652. |
+
+## How each symbol is anchored
+
+The docstrings in `patcher/mac_ui_symbols.py` are the reference. In short:
+
+* Strings: sidebar ("sidebar.nitro.offer-badge"), page_changed ("account_paneldata_and_privacy_panel"),
+  message_menu_item ("add-reactionreactions"), icon_names, category table
+  ("USER_SETTINGS_USER_SECTION" in a qword run referenced by the sidebar), update_entity and
+  field_state_new ("mana_gpui::field_state::FieldState").
+* Panic Locations: text_paint (text.rs:857 + :878), paint_line (line.rs:834 + :835), switch_row
+  (forms.rs), deferred_into_any (element vtable methods reach elements/deferred.rs).
+* Struct writes, found by scanning instruction words: Div::new (`mov w2, #0x4f0`), flex/flex_col
+  (`strb .., #0x277/#0x278`), style_mut (`ldr x0, [x8, #0x410]`), items_center, gap, switch_new
+  (+0x250, memcpy 0x1e8), button_new (+0x1b0/+0x1b8), select setters (+0x2f8/+0x298/+0x1f8 with
+  memcpy 0x470), select_option_new (+0x130/+0x134), text_input_new (+0x298 in the first
+  instructions), field_state_text (+0xb0, App+0x28, +0x38), set_page/page_changed/dispatch (the
+  page byte).
+* Call graph: page_vec/title/icons/visible/header (callees of the sidebar), spacing (4th call of the
+  Switch row), Div::child family (callers of the children push, which is found from the Switch
+  row's `child::<Switch>`, classified by what their into_any moves), entity_map_get (1st call of
+  field_state_text), select_new (call sites of select_label), the line-paint wrappers (callers of
+  paint_line), rich_text_glyph_runs (caller of shaped_line_paint_runs), message_menu_collect
+  (caller of message_menu_item), rust_alloc (via mac_symbols.rust_dealloc's allocator static).
+* Ties between identical monomorphised copies are broken by caller count (the same rule as
+  phxpatch). A locator raises when the top candidate doesn't clearly beat the next one.
