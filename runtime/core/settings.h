@@ -15,9 +15,12 @@ nlohmann::json cinder_setting(const char* plugin, const char* key);
 // The whole plugins.<plugin> object (null when there is none).
 nlohmann::json cinder_plugin_settings(const char* plugin);
 
-// Sets plugins.<plugin>.<key> and writes settings.json at once (temp file + rename).
-// The in-memory copy changes immediately; returns false if the file could not be written.
+// Sets plugins.<plugin>.<key>. The in-memory copy changes immediately; settings.json is written
+// (temp file + rename) on Cinder's writer thread, never on the caller's. Returns false when there
+// is no settings file, or when the last write failed.
 bool cinder_setting_set(const char* plugin, const char* key, const nlohmann::json& value);
+// Waits until every change set so far is in settings.json (also run at exit); false if the write failed.
+bool cinder_settings_flush();
 inline bool cinder_setting_set_bool(const char* plugin, const char* key, bool value) {
     return cinder_setting_set(plugin, key, nlohmann::json(value));
 }
