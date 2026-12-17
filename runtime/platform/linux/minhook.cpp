@@ -129,6 +129,11 @@ static bool write_code(uint8_t* p, const uint8_t* src, size_t n) {
     return true;
 }
 
+// For patching single call sites (ui/ui_inject.cpp): a slot of MEMORY_SLOT_SIZE executable bytes
+// within rel32 reach of `origin`, and a write into running code.
+void* cinder_near_slot(void* origin) { return AllocateBuffer(origin); }
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n) { return write_code(p, src, n); }
+
 // ---------------------------------------------------------------- hooks (hook.c)
 namespace {
 struct Hook {

@@ -3618,6 +3618,25 @@ def _linux_native_text(img, S, F):
         if ins and ins[0].op_str.startswith("r9, ") and any(x.op_str == "ecx, 0x22" for x in ins):
             ue.update(t for t in _lx_direct(img, ins))
     S["ui_update_entity"] = _one(ue, "ui_update_entity")
+    # gpui App::notify(app: rdi, entity id: esi lo, edx hi), what a view's cx.notify() calls: the
+    # setter closure's callees call it; of their callees, the one with over 1000 callers that
+    # stores its id pair to the stack first thing (the key of window_invalidators_by_entity).
+    # Cinder uses it to redraw one view (a scrolled modal) instead of refreshing every window.
+    notify = set()
+    for t in set(_lx_direct(img, _lx_body(img, call))):
+        try:
+            inner = set(_lx_direct(img, _lx_body(img, t)))
+        except PatchError:
+            continue
+        for u in inner:
+            if _lx_ncallers(img, u) < 1000:
+                continue
+            head = img.disasm(u, u + 0x40)[:16]
+            lo = {x.op_str.split(", ")[1] for x in head if x.mnemonic == "mov" and x.op_str == "dword ptr [rsp], esi"}
+            hi = [x for x in head if x.mnemonic == "mov" and re.match(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", x.op_str)]
+            if lo and hi and any(x.op_str == "ecx, edx" for x in head):
+                notify.add(u)
+    S["ui_app_notify"] = _one(notify, "ui_app_notify")
 
 
 def _lxn(name):
@@ -3824,7 +3843,254 @@ LINUX_NATIVE_NAMES = ["ui_div", "ui_flex", "ui_flex_col", "ui_gap", "ui_spacing"
                       "ui_select_new", "ui_select_label", "ui_select_value", "ui_select_options",
                       "ui_select_option_new_str", "ui_select_into_any",
                       "ui_child_text_input", "ui_text_input_new", "ui_text_input_placeholder", "ui_field_state_new",
-                      "ui_field_state_text", "ui_entity_map_get", "ui_field_set_value_call", "ui_update_entity"]
+                      "ui_field_state_text", "ui_entity_map_get", "ui_field_set_value_call", "ui_update_entity",
+                      "ui_app_notify"]
+
+
+# Plugin element sites (runtime/ui/ui_inject.cpp): the Windows finders (_UI_SITES) fit the Linux
+# build too, but for the account panel: on 2.0.101686 it is a frame region
+# (discord-desktop-workspace's frame_regions/user_panel.rs, element id "panel"), absolutely placed
+# at the bottom of the window, and a column wrapped around it puts the slot under the panel; its
+# inner "user-panels-host" builder returns a Div, not an AnyElement. So no account panel site.
+LINUX_UI_SITES = [n for n in _UI_SITES if n != "ui_site_account_panel"]
+
+
+def _lx_copy_field(img, ins, k, args):
+    """The field of the footer's version info that holds the text "Click to copy version" copies:
+    the info is built by the call before footer_copy_text (k) writing the slot it reads in rsi (a
+    wrapper that hands its out pointer on to the formatter, its tail call); the formatter joins the
+    pieces with " " (`lea rcx, [rip + " "]; mov r8d, 1; call join`) and moves the joined String
+    (`movups xmm0, [rsp + out]`) into a field of its out (`movups [reg + field], xmm0`)."""
+    import re
+    info = next((m.group(1) for y in args(k) for m in [re.match(r"^rsi, \[rsp \+ (0x[0-9a-f]+)\]$", y.op_str)]
+                 if y.mnemonic == "lea" and m), None)
+    wrap = None
+    for j in range(k - 1, max(0, k - 40), -1):
+        if ins[j].mnemonic != "call":
+            continue
+        setup = []   # back to the previous call, at most 10: this call pushes two stack arguments
+        for y in reversed(ins[max(0, j - 10):j]):
+            if y.mnemonic == "call":
+                break
+            setup.append(y)
+        if any(y.mnemonic == "lea" and y.op_str == f"rdi, [rsp + {info}]" for y in setup):
+            wrap = _lx_direct(img, [ins[j]])
+            break
+    if not info or not wrap:
+        raise PatchError("footer: the version info's builder not found")
+    calls = [t for t in _lx_direct(img, _lx_body(img, wrap[0], 0x200))]
+    for f in calls:
+        body = _lx_body(img, f)
+        for i, x in enumerate(body):
+            if x.mnemonic != "call" or i < 3:
+                continue
+            pre = body[max(0, i - 4):i]
+            sep = next((rip_target(y) for y in pre if y.mnemonic == "lea" and y.op_str.startswith("rcx, [rip")), None)
+            if not sep or not any(y.mnemonic == "mov" and y.op_str == "r8d, 1" for y in pre):
+                continue
+            if bytes(img.data[img.rva_to_off(sep):img.rva_to_off(sep) + 1]) != b" ":
+                continue
+            out = next((m.group(1) for y in pre for m in [re.match(r"^rdi, \[rsp \+ (0x[0-9a-f]+)\]$", y.op_str)]
+                        if y.mnemonic == "lea" and m), None)
+            for a, b in zip(body[i + 1:i + 30], body[i + 2:i + 31]):
+                m = re.match(r"^xmmword ptr \[r\w+ \+ (0x[0-9a-f]+)\], xmm(\d+)$", b.op_str)
+                if (out and a.mnemonic == "movups" and m and
+                        re.match(rf"^xmm{m.group(2)}, xmmword ptr \[rsp \+ {out}\]$", a.op_str)):
+                    return int(m.group(1), 16)
+    raise PatchError("footer: the copied text's field not found")
+
+
+def _lx_footer_text(img):
+    """The settings footer's own text, for ui_inject.cpp to put the "settings-footer" slot inside
+    Discord's build line element (under its text, above the links, where Vencord's rows are), in
+    the build line's style and in the text it copies:
+      footer_copy_text      the footer's only callee that turns the version info (rsi; its field
+                            footer_copy_field is the copied text) into the String (out in rdi) that
+                            the "settings-footer-version" builder then gets in rcx; hooked to append
+                            Cinder's lines to that field first
+      footer_version_child_call  the call (`call rel32` or `call [rip + GOT slot]`) after that
+                            builder that adds the build line's row to the element: its child (rdx)
+                            is the Div just moved there (`mov edx, size; call memcpy`); Cinder
+                            hands it a column of that row and its own lines instead
+      footer_version_child  that call's callee
+      footer_text_new       design-system Text::new(out, variant: esi, &String, &Location), the
+                            footer callee that stores a word variant and zeroes a dword colour
+      footer_text_into_any  the first call after its Text is moved (`mov edx, size; call memcpy`)
+    and the fields footer_text_variant (esi), footer_text_colour_off / footer_text_colour (the
+    `mov dword [rsi + off], k` after Text::new), footer_text_bytes (the move's size),
+    footer_text_loc (the Location in rcx, an rva), footer_row_bytes (the row Div's size) and
+    footer_copy_field (where the copied text sits in the version info footer_copy_text reads)."""
+    import re
+    cache = img.__dict__.setdefault("_lx_footer_text", {})
+    if "_error" in cache:
+        raise PatchError(cache["_error"])
+    if cache:
+        return cache
+    try:
+        foot = _ui_site("ui_site_settings_footer")(img)
+        ins = _lx_body(img, foot)
+        ver = set(img.strings("settings-footer-version"))
+        kv = next((k for k, x in enumerate(ins) if x.mnemonic == "lea" and "rip" in x.op_str and rip_target(x) in ver), None)
+        if kv is None:
+            raise PatchError("footer: no settings-footer-version reference")
+        kb = next((k for k in range(kv, min(kv + 12, len(ins))) if ins[k].mnemonic == "call"), None)
+        copy_slot = next((m.group(1) for x in ins[kv:kb] for m in [re.match(r"^rcx, \[rsp \+ (0x[0-9a-f]+)\]$", x.op_str)]
+                          if x.mnemonic == "lea" and m), None)
+        if kb is None or copy_slot is None:
+            raise PatchError("footer: the version element's builder call not as expected")
+        def args(k):   # the instructions setting up call k: back to the previous call, at most 4
+            out = []
+            for y in reversed(ins[max(0, k - 4):k]):
+                if y.mnemonic == "call":
+                    break
+                out.append(y)
+            return out
+        copy_text = None
+        for k in range(kv - 1, 0, -1):
+            if ins[k].mnemonic == "call" and any(y.mnemonic == "lea" and y.op_str == f"rdi, [rsp + {copy_slot}]" for y in args(k)):
+                copy_text = _lx_direct(img, [ins[k]])
+                break
+        if not copy_text or _lx_ncallers(img, copy_text[0]) != 1:
+            raise PatchError("footer: the copied text's builder not found")
+        copy_field = _lx_copy_field(img, ins, k, args)
+        moved = row_bytes = site = None
+        for k in range(kb + 1, min(kb + 120, len(ins))):
+            x = ins[k]
+            if x.mnemonic != "call":
+                continue
+            prev = args(k)
+            size = next((int(m.group(1), 16) for y in prev for m in [re.match(r"^edx, (0x[0-9a-f]+)$", y.op_str)]
+                         if y.mnemonic == "mov" and m), None)
+            dest = next((m.group(1) for y in prev for m in [re.match(r"^rdi, (r\w+)$", y.op_str)] if y.mnemonic == "mov" and m), None)
+            if moved and any(y.mnemonic == "mov" and y.op_str == f"rdx, {moved}" for y in prev):
+                site = x
+                break
+            if size and dest and not _lx_direct(img, [x]):   # memcpy: outside the image
+                moved, row_bytes = dest, size
+        if site is None or bytes(site.bytes[:1]) != b"\xe8" and bytes(site.bytes[:2]) != b"\xff\x15":
+            raise PatchError("footer: the build line row's child call not found")
+        news = set()
+        for t in set(_lx_direct(img, ins)):
+            fe = _lx_fn(img, t)
+            if not fe or fe[1] - fe[0] > 0x300:
+                continue
+            word = zero = None
+            for x in img.disasm(*fe):
+                m = re.match(r"^word ptr \[r\w+ \+ (0x[0-9a-f]+)\], [a-z]\w*$", x.op_str)
+                if x.mnemonic == "mov" and m:
+                    word = int(m.group(1), 16)
+                m = re.match(r"^dword ptr \[r\w+ \+ (0x[0-9a-f]+)\], 0$", x.op_str)
+                if x.mnemonic == "mov" and m:
+                    zero = int(m.group(1), 16)
+            if word is not None and zero is not None:
+                news.add((t, zero))
+        new, colour_off = _one(news, "footer Text::new")
+        k = next(k for k, x in enumerate(ins) if x.mnemonic == "call" and _lx_direct(img, [x]) == [new])
+        back, fwd = ins[max(0, k - 6):k], ins[k + 1:k + 12]
+        variant = loc = colour = size = into_any = None
+        for x in back:
+            m = re.match(r"^esi, (0x[0-9a-f]+|\d+)$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                variant = int(m.group(1), 0)
+            if x.mnemonic == "lea" and x.op_str.startswith("rcx, [rip"):
+                loc = rip_target(x)
+        for x in fwd:
+            m = re.match(rf"^dword ptr \[r\w+ \+ {colour_off:#x}\], (0x[0-9a-f]+|\d+)$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                colour = int(m.group(1), 0)
+            m = re.match(r"^edx, (0x[0-9a-f]+)$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                size = int(m.group(1), 16)
+            if size and x.mnemonic == "call" and x.op_str.startswith("0x"):
+                into_any = int(x.op_str, 16)
+                break
+        if None in (variant, loc, colour, size, into_any):
+            raise PatchError(f"footer: Text::new call not as expected ({variant}, {loc}, {colour}, {size}, {into_any})")
+        if not any(x.mnemonic == "mov" and x.op_str == f"edx, {size:#x}" for x in _lx_body(img, into_any, 0x40)):
+            raise PatchError("footer: the Text into_any does not move a Text")
+        cache.update({"footer_copy_text": copy_text[0], "footer_version_child_call": site.address,
+                      "footer_version_child": _lx_direct(img, [site])[0],
+                      "footer_text_new": new, "footer_text_into_any": into_any,
+                      "fields": {"footer_text_variant": variant, "footer_text_colour_off": colour_off,
+                                 "footer_text_colour": colour, "footer_text_bytes": size, "footer_text_loc": loc,
+                                 "footer_row_bytes": row_bytes, "footer_copy_field": copy_field}})
+        return cache
+    except PatchError as e:
+        cache["_error"] = str(e)
+        raise
+
+
+LINUX_FOOTER_NAMES = ["footer_copy_text", "footer_version_child_call", "footer_version_child", "footer_text_new",
+                      "footer_text_into_any"]
+
+
+def _lx_hitbox_is_hovered(img):
+    """Hitbox::is_hovered(&Hitbox: rdi, &Window: rsi) -> bool on Linux, for clicks on plugin
+    elements (ui/click_actions.cpp): a leaf that looks the hitbox id (`mov rdx, [rdi]`) up in the
+    Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp rcx, 9` picks inline or heap), with
+    `cmp [rsi + rdi], rdx` in a loop. Of the functions with that shape, the most called."""
+    import re
+    cands = []
+    for f in _lx_scan(img, rb"\x48\x83\xf9\x09", max_size=0x80, max_into=0x18):
+        ins = _lx_body(img, f)
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        if ("mov", "rdx, qword ptr [rdi]") in ops and any(m == "cmp" and re.match(r"^qword ptr \[rsi \+ r\w+\], rdx$", o)
+                                                          for m, o in ops):
+            cands.append((_lx_ncallers(img, f), f))
+    cands.sort(reverse=True)
+    if not cands or cands[0][0] < 20 or (len(cands) > 1 and cands[1][0] * 2 > cands[0][0]):
+        raise PatchError(f"click_hitbox_is_hovered: {[(n, hex(f)) for n, f in cands[:3]]}")
+    return cands[0][1]
+
+
+def _lx_listener_fields(img):
+    """For plugin element clicks on Linux: gpui Interactivity's mouse-down listeners (a Vec
+    {cap, ptr, len} of Box<dyn Fn>) and App's propagate_event byte, as the Mac patcher reads them:
+      app_propagate         `mov byte [app + P], 0` (stop propagation) in the listeners that call
+                            Hitbox::is_hovered (app is their sixth argument, r9)
+      listeners_mouse_down  the inline Vec pushes (`mov r, [rX + V + 0x10]; cmp r, [rX + V]`) whose
+                            closure (the vtable `lea` after it) reads the event's button
+                            (`[rsi + 0x10]`) go to two Vecs, mouse-down and mouse-up; down is the lower."""
+    import re, collections
+    H = _lx_hitbox_is_hovered(img)
+    stop = collections.Counter()
+    for f in {_lx_fn(img, c)[0] for c in _lx_callers(img, H) if _lx_fn(img, c)}:
+        ins = _lx_body(img, f)
+        app = {"r9"} | {m.group(1) for x in ins[:24] if x.mnemonic == "mov"
+                        for m in [re.match(r"^(r\w+), r9$", x.op_str)] if m}
+        for x in ins:
+            m = re.match(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m and m.group(1) in app:
+                stop[int(m.group(2), 16)] += 1
+    if not stop:
+        raise PatchError("listener fields: no stop_propagation store")
+    (prop, n), *rest = stop.most_common(2)
+    if n < 3 or (rest and rest[0][1] * 2 > n):
+        raise PatchError(f"listener fields: propagate {stop.most_common(3)}")
+    d = _text_bytes(img)
+    pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
+    vecs = collections.Counter()
+    for m in pat.finditer(d):
+        a, b = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
+        if a != b + 0x10 or not 0x100 <= b <= 0x400:
+            continue
+        site = img.text_rva + m.start()
+        for x in img.disasm(site, site + 0x60):
+            if x.mnemonic != "lea" or "rip" not in x.op_str:
+                continue
+            v = rip_target(x)
+            if not 0 <= v < len(img.data) - 0x30:
+                continue
+            q = struct.unpack_from("<6Q", img.data, v)
+            fe = _lx_fn(img, q[3]) if q[2] in (1, 2, 4, 8, 16) else None
+            if fe:
+                if any("byte ptr [rsi + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
+                    vecs[b] += 1
+                break
+    offs = sorted(o for o, k in vecs.items() if k >= 5)
+    if len(offs) != 2 or offs[1] - offs[0] != 0x18:
+        raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
+    return {"listeners_mouse_down": offs[0], "app_propagate": prop}
 
 
 # name -> finder. Data/slot symbols ("_got", "_ret_") are addresses, not function starts.
@@ -3848,7 +4114,10 @@ LINUX_SYMBOLS = [
 ] + [(n, _lxn(n)) for n in LINUX_NATIVE_NAMES] + [(n, (lambda n: lambda img: _linux_themes(img)[n])(n))
                                                    for n in LINUX_THEME_NAMES] + [(n, (lambda n: lambda img: _linux_modal(img)[n])(n)) for n in LINUX_MODAL_NAMES] + [
     ("scroll_handle_new", lambda img: _lx_scroll_handle_new(img))] + [
-    ("crash_reports_gate_branch" + (f"_{i + 1}" if i else ""), (lambda i: lambda img: _lx_crash_gate_n(i)(img))(i)) for i in range(4)]
+    ("crash_reports_gate_branch" + (f"_{i + 1}" if i else ""), (lambda i: lambda img: _lx_crash_gate_n(i)(img))(i)) for i in range(4)] + [
+    (n, _ui_site(n)) for n in LINUX_UI_SITES] + [
+    (n, (lambda n: lambda img: _lx_footer_text(img)[n])(n)) for n in LINUX_FOOTER_NAMES] + [
+    ("click_hitbox_is_hovered", lambda img: _lx_hitbox_is_hovered(img))]
 
 
 def _lx_scroll_handle_new(img):
@@ -3984,18 +4253,38 @@ def _lx_scroll_handle(img):
     return {"ui_scroll_handle": _one(offs, "ui_scroll_handle (div prepaint)")}
 
 
+def _lx_rail_items(img):
+    """The server list's items slice (ptr, len) in RailView on Linux, for ui_inject's rail_home:
+    the rail item builder (out, &RailView, index, ...) starts with `cmp rdx, [rsi + LEN]`, then
+    `mov r, [rsi + LEN - 8]` and `shl r, 4` (16-byte items)."""
+    import re
+    f = _ui_site("ui_site_rail_item")(img)
+    ins = _lx_body(img, f, 0x80)
+    for k, x in enumerate(ins):
+        m = re.match(r"^rdx, qword ptr \[rsi \+ (0x[0-9a-f]+)\]$", x.op_str)
+        if x.mnemonic == "cmp" and m:
+            n = int(m.group(1), 16)
+            ops = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 8]]
+            if any(mn == "mov" and op.endswith(f"qword ptr [rsi + {n - 8:#x}]") for mn, op in ops) and \
+                    any(mn == "shl" and op.endswith(", 4") for mn, op in ops):
+                return {"rail_items": n - 8}
+    raise PatchError("rail_items: the rail item builder's bounds check not found")
+
+
 def linux_fields(img):
     """Numbers the Linux runtime reads from the map's "fields" (offsets, data addresses)."""
     out, errors = {}, []
     for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
-               lambda: _lx_scroll_handle(img)):
+               lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
+               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img)):
         try:
             out.update(fn())
         except PatchError as e:
             errors.append(("fields", str(e)))
     return out, errors
 LINUX_OPTIONAL_SYMBOLS = set(LINUX_NATIVE_NAMES) | set(LINUX_THEME_NAMES) | set(LINUX_MODAL_NAMES) | {"scroll_handle_new"} \
+    | set(LINUX_UI_SITES) | set(LINUX_FOOTER_NAMES) | {"click_hitbox_is_hovered"} \
     | {f"crash_reports_gate_branch_{i}" for i in (2, 3, 4)}
 
 

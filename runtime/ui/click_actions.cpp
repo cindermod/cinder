@@ -58,6 +58,10 @@ constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move 
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
+// The two above and the mouse-down list as used: Windows' constants, or (Linux) the symbol map's
+// fields. Linux has no verified mouse-move offset, so onMouseEnter/Leave stay off there.
+size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate;
+bool g_hover_ok = true;
 
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
                                         uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
@@ -189,7 +193,7 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app) 
 }
 
 bool stop_guarded(void* app) {
-    SEH_TRY { *((uint8_t*)app + kAppPropagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { *((uint8_t*)app + g_app_propagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
@@ -283,13 +287,13 @@ void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbo
 const void* const kUiCtxPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_ctx_press, (void*)&ui_ctx_press, (void*)&ui_ctx_press};
 void add_ctx_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + kMouseDownList, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
 }
 
 struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + kMouseDownList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
 }
 bool wrap_guarded(void* sret, uint64_t id) {
     SEH_TRY {
@@ -338,9 +342,40 @@ void click_actions_note_menu(uint8_t* ctx) {
     if (p && read_bytes(p, h, 0x20) && valid_handle(h)) note_pane(h, "message menu");
 }
 
+#ifdef __linux__
+// Clicks on plugin elements (ui_inject) on Linux, apart from message clicks: Phoenix's
+// Hitbox::is_hovered and the listener offsets from the symbol map (phxpatch _lx_listener_fields),
+// and Cinder's own push (Phoenix's Linux build allocates with malloc/free).
+static void* lx_alloc8(size_t align, size_t size) {
+    void* p = nullptr;
+    return posix_memalign(&p, align < sizeof(void*) ? sizeof(void*) : align, size) == 0 ? p : nullptr;
+}
+static void lx_free(void* p, size_t, size_t) { free(p); }
+static void plugin_clicks_linux() {
+    uint8_t* hovered = cinder_symbol_opt("click_hitbox_is_hovered");
+    int64_t down = cinder_field("listeners_mouse_down", kNoField), prop = cinder_field("app_propagate", kNoField);
+    if (!hovered || down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
+        vp_log("clicks: Hitbox::is_hovered or the listener offsets not found, plugin elements take no clicks");
+        return;
+    }
+    g_fn[S_HOVERED] = hovered;
+    g_mouse_down_list = (size_t)down;
+    g_app_propagate = (size_t)prop;
+    g_hover_ok = false;
+    g_alloc = &lx_alloc8;
+    g_dealloc = &lx_free;
+    g_push = &own_push;
+    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx)",
+           (unsigned long long)down, (unsigned long long)prop);
+}
+#endif
+
 bool click_actions_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
+#ifdef __linux__
+    plugin_clicks_linux();
+#endif
     char name[sizeof kPaneName - 1];
     for (uint8_t* id : {cinder_symbol_opt("chat_pane_type_id"), exe + kPaneTypeIdRva}) {
         if (id && read_bytes(id + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0) {
@@ -368,6 +403,8 @@ bool click_actions_install() {
     }
     if (g_fn[S_PUSH]) {
         g_push = (push_t)g_fn[S_PUSH];
+    } else if (g_push == &own_push && g_alloc && g_dealloc) {
+        // Linux: already Cinder's push with malloc/free (plugin_clicks_linux)
     } else {
         g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
         g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
@@ -395,7 +432,7 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
     g_ui_press = handler;
     SEH_TRY {
         uint8_t* inter = *(uint8_t**)(div + 8);
-        g_push(inter + kMouseDownList, (void*)(uintptr_t)id, kUiPressVtable);
+        g_push(inter + g_mouse_down_list, (void*)(uintptr_t)id, kUiPressVtable);
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -404,7 +441,7 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
-    if (!g_push || !g_fn[S_HOVERED]) return false;
+    if (!g_push || !g_fn[S_HOVERED] || !g_hover_ok) return false;
     g_ui_hover = handler;
     SEH_TRY {
         uint8_t* inter = *(uint8_t**)(div + 8);

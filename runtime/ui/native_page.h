@@ -19,6 +19,11 @@ void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Same for an absolutely positioned element: the wrapper is absolute at the bottom of the parent,
 // full width and `height` tall (see native_page.cpp).
+// Phoenix's Div size, and wrapping one of its Divs in place in a column (to append under it).
+size_t native_div_bytes();
+bool native_div_wrap_column(void* div);
+// Appends an AnyElement to one of Phoenix's Divs in place.
+bool native_div_append(void* div, void* any);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.

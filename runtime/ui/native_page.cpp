@@ -1956,6 +1956,27 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
 // StyleRefinement on 2.0.101321 (see tree_style): position Option<Position> at 0x275 (Relative 0,
 // Absolute 1, None 2), inset Edges<Option<Length>> at 0x1c8 (top, right, bottom, left; {u32 tag,
 // f32}, tag 0 = px, 0xfffffffe = None), height at 0x1f0.
+// Replaces one of Phoenix's Divs (kDiv bytes, in place) with a column holding it, so more can go
+// under it with native_div_append. kDiv is checked by the caller against the build's size.
+size_t native_div_bytes() { return kDiv; }
+bool native_div_wrap_column(void* div) {
+    if (!g_ready || !div) return false;
+    DivBuf col, t;
+    column(col, 0);
+    fn<DivChild>(F_CHILD_DIV)(t.b, col.b, div);
+    memcpy(div, t.b, kDiv);
+    return true;
+}
+
+// Appends an AnyElement to a Div of Phoenix's in place (one a hooked builder call returned).
+bool native_div_append(void* div, void* any) {
+    if (!g_ready || !div || !any) return false;
+    DivBuf t;
+    fn<DivChild>(F_CHILD_ANY)(t.b, div, any);
+    memcpy(div, t.b, kDiv);
+    return true;
+}
+
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
     if (!g_ready || !any) return false;
     DivBuf d, t;
