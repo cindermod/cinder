@@ -3,16 +3,21 @@
 // On Phoenix they are drawn by Cinder's UI slots (cinder/ui.js, ui/ui_inject.cpp): every message
 // row has a slot "message:<id>", filled for the messages of the open channel. They line up with
 // the message text, as Discord's do.
+// Cinder: an accessory added with { top: true } (MessageLogger's edit history) is drawn above the
+// message text instead, under the author, where Vencord's MessageLogger draws it: the slot
+// "message-top:<id>" (ui/message_top.cpp). Until that slot has drawn on this build (never on
+// macOS) it is drawn under the message like the others.
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 import { ChannelStore, MessageStore, SelectedChannelStore } from "cinder/stores";
 
-export const accessories = new Map();   // identifier -> { render, position }
+export const accessories = new Map();   // identifier -> { render, position, top }
+const N = globalThis.__native;
 
 const MESSAGES = 80;      // the open channel's newest messages get accessories
 const TEXT_INSET = 72;    // a message's text starts this far from the row's left edge
 
-export function addMessageAccessory(identifier, render, position) {
-    accessories.set(identifier, { render, position });
+export function addMessageAccessory(identifier, render, position, options) {
+    accessories.set(identifier, { render, position, top: !!options?.top });
     sync();
 }
 
@@ -39,15 +44,21 @@ function provide() {
     if (!channelId || !accessories.size) return out;
     const channel = ChannelStore.getChannel(channelId);
     const list = MessageStore.getMessages(channelId).toArray().slice(-MESSAGES);
+    const topSlot = !!N?.messageTopSlot?.();
     for (const message of list) {
         const props = { message, channel, compact: false };
-        const items = [];
+        const items = [], top = [];
         for (const [key, accessory] of sorted()) {
             try {
                 const el = accessory.render(props);
-                if (el != null && el !== false) items.push(el);
+                if (el != null && el !== false) (accessory.top && topSlot ? top : items).push(el);
             } catch (e) { globalThis.__cinder.report?.(`${key} message accessory`, e); }
         }
+        // Inside the message's content column: already at the text's inset.
+        if (top.length) out.set(`message-top:${message.id}`, () => ({
+            type: "div",
+            props: { style: { display: "flex", flexDirection: "column", paddingBottom: 2, gap: 2 }, children: top },
+        }));
         if (!items.length) continue;
         out.set(`message:${message.id}`, () => ({
             type: "div",
@@ -57,8 +68,11 @@ function provide() {
     return out;
 }
 
-let on = false;
+let on = false, topWanted = false;
 function sync() {
+    // The slot "message-top" (no id) tells ui/message_top.cpp there are accessories for above messages.
+    const wantTop = [...accessories.values()].some(a => a.top);
+    if (wantTop !== topWanted) { topWanted = wantTop; N?.uiSet?.("message-top", wantTop ? "{}" : ""); }
     if (accessories.size && !on) { addSlotProvider(provide); on = true; }
     else if (!accessories.size && on) { removeSlotProvider(provide); on = false; }
     else globalThis.__cinder.uiSchedule?.();

@@ -39,6 +39,8 @@ ANCHORS = {
     "rail_items": ("ui_site_rail_item", 0x2a4ce7a, "disp"),            # mov rax, [rdx + 0x348]
     # chat pane: the composer's Entity<RichTextState> (2.0.101652: +0x18)
     "pane_composer": ("reset_composer", 0x6dfd681, "disp"),           # lea rdx, [rdi + 0x1830]
+    # message text builder: MessageContentProps' message id (same on 2.0.101652)
+    "content_props_message_id": ("msg_text_build", 0x6baaa56, "disp"),  # mov rdx, [r15 + 0x1f8]
 }
 
 MAX_WINDOW = 12

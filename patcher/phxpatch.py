@@ -1687,7 +1687,120 @@ def sym_dm_row_render(img):
     return hits[0]
 
 
-_APP_API_CHAT = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+# Elements above a message's text (runtime/ui/message_top.cpp). Phoenix builds a message's content
+# with its node API (a tree of Rc node handles, see docs/ui-inject-research.md), not by returning
+# GPUI elements, so the slot is a node child: a keyed element whose closure builds Cinder's tree.
+
+def _smol_funcs(img, text):
+    """Functions referencing an inline SmolStr static holding `text` (its first byte is the
+    length, the bytes follow): the node API's keys ("reaction-bar-" ...) are written this way."""
+    out = set()
+    for s in img.strings(text):
+        if s < 1 or img.data[img.rva_to_off(s - 1)] != len(text):
+            continue
+        for r in img.refs(s - 1):
+            try:
+                out.add(img.func_of(r)[0])
+            except PatchError:
+                pass
+    return out
+
+
+# movabs r64, 0x41b0000041800000: the message text's font sizes 16.0 and 22.0 as one immediate
+_TEXT_SIZES = bytes.fromhex("000080410000b041")
+
+
+def sym_msg_text_build(img):
+    """fn(parent node, &env) -> node: adds a message's text (and what follows it) to the content
+    column under the author header; env+8 points at MessageContentProps (message id at +0x1f8 on
+    2.0.101321 and 2.0.101652, fields.py content_props_message_id). The one function called by
+    the message body builder (the only function using "age-verification-retry"), directly
+    (2.0.101652) or through a thunk (2.0.101321), that sets the text's font sizes 16 and 22 as one
+    immediate. 0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652."""
+    bodies = funcs_referencing(img, "age-verification-retry")
+    if len(bodies) != 1:
+        raise PatchError(f"msg_text_build: expected 1 message body builder, found {len(bodies)}")
+    b, e = bodies.pop()
+    hits = set()
+    for t in set(_calls_in(img, b, e)):
+        try:
+            tb, te = img.func_of(t)
+        except PatchError:
+            continue
+        if tb != t:
+            continue
+        for c in [t] if te - tb >= 0x80 else _calls_in(img, tb, te):
+            try:
+                cb, ce = img.func_of(c)
+            except PatchError:
+                continue
+            o = img.rva_to_off(cb)
+            if cb == c and _TEXT_SIZES in bytes(img.data[o:o + ce - cb]):
+                hits.add(c)
+    return _one(hits, "msg_text_build")
+
+
+def _node_api(img):
+    """The node API calls around the reaction bar's keyed element (0x69517e4 on 2.0.101321,
+    0x71828e4 on 2.0.101652, the one function with the key "reaction-bar-"):
+
+        node = new_node(); box = alloc(8, 8); *box = node; block = {5, box}
+        wrapper(&out, &key, &env, &block)      // Rc::new(env), then keyed_element(...)
+        add_cached(bar, &out)
+
+    found by shape, not position (2.0.101652 added a memcpy, a stub call and a raw alloc):
+    new_node is the call whose result is stored into the box, the wrapper is the first call after
+    `mov qword ptr [r], 5`, add_cached the call after it, keyed_element the wrapper's call that
+    takes the closure vtable (`lea r9, [rip + vtable]` just before it)."""
+    if "_node_api" in img.__dict__:
+        return img._node_api
+    fs = _smol_funcs(img, "reaction-bar-")
+    if len(fs) != 1:
+        raise PatchError(f"node api: expected 1 reaction bar builder, found {len(fs)}")
+    f = fs.pop()
+    b, e = img.func_of(f)
+    keys = {s - 1 for s in img.strings("reaction-bar-")}
+    ins = img.disasm(b, e)
+    start = next((i for i, x in enumerate(ins) if x.mnemonic == "lea" and rip_target(x) in keys), None)
+    if start is None:
+        raise PatchError("node api: reaction bar key not found")
+    new_node = wrapper = add_cached = None
+    from_call, last_call, five = {}, None, False
+    for x in ins[start:start + 120]:
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            t = int(x.op_str, 16)
+            if five and wrapper is None:
+                wrapper = t
+            elif wrapper is not None:
+                add_cached = t
+                break
+            last_call = t
+            continue
+        if x.mnemonic == "mov" and x.op_str.endswith(", rax") and last_call is not None and "[" not in x.op_str:
+            from_call[x.op_str.split(",")[0]] = last_call
+        elif x.mnemonic == "mov" and x.op_str.startswith("qword ptr [rax], "):
+            new_node = from_call.get(x.op_str.split(", ")[1])
+        elif x.mnemonic == "mov" and x.op_str.startswith("qword ptr [r") and x.op_str.endswith("], 5"):
+            five = True
+        last_call = None if x.mnemonic not in ("mov", "nop") else last_call
+    if not (new_node and wrapper and add_cached):
+        raise PatchError(f"node api: shape not found (new_node {new_node}, wrapper {wrapper}, add_cached {add_cached})")
+    keyed, vt = set(), False
+    for x in img.disasm(*img.func_of(wrapper)):
+        if x.mnemonic == "lea" and x.op_str.startswith("r9, [rip"):
+            vt = True
+        elif x.mnemonic == "call" and x.op_str.startswith("0x"):
+            if vt:
+                keyed.add(int(x.op_str, 16))
+            vt = False
+    keyed = _one(keyed, "node api: keyed element call in its wrapper")
+    if len(_callers(img, keyed)) < 10 or len(_callers(img, add_cached)) < 50 or len(_call_sites(img, new_node)) < 500:
+        raise PatchError("node api: a found call is not as widely used as the node API is")
+    img._node_api = {"new_node": new_node, "add_cached": add_cached, "keyed_element": keyed}
+    return img._node_api
+
+
+_APP_API_CHAT =("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
                  "discord-desktop-app-api/src\\chat.rs")
 _PANE_NAME = "discord_desktop_chat::chat::pane::ChatPaneView"
 
@@ -2362,6 +2475,12 @@ OPTIONAL_SYMBOLS |= {"click_msg_edit_handler", "click_msg_reply_handler"}
 # Only a field anchor (fields.py pane_composer): the function that clears the message box.
 SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
 OPTIONAL_SYMBOLS |= {"reset_composer"}
+# Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
+# under the message (MessageAccessories).
+SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))
+for _name in ("new_node", "add_cached", "keyed_element"):
+    SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
+OPTIONAL_SYMBOLS |= {"msg_text_build", "ui_node_new_node", "ui_node_add_cached", "ui_node_keyed_element"}
 
 
 def _workspace_hooks(img):

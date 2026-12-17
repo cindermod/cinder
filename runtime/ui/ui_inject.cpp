@@ -34,6 +34,7 @@ void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
 std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
+std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
 std::shared_ptr<const nlohmann::json> slot(const char* name) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -347,6 +348,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         bool had = g_slots.count(name) != 0;
         if (node) g_slots[name] = node; else g_slots.erase(name);
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
+        if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
 }
@@ -357,6 +359,9 @@ void ui_inject_message(void* sret, uint64_t id) {
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);
 }
+
+// Plugins have elements for above messages (ui/message_top.cpp).
+bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 
@@ -454,5 +459,6 @@ bool ui_inject_install(uint8_t* exe) {
         }
     }
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
+    { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;
 }

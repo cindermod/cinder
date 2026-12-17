@@ -9,4 +9,5 @@ FIELDS = {
     'row_message_id': {'pattern': ['xor r, r', 'mov r, qword ptr m', 'mov r, qword ptr m', 'mov r, qword ptr m', 'mov r, i', 'mov byte ptr m, r', 'mov byte ptr m, r'], 'at': 3, 'what': 'disp', 'value': 2000, 'func': 'click_row_render'},
     'rail_items': {'pattern': ['mov r, r', 'mov r, qword ptr m', 'mov r, r', 'shl r, i'], 'at': 1, 'what': 'disp', 'value': 840, 'func': 'ui_site_rail_item'},
     'pane_composer': {'pattern': ['lea r, m', 'mov r, qword ptr m'], 'at': 0, 'what': 'disp', 'value': 6192, 'func': 'reset_composer'},
+    'content_props_message_id': {'pattern': ['add r, i', 'mov r, qword ptr m', 'mov r, qword ptr m'], 'at': 1, 'what': 'disp', 'value': 504, 'func': 'msg_text_build'},
 }
