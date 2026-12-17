@@ -1,6 +1,6 @@
 // Imports a Vencord settings backup (Vencord Settings > Backup & Restore > Export Settings):
-// every Cinder plugin with the same name gets Vencord's enabled state and the option values
-// whose type matches. Drop the file at %LOCALAPPDATA%\Cinder\import-vencord.json; Cinder imports
+// every Cinder plugin with the same name gets Vencord's enabled state, the option values whose
+// type matches, and its other stored values (custom and private settings) as they are. Drop the file at %LOCALAPPDATA%\Cinder\import-vencord.json; Cinder imports
 // it at startup and renames it to import-vencord.imported.json.
 #include "core/platform.h"
 #include <fstream>
@@ -41,6 +41,15 @@ int cinder_import_vencord(const std::string& text) {
         for (const PluginOption& o : p.options) {
             auto v = vp.find(o.key);
             if (v != vp.end() && fits(o, *v)) { cinder_setting_set(p.name, o.key, *v); values++; }
+        }
+        // Keys with no typed option here (Vencord's CUSTOM and BIGINT settings, private settings,
+        // lists such as CustomRPC's profiles) are the plugin's own data: copied as they are, since
+        // a Cinder port keeps Vencord's setting names. A typed key whose value did not fit stays out.
+        for (auto v = vp.begin(); v != vp.end(); ++v) {
+            if (v.key() == "enabled" || v->is_null()) continue;
+            bool typed = false;
+            for (const PluginOption& o : p.options) if (v.key() == o.key) { typed = true; break; }
+            if (!typed) { cinder_setting_set(p.name, v.key().c_str(), *v); values++; }
         }
         n++;
     }
