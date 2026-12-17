@@ -28,6 +28,7 @@ Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
 | ContextMenuAPI | core | `contextMenus` + `@api/ContextMenu`; `ContextMenuApi.openContextMenu` opens a plugin's menu as a Phoenix menu at the click (Phoenix's context menu opener in its hook table, the one the role menu uses; checked live with SpotifyControls) |
 | CopyEmojiMarkdown | done | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
+| CopyUserURLs | done | `runtime/plugins/copyUserURLs`: Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Not checked live yet |
 | CrashHandler | n/a | React crash recovery |
 | DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |
 | DynamicImageModalAPI | n/a | React modals |
