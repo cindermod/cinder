@@ -179,8 +179,18 @@ function putMessage(m) {
     msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
     if (m.member && m.guild_id && m.author) putMember(m.guild_id, { ...m.member, user: m.author });
     list.delete(m.id); list.set(m.id, msg);
-    if (list.size > MAX_PER_CHANNEL) list.delete(list.keys().next().value);
+    if (list.size > MAX_PER_CHANNEL) {
+        // Not insertion order: a REST page arrives newest first, so drop the oldest by id.
+        let oldest;
+        for (const k of list.keys()) if (oldest === undefined || idOrder(k, oldest) < 0) oldest = k;
+        list.delete(oldest);
+    }
     return msg;
+}
+// Snowflakes are decimal strings without leading zeros: shorter is older, then string order.
+function idOrder(a, b) {
+    a = String(a); b = String(b);
+    return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 // Reactions, kept current from the reaction events as Discord's MessageStore does, on the message
@@ -847,7 +857,8 @@ export const MessageStore = {
     // Cinder: the message JSON as Discord sent it, e.g. to dispatch a changed copy back to Phoenix.
     getRawMessage: (cid, id) => { const m = messages.get(cid)?.get(id); return m && structuredCloneJson(raw.get(m)); },
     getMessages: cid => {
-        const arr = [...(messages.get(cid)?.values() ?? [])];
+        // Oldest first, as Discord's: a REST page (newest first) and gateway messages arrive mixed.
+        const arr = [...(messages.get(cid)?.values() ?? [])].sort((a, b) => idOrder(a.id, b.id));
         return { _array: arr, toArray: () => arr, last: () => arr[arr.length - 1], first: () => arr[0], length: arr.length, get: id => messages.get(cid)?.get(id), forEach: f => arr.forEach(f), filter: f => arr.filter(f) };
     },
 };

@@ -788,12 +788,25 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     return true;
 }
 
+// Test drivers (platform/mac/debug_mac.mm): search text to put in the field at the next build.
+std::mutex g_debug_mu;
+std::string g_debug_search;
+bool g_debug_search_set = false;
+
 void add_search(DivBuf& root) {
     if (!g_text_fields) return;
     if (!g_search_made) {
         fn<FieldNew>(F_FIELD_NEW)(g_search, g_app, g_window);
         g_search_made = true;
         vp_log("native page: search field created");
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_debug_mu);
+        if (g_debug_search_set) {
+            g_debug_search_set = false;
+            vp_log("native page: debug: search \"%s\" %s", g_debug_search.c_str(),
+                   entity_field_set(g_app, g_search, g_debug_search) ? "set" : "NOT set");
+        }
     }
     InputBuf a, b;
     fn<InputNew>(F_INPUT_NEW)(a.b, g_search);
@@ -1502,6 +1515,25 @@ bool native_page_new_entity(void* out, void* app, void* window) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
+
+// Test drivers (platform/mac/debug_mac.mm), so a test needs no clicks on the page: the Plugins
+// page's search text (set at its next build) and a plugin's settings opened or closed as its
+// Settings button does.
+void native_page_debug_search(const std::string& text) {
+    { std::lock_guard<std::mutex> lk(g_debug_mu); g_debug_search = text; g_debug_search_set = true; }
+    native_page_request_redraw();
+}
+bool native_page_debug_expand(const std::string& plugin, bool open) {
+    const auto& ps = cinder_plugins();
+    for (size_t i = 0; i < ps.size(); i++) {
+        if (plugin != ps[i].name) continue;
+        { std::lock_guard<std::mutex> lk(g_expand_mu); if (open) g_expanded.insert(i); else g_expanded.erase(i); }
+        if (g_expand_cb) g_expand_cb(ps[i].name, open);
+        native_page_request_redraw();
+        return true;
+    }
+    return false;
+}
 void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 

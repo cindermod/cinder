@@ -19,11 +19,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <time.h>
 #include <vector>
 
 void vp_log(const char* fmt, ...);
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 void ui_inject_mac_install();                                                  // platform/mac/ui_inject_mac.cpp
+using PreFn = void (*)(uint64_t* regs, uint64_t* stack);
+bool decor_pre_hook(const char* name, PreFn fn);                               // platform/mac/decor_mac.cpp
 
 namespace {
 constexpr int kMaxPages = 2;
@@ -128,20 +131,42 @@ void* hook_header(uint8_t* out, const uint8_t* category) {
     return out;
 }
 
-// Test builds only: CINDER_DEBUG_SETTINGS_PAGE=<0|1> shows that Cinder page the first time the
-// settings body is built (writes the page byte as set_page does, without its side effects).
-int g_debug_page = -1;
+// Test builds only (CINDER_DEBUG_CMD=1, or CINDER_DEBUG_SETTINGS_PAGE=<0|1> at start): show a
+// Cinder page without a click in the sidebar. The page byte is written as set_page writes it
+// (page, +0x613 = 0, +0x611 = 1, relative to the page byte), without page_changed. Done from a
+// pre-hook on the sidebar, which every settings frame renders first: My Account (page 1) is drawn
+// without the dispatcher, so the dispatcher alone cannot leave it. The sidebar's x0 is the settings
+// state (it reads `ldrb [x0, #0x614]`), as set_page's.
+std::atomic<int> g_debug_page{-1};
+std::atomic<int> g_seen_page{-1};       // page byte at the last sidebar render
+std::atomic<uint64_t> g_seen_at{0};     // when (mach ticks), 0 = never
+std::atomic<bool> g_sidebar_hooked{false};
+
+void debug_apply(uint8_t* state) {
+    int i = g_debug_page.exchange(-1);
+    if (i < 0 || i >= g_npages || !g_active) return;
+    if (g_mode == 0) decide(false);   // the first settings frame: the sidebar has not asked yet
+    if (!ours()) return;
+    vp_log("settings entry: debug: showing page %d (%s)", g_pages[i], kNames[i]);
+    state[g_page_off] = g_pages[i];
+    state[g_page_off - 1] = 0;
+    state[g_page_off - 3] = 1;
+}
+
+void sidebar_pre(uint64_t* regs, uint64_t*) {
+    uint8_t* state = (uint8_t*)regs[0];
+    if (!state) return;
+    if (g_debug_page >= 0) debug_apply(state);
+    g_seen_page = state[g_page_off];
+    g_seen_at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
 
 std::atomic<long> g_dispatches{0};   // settings bodies built (debug_mac.mm "count")
 
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
     g_dispatches++;
     if (ours() && native_page_ready()) {
-        if (g_debug_page >= 0 && g_debug_page < g_npages) {
-            vp_log("settings entry: debug: showing page %d", g_debug_page);
-            state[g_page_off] = g_pages[g_debug_page];
-            g_debug_page = -1;
-        }
+        if (g_debug_page >= 0) debug_apply(state);
         int i = index_of(state[g_page_off]);
         if (i >= 0 && native_page_build(i, out, window, cx)) return out;
     }
@@ -204,6 +229,23 @@ bool hook_sret(const char* name, void* c_fn, T* orig_call) {
 
 long settings_entry_mac_dispatches() { return g_dispatches; }
 
+// debug_mac.mm: show Cinder page i (0 Cinder, 1 Plugins) at the next settings frame.
+bool settings_entry_mac_debug_page(int i) {
+    if (i < 0 || i >= g_npages || !g_active || g_mode == 2) return false;
+    g_debug_page = i;
+    return true;
+}
+
+// debug_mac.mm: the page the sidebar last rendered (-1: none yet), its Cinder index (-1: not a
+// Cinder page) and how long ago, in ms.
+int settings_entry_mac_seen_page(int* cinder_index, long* age_ms) {
+    int p = g_seen_page;
+    uint64_t at = g_seen_at;
+    *cinder_index = p >= 0 ? index_of((uint32_t)p) : -1;
+    *age_ms = at ? (long)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - at) / 1000000) : -1;
+    return p;
+}
+
 void settings_entry_mac_install() {
     static const char* const kSyms[] = {"settings_page_title", "settings_page_visible", "settings_category_header",
                                         "settings_page_icons", "settings_page_dispatch", "settings_page_dispatch_table",
@@ -215,7 +257,13 @@ void settings_entry_mac_install() {
                g_npages, (void*)g_jump);
         return;
     }
-    if (const char* d = getenv("CINDER_DEBUG_SETTINGS_PAGE")) g_debug_page = atoi(d);
+    const char* dbg = getenv("CINDER_DEBUG_CMD");
+    const char* dpage = getenv("CINDER_DEBUG_SETTINGS_PAGE");
+    if (dpage) g_debug_page = atoi(dpage);
+    if ((dbg && strcmp(dbg, "1") == 0) || dpage) {   // test builds only: never hooked otherwise
+        g_sidebar_hooked = cinder_symbol_opt("settings_sidebar") && decor_pre_hook("settings_sidebar", &sidebar_pre);
+        vp_log("settings entry: debug: sidebar pre-hook %s", g_sidebar_hooked ? "on" : "off");
+    }
     // All or nothing: the hooks pass through until g_active is set.
     if (!hook_sret("settings_page_title", (void*)&hook_title, &g_title) ||
         !hook_sret("settings_category_header", (void*)&hook_header, &g_header) ||

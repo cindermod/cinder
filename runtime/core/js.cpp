@@ -341,8 +341,9 @@ JSValue n_append_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst
     ui_inject_append_draft(arg_str(ctx, argv[0]));
     return JS_TRUE;
 }
-// messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp, set
-// once it has drawn one; never on macOS). MessageAccessories puts { top: true } accessories there.
+// messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp on
+// Windows, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
+// MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
