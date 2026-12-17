@@ -504,9 +504,9 @@ def launch(a):
 
 def open_settings():
     """The Files & Folders pane, and Cinder.app selected in Finder (to drag into Full Disk Access)."""
-    run(["/usr/bin/open", PRIVACY_URL])
     if FROZEN:
         run(["/usr/bin/open", "-R", os.path.dirname(CONTENTS)])
+    run(["/usr/bin/open", PRIVACY_URL])   # last, so Settings is in front
 
 
 def wait_blocked(a, argv):

@@ -96,11 +96,19 @@ Cinder needs to read that folder to copy Phoenix, so:
 - Started from Finder or the Dock, Cinder shows the same message in its own window
   (`CinderUI --wait-access`) and starts Discord by itself once allowed.
 
-Not verified live yet: that the Files & Folders switch (or Full Disk Access) takes effect for
-the waiting launcher without quitting it, and that the deep link opens Files & Folders on
-macOS 27. Cinder is ad-hoc signed, so its code requirement changes with every Cinder build
-("Failed to match existing code requirement"): after updating Cinder the switch may have to
-be turned on again. A stable signing identity (Developer ID) would fix that.
+Cinder is ad-hoc signed, so its code requirement changes with every Cinder build, and tccd
+then keeps answering from the old build's entry ("Failed to match existing code
+requirement"). When Install / Repair puts a different Cinder build in place (other executable
+bytes), the installer clears Cinder's own entry (`tccutil reset SystemPolicyAppDataDetailed dev.inimi.cinder`, no
+admin needed), so the first read makes a fresh one. The user then turns it on again after
+each Cinder update. A stable signing identity (Developer ID, or one self-signed certificate
+used for every build) would keep the permission across updates. If Cinder ends while still
+blocked and nobody cancelled (System Settings may quit an app after a change), the installer
+runs it once more.
+
+Not verified live yet: that the switch (or Full Disk Access) takes effect for the waiting
+launcher, the switch's exact label, and that the deep link lands on Files & Folders on
+macOS 27.
 
 ## Discord updates
 
