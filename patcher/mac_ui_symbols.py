@@ -670,6 +670,310 @@ def ui_gap(c):
     return _style_call(c, lambda ops: ("stp", "x8, x8, [x0, #0x1b8]") in ops, "ui_gap")
 
 
+# ---------------------------------------------------------------- StyleRefinement layout
+# gpui's #[derive(Refineable)] with #[refineable(Debug)] gives StyleRefinement (and the refinements
+# of its parts: TextStyleRefinement, SizeRefinement, EdgesRefinement, ...) a Debug impl that names
+# every field: `debug_struct(f, "StyleRefinement"); if field.is_some() { ds.field("name", &field) }
+# ...`. Each field call is `adrp/add x1 = name; mov w2, #len; x3 = &self.field; adrp/add x4 =
+# value's Debug vtable; bl DebugStruct::field`. Reading x3 relative to self gives the field's offset
+# with its name: the layout itself, not a guess from Windows.
+
+_X = re.compile(r"^[xw](\d+)$")
+
+
+def _reg(s):
+    m = _X.match(s.strip())
+    return f"x{m.group(1)}" if m else None
+
+
+def _str_at(c, rva, n):
+    try:
+        o = c.img.rva_to_off(rva)
+    except M.MachOError:
+        return None
+    try:
+        return bytes(c.img.data[o:o + n]).decode()
+    except UnicodeDecodeError:
+        return None
+
+
+def _debug_struct(c, f):
+    """(type name, {field name: (offset from self, value Debug vtable)}) for a derived Debug::fmt
+    (x0 = self, x1 = Formatter). Every path through the function is followed (branches both ways,
+    states deduplicated per address), tracking registers that hold self + k (callee-saved copies
+    survive calls), adrp/add addresses and `mov w2, #len`; writeback loads (`ldr w8, [x19, #8]!`)
+    move their base. The DebugStruct::field call is the function's most called target; debug_struct
+    itself is the first call (x1 = the type name). A field whose offset differs between paths, or is
+    not a known self + k, gets None."""
+    ins = c.ins(f)
+    at = {x.address: k for k, x in enumerate(ins)}
+    calls = Counter(c.calls(f))
+    if not calls:
+        raise M.MachOError(f"debug fmt {f:#x}: no calls")
+    field_fn = calls.most_common(1)[0][0]
+    first = c.calls(f)[0]
+    tname, seen_off, vts = None, {}, {}
+    start = (("x0", ("s", 0)),)
+    todo, visited, steps = [(0, start)], set(), 0
+    while todo:
+        k, st = todo.pop()
+        while k < len(ins):
+            if (k, st) in visited or steps > 200000:
+                break
+            visited.add((k, st))
+            steps += 1
+            regs = dict(st)
+            x = ins[k]
+            m, ops = x.mnemonic, [s.strip() for s in x.op_str.split(",")]
+            nxt = [k + 1]
+
+            def kill(r):
+                regs.pop(r, None)
+
+            if m == "bl" and x.op_str.startswith("#"):
+                t = c.resolve(int(x.op_str[1:], 16))
+                a1, n2 = regs.get("x1"), regs.get("x2")
+                name = _str_at(c, a1[1], n2[1]) if a1 and a1[0] == "a" and n2 and n2[0] == "i" else None
+                if t == first and tname is None and name:
+                    tname = name
+                elif t == field_fn and name:
+                    v3, v4 = regs.get("x3"), regs.get("x4")
+                    seen_off.setdefault(name, set()).add(v3[1] if v3 and v3[0] == "s" else None)
+                    if v4 and v4[0] == "a":
+                        vts.setdefault(name, v4[1])
+                for r in [r for r in regs if int(r[1:]) < 19]:
+                    kill(r)
+            elif m in ("ret", "udf", "brk") or (m in ("b", "br") and not x.op_str.startswith("#")):
+                nxt = []
+            elif m == "b":
+                d = int(x.op_str[1:], 16)
+                nxt = [at[d]] if d in at else []
+            elif m.startswith("b.") or m in ("cbz", "cbnz", "tbz", "tbnz"):
+                d = int(ops[-1][1:], 16)
+                if d in at:
+                    nxt.append(at[d])
+            elif m in ("str", "stp", "strb", "strh", "stur", "sturb", "sturh", "cmp", "cmn", "tst", "st1"):
+                pass
+            elif m == "mov" and len(ops) == 2 and _reg(ops[0]) and _reg(ops[1]):
+                d, s = _reg(ops[0]), _reg(ops[1])
+                if s in regs:
+                    regs[d] = regs[s]
+                else:
+                    kill(d)
+            elif m == "mov" and len(ops) == 2 and _reg(ops[0]) and ops[1].startswith("#"):
+                regs[_reg(ops[0])] = ("i", _imm(x.op_str))
+            elif m == "adrp" and _reg(ops[0]):
+                regs[_reg(ops[0])] = ("a", _imm(x.op_str))
+            elif m == "add" and len(ops) == 3 and _reg(ops[0]) and _reg(ops[1]) and ops[2].startswith("#"):
+                d, s = _reg(ops[0]), _reg(ops[1])
+                v = regs.get(s)
+                if v and v[0] in ("s", "a"):
+                    regs[d] = (v[0], v[1] + _imm(x.op_str))
+                else:
+                    kill(d)
+            else:
+                for r in ops[:2 if m in ("ldp", "ldpsw") else 1]:
+                    rr = _reg(r)
+                    if rr:
+                        kill(rr)
+            wb = re.search(r"\[(x\d+), #(-?0x[0-9a-f]+|-?\d+)\]!$", x.op_str)
+            if wb:
+                b, v = wb.group(1), regs.get(wb.group(1))
+                if v and v[0] == "s":
+                    regs[b] = ("s", v[1] + int(wb.group(2), 0))
+                else:
+                    kill(b)
+            st = tuple(sorted(regs.items()))
+            if not nxt:
+                break
+            for j in nxt[1:]:
+                todo.append((j, st))
+            k = nxt[0]
+    out = {n: ((offs.pop() if len(offs) == 1 else None), vts.get(n)) for n, offs in seen_off.items()}
+    return tname, out
+
+
+def _debug_fmt(c, vt):
+    """The fmt method of a Debug vtable {drop, size, align, fmt}."""
+    f = c.qword(vt + 0x18) if vt else None
+    if not f:
+        raise M.MachOError(f"debug vtable {vt}: no fmt")
+    return c.resolve(f)
+
+
+def _enum_names(c, vt):
+    """Variant names of a fieldless enum from its Debug vtable, through an Option<T> fmt ("Some",
+    inner vtable in x4) when there is one. The enum's fmt indexes the tag (`ldrb w9, [x9]`) into
+    either an offset table (`ldrh/ldrb w3, [xT, xI(, lsl #1)]`) into one string of all names (x1,
+    length w2; each name runs to the next space), or a table of name pointers (`ldr x1, [xP, xI,
+    lsl #3]`) with a byte table of lengths (`ldrb w2, [xL, xI]`), or, for two variants, `cmp wTag,
+    #0; csel x1, xSecond, xFirst, ne` with one length."""
+    f = _debug_fmt(c, vt)
+    if c.size(f) <= 0x80 and any(_str_at(c, a, 4) == "Some" for _, a in c.adr_pairs(f, "x1")):
+        inner = [a for _, a in c.adr_pairs(f, "x4")]
+        if len(inner) != 1:
+            raise M.MachOError(f"enum names {f:#x}: Option fmt without one inner vtable")
+        f = _debug_fmt(c, inner[0])
+    ins = c.ins(f)
+
+    def table(x, reg):
+        t = [a for s, a in c.adr_pairs(f, reg) if s < x.address]
+        return t[-1] if t else None
+
+    def rd(fmt, a):
+        try:
+            return struct.unpack_from(fmt, c.img.data, c.img.rva_to_off(a))[0]
+        except (M.MachOError, struct.error):
+            return None
+
+    names = []
+    for x in ins:
+        m = re.match(r"^w3, \[(x\d+), x\d+(, lsl #1)?\]$", x.op_str)
+        if x.mnemonic in ("ldrh", "ldrb") and m:
+            offs, step = table(x, m.group(1)), 2 if m.group(2) else 1
+            n = next((_imm(y.op_str) for y in ins if y.mnemonic == "mov" and y.op_str.startswith("w2, #")), None)
+            b = [a for _, a in c.adr_pairs(f, "x1")]
+            blob = _str_at(c, b[0], n) if offs and n and len(b) == 1 else None
+            if not blob:
+                break
+            for k in range(64):
+                o = rd("<H" if step == 2 else "<B", offs + step * k)
+                if o is None or o >= len(blob) or (k and o == 0):
+                    break
+                names.append(blob[o:].split(" ")[0])
+            break
+        m = re.match(r"^x1, \[(x\d+), x\d+, lsl #3\]$", x.op_str)
+        if x.mnemonic == "ldr" and m:
+            ptrs = table(x, m.group(1))
+            ln = next((re.match(r"^w2, \[(x\d+), x\d+\]$", y.op_str) for y in ins
+                       if y.mnemonic == "ldrb" and re.match(r"^w2, \[(x\d+), x\d+\]$", y.op_str)), None)
+            lens = table(next(y for y in ins if y.op_str == ln.group(0)), ln.group(1)) if ln else None
+            if not ptrs or not lens:
+                break
+            for k in range(64):
+                p, n = c.qword(ptrs + 8 * k), rd("<B", lens + k)
+                s = _str_at(c, p, n) if p and n else None
+                if not s or not s.isidentifier():
+                    break
+                names.append(s)
+            break
+        m = re.match(r"^x1, (x\d+), (x\d+), ne$", x.op_str)
+        if x.mnemonic == "csel" and m:
+            # two variants: `cmp wTag, #0; csel x1, xSecond, xFirst, ne` (both names one length)
+            n = next((_imm(y.op_str) for y in ins if y.mnemonic == "mov" and y.op_str.startswith("w2, #")), None)
+            a0, a1 = table(x, m.group(2)), table(x, m.group(1))
+            if n and a0 and a1 and any(y.mnemonic == "cmp" and y.op_str.endswith(", #0") for y in ins):
+                names = [_str_at(c, a0, n), _str_at(c, a1, n)]
+                if None in names:
+                    names = []
+            break
+    if not names:
+        raise M.MachOError(f"enum names {f:#x}: no name table")
+    return names
+
+
+def _style_debug(c):
+    """StyleRefinement's Debug::fmt: the one function that passes the type name "StyleRefinement"
+    (x1, w2 = 15) to its first call."""
+    hits = set()
+    for at in c.img.strings("StyleRefinement"):
+        for site in c.img.refs(at):
+            try:
+                f = c.img.func_of(site)[0]
+            except M.MachOError:
+                continue
+            if c.size(f) < 0x2000 and _debug_struct(c, f)[0] == "StyleRefinement":
+                hits.add(f)
+    return _one(hits, "StyleRefinement Debug")
+
+
+@_cached
+def _style_layout(c):
+    """{key: offset} of the StyleRefinement fields Cinder's element trees write
+    (ui/native_page.cpp tree_style), all read from the Debug impls (see above), plus the
+    Interactivity element id (_element_id) and the PointingHand cursor value. Raises unless every
+    one is found and the parts have their expected inner order (width before height at +8;
+    top, right, bottom, left 8 apart; overflow x, y one byte apart)."""
+    tname, top = _debug_struct(c, _style_debug(c))
+    need = ["display", "flex_direction", "overflow", "position", "inset", "size", "max_size", "margin",
+            "padding", "gap", "align_items", "justify_content", "background", "corner_radii", "text",
+            "mouse_cursor"]
+    miss = [k for k in need if k not in top or top[k][0] is None]
+    if miss:
+        raise M.MachOError(f"StyleRefinement Debug: no offset for {miss}")
+
+    def parts(key, names):
+        _, sub = _debug_struct(c, _debug_fmt(c, top[key][1]))
+        got = [sub.get(n, (None,))[0] for n in names]
+        if None in got:
+            raise M.MachOError(f"{key}: fields {names} -> {got}")
+        return got
+
+    out = {k: top[k][0] for k in need}
+    # Not written by tree_style yet, mapped for later use when the walk finds them (flex items,
+    # borders): Option<f32> flex_grow/flex_shrink, Option<Length> flex_basis, EdgesRefinement
+    # border_widths, Option<Hsla> border_color, SizeRefinement min_size, Option<AlignSelf>.
+    for k in ("min_size", "flex_grow", "flex_shrink", "flex_basis", "flex_wrap", "border_widths", "border_color",
+              "align_self", "align_content", "opacity"):
+        if k in top and top[k][0] is not None:
+            out[k] = top[k][0]
+    if parts("size", ["width", "height"]) != [0, 8] or parts("max_size", ["width", "height"]) != [0, 8]:
+        raise M.MachOError("SizeRefinement: width/height not at +0/+8")
+    for k in ("inset", "margin", "padding"):
+        if parts(k, ["top", "right", "bottom", "left"]) != [0, 8, 0x10, 0x18]:
+            raise M.MachOError(f"{k}: EdgesRefinement not top, right, bottom, left 8 apart")
+    if parts("overflow", ["x", "y"]) != [0, 1]:
+        raise M.MachOError("overflow: PointRefinement x/y not at +0/+1")
+    txt = dict(zip(("color", "font_size", "font_weight"), parts("text", ["color", "font_size", "font_weight"])))
+    for k, v in txt.items():
+        out["text_" + k] = out["text"] + v
+    # The enum values tree_style writes (taffy's and gpui's numbering), checked by name.
+    _, ov = _debug_struct(c, _debug_fmt(c, top["overflow"][1]))
+    want = {"overflow": (ov["x"][1], {2: "Hidden", 3: "Scroll"}),
+            "position": (top["position"][1], {0: "Relative", 1: "Absolute"}),
+            "justify_content": (top["justify_content"][1],
+                                dict(enumerate(["Start", "End", "FlexStart", "FlexEnd", "Center", "Stretch",
+                                                "SpaceBetween", "SpaceEvenly", "SpaceAround"]))),
+            "align_items": (top["align_items"][1],
+                            dict(enumerate(["Start", "End", "FlexStart", "FlexEnd", "Center", "Baseline",
+                                            "Stretch"])))}
+    for k, (vt, names) in want.items():
+        got = _enum_names(c, vt)
+        bad = {i: n for i, n in names.items() if i >= len(got) or got[i] != n}
+        if bad:
+            raise M.MachOError(f"{k}: variants {got[:10]} differ from {bad}")
+    cursors = _enum_names(c, top["mouse_cursor"][1])
+    if "PointingHand" not in cursors:
+        raise M.MachOError(f"CursorStyle: no PointingHand in {cursors[:8]}")
+    out["cursor_pointing_hand"] = cursors.index("PointingHand")
+    out["element_id"] = _element_id(c)
+    return out
+
+
+def _element_id(c):
+    """Interactivity's element_id (Option<ElementId>, 0xff = None, 2 = Name(SmolStr at +8)).
+    Anchor: mana's Scroll component names its div "mana-scroll" when it has no id: the functions
+    referencing that string call the Interactivity accessor (`ldr x8, [x0]; cbz; ...; ldr x0,
+    [x0, #8]; ret`, Div+8, as style_mut's first loads) and test `ldrb w8, [x0, #K]; cmp w8, #0xff`
+    right after it. K must be the same in each."""
+    ks = set()
+    for f in c.funcs_ref("mana-scroll"):
+        ins = c.ins(f)
+        for k, x in enumerate(ins[:-2]):
+            if x.mnemonic != "bl" or not x.op_str.startswith("#"):
+                continue
+            try:
+                a = c.ops(c.resolve(int(x.op_str[1:], 16)))[:6]
+            except M.MachOError:
+                continue
+            if not (len(a) >= 5 and a[0] == ("ldr", "x8, [x0]") and ("ldr", "x0, [x0, #8]") in a and ("ret", "") in a):
+                continue
+            m = re.match(r"^w8, \[x0, #(0x[0-9a-f]+)\]$", ins[k + 1].op_str)
+            if ins[k + 1].mnemonic == "ldrb" and m and ins[k + 2].op_str == "w8, #0xff":
+                ks.add(int(m.group(1), 16))
+    return _one(ks, "Interactivity element_id")
+
+
 @_cached
 def ui_switch_row(c):
     """fn(out: x8 = Div (0x88), switch: x0) -> leyline forms.rs row around a Switch. Anchor:
@@ -2133,6 +2437,141 @@ def ws_buffer_frame_b(c):
     return _ws_buffer_frames(c)[1]
 
 
+# ============================================================================ above the message text (message_top_mac.cpp)
+# The port of ui/message_top.cpp (docs/ui-inject-research.md section 11): msg_text_build, the node
+# API calls of the reaction bar (new_node, keyed_element, add_cached) and the message id in
+# MessageContentProps.
+
+def _font_pair(c, f):
+    """`mov xN, #0x41800000; movk xN, #0x41b0, lsl #48`: the text sizes 16.0 and 22.0 as one
+    64-bit immediate (Windows: one x86 immediate 0x41b0000041800000)."""
+    ins = c.ins(f)
+    for k, x in enumerate(ins[:-1]):
+        m = re.match(r"^(x\d+), #0x41800000$", x.op_str)
+        if x.mnemonic == "mov" and m and ins[k + 1].mnemonic == "movk" \
+                and ins[k + 1].op_str == f"{m.group(1)}, #0x41b0, lsl #48":
+            return True
+    return False
+
+
+@_cached
+def msg_text_build(c):
+    """node fn(x0 = parent node, x1 = &env) -> x0 node: adds the message text (and what follows
+    it) to the content column under the header. Anchor (as on Windows): the one callee of the
+    function referencing "age-verification-retry" that holds the font sizes 16.0/22.0 as one
+    immediate (_font_pair). Its body reads env (`ldr x8, [x1]` flag, then a copy of env+8.. whose
+    first word is the MessageContentProps pointer)."""
+    av = _one(c.funcs_ref("age-verification-retry"), "age-verification-retry function")
+    hits = set()
+    for t in set(c.calls(av)):
+        try:
+            if c.size(t) == 4:
+                t = c.resolve(t)
+            if c.size(t) < 0x4000 and _font_pair(c, t):
+                hits.add(t)
+        except M.MachOError:
+            pass
+    return _one(hits, "msg_text_build")
+
+
+def _content_props_message_id(c):
+    """The message id's offset in MessageContentProps, read in msg_text_build: env is copied to
+    the stack (`ldur q0, [xE, #8]; ...; stp q0, q1, [sp]` with xE = x1), props is the first word
+    of the copy (`ldp xP, xQ, [sp]`), and the id is the one `ldr x1, [xP, #K]` (passed on to the
+    markdown builder; 0x1f8, as on Windows)."""
+    f = msg_text_build(c)
+    ins = c.ins(f)
+    env = {m.group(1) for x in ins[:12] if x.mnemonic == "mov" for m in [re.match(r"^(x\d+), x1$", x.op_str)] if m}
+    if not any(x.mnemonic == "ldur" and re.match(rf"^q0, \[({'|'.join(env) or 'x1'}), #8\]$", x.op_str) for x in ins[:24]):
+        raise M.MachOError("content_props_message_id: env+8 is not copied")
+    props = {m.group(1) for x in ins[:40] if x.mnemonic == "ldp" for m in [re.match(r"^(x\d+), x\d+, \[sp\]$", x.op_str)] if m}
+    if len(props) != 1:
+        raise M.MachOError(f"content_props_message_id: props register {props}")
+    p = props.pop()
+    ks = {int(m.group(1), 16) for x in ins if x.mnemonic == "ldr"
+          for m in [re.match(rf"^x1, \[{p}, #(0x[0-9a-f]+)\]$", x.op_str)] if m}
+    return _one(ks, "content_props_message_id")
+
+
+@_cached
+def _reaction_bar(c):
+    """The reaction bar's builder: the one function referencing the format template piece
+    "reaction-bar-" (a length byte 13 followed by the text: the reference is to the length byte)."""
+    hits = set()
+    for a in c.img.strings("reaction-bar-"):
+        if c.img.data[c.img.rva_to_off(a) - 1] != 13:
+            continue
+        for site in c.img.refs(a - 1):
+            try:
+                hits.add(c.img.func_of(site)[0])
+            except M.MachOError:
+                pass
+    return _one(hits, "reaction bar")
+
+
+@_cached
+def _node_api(c):
+    """(new_node, keyed wrapper, keyed_element, add_cached) from the reaction bar, which makes its
+    gpui element a node child:
+        node = new_node(); box = rust_alloc(8, 8); *box = node; block = {5, box}
+        wrapper(x8 = &out, x0 = &key String, x1 = &env, x2 = &block)
+        add_cached(x0 = node, x1 = &out) -> node
+    new_node: the call whose result (`mov xR, x0`) is stored into the box (`str xR, [x0]` right
+    after the rust_alloc call); the wrapper: the first call after `mov w8, #5`; add_cached: the
+    call after it, which must store the child tag 0xa (`mov wN, #0xa`). keyed_element: the
+    wrapper's call that takes its closure vtable in x2 (adrp/add x2) and the out pointer in x8
+    (`keyed_element(x8 = out, x0 = &key, x1 = RcBox, x2 = vtable, x3 = &block)`); new_node must
+    allocate its 0x110-byte Rc (`mov w0, #0x110`)."""
+    f = _reaction_bar(c)
+    ra = rust_alloc(c)
+    ins = c.ins(f)
+    tgt = lambda x: c.resolve(int(x.op_str[1:], 16)) if x.mnemonic == "bl" and x.op_str.startswith("#") else None
+    for k, x in enumerate(ins):
+        if tgt(x) != ra:
+            continue
+        st = next((y for y in ins[k + 1:k + 4] if y.mnemonic == "str" and y.op_str.endswith(", [x0]")), None)
+        if not st:
+            continue
+        r = st.op_str.split(",")[0]
+        nn = None
+        for j in range(k - 1, max(k - 12, 0), -1):
+            if ins[j].mnemonic == "mov" and ins[j].op_str == f"{r}, x0" and tgt(ins[j - 1]):
+                nn = c.resolve(tgt(ins[j - 1]))
+                break
+        five = next((j for j in range(k, min(k + 10, len(ins))) if ins[j].op_str == "w8, #5"), None)
+        if nn is None or five is None:
+            continue
+        after = [tgt(y) for y in ins[five:five + 30] if tgt(y)]
+        if len(after) < 2:
+            continue
+        wrap, add = after[0], after[1]
+        if ("mov", "w0, #0x110") not in c.ops(nn):
+            raise M.MachOError(f"node api: new_node {nn:#x} does not allocate 0x110 bytes")
+        if not any(m == "mov" and re.match(r"^w\d+, #0xa$", o) for m, o in c.ops(add)):
+            raise M.MachOError(f"node api: add_cached {add:#x} stores no tag 0xa")
+        wi = c.ins(wrap)
+        keyed = set()
+        for j, y in enumerate(wi):
+            t = tgt(y)
+            if t and any(z.op_str.startswith("x2, x2, #") for z in wi[max(j - 8, 0):j]) \
+                    and any(z.mnemonic == "mov" and z.op_str.startswith("x8, ") for z in wi[max(j - 8, 0):j]):
+                keyed.add(t)
+        return nn, wrap, _one(keyed, "ui_node_keyed_element"), add
+    raise M.MachOError("node api: no boxed node in the reaction bar")
+
+
+def ui_node_new_node(c):
+    return _node_api(c)[0]
+
+
+def ui_node_keyed_element(c):
+    return _node_api(c)[2]
+
+
+def ui_node_add_cached(c):
+    return _node_api(c)[3]
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -2175,6 +2614,8 @@ SYMBOLS = [
     "ui_site_chatbar_apps", "ui_site_chatbar_send", "click_hitbox_is_hovered",
     # gateway: outgoing frames and event injection (gateway_mac.cpp)
     "gateway_decode", "gateway_decode_text", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b",
+    # above the message text (message_top_mac.cpp)
+    "msg_text_build", "ui_node_new_node", "ui_node_keyed_element", "ui_node_add_cached",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
@@ -2205,7 +2646,8 @@ def build(img, problems=None):
 def fields(img):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
     footer_text_size, footer_text_colour, request_frame_force, row_message_id, listeners_mouse_down,
-    app_propagate, listeners_mouse_move}.
+    app_propagate, listeners_mouse_move, style_* (StyleRefinement offsets, _style_layout),
+    interactivity_element_id, content_props_message_id}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -2225,6 +2667,15 @@ def fields(img):
         pass
     try:
         out["row_message_id"] = _row_message_id(c)
+    except M.MachOError:
+        pass
+    try:
+        out["content_props_message_id"] = _content_props_message_id(c)
+    except M.MachOError:
+        pass
+    try:
+        for k, v in _style_layout(c).items():
+            out["interactivity_element_id" if k == "element_id" else "style_" + k] = v
     except M.MachOError:
         pass
     try:
