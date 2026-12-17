@@ -1752,6 +1752,151 @@ def member_row_c(c):
     return _member_rows(c)["c"]
 
 
+# ============================================================================ chat bar (ui_inject_mac.cpp)
+
+@_cached
+def _chatbar_builders(c):
+    """{kind: builder} for the chat bar's buttons: 0 gift, 1 GIF, 2 sticker, 3 emoji, 4 apps, 5 send
+    (the Windows order). Each builder is registered at startup by one call
+    register(x0 = registry, x1 = builder, w2 = kind, x3 = ...), the six calls in four crates. Anchor:
+    the gift builder is the only function referencing "gift-button.wrap"; its registration is the
+    first BL after its address is loaded into x1; every BL site of that register function gives
+    (x1, w2). Checked: exactly six sites with kinds 0..5 once each, and every builder's first use of
+    x8 saves it (the out pointer: `mov xN, x8`, or `str x8, [sp, #N]` in emoji). Sticker and apps
+    write None (`str xzr, [xOut]`) when hidden.
+    Builder ABI: x8 = out Option<AnyElement> (first qword 0 = None), x0 = &ChatPaneView (emoji reads
+    [x0, #0x1590]), x1 = props (visibility bits at +0x2b..+0x2f), x2 = Window*, x3 = &Context with
+    [x3] = App* (gif: `ldr x23, [x3]; mov x0, x2; mov x1, x23; bl ...`); Windows: rcx out, rdx, r8, r9
+    and one stack argument, the same order."""
+    gift = _one(c.funcs_ref("gift-button.wrap"), "chat bar gift builder")
+    reg = None
+    for s in c.img.refs(gift):
+        for x in c.img.disasm(s, s + 0x30):
+            if x.mnemonic == "bl" and x.op_str.startswith("#"):
+                reg = c.resolve(int(x.op_str[1:], 16))
+                break
+    if reg is None:
+        raise M.MachOError("chat bar: no registration call after the gift builder's address")
+    out = {}
+    for s in c.sites(reg):
+        ins = c.img.disasm(s - 0x28, s + 4)
+        x1 = w2 = None
+        for k, x in enumerate(ins[:-1]):
+            if x.mnemonic == "adrp" and x.op_str.startswith("x1,") and ins[k + 1].op_str.startswith("x1, x1, #"):
+                x1 = _imm(x.op_str) + _imm(ins[k + 1].op_str)
+            elif x.mnemonic == "mov" and x.op_str.startswith("w2, #"):
+                w2 = _imm(x.op_str)
+            elif x.mnemonic == "mov" and x.op_str == "w2, wzr":
+                w2 = 0
+        if x1 is None or w2 is None or w2 in out:
+            raise M.MachOError(f"chat bar: registration at {s:#x} unreadable or a repeated kind")
+        out[w2] = x1
+    if sorted(out) != list(range(6)) or out[0] != gift:
+        raise M.MachOError(f"chat bar: kinds {sorted(out)}")
+    for k, f in out.items():
+        ops = c.ops(f)
+        # the first use of x8 saves it: `mov xN, x8` or (emoji) `str x8, [sp, #N]`
+        first = next(((mn, o) for mn, o in ops[:60] if re.search(r"\bx8\b", o) and not mn.startswith("stp")), None)
+        if not first or not (first[0] == "mov" and re.match(r"^x\d+, x8$", first[1]) or
+                             first[0] == "str" and first[1].startswith("x8, [sp")):
+            raise M.MachOError(f"chat bar builder {k} at {f:#x}: x8 (the out pointer) not kept")
+    return out
+
+
+def ui_site_chatbar_gift(c):
+    return _chatbar_builders(c)[0]
+
+
+def ui_site_chatbar_gif(c):
+    return _chatbar_builders(c)[1]
+
+
+def ui_site_chatbar_sticker(c):
+    return _chatbar_builders(c)[2]
+
+
+def ui_site_chatbar_emoji(c):
+    return _chatbar_builders(c)[3]
+
+
+def ui_site_chatbar_apps(c):
+    return _chatbar_builders(c)[4]
+
+
+def ui_site_chatbar_send(c):
+    return _chatbar_builders(c)[5]
+
+
+@_cached
+def click_hitbox_is_hovered(c):
+    """Hitbox::is_hovered(x0 = &Hitbox, x1 = Window*) -> bool, as on Windows (0x9b92300 there:
+    `mov rcx,[rcx]; cmp [rdx+0x1c00],1; ...; cmp [rdx+0x1c08],rcx`). Shape: it starts
+    `ldr x8, [x0]; ldr x9, [x1, #A]; cbz x9; ldr x9, [x1, #A+8]; cmp x9, x8`. Of the functions with
+    that start, the one with the most callers (mouse listeners call it with x0 = x3, x1 = x4)."""
+    cands = []
+    for f in c.scan(0xFFFFFFFF, 0xF9400008, maxpos=0):   # ldr x8, [x0]
+        ops = c.ops(f)[:5]
+        if len(ops) < 5:
+            continue
+        m1 = re.match(r"^x9, \[x1, #(0x[0-9a-f]+)\]$", ops[1][1])
+        m3 = re.match(r"^x9, \[x1, #(0x[0-9a-f]+)\]$", ops[3][1])
+        if ops[1][0] == "ldr" and m1 and ops[2][0] == "cbz" and ops[2][1].startswith("x9,") and ops[3][0] == "ldr" \
+                and m3 and int(m3.group(1), 16) == int(m1.group(1), 16) + 8 and ops[4] == ("cmp", "x9, x8"):
+            cands.append((c.ncallers(f), f))
+    return _top(cands, "click_hitbox_is_hovered", ratio=2.0, floor=50)
+
+
+@_cached
+def _listener_fields(c):
+    """(mouse-down listeners Vec offset in Interactivity, App's propagate_event byte), read out of
+    the mouse listeners that call click_hitbox_is_hovered. Listeners are `Box<dyn Fn>` called as
+    (x0 = data, x1 = &event, w2 = phase (Bubble 0), x3 = &Hitbox, x4 = Window*, x5 = App*), and
+    stop propagation with `strb wzr, [app, #P]` (P = 0x5e8 here, 0x5f0 on Windows: App moved by 8,
+    like its pending-update counter). Their vtables are pushed inline:
+    `ldr xL, [xI, #V+0x10]; ldr x8, [xI, #V]; cmp; b.ne; add x0, xI, #V; bl grow_one;
+    ldr x8, [xI, #V+8]; add x8, x8, xL, lsl #4; adrp/add vtable; stp data, vtable, [x8]` (a Vec
+    {cap, ptr, len} of 16-byte items, as on Windows). Listeners reading the button ([x1, #0x10],
+    MouseButton: Left 2, Right 3) go to two Vecs, 0x198 and 0x1b0 here, the same offsets as Windows'
+    mouse-down (0x198) and mouse-up (0x1b0); mouse-down is the lower one, as on Windows."""
+    H = click_hitbox_is_hovered(c)
+    stop = Counter()
+    button = set()
+    for f in c.caller_funcs(H):
+        ins = c.ins(f)
+        app = {m.group(1) for x in ins[:24] if x.mnemonic == "mov" for m in [re.match(r"^(x\d+), x5$", x.op_str)] if m}
+        for x in ins:
+            m = re.match(r"^wzr, \[(x\d+), #(0x[0-9a-f]+)\]$", x.op_str)
+            if x.mnemonic == "strb" and m and m.group(1) in app:
+                stop[int(m.group(2), 16)] += 1
+        if any(x.mnemonic == "ldrb" and x.op_str.endswith("[x1, #0x10]") for x in ins[:60]):
+            button.add(f)
+    if not stop:
+        raise M.MachOError("listener fields: no stop_propagation store")
+    prop = stop.most_common(1)[0][0]
+    vtab = set()
+    for sec, q in c.img.qwords():
+        m = np.isin(q, np.array(sorted(button), dtype=np.uint64))
+        for i in np.nonzero(m)[0].tolist():
+            for k in (3, 4, 5):
+                if i >= k and c.qword(sec + (i - k) * 8 + 16) in (1, 2, 4, 8, 16):
+                    vtab.add(sec + (i - k) * 8)
+    vecs = Counter()
+    for v in vtab:
+        for s in c.img.refs(v):
+            ins = c.img.disasm(s - 0x24, s + 0x10)
+            pre = [x for x in ins if x.address < s]
+            for x in pre:
+                m = re.match(r"^x0, (x\d+), #(0x[0-9a-f]+)$", x.op_str)
+                if x.mnemonic == "add" and m:
+                    off = int(m.group(2), 16)
+                    if any(y.mnemonic == "ldr" and y.op_str == f"x8, [{m.group(1)}, #{off + 8:#x}]" for y in pre):
+                        vecs[off] += 1
+    offs = sorted(o for o, n in vecs.items() if n >= 3)
+    if len(offs) != 2 or offs[1] - offs[0] != 0x18:
+        raise M.MachOError(f"listener fields: button listener Vecs at {[(hex(o), n) for o, n in vecs.items()]}")
+    return offs[0], prop
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1787,6 +1932,9 @@ SYMBOLS = [
     "header_time_build", "paint_svg", "member_row_a", "member_row_b", "member_row_c",
     # message rows (ui_inject_mac.cpp)
     "click_row_render",
+    # chat bar buttons and plugin element clicks (ui_inject_mac.cpp)
+    "ui_site_chatbar_gift", "ui_site_chatbar_gif", "ui_site_chatbar_sticker", "ui_site_chatbar_emoji",
+    "ui_site_chatbar_apps", "ui_site_chatbar_send", "click_hitbox_is_hovered",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
@@ -1816,7 +1964,8 @@ def build(img, problems=None):
 
 def fields(img):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
-    footer_text_size, footer_text_colour, request_frame_force, row_message_id}.
+    footer_text_size, footer_text_colour, request_frame_force, row_message_id, listeners_mouse_down,
+    app_propagate}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -1836,6 +1985,10 @@ def fields(img):
         pass
     try:
         out["row_message_id"] = _row_message_id(c)
+    except M.MachOError:
+        pass
+    try:
+        out["listeners_mouse_down"], out["app_propagate"] = _listener_fields(c)
     except M.MachOError:
         pass
     return out

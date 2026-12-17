@@ -8,8 +8,10 @@
 // Phoenix's build line just above it: the font size and theme colour the footer gives that line
 // (fields footer_text_size / footer_text_colour, read out of the footer's code by
 // patcher/mac_ui_symbols.py) replace the slot's own. Message rows (click_row_render): the slot
-// "message:<id>" (MessageAccessories) goes under the row's content. Clicks and hovers on plugin
-// elements are not wired yet (ui_inject_add_press / _hover do nothing).
+// "message:<id>" (MessageAccessories) goes under the row's content. The chat bar's button builders
+// (ui_site_chatbar_*): the slot "chatbar-buttons" (ChatBarButton API) left of the first button
+// drawn, as on Windows. Clicks on plugin elements: a mouse-down listener pushed into the element's
+// Div (ui_inject_add_press, below). Hovers (onMouseEnter / onMouseLeave) are not wired yet.
 #include "core/symbols.h"
 #include "json.hpp"
 #include "platform/mac/guard_mac.h"
@@ -18,6 +20,7 @@
 #include "ui/ui_inject.h"
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -162,6 +165,102 @@ void row_post(void* out, const uint8_t* row) {
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("ui: message %llu: accessories drawn", (unsigned long long)id);
 }
+
+// ---- Clicks on plugin elements (docs/mac-ui-abi.md, "Mouse listeners"). gpui keeps a Div's
+// mouse-down listeners in its Interactivity (*(div+8)) as a Vec<Box<dyn Fn>> {cap, ptr, len} at
+// listeners_mouse_down; Phoenix pushes them inline, so Cinder grows the Vec itself with Phoenix's
+// allocator, as RawVec does. A listener is called (data, &MouseDownEvent, phase, &Hitbox, Window*,
+// App*); Cinder's closure is zero-sized and its data pointer is the click id.
+using RustAlloc = void* (*)(size_t size, size_t align);
+using RustDealloc = void (*)(void* p, size_t size, size_t align);
+using Hovered = bool (*)(const void* hitbox, void* window);
+RustAlloc g_alloc = nullptr;
+RustDealloc g_dealloc = nullptr;
+Hovered g_hovered = nullptr;
+int64_t g_mouse_down = -1, g_propagate = -1;
+constexpr size_t kEvButton = 0x10;              // MouseDownEvent.button: Left 2, Right 3 (as on Windows)
+constexpr uint8_t kButtonLeft = 2, kButtonRight = 3;
+
+void on_press(void* data, const uint8_t* ev, uint32_t phase, const void* hitbox, void* window, uint8_t* app) {
+    if (phase & 1) return;   // Bubble = 0, as Phoenix's own listeners (`tbnz w2, #0, skip`)
+    uint8_t button = 0;
+    if (!g_click || !mac_safe_read(&button, ev + kEvButton, 1)) return;
+    if (button != kButtonLeft && button != kButtonRight) return;
+    static thread_local bool armed = mac_guard_thread();
+    (void)armed;
+    bool hovered = false;
+    if (!mac_guarded([&] { hovered = g_hovered(hitbox, window); }) || !hovered) return;
+    uint64_t id = (uint64_t)(uintptr_t)data;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 5) vp_log("ui: press on plugin element %llu (button %u)", (unsigned long long)id, button);
+    g_click(id, button == kButtonLeft ? 0 : 2);
+    app[g_propagate] = 0;   // cx.stop_propagation()
+}
+void noop_drop(void*) {}
+// Box<dyn Fn> vtable for a zero-sized closure: {drop, size, align, call_once, call_mut, call}.
+const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&on_press, (void*)&on_press, (void*)&on_press};
+
+void push_listener(uint8_t* vec, void* data, const void* vtable) {
+    uint64_t* v = (uint64_t*)vec;   // cap, ptr, len; 16-byte items
+    if (v[2] == v[0]) {
+        uint64_t cap = v[0] ? v[0] * 2 : 4;
+        void* p = g_alloc(cap * 16, 8);
+        if (!p) return;
+        if (v[2]) memcpy(p, (void*)v[1], v[2] * 16);
+        if (v[0]) g_dealloc((void*)v[1], v[0] * 16, 8);
+        v[0] = cap;
+        v[1] = (uint64_t)p;
+    }
+    void** slot = (void**)(v[1] + v[2] * 16);
+    slot[0] = data;
+    slot[1] = (void*)vtable;
+    v[2]++;
+}
+bool g_press_on = false;
+
+// ---- The chat bar (ChatBarButton API). Six builders, one per button kind (0 gift, 1 GIF,
+// 2 sticker, 3 emoji, 4 apps, 5 send), each builder(x8 = out Option<AnyElement>, x0 = &ChatPaneView,
+// x1 = props, x2 = Window*, x3 = &Context); None is a first qword of 0. The composer calls them in
+// kind order, so a kind not above the last one seen starts a new pass; the slot goes left of the
+// first button drawn in a pass.
+constexpr int kChatKinds = 6;
+const char* const kChatNames[kChatKinds] = {"gift", "gif", "sticker", "emoji", "apps", "send"};
+using ChatFn = void* (*)(void* out, void* a, void* b, void* c, void* d);
+ChatFn g_chat_orig[kChatKinds] = {};
+thread_local int t_chat_last = kChatKinds;
+thread_local bool t_chat_placed = false;
+void add_press(uint8_t* div, uint64_t id);
+
+template <int K>
+void* chat_hook(void* out, void* a, void* b, void* c, void* d) {
+    if (K <= t_chat_last) t_chat_placed = false;
+    t_chat_last = K;
+    void* r = g_chat_orig[K](out, a, b, c, d);
+    if (t_chat_placed || g_failed || !out || !*(void**)out || !native_page_ready()) return r;
+    t_chat_placed = true;
+    auto node = slot("chatbar-buttons");
+    if (!node || !node->is_object()) return r;
+    static thread_local bool armed = mac_guard_thread();
+    (void)armed;
+    bool ok = false;
+    if (!mac_guarded([&] { ok = native_tree_wrap(out, *node, false, g_press_on ? &add_press : nullptr, true); }) || !ok) {
+        g_failed = true;
+        vp_log("ui: building slot chatbar-buttons failed, plugin elements off");
+        return r;
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 2) vp_log("ui: chat bar buttons drawn left of the %s button", kChatNames[K]);
+    return r;
+}
+void* const kChatHooks[kChatKinds] = {(void*)&chat_hook<0>, (void*)&chat_hook<1>, (void*)&chat_hook<2>,
+                                      (void*)&chat_hook<3>, (void*)&chat_hook<4>, (void*)&chat_hook<5>};
+
+void add_press(uint8_t* div, uint64_t id) {
+    if (!g_press_on) return;
+    uint8_t* inter = nullptr;
+    if (!mac_safe_read(&inter, div + 8, 8) || !inter) return;
+    push_listener(inter + g_mouse_down, (void*)(uintptr_t)id, kPressVtable);
+}
 }  // namespace
 
 extern "C" void cinder_row_post(void* out, const uint8_t* row) { row_post(out, row); }
@@ -184,11 +283,35 @@ void ui_inject_set(const std::string& name, const std::string& json) {
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
-void ui_inject_add_press(uint8_t*, uint64_t) {}
+void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 void ui_inject_add_hover(uint8_t*, uint64_t) {}
 
 // After native_page_init (the element trees need the native page functions).
 void ui_inject_mac_install() {
+    g_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
+    g_dealloc = (RustDealloc)cinder_symbol_opt("rust_dealloc");
+    g_hovered = (Hovered)cinder_symbol_opt("click_hitbox_is_hovered");
+    g_mouse_down = cinder_field("listeners_mouse_down", kNoField);
+    g_propagate = cinder_field("app_propagate", kNoField);
+    g_press_on = g_alloc && g_dealloc && g_hovered && g_mouse_down > 0 && g_mouse_down < 0x1000 &&
+                 g_propagate > 0 && g_propagate < 0x4000;
+    vp_log(g_press_on ? "ui: clicks on plugin elements on (mouse-down listeners at +%#llx, propagate at App+%#llx)"
+                      : "ui: clicks on plugin elements off (listener symbols missing) %lld %lld",
+           (long long)g_mouse_down, (long long)g_propagate);
+    int chat = 0;
+    for (int i = 0; i < kChatKinds; i++) {
+        char sym[48];
+        snprintf(sym, sizeof sym, "ui_site_chatbar_%s", kChatNames[i]);
+        if (!cinder_symbol_opt(sym)) { vp_log("ui: chat bar %s button not found on this build", kChatNames[i]); continue; }
+        void* entry = mac_sret_entry(kChatHooks[i]);
+        void* tramp = nullptr;
+        if (!entry) { vp_log("ui: out of hook entries for the chat bar"); break; }
+        if (!cinder_hook(sym, entry, &tramp)) continue;
+        g_chat_orig[i] = (ChatFn)mac_sret_thunk(tramp);
+        if (!g_chat_orig[i]) { vp_log("ui: out of call thunks for the chat bar"); break; }
+        chat++;
+    }
+    vp_log("ui: chat bar: %d of %d button builders hooked", chat, kChatKinds);
     g_row_id = cinder_field("row_message_id", kNoField);
     if (g_row_id <= 0 || g_row_id > 0x4000 || !cinder_symbol_opt("click_row_render")) {
         vp_log("ui: message rows not found on this build, no message accessories");
