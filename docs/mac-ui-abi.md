@@ -152,8 +152,10 @@ footer uses (ui/native_page.cpp tree_style keeps only these keys on the mac):
 * font size: `str wzr, [x0, #0x38]; str s8, [x0, #0x3c]` (0x988aa34, 0x9b229fc): px length at
   **+0x38**. Same as Windows.
 * padding: `stp x8, x8, [x0, #0x1a8]; stp x8, x8, [x0, #0x198]` (0x94caf5c, all four sides) and
-  single sides at +0x198 (0x75696b0) and +0x1a0 (0x9b20f78): Edges<Length> at **+0x198**
-  (top, right, bottom, left, 8 bytes each), followed by gap at +0x1b8. Same as Windows.
+  single sides at +0x198 (0x75696b0) and +0x1a0 (0x9b20f78): Edges<Length> at **+0x198**,
+  4 x 8 bytes, followed by gap at +0x1b8. The side order (top, right, bottom, left) is gpui's
+  Edges and matches what the footer shows (left padding 8), but no single-side setter for
+  bottom or left was read. Same offsets as Windows.
 
 Other functions native_page.cpp uses on the mac:
 
@@ -165,7 +167,11 @@ Other functions native_page.cpp uses on the mac:
 
 The switch, select and button callbacks are called as on Windows: switch on_change (vtable
 0x1861bf10, call 0x17848c) gets `x0 = self, w1 = checked, x2 = window, x3 = App`; select
-on_change (vtable 0x18619d48, call 0x1767a0) gets `x1 = &value`, `x3 = App`.
+on_change (vtable 0x18619d48, call 0x1767a0) gets `x1 = &value`, `x3 = App`. Button on_click: the
+setter 0x8acf008 boxes the closure in an Rc whose vtable (0x18ca4ea0) call 0x9851fc0 is
+`ldp x8, x9, [x0]; ldr x4, [x9, #0x28]; mov x0, x8; br x4`, so the Button passes x1..x3 through
+to the closure unchanged (self in x0); native_page.cpp's (self, event, window, App) shape is
+checked by behaviour (the Settings / Hide settings buttons work).
 
 Seeing the test copy from an ssh session: the session on screen is another user's, so the window
 server never updates the test window and gpui's display link does not run. platform/mac/debug_mac.mm
