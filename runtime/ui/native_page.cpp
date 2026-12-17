@@ -1431,6 +1431,16 @@ void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
 }
 
 void tree_style(DivBuf& d, const nlohmann::json& st) {
+#ifndef _WIN32
+    // macOS: only the StyleRefinement fields checked on this build (docs/mac-ui-abi.md): text
+    // colour +0x88, font size +0x38, padding +0x198. The other keys are dropped.
+    if (!native_tree_style_ok()) {
+        nlohmann::json f = nlohmann::json::object();
+        for (const char* k : {"color", "size", "p"})
+            if (auto it = st.find(k); it != st.end()) f[k] = *it;
+        if (f.size() < st.size()) { tree_style(d, f); return; }
+    }
+#endif
     uint8_t* inter = *(uint8_t**)(d.b + 8);
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
     if (!S) return;

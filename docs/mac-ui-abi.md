@@ -144,9 +144,40 @@ Offsets used by native_page.cpp that were checked in mac code:
 * `ui_switch_row` is `div(Location in discord-desktop-kit/src/forms.rs)`, then 0x9b438cc, 0xa00ac5c,
   `spacing(12)`, `0x9b226cc` (gap), `memcpy(0x258)`, `child::<Switch>`.
 
+Checked on the mac (2.0.101652) from the `ui_style_mut` callers, for the element trees the settings
+footer uses (ui/native_page.cpp tree_style keeps only these keys on the mac):
+
+* text colour: `mov w8, #1; str w8, [x0, #0x88]; stur q0, [x0, #0x8c]` (e.g. after the call at
+  0x4a35c10): Option tag 1 at **+0x88**, Hsla at +0x8c. Same as Windows.
+* font size: `str wzr, [x0, #0x38]; str s8, [x0, #0x3c]` (0x988aa34, 0x9b229fc): px length at
+  **+0x38**. Same as Windows.
+* padding: `stp x8, x8, [x0, #0x1a8]; stp x8, x8, [x0, #0x198]` (0x94caf5c, all four sides) and
+  single sides at +0x198 (0x75696b0) and +0x1a0 (0x9b20f78): Edges<Length> at **+0x198**
+  (top, right, bottom, left, 8 bytes each), followed by gap at +0x1b8. Same as Windows.
+
+Other functions native_page.cpp uses on the mac:
+
+| symbol | mac RVA | mac ABI | notes |
+|---|---|---|---|
+| `ui_app_notify` (new) | 0xa0eb220 | `App::notify(x0 = App*, w1, w2 = entity id)`; `stp w1, w2, [sp, #8]`, then the window-invalidators map at App+0x570 | 7959 callers. Redraws the settings view: native_page_mac.cpp notes the id at Context+8 in each build and calls this on the main queue |
+| `ui_site_settings_footer` | 0x5d009a0 | `x8 = out AnyElement, x0, x1, x2`; reached through a function pointer (no direct callers); ends with `div_into_any` into x8 | the "settings-footer" slot (platform/mac/ui_inject_mac.cpp) |
+| `settings_page_dispatch` | 0x2ea888 | `x8 = out, x0 = state, x1 = data, x2 = vtable, x3 = window, x4 = cx`; App = `[cx]`, view entity id at cx+8 (`ldp w26, w27, [x23, #8]`); page byte `[state + 0x614]` | |
+
+The switch, select and button callbacks are called as on Windows: switch on_change (vtable
+0x1861bf10, call 0x17848c) gets `x0 = self, w1 = checked, x2 = window, x3 = App`; select
+on_change (vtable 0x18619d48, call 0x1767a0) gets `x1 = &value`, `x3 = App`.
+
+Seeing the test copy from an ssh session: the session on screen is another user's, so the window
+server never updates the test window and gpui's display link does not run. platform/mac/debug_mac.mm
+(only with `CINDER_DEBUG_CMD=1` in the environment) reads commands from `debug-cmd.txt` in the
+Cinder folder: `settings` (the app menu's "," item), `click x y`, `scroll x y dy`, `type text`,
+`key code`, `draw n` (calls the gpui view's `displayLayer:` n times) and `grab path` (reads the last
+frame back from gpui's Metal drawable). `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` makes the first Cinder
+page drawn show that page instead.
+
 **Not checked on the mac** (native_page.cpp writes these directly; they match Windows only if the
 layouts did not move, and App and the settings state did move): the
-StyleRefinement fields at +0x88, +0x30, +0x38, +0x198, +0x218, +0x1e8, +0x1f0, +0x150, +0x130,
+StyleRefinement fields at +0x30, +0x218, +0x1e8, +0x1f0, +0x150, +0x130,
 +0x27c, +0x27d, +0x270, +0x271, +0x210, +0x275 and +0x1c8, and the element id at +0x390. The fields
 the mac builders were seen writing are +0x277, +0x278, +0x279 and +0x1b8/+0x1c0. They are the same
 as on Windows, which makes it likely the StyleRefinement layout is the same, but this is not proof.

@@ -1005,6 +1005,18 @@ def ui_app_notify(c):
     return _one(found, "ui_app_notify")
 
 
+FOOTER_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/discord-desktop/src/"
+             "nav/settings/user/footer.rs")
+
+
+def ui_site_settings_footer(c):
+    """The User Settings sidebar footer (build info, Privacy Policy, Terms of Service, More):
+    footer(x8 = out AnyElement, x0, x1, x2), reached through a function pointer. Anchor: the one
+    function with a panic Location in nav/settings/user/footer.rs that references the string
+    "settings-footer-version" (as on Windows, patcher/phxpatch.py _UI_SITES)."""
+    return _one(c.funcs_ref("settings-footer-version") & c.location_funcs(FOOTER_RS), "ui_site_settings_footer")
+
+
 @_cached
 def _arena_alloc(c):
     """The element-arena allocator every AnyElement::new::<T> calls: the call in Div's into_any whose
@@ -1209,6 +1221,8 @@ SYMBOLS = [
     "ui_select_value", "ui_field_state_new", "ui_field_state_text", "ui_text_input_new",
     "ui_text_input_placeholder", "ui_entity_map_get", "ui_update_entity", "ui_field_set_value_call",
     "ui_field_set_value_vtable", "rust_alloc", "ui_app_notify",
+    # plugin element sites (platform/mac/ui_inject_mac.cpp)
+    "ui_site_settings_footer",
     # text paint (vpcore.cpp, messageLogger/render.cpp)
     "text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs",
     "rich_text_glyph_runs", "icon_names",
