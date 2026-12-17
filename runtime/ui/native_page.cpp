@@ -532,8 +532,41 @@ size_t kViewport = 0;
 // bounds at 0x50 and max_offset at 0x60, both written by gpui's prepaint each frame (checked by
 // the patcher's finders for the field and for ScrollHandle::new).
 size_t kScrollHandle = 0;
+#ifdef _WIN32
+// Windows has no viewport field in the map: the client height of Phoenix's window instead (the
+// foreground one when it is Phoenix's, else the tallest visible Zed::Window), in logical pixels.
+BOOL CALLBACK tallest_zed(HWND h, LPARAM lp) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    wchar_t cls[32];
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || !GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0)
+        return TRUE;
+    RECT r, best;
+    HWND* out = (HWND*)lp;
+    if (GetClientRect(h, &r) && (!*out || (GetClientRect(*out, &best) && r.bottom > best.bottom))) *out = h;
+    return TRUE;
+}
+float client_height_win() {
+    HWND h = GetForegroundWindow();
+    DWORD pid = 0;
+    wchar_t cls[32];
+    if (h) GetWindowThreadProcessId(h, &pid);
+    if (!h || pid != GetCurrentProcessId() || !GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) {
+        h = nullptr;
+        EnumWindows(tallest_zed, (LPARAM)&h);
+    }
+    RECT r;
+    if (!h || !GetClientRect(h, &r)) return 0;
+    UINT dpi = GetDpiForWindow(h);
+    float v = (float)(r.bottom - r.top) * 96.0f / (float)(dpi ? dpi : 96);
+    return (v >= 200 && v <= 20000) ? v : 0;
+}
+#endif
 // The window's height in logical pixels, or 0 when unknown or implausible.
 float viewport_height(const void* window) {
+#ifdef _WIN32
+    if (!kViewport) return client_height_win();
+#endif
     if (!kViewport || !window) return 0;
     float w = 0, h = 0;
     SEH_TRY {
