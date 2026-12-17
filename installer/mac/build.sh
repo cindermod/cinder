@@ -44,9 +44,9 @@ iconutil -c icns "$ICONSET" -o "$OUT/cinder.icns"
 echo "== Cinder.app (PyInstaller)"
 PYI=$OUT/pyi
 HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors
-        --hidden-import mac_takeover)
+        --hidden-import mac_takeover --hidden-import cinder_symbols)
 DATA=()
-for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py; do
+for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py cinder_symbols.py; do
     [ -f "patcher/$f" ] || continue          # mac_ui_symbols.py is optional
     DATA+=(--add-data "$REPO/patcher/$f:patcher")
     [ "$f" = mac_ui_symbols.py ] && HIDDEN+=(--hidden-import mac_ui_symbols)

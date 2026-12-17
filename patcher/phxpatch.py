@@ -13,6 +13,7 @@ import sys, bisect, hashlib, struct
 import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+import cinder_symbols   # the symbol declarations (patcher/cinder_symbols.py)
 
 
 class PatchError(Exception):
@@ -1323,17 +1324,6 @@ SYMBOLS = [
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
 ]
 
-
-# Symbols for cosmetic features: if one cannot be located, the build still succeeds (with a
-# warning) and the runtime leaves that feature off.
-OPTIONAL_SYMBOLS = {"settings_sidebar", "settings_page_vec", "settings_page_icons", "settings_page_title",
-                    "settings_set_page", "settings_page_changed", "settings_page_visible",
-                    "settings_category_header", "settings_page_dispatch",
-                    "tokio_try_current", "tokio_enter", "rust_dealloc",
-                    # a build has one of the two, see the finders
-                    "message_menu_next", "message_menu_collect",
-                    # native settings pages: used where Switch::label/description are inlined
-                    "ui_switch_inner_label", "ui_switch_inner_description"}
 
 
 def func_refs(img, func):
@@ -2664,27 +2654,21 @@ def _theme_tokens_json(img):
 
 
 SYMBOLS.append(("theme_tokens_json", _theme_tokens_json, "discord.exe"))
-OPTIONAL_SYMBOLS |= {"theme_tokens_json"}
 # Not a function: the return address of the notice renderer's shown_notice_get call.
 SYMBOLS.append(("shown_notice_render_ret", sym_shown_notice_render_ret, "discord.exe"))
-OPTIONAL_SYMBOLS |= {"shown_notice_render_ret"}
 # The chat pane's Edit and Reply commands (52 look alike: found by what their closures call).
 SYMBOLS.append(("click_msg_edit_handler", lambda img: _click_handlers(img)["edit"], "discord.exe"))
 SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["reply"], "discord.exe"))
-OPTIONAL_SYMBOLS |= {"click_msg_edit_handler", "click_msg_reply_handler"}
 # Only a field anchor (fields.py pane_composer): the function that clears the message box.
 SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
-OPTIONAL_SYMBOLS |= {"reset_composer"}
 # Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
 # under the message (MessageAccessories).
 SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))
 for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
-OPTIONAL_SYMBOLS |= {"msg_text_build", "ui_node_new_node", "ui_node_add_cached", "ui_node_keyed_element"}
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
-OPTIONAL_SYMBOLS |= {"ui_site_settings_footer"}
 
 
 def _workspace_hooks(img):
@@ -2824,8 +2808,9 @@ for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook
                    ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
-    OPTIONAL_SYMBOLS.add(_name)
-OPTIONAL_SYMBOLS |= {name for name, _, _ in _native_symbols()}
+# Which Windows symbols a build may lack (update.py: a warning, and the runtime leaves that feature
+# off) comes from the declarations (cinder_symbols.py); the pattern helpers are all optional.
+OPTIONAL_SYMBOLS = {name for name, _, _ in SYMBOLS} - set(cinder_symbols.required("w"))
 
 
 # ---------------------------------------------------------------- Linux symbols
@@ -4290,9 +4275,9 @@ def linux_fields(img):
         except PatchError as e:
             errors.append(("fields", str(e)))
     return out, errors
-LINUX_OPTIONAL_SYMBOLS = set(LINUX_NATIVE_NAMES) | set(LINUX_THEME_NAMES) | set(LINUX_MODAL_NAMES) | {"scroll_handle_new"} \
-    | set(LINUX_UI_SITES) | set(LINUX_FOOTER_NAMES) | {"click_hitbox_is_hovered"} \
-    | {f"crash_reports_gate_branch_{i}" for i in (2, 3, 4)}
+# From the declarations, like OPTIONAL_SYMBOLS. linux.py does not enforce it: every missing symbol
+# turns its feature off (cinder_symbols.py).
+LINUX_OPTIONAL_SYMBOLS = {name for name, _ in LINUX_SYMBOLS} - set(cinder_symbols.required("l"))
 
 
 def symbols(img, progress=None):

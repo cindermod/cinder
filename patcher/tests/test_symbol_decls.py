@@ -1,0 +1,173 @@
+"""The symbol declarations (patcher/cinder_symbols.py) against every registry and the runtime.
+
+No Phoenix binary is needed: this reads the patchers' registries and the runtime's sources.
+It needs the patcher's packages (numpy, pefile, capstone) to import phxpatch. Run with
+`python -m pytest patcher/tests` or, without pytest, `python patcher/tests/test_symbol_decls.py`.
+
+Checked:
+  - each platform's registry holds exactly the names declared for it (Windows: plus the pattern
+    helpers gen_native_patterns.py generates, which must not be declared);
+  - the optional and required sets each platform uses come from the declarations;
+  - every name the runtime looks up is declared, and no string in the runtime is one typo away from
+    a declared name (the check a generated C++ name header would give, without changing the
+    runtime).
+"""
+import ast, glob, os, re, sys
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(PATCHER)
+RUNTIME = os.path.join(REPO, "runtime")
+sys.path.insert(0, PATCHER)
+import cinder_symbols as C  # noqa: E402
+
+# Prefixes the runtime composes names with (snprintf "ui_%s" and the like, or string concatenation).
+PREFIXES = ("ui_site_chatbar_", "ui_site_", "ui_", "click_", "crash_reports_gate_branch_")
+# Names the runtime looks up that no patcher has declared, and why. Keep this short: each entry is a
+# feature that can never turn on.
+UNDECLARED_LOOKUPS = {
+    "listeners_push": "click_actions.cpp: no patcher finds it yet; without it plugin clicks use own_push",
+    "volume_slider_call_ret": "volumeBooster: no finder yet; 2.0.101321's call site is checked instead",
+}
+
+
+def _phxpatch():
+    import phxpatch
+    return phxpatch
+
+
+def mac_core_names():
+    """The names mac_symbols.build_map writes itself (not through native_anchors or mac_ui_symbols)."""
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map")
+    # keys of a finder's result (rest_future(img)["poll"]) are not names
+    keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
+    out = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+           and id(n) not in keys and re.fullmatch(r"[a-z][a-z0-9_]*_[a-z0-9_]+", n.value)}
+    out.discard("rest_future_size")   # a field
+    return out
+
+
+def test_declarations_are_well_formed():
+    names = [n for n, _, _ in C.DECLS]
+    assert len(names) == len(set(names)), "declared twice: " + str(sorted({n for n in names if names.count(n) > 1}))
+    for name, on, req in C.DECLS:
+        assert on and set(on) <= set("wlm"), name
+        assert set(req) <= set(on), f"{name}: required on a platform it is not on"
+        assert not C.is_pattern_helper(name), f"{name}: looks like a generated pattern helper"
+
+
+def test_windows_registry():
+    P = _phxpatch()
+    reg = [n for n, _, _ in P.SYMBOLS]
+    helpers = {n for n in reg if C.is_pattern_helper(n)}
+    assert helpers <= set(P.PATTERNS), f"helpers not from native_patterns: {sorted(helpers - set(P.PATTERNS))}"
+    assert set(reg) - helpers == set(C.declared("w")), (
+        f"registered, not declared: {sorted(set(reg) - helpers - set(C.declared('w')))}; "
+        f"declared, not registered: {sorted(set(C.declared('w')) - set(reg))}")
+    assert P.OPTIONAL_SYMBOLS == set(reg) - set(C.required("w"))
+
+
+def test_linux_registry():
+    P = _phxpatch()
+    reg = [n for n, _ in P.LINUX_SYMBOLS]
+    assert set(reg) == set(C.declared("l")), (
+        f"registered, not declared: {sorted(set(reg) - set(C.declared('l')))}; "
+        f"declared, not registered: {sorted(set(C.declared('l')) - set(reg))}")
+    assert P.LINUX_OPTIONAL_SYMBOLS == set(reg) - set(C.required("l"))
+
+
+def test_mac_registry():
+    import native_anchors
+    ui = set(_mac_ui_symbols())
+    core = mac_core_names()
+    gates = {n for n in C.declared("m") if n.startswith("crash_reports_gate_branch_")}   # crash_gate_branches(): 1..4
+    reg = ui | core | set(native_anchors.ANCHORS) | gates
+    assert reg == set(C.declared("m")), (
+        f"registered, not declared: {sorted(reg - set(C.declared('m')))}; "
+        f"declared, not registered: {sorted(set(C.declared('m')) - reg)}")
+    assert set(C.required("m")) <= core | {"crash_reports_gate_branch"}, "mac requires a symbol only optional finders give"
+
+
+def _mac_ui_symbols():
+    """mac_ui_symbols.SYMBOLS, read from the source (the module itself needs macho)."""
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_ui_symbols.py")).read())
+    node = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SYMBOLS")
+    return ast.literal_eval(node.value)
+
+
+def runtime_sources():
+    for p in glob.glob(os.path.join(RUNTIME, "**", "*"), recursive=True):
+        rel = os.path.relpath(p, RUNTIME)
+        if p.endswith((".cpp", ".mm", ".h")) and not rel.startswith(("third_party", "test", "out")):
+            yield rel, open(p, errors="replace").read()
+
+
+LOOKUP = re.compile(r'cinder_(?:symbol|symbol_opt|symbol_unchecked|symbol_head|hook)\s*\(\s*"([^"]+)"')
+LITERAL = re.compile(r'"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"')   # snake_case, at least one underscore
+WORD = re.compile(r'"([a-z][a-z0-9_]*)"')                     # also the short table entries ("div", "gift")
+FIELD = re.compile(r'cinder_field\s*\(\s*"([^"]+)"')
+
+
+def _expand(s):
+    return [s] + [p + s for p in PREFIXES]
+
+
+def _near(a, b):
+    """Edit distance at most 1 (a swap counts as 1)."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        d = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(d) == 1 or (len(d) == 2 and d[1] == d[0] + 1 and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]])
+    s, l = (a, b) if len(a) < len(b) else (b, a)
+    return any(l[:i] + l[i + 1:] == s for i in range(len(l)))
+
+
+def test_runtime_lookups_are_declared():
+    declared = {n for n, _, _ in C.DECLS}
+    bad = []
+    for rel, text in runtime_sources():
+        for name in LOOKUP.findall(text):
+            if name not in declared and name not in UNDECLARED_LOOKUPS:
+                bad.append(f"{rel}: looks up {name!r}, which no patcher declares")
+    assert not bad, "\n".join(bad)
+
+
+def test_runtime_has_no_near_miss_names():
+    declared = {n for n, _, _ in C.DECLS} | set(UNDECLARED_LOOKUPS)
+    fields = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
+    bad = []
+    for rel, text in runtime_sources():
+        for lit in set(LITERAL.findall(text)) - fields:
+            cands = _expand(lit)
+            if any(c in declared for c in cands):
+                continue
+            close = sorted({d for c in cands for d in declared if _near(c, d)})
+            if close:
+                bad.append(f"{rel}: {lit!r} is one edit from {close}")
+    assert not bad, "\n".join(bad)
+
+
+def unused_declared():
+    """Declared names no runtime source mentions (in full or after a prefix): informational."""
+    seen = set()
+    for _, text in runtime_sources():
+        for lit in WORD.findall(text):
+            seen.update(_expand(lit))
+    if "crash_reports_gate_branch" in seen:   # _2.. are composed with std::to_string
+        seen.update(f"crash_reports_gate_branch_{i}" for i in range(2, 9))
+    return [n for n, _, _ in C.DECLS if n not in seen]
+
+
+if __name__ == "__main__":  # minimal runner when pytest is not installed
+    failed = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok    {name}")
+            except AssertionError as e:
+                failed += 1
+                print(f"FAIL  {name}: {e}")
+    print("declared, no runtime lookup:", ", ".join(unused_declared()) or "none")
+    sys.exit(1 if failed else 0)
