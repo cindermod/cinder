@@ -350,6 +350,67 @@ the message, lined up with its text; when the plugin changed the accessory every
 showed the new text 0.2 s later without any input (ui_inject_set's forced frames rebuild the row:
 no cached-row staleness).
 
+## Chat bar buttons (platform/mac/ui_inject_mac.cpp)
+
+ChatBarButton API: the slot "chatbar-buttons" goes to the left of the first chat bar button drawn
+in a pass, as on Windows (ui/ui_inject.cpp's chat_hook).
+
+| symbol | mac | how it was checked |
+|---|---|---|
+| `ui_site_chatbar_gift` | 0x141e7a0 | kind 0; the only function referencing "gift-button.wrap" |
+| `ui_site_chatbar_gif` | 0x28500a8 | kind 1 |
+| `ui_site_chatbar_sticker` | 0x28510a8 | kind 2 |
+| `ui_site_chatbar_emoji` | 0x28507a8 | kind 3 |
+| `ui_site_chatbar_apps` | 0x36f07c4 | kind 4 (new on the mac; the only function referencing "apps-button", with the composer_apps_button.rs Location) |
+| `ui_site_chatbar_send` | 0x51c3830 | kind 5 |
+
+The builders are registered at startup by `register(x0 = registry, x1 = builder, w2 = kind, x3)`
+(0x52b7db4, six callers in four crates). Each site is `adrp/add x1, builder; adrp/add x3, Location;
+mov x0, x19; mov w2, #kind; bl register`. The locator starts from the gift builder, takes the first
+BL after its adr as register, and reads (x1, w2) at every register site: kinds 0..5 exactly once,
+kind 0 the gift builder. No builder has a BL caller; each is only referenced by its registration.
+The five that were already in the map had the same addresses.
+
+Builder ABI: x8 = out `Option<AnyElement>` (None = first qword 0: sticker and apps
+`str xzr, [x19]` with x19 = x8 when hidden), x0 = &ChatPaneView (emoji reads `[x0, #0x1590]`),
+x1 = props (each builder tests a visibility bit at +0x2b..+0x2f), x2 = Window*, x3 = &Context with
+`[x3]` = App* (gif: `ldr x23, [x3]; mov x0, x2; mov x1, x23; bl`). There are no stack arguments
+(`_arm_args`), so Windows' (rcx out, rdx, r8, r9, stack 0) is x8, x0..x3 in the same order. The
+hooks enter through mac_sret_entry and call the original through mac_sret_thunk (six of the 16
+entries). A kind not above the last one seen on the thread starts a new pass, so the placement
+does not depend on gift being called first. The draft reading and writing of Windows' chat_hook
+(DraftStore, insertTextIntoChatInputBox) and modal_capture are **not ported**.
+
+## Clicks on plugin elements (ui_inject_add_press, platform/mac/ui_inject_mac.cpp)
+
+| symbol / field | mac | how it was checked |
+|---|---|---|
+| `click_hitbox_is_hovered` | 0xa0f0998 | `Hitbox::is_hovered(x0 = &Hitbox, x1 = Window*) -> bool`: `ldr x8, [x0]; ldr x9, [x1, #0x1c00]; cbz x9; ldr x9, [x1, #0x1c08]; cmp x9, x8`, the Windows body (`cmp [rdx+0x1c00],1 ... [rdx+0x1c08]`). Of the functions with that start, it has the most callers (890). Listeners call it with `mov x0, x3; mov x1, x4`. |
+| `listeners_mouse_down` (field) | 0x198 | Interactivity's mouse-down `Vec<Box<dyn Fn>>` {cap, ptr, len}. Phoenix pushes inline: `ldr x24, [x0, #0x1a8]; ldr x8, [x0, #0x198]; cmp; b.ne; add x0, x22, #0x198; bl grow_one; ldr x8, [x22, #0x1a0]; add x8, x8, x24, lsl #4; adrp/add vtable; stp data, vtable, [x8]` (e.g. 0x95eca84). The listeners that read the button (`ldrb [x1, #0x10]`) are pushed to 0x198 and 0x1b0 only, the Windows mouse-down and mouse-up offsets. |
+| `app_propagate` (field) | 0x5e8 | `cx.stop_propagation()`: `strb wzr, [app, #0x5e8]` in 231 listeners (Windows +0x5f0). |
+
+Listener ABI, from the listener bodies: `call(x0 = data, x1 = &MouseDownEvent, w2 = phase (Bubble
+0: `tbnz w2, #0, skip`), x3 = &Hitbox, x4 = Window*, x5 = App*)`. Event button at +0x10
+(`ldrb w8, [x1, #0x10]; sub w9, w8, #2; cmp w8, #1; csel`: Left 2, Right 3, Middle 4, as on
+Windows). The vtable is `{drop, size, align, call_once, call_mut, call}` (Phoenix's ZST closures
+have drop 0, size 0, align 1). Cinder pushes a zero-sized closure whose data pointer is the click
+id, growing the Vec with `rust_alloc`/`rust_dealloc` (cap 4, then doubling). Interactivity is at
+Div+8, as in the native page. Hovers (onMouseEnter/Leave, the mouse-move list) are **not wired**
+on the mac.
+
+**Checked live** in cinder forge #general with a local test plugin that rendered the
+"chatbar-buttons" slot with a ChatBarButton ("CT"). The button was drawn left of the gift button,
+and a left click ran its onClick: "ui: press on plugin element 67", the plugin's log line and a
+toast. A second click worked once a frame had been drawn. In the ssh test session the display link
+does not run, so hitboxes stay from the last drawn frame until `draw`. Phoenix's gift button,
+next to it, did not react (propagation stopped). The right click (onContextMenu) is **not checked**:
+the debug `rclick` event was delivered at another position.
+
+ChatButtons.js itself draws nothing on the mac yet: `chatProps()` needs the channel from
+ChannelStore, and the stores only get the cached guilds' channels after Cinder's IDENTIFY rewrite
+(cinder/stores.js), which needs a gateway send hook the mac does not have. With the partial READY,
+cinder forge's channels are missing, so chatProps returns null and no button is drawn.
+
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
 Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:
@@ -406,9 +467,11 @@ They were out of this task's three priority groups and were **not attempted**:
   `user_profile_open`, `slider_new`. (`toast_show`, `theme_current`, `smolstr_new`, `paint_svg` and the
   notice symbols are mapped now: see Toasts, Notices and Inline decorations; `header_time_build`
   and `member_row_a/b/c` too.)
-* Chat / messages: `autocomplete_enter`, `chat_pane_type_id`, `click_hitbox_is_hovered`,
+* Chat / messages: `autocomplete_enter`, `chat_pane_type_id`,
   `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
-  `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`, `ui_site_chatbar_apps`.
+  `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`.
+  (`click_hitbox_is_hovered` and the `ui_site_chatbar_*` builders, apps included, are mapped now:
+  see Chat bar buttons.)
 * Members / profile / voice: `profile_roles_count`,
   `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
 * Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
