@@ -24,7 +24,7 @@ bool inject(const std::string& frame) {
 }
 
 struct Register {
-    Register() { msglog_set_injector(&inject); }
+    Register() { msglog_set_injector(&inject, &gateway_can_inject); }
 } g_register;
 
 } // namespace

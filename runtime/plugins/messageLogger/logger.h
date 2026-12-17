@@ -35,9 +35,10 @@ MsgLogMenuState msglog_menu_state(const std::string& id);
 // is needed: without the paint hook the highlight is index.tsx's label).
 std::string msglog_toggle_highlight(const std::string& id);
 // Forgets the logged history at once (the drawn history and label go on the next draw). A deleted
-// message should leave the chat: returns the MESSAGE_DELETE to inject. An edited one needs a frame
-// only if the editsInContent fallback wrote its history into the content. "" if none.
-std::string msglog_clear_history(const std::string& id);
+// message leaves the chat where Cinder can inject frames (can_remove): returns the MESSAGE_DELETE.
+// Elsewhere (macOS) it only loses its edit history and stays marked deleted. An edited one needs a
+// frame only if the editsInContent fallback wrote its history into the content. "" if none.
+std::string msglog_clear_history(const std::string& id, bool can_remove = true);
 // Cached messages of a channel that are deleted or have edit history (Vencord: the channel menu's
 // "Clear Message Log" shows when there are any).
 std::vector<std::string> msglog_history_ids(const std::string& channel_id);
@@ -60,4 +61,4 @@ std::string msglog_entries_json(const std::string& channel_id);
 std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body);
 // Sends a frame to Phoenix as if the gateway had sent it (native.cpp on Windows; none on macOS,
 // where clearing a deleted message's history forgets it but cannot take the row away).
-void msglog_set_injector(bool (*fn)(const std::string& frame));
+void msglog_set_injector(bool (*inject)(const std::string& frame), bool (*can_inject)());
