@@ -43,7 +43,8 @@ iconutil -c icns "$ICONSET" -o "$OUT/cinder.icns"
 
 echo "== Cinder.app (PyInstaller)"
 PYI=$OUT/pyi
-HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors)
+HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors
+        --hidden-import mac_takeover)
 DATA=()
 for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py; do
     [ -f "patcher/$f" ] || continue          # mac_ui_symbols.py is optional
@@ -53,7 +54,7 @@ done
 "$PY" -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name Cinder --target-arch arm64 \
     --osx-bundle-identifier dev.inimi.cinder --icon "$OUT/cinder.icns" \
     --distpath "$PYI/dist" --workpath "$PYI/build" --specpath "$PYI" \
-    --paths "$REPO/patcher" "${HIDDEN[@]}" "${DATA[@]}" \
+    --paths "$REPO/patcher" --paths "$REPO/launcher" "${HIDDEN[@]}" "${DATA[@]}" \
     --exclude-module tkinter --exclude-module matplotlib \
     "$REPO/launcher/cinder_mac.py"
 APP=$OUT/Cinder.app
@@ -67,6 +68,32 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$P"
 plutil -replace CFBundleVersion -string "$VERSION" "$P"
 plutil -replace LSMinimumSystemVersion -string 13.0 "$P"
 plutil -replace NSHumanReadableCopyright -string "Cinder: plugins for Discord's new desktop app" "$P"
+# Cinder Link: the discord:// handler ("Open Cinder when Discord opens"). The CinderUI binary again;
+# its bundle id makes it hand the URL to Cinder.app and quit. No Dock icon (LSUIElement).
+LINK="$APP/Contents/Helpers/Cinder Link.app"
+mkdir -p "$LINK/Contents/MacOS" "$LINK/Contents/Resources"
+cp "$OUT/CinderUI" "$LINK/Contents/MacOS/CinderLink"
+cp "$OUT/cinder.icns" "$LINK/Contents/Resources/cinder.icns"
+cat > "$LINK/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>CinderLink</string>
+  <key>CFBundleIdentifier</key><string>dev.inimi.cinder.link</string>
+  <key>CFBundleName</key><string>Cinder Link</string>
+  <key>CFBundleIconFile</key><string>cinder.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>Discord link</string>
+    <key>CFBundleURLSchemes</key><array><string>discord</string></array>
+  </dict></array>
+</dict></plist>
+EOF
+codesign --force --sign - "$LINK"
 codesign --force --deep --sign - "$APP"
 
 echo "== Cinder Installer.app"

@@ -243,3 +243,64 @@ if __name__ == "__main__":   # without pytest
     for n, f in tests:
         f(*([pathlib.Path(tempfile.mkdtemp())] if inspect.signature(f).parameters else []))
     print(f"{len(tests)} passed")
+
+
+# ---------------------------------------------------------------- one Discord (takeover)
+
+def test_launch_command_puts_urls_last():
+    cmd = cm.launch_command("/b/Discord.app", "/b/libcinder.dylib", {}, ["--x"], ["discord://a"])
+    assert cmd[-3:] == ["YES", "--x", "discord://a"]
+
+
+def test_activate_command():
+    assert cm.activate_command("/b/Discord.app") == ["/usr/bin/open", "-a", "/b/Discord.app"]
+    assert cm.activate_command("/b/Discord.app", ["discord://a"])[-1] == "discord://a"
+
+
+def test_copy_environment_adds_the_dylib():
+    info = {"CFBundleIdentifier": "com.hnc.Discord", "LSEnvironment": {"MallocNanoZone": "0"}}
+    new = cm.copy_environment(info, "/b/libcinder.dylib")
+    assert new["LSEnvironment"] == {"MallocNanoZone": "0", "DYLD_INSERT_LIBRARIES": "/b/libcinder.dylib"}
+    assert info["LSEnvironment"] == {"MallocNanoZone": "0"}   # not changed in place
+    assert cm.copy_environment({}, "/x")["LSEnvironment"] == {"DYLD_INSERT_LIBRARIES": "/x"}
+
+
+def test_app_of():
+    assert cm.app_of("/b/phoenix-2.0.1/Discord.app/Contents/MacOS/Discord") == "/b/phoenix-2.0.1/Discord.app"
+    assert cm.app_of("/b/other") is None
+
+
+def test_parse_args_urls_and_takeover():
+    a = cm.parse_args(["-psn_0_1", "discord://-/channels/@me", "--", "--start-minimized"])
+    assert a.urls == ["discord://-/channels/@me"] and a.discord_args == ["--start-minimized"]
+    assert not a.stock and a.takeover is None and not a.redirect_watch
+    a = cm.parse_args(["--takeover", "on", "--app", "/x/Cinder.app"])
+    assert a.takeover == "on" and a.app == "/x/Cinder.app"
+    assert cm.parse_args(["--stock"]).stock and cm.parse_args(["--redirect-watch"]).redirect_watch
+
+
+def test_start_patched_brings_a_running_copy_forward(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 0})())
+    build = str(tmp_path / "builds" / "phoenix-2.0.2")
+    old = str(tmp_path / "builds" / "phoenix-2.0.1" / "Discord.app")
+    monkeypatch.setattr(cm, "running_copy_list", lambda out: [(7, old + "/Contents/MacOS/Discord")])
+    cm.start_patched(build, ["--x"], ["discord://a"])
+    assert ran == [["/usr/bin/open", "-a", old, "discord://a"]]   # no second instance, no new env
+
+    ran.clear()
+    monkeypatch.setattr(cm, "running_copy_list", lambda out: [])
+    monkeypatch.setattr(cm, "SAVED_STATE", str(tmp_path / "saved"))
+    cm.start_patched(build, [], ["discord://a"])
+    assert ran[0][:2] == ["/usr/bin/open", "-n"] and ran[0][-1] == "discord://a"
+
+
+def test_stock_start_lets_the_watcher_pass_it(monkeypatch, tmp_path):
+    ran, allowed = [], []
+    monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(cm.takeover, "allow_stock", lambda *a: allowed.append(1))
+    host = str(tmp_path / "Discord.app")
+    os.makedirs(host)
+    monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
+    cm.start_stock(["discord://a"])
+    assert allowed and ran == [["/usr/bin/open", "-a", host, "discord://a"]]

@@ -15,9 +15,16 @@
 //      Open Settings button, and goes on by itself once the user has allowed Cinder. Nothing works
 //      around the protection. This app itself never reads Discord's folder (only Cinder.app does,
 //      so Cinder is the one app to allow), and on success it shows Cinder.app in Finder.
-// Uninstall removes ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
+//   5. "Open Cinder when Discord opens" (on by default): runs `Cinder --takeover on` (or off), see
+//      launcher/mac_takeover.py: discord:// links go to Cinder Link, Discord's Dock tile and login
+//      item open Cinder, and a LaunchAgent sends any other start of stock Discord to Cinder.
+// Uninstall runs `Cinder --takeover off` (puts all of that back), then removes
+// ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
-// "Also delete my settings" is ticked. The official Discord app is never touched.
+// "Also delete my settings" is ticked. Discord's app bundles are never touched.
+//
+// The same binary is Cinder.app/Contents/Helpers/Cinder Link.app (bundle id dev.inimi.cinder.link),
+// the discord:// handler: it passes the URL to Cinder.app and quits.
 //
 // The same binary ships inside Cinder.app as CinderUI, the launcher's dialogs:
 //   --progress --pid N --text T          progress window until pid N exits (reads progress.txt)
@@ -25,7 +32,8 @@
 //   --wait-access --text T --ok L --url U [--reveal APP]   "needs your OK" window; exit 1 on Cancel
 // Build and test helpers:
 //   --render-icon out.png                the Cinder icon, 1024 px
-//   --install [--yes] [--dock] [--direct] | --uninstall [--yes] [--purge] | --launch | --status
+//   --install [--yes] [--dock] [--direct] [--takeover|--no-takeover] | --uninstall [--yes] [--purge]
+//   | --launch | --status
 //     the window's actions without the window (--yes: quit a running Cinder Discord unasked;
 //     --direct: run the first build as this process's child, not through LaunchServices).
 import AppKit
@@ -52,6 +60,12 @@ let userApps = home + "/Applications"
 let installedApp = userApps + "/Cinder.app"
 let discordRoot = home + "/Library/Application Support/discord"
 let stockHosts = ["/Applications/Discord.app", home + "/Applications/Discord.app"]
+let cinderExe = installedApp + "/Contents/MacOS/Cinder"
+let linkApp = installedApp + "/Contents/Helpers/Cinder Link.app"
+let takeoverState = cinderHome + "/takeover.json"
+let agentLabel = "dev.inimi.cinder.redirect"
+let agentPlist = home + "/Library/LaunchAgents/" + agentLabel + ".plist"
+let lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 let fm = FileManager.default
 
 func exists(_ p: String) -> Bool { fm.fileExists(atPath: p) }
@@ -188,6 +202,24 @@ func removeFromDock() {
     if kept.count != items.count { setDockItems(kept) }
 }
 
+// MARK: - Open Cinder when Discord opens (launcher/mac_takeover.py does the work)
+
+func takeoverEnabled() -> Bool {
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: takeoverState)),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+    return o["enabled"] as? Bool ?? false
+}
+
+/// The redirect watcher runs from Cinder.app: stop it before the app is replaced or removed.
+func stopWatcher() { runTool("/bin/launchctl", ["bootout", "gui/\(getuid())/\(agentLabel)"]) }
+
+/// `Cinder --takeover on|off`. Returns (ok, its report lines).
+func setTakeover(_ on: Bool) -> (Bool, String) {
+    guard exists(cinderExe) else { return (false, "Cinder is not installed") }
+    let (rc, out) = runTool(cinderExe, ["--takeover", on ? "on" : "off"])
+    return (rc == 0, out.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
 // MARK: - work (runs on a worker thread)
 
 struct Reporter {
@@ -218,7 +250,7 @@ func readProgress() -> (Int, String)? {
 }
 
 /// Result text: prefix "!" marks an error, "+" a success.
-func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
+func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter) -> String {
     guard let payload = payloadApp() else { return "!This installer has no Cinder app in it." }
     r.status("Copying Cinder...")
     let stage = cinderHome + "/install.tmp", old = cinderHome + "/install.old"
@@ -237,6 +269,7 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     // The main executable carries the ad-hoc signature, so equal bytes mean the same code identity.
     let exe = "/Contents/MacOS/Cinder"
     let sameCode = fm.contentsEqual(atPath: installedApp + exe, andPath: fresh + exe)
+    stopWatcher()   // it runs from the old Cinder.app; --takeover on starts the new one
     if exists(installedApp) {
         do {
             try fm.createDirectory(atPath: old, withIntermediateDirectories: true)
@@ -252,8 +285,17 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
     }
     try? fm.removeItem(atPath: old)
     try? fm.removeItem(atPath: stage)
-    runTool("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
-            ["-f", installedApp])
+    runTool(lsregisterPath, ["-f", installedApp])
+    if exists(linkApp) { runTool(lsregisterPath, ["-f", linkApp]) }
+    // Before the first build, which may wait for the user's OK in System Settings: the choice holds
+    // even if this window is closed while it waits. nil (command line without the flag): as it was.
+    var takeoverNote = ""
+    if let on = takeover ?? (takeoverEnabled() ? true : nil) {
+        r.status(on ? "Setting Discord to open Cinder..." : "Setting Discord to open by itself...")
+        let (ok, out) = setTakeover(on)
+        if !ok { takeoverNote = " (\"Open Cinder when Discord opens\" did not fully apply: "
+                 + out.split(separator: "\n").joined(separator: "; ") + ")" }
+    }
     if dock { r.status("Adding Cinder to the Dock..."); addToDock() }
     // Cinder is ad-hoc signed: a new build has a new code requirement, and macOS keeps answering
     // from the old build's entry ("Failed to match existing code requirement"), even if the user
@@ -277,7 +319,8 @@ func doInstall(dock: Bool, direct: Bool = false, _ r: Reporter) -> String {
         if attempt >= 2 || readResult()?.0 != "blocked" || exists(waitCancelPath)
             || Date().timeIntervalSince(start) > 9 * 60 { break }
     }
-    return firstBuildOutcome(dock: dock)
+    let outcome = firstBuildOutcome(dock: dock)
+    return outcome + takeoverNote
 }
 
 /// One `Cinder --build-only` run, shown step by step. Non-nil: the final result text already.
@@ -341,10 +384,19 @@ func firstBuildOutcome(dock: Bool) -> String {
 }
 
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
+    r.status("Giving Discord back its Dock tile, links and login item...")
+    var failed: [String] = []
+    if exists(cinderExe) {
+        let (ok, out) = setTakeover(false)
+        if !ok { failed.append("Open Cinder when Discord opens (\(out.split(separator: "\n").joined(separator: "; ")))") }
+    }
+    stopWatcher()   // also when Cinder.app is already gone
+    if exists(agentPlist) { try? fm.removeItem(atPath: agentPlist) }
+    if exists(linkApp) { runTool(lsregisterPath, ["-u", linkApp]) }
     r.status("Removing Cinder...")
     removeFromDock()
-    var failed: [String] = []
-    for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old"]
+    for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old",
+              cinderHome + "/takeover", cinderHome + "/stock-allowed"]
         where exists(p) {
         do { try fm.removeItem(atPath: p) } catch { failed.append(p) }
     }
@@ -353,7 +405,7 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
         do { try fm.removeItem(atPath: cinderHome) } catch { failed.append(cinderHome) }
     }
     if !failed.isEmpty { return "!Some files could not be removed: " + failed.joined(separator: ", ") }
-    return "+Cinder is uninstalled. Discord itself was not changed."
+    return "+Cinder is uninstalled. Discord opens by itself again."
 }
 
 func launchCinder() -> Bool {
@@ -444,12 +496,12 @@ func snapshot(_ content: NSView, _ path: String) {
 
 // MARK: - installer window
 
-enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge, settings }
+enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge, settings, takeover }
 
 final class InstallerView: FlippedView {
     var rects: [Btn: NSRect] = [:]
     var hot: Btn? = nil, down: Btn? = nil
-    var busy = false, dock = false, purge = false
+    var busy = false, dock = false, purge = false, takeover = true
     var waiting = false   // Cinder is blocked and waits for the user's OK in System Settings
     var status = "", statusError = false, statusOK = false
     var pct = -1, tick = 0
@@ -460,6 +512,7 @@ final class InstallerView: FlippedView {
         super.init(frame: frame)
         refresh()
         dock = !inDock() && installed == nil
+        takeover = installed == nil ? true : takeoverEnabled()   // on by default for a new install
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow,
                                                                .inVisibleRect, .cursorUpdate], owner: self))
     }
@@ -515,6 +568,9 @@ final class InstallerView: FlippedView {
         button(.uninstall, "Uninstall", kDanger, kDangerHot)
         button(.launch, "Start Cinder", kButton, kButtonHot)
         y += bh + 14
+        rects[.takeover] = NSRect(x: m, y: y, width: w - 2 * m, height: 26)
+        check(.takeover, takeover, "Open Cinder when Discord opens (Dock, Spotlight, links, login)")
+        y += 30
         rects[.dock] = NSRect(x: m, y: y, width: 250, height: 26)
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
@@ -537,8 +593,8 @@ final class InstallerView: FlippedView {
         var st = status
         if st.isEmpty {
             st = CommandLine.arguments.contains("--uninstall-mode")
-                ? "Click Uninstall to remove Cinder. Discord itself is never changed."
-                : "Cinder installs for your Mac user only. The official Discord app is never changed."
+                ? "Click Uninstall to remove Cinder. Discord opens by itself again."
+                : "Cinder installs for your Mac user only. Discord's own app files are never changed."
         }
         let sc = statusError ? kDangerHot : statusOK ? kOk : (status.isEmpty ? kMuted : kText)
         let font = NSFont.systemFont(ofSize: 13)
@@ -601,6 +657,7 @@ final class InstallerView: FlippedView {
         case .launch:
             if !launchCinder() { setStatus("!Could not start Cinder.") } else { NSApp.terminate(nil) }
         case .dock: dock.toggle()
+        case .takeover: takeover.toggle()
         case .purge: purge.toggle()
         case .settings: openPrivacySettings(reveal: installedApp)
         }
@@ -659,12 +716,12 @@ final class InstallerView: FlippedView {
             self.tick += 1
             self.needsDisplay = true
         }
-        let dockOn = dock, purgeOn = purge
+        let dockOn = dock, purgeOn = purge, takeoverOn = takeover
         let rep = Reporter(status: { s in DispatchQueue.main.async { self.status = s; self.needsDisplay = true } },
                            percent: { p in DispatchQueue.main.async { self.pct = p; self.needsDisplay = true } },
                            blocked: { b in DispatchQueue.main.async { self.setWaiting(b) } })
         Thread.detachNewThread {
-            let result = install ? doInstall(dock: dockOn, rep) : doUninstall(purge: purgeOn, rep)
+            let result = install ? doInstall(dock: dockOn, takeover: takeoverOn, rep) : doUninstall(purge: purgeOn, rep)
             DispatchQueue.main.async {
                 self.busy = false
                 self.timer?.invalidate()
@@ -687,7 +744,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func applicationDidFinishLaunching(_ n: Notification) {
         makeMenu()
-        view = InstallerView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        view = InstallerView(frame: NSRect(x: 0, y: 0, width: 600, height: 430))
         window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Cinder Installer"
@@ -695,8 +752,8 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = kBg
-        let content = BgView(frame: NSRect(x: 0, y: 0, width: 600, height: 428))
-        view.frame = NSRect(x: 0, y: 28, width: 600, height: 400)
+        let content = BgView(frame: NSRect(x: 0, y: 0, width: 600, height: 458))
+        view.frame = NSRect(x: 0, y: 28, width: 600, height: 430)
         view.autoresizingMask = [.height]
         content.addSubview(view)
         window.setContentSize(content.frame.size)
@@ -896,6 +953,29 @@ func renderIcon(_ path: String) -> Int32 {
     return 0
 }
 
+// MARK: - Cinder Link: the discord:// handler
+
+/// Cinder.app/Contents/Helpers/Cinder Link.app runs this binary. LaunchServices hands it discord://
+/// URLs; it passes them to Cinder.app (which gives them to the running Discord or starts one) and quits.
+final class LinkDelegate: NSObject, NSApplicationDelegate {
+    var urls: [String] = []
+    func application(_ application: NSApplication, open urls: [URL]) {
+        self.urls += urls.map { $0.absoluteString }.filter { $0.lowercased().hasPrefix("discord://") }
+    }
+    func applicationDidFinishLaunching(_ n: Notification) {
+        // Links arrive right after launch (or with it); give them a moment, then hand over once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            let cinder = ((Bundle.main.bundlePath as NSString).deletingLastPathComponent as NSString)
+                .deletingLastPathComponent as NSString
+            let app = cinder.deletingLastPathComponent   // .../Cinder.app/Contents/Helpers/X.app -> Cinder.app
+            var args = ["-n", app]
+            if !self.urls.isEmpty { args += ["--args"] + self.urls }
+            runTool("/usr/bin/open", args)
+            NSApp.terminate(nil)
+        }
+    }
+}
+
 // MARK: - command line (tests, build)
 
 func runCLI() -> Int32 {
@@ -910,6 +990,8 @@ func runCLI() -> Int32 {
         print("this installer: \(payloadApp().flatMap(bundleVersion) ?? "no payload")")
         print("in dock: \(inDock())")
         print("cinder discord pids: \(cinderDiscordPids())")
+        print("open cinder when discord opens: \(takeoverEnabled())")
+        if exists(cinderExe) { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
         return 0
     }
     if flag("--launch") {
@@ -922,13 +1004,21 @@ func runCLI() -> Int32 {
         if !flag("--yes") { return finish("!Discord is running with Cinder; quit it first or pass --yes.") }
         if !quitCinderDiscord() { return finish("!Discord with Cinder could not be closed.") }
     }
-    return finish(install ? doInstall(dock: flag("--dock"), direct: flag("--direct"), rep) : doUninstall(purge: flag("--purge"), rep))
+    let takeover: Bool? = flag("--takeover") ? true : flag("--no-takeover") ? false : nil
+    return finish(install ? doInstall(dock: flag("--dock"), takeover: takeover, direct: flag("--direct"), rep)
+                          : doUninstall(purge: flag("--purge"), rep))
 }
 
 // MARK: - main
 
 setvbuf(stdout, nil, _IOLBF, 0)
-if let out = arg("--render-icon") {
+if Bundle.main.bundleIdentifier == "dev.inimi.cinder.link" {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let d = LinkDelegate()
+    app.delegate = d
+    app.run()
+} else if let out = arg("--render-icon") {
     exit(renderIcon(out))
 } else if flag("--install") || flag("--uninstall") || flag("--launch") || flag("--status") {
     exit(runCLI())
