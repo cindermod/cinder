@@ -14,6 +14,7 @@ export default definePlugin({
     name: "VoiceDownload",
     description: "Adds a download to voice messages. (Opens a new browser tab)",
     authors: [Devs.puv],
+    tags: ["Voice", "Media"],
 
     contextMenus: {
         message(children, { message }) {

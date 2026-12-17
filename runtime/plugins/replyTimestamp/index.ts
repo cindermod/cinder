@@ -13,4 +13,5 @@ export default definePlugin({
     name: "ReplyTimestamp",
     description: "Shows a timestamp on replied-message previews",
     authors: [Devs.Kyuuhachi],
+    tags: ["Chat", "Appearance"],
 });
