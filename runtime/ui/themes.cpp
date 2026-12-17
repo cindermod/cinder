@@ -612,6 +612,16 @@ bool themes_init(uint8_t* exe) {
 
 bool themes_ready() { return g_ready; }
 
+// Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
+static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {
+    SEH_TRY {
+        uint32_t* t = table_of(tag, p, false);
+        return t ? t[idx] : fallback;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return fallback;
+    }
+}
+
 uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     if (!g_ready || !app || !name) return fallback;
     auto it = g_token_idx.find(name);
@@ -619,12 +629,7 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     uint64_t tag = 0;
     uint8_t* p = nullptr;
     if (!current_handle(app, tag, p)) return fallback;
-    SEH_TRY {
-        uint32_t* t = table_of(tag, p, false);
-        return t ? t[it->second] : fallback;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        return fallback;
-    }
+    return read_token(tag, p, (size_t)it->second, fallback);
 }
 
 void themes_reload() {

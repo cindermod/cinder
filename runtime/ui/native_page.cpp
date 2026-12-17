@@ -839,7 +839,7 @@ bool scroll_read(const uint8_t* h, float v[3]) {
     memcpy(&y, off + 0x1c, 4);
     memcpy(&bh, h + 0x5c, 4);
     memcpy(&my, h + 0x64, 4);
-    v[0] = std::min(std::max(-y, 0.0f), std::max(my, 0.0f));
+    v[0] = (std::min)((std::max)(-y, 0.0f), (std::max)(my, 0.0f));
     v[1] = bh;
     v[2] = my;
     return true;
@@ -873,7 +873,7 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
     float y = v[0], h = v[1], max = v[2];
     if (max < 1 || h < 40) return;
     const float inset = 4, track = h - 2 * inset;
-    float th = std::max(32.0f, track * h / (h + max));
+    float th = (std::max)(32.0f, track * h / (h + max));
     if (th >= track) return;
     DivBuf thumb;
     fn<DivNew>(F_DIV)(thumb.b, &kLoc);
@@ -1443,7 +1443,7 @@ void plugin_modal(DivBuf& root, const PluginDef& p, size_t i) {
         // The modal layer's box has no definite height, so a fraction would not limit it: the
         // window's own height, less room for the backdrop above and below.
         float vh = viewport_height(g_window);
-        if (vh > 0) put_len(S + kMaxHeight, 0, std::max(240.0f, vh - 96.0f));
+        if (vh > 0) put_len(S + kMaxHeight, 0, (std::max)(240.0f, vh - 96.0f));
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
     }
