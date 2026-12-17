@@ -1942,42 +1942,24 @@ def click_hitbox_is_hovered(c):
     return _top(cands, "click_hitbox_is_hovered", ratio=2.0, floor=50)
 
 
-@_cached
-def _listener_fields(c):
-    """(mouse-down listeners Vec offset in Interactivity, App's propagate_event byte), read out of
-    the mouse listeners that call click_hitbox_is_hovered. Listeners are `Box<dyn Fn>` called as
-    (x0 = data, x1 = &event, w2 = phase (Bubble 0), x3 = &Hitbox, x4 = Window*, x5 = App*), and
-    stop propagation with `strb wzr, [app, #P]` (P = 0x5e8 here, 0x5f0 on Windows: App moved by 8,
-    like its pending-update counter). Their vtables are pushed inline:
-    `ldr xL, [xI, #V+0x10]; ldr x8, [xI, #V]; cmp; b.ne; add x0, xI, #V; bl grow_one;
-    ldr x8, [xI, #V+8]; add x8, x8, xL, lsl #4; adrp/add vtable; stp data, vtable, [x8]` (a Vec
-    {cap, ptr, len} of 16-byte items, as on Windows). Listeners reading the button ([x1, #0x10],
-    MouseButton: Left 2, Right 3) go to two Vecs, 0x198 and 0x1b0 here, the same offsets as Windows'
-    mouse-down (0x198) and mouse-up (0x1b0); mouse-down is the lower one, as on Windows."""
-    H = click_hitbox_is_hovered(c)
-    stop = Counter()
-    button = set()
-    for f in c.caller_funcs(H):
-        ins = c.ins(f)
-        app = {m.group(1) for x in ins[:24] if x.mnemonic == "mov" for m in [re.match(r"^(x\d+), x5$", x.op_str)] if m}
-        for x in ins:
-            m = re.match(r"^wzr, \[(x\d+), #(0x[0-9a-f]+)\]$", x.op_str)
-            if x.mnemonic == "strb" and m and m.group(1) in app:
-                stop[int(m.group(2), 16)] += 1
-        if any(x.mnemonic == "ldrb" and x.op_str.endswith("[x1, #0x10]") for x in ins[:60]):
-            button.add(f)
-    if not stop:
-        raise M.MachOError("listener fields: no stop_propagation store")
-    prop = stop.most_common(1)[0][0]
-    vtab = set()
+def _listener_vtables(c, funcs):
+    """{listener: {vtable}}: the `Box<dyn Fn>` vtables {drop, size, align, call_once, call_mut, call}
+    whose call slots hold one of funcs."""
+    out = {}
     for sec, q in c.img.qwords():
-        m = np.isin(q, np.array(sorted(button), dtype=np.uint64))
+        m = np.isin(q, np.array(sorted(funcs), dtype=np.uint64))
         for i in np.nonzero(m)[0].tolist():
             for k in (3, 4, 5):
                 if i >= k and c.qword(sec + (i - k) * 8 + 16) in (1, 2, 4, 8, 16):
-                    vtab.add(sec + (i - k) * 8)
+                    out.setdefault(int(q[i]), set()).add(sec + (i - k) * 8)
+    return out
+
+
+def _listener_vecs(c, vtables):
+    """Counter {Interactivity offset: pushes} of the inline Vec pushes storing one of vtables:
+    `add x0, xI, #V; bl grow_one; ldr x8, [xI, #V+8]; ...; adrp/add vtable; stp data, vtable`."""
     vecs = Counter()
-    for v in vtab:
+    for v in vtables:
         for s in c.img.refs(v):
             ins = c.img.disasm(s - 0x24, s + 0x10)
             pre = [x for x in ins if x.address < s]
@@ -1987,10 +1969,53 @@ def _listener_fields(c):
                     off = int(m.group(2), 16)
                     if any(y.mnemonic == "ldr" and y.op_str == f"x8, [{m.group(1)}, #{off + 8:#x}]" for y in pre):
                         vecs[off] += 1
+    return vecs
+
+
+@_cached
+def _listener_fields(c):
+    """(mouse-down listeners Vec offset in Interactivity, App's propagate_event byte, mouse-move
+    listeners Vec offset), read out of the mouse listeners that call click_hitbox_is_hovered.
+    Listeners are `Box<dyn Fn>` called as (x0 = data, x1 = &event, w2 = phase (Bubble 0), x3 =
+    &Hitbox, x4 = Window*, x5 = App*), and stop propagation with `strb wzr, [app, #P]` (P = 0x5e8
+    here, 0x5f0 on Windows: App moved by 8, like its pending-update counter). Their vtables are
+    pushed inline: `ldr xL, [xI, #V+0x10]; ldr x8, [xI, #V]; cmp; b.ne; add x0, xI, #V; bl grow_one;
+    ldr x8, [xI, #V+8]; add x8, x8, xL, lsl #4; adrp/add vtable; stp data, vtable, [x8]` (a Vec
+    {cap, ptr, len} of 16-byte items, as on Windows). Listeners reading the button ([x1, #0x10],
+    MouseButton: Left 2, Right 3) go to two Vecs, 0x198 and 0x1b0 here, the same offsets as Windows'
+    mouse-down (0x198) and mouse-up (0x1b0); mouse-down is the lower one, as on Windows.
+    Mouse-move: gpui's Interactivity keeps down, up, pressure, move and scroll-wheel listeners in
+    that order, 0x18 apart. The listeners that read the event's position (`ldp s0, s1, [event]`)
+    and no button are pushed to two Vecs, 0x1e0 and 0x1f8 here (the same closures go to both):
+    move is the lower one and must be mouse-up + 0x30 (Windows: 0x1e0, mouse-up 0x1b0)."""
+    H = click_hitbox_is_hovered(c)
+    stop = Counter()
+    button = set()
+    position = set()
+    for f in c.caller_funcs(H):
+        ins = c.ins(f)
+        app = {m.group(1) for x in ins[:24] if x.mnemonic == "mov" for m in [re.match(r"^(x\d+), x5$", x.op_str)] if m}
+        for x in ins:
+            m = re.match(r"^wzr, \[(x\d+), #(0x[0-9a-f]+)\]$", x.op_str)
+            if x.mnemonic == "strb" and m and m.group(1) in app:
+                stop[int(m.group(2), 16)] += 1
+        if any(x.mnemonic == "ldrb" and x.op_str.endswith("[x1, #0x10]") for x in ins[:60]):
+            button.add(f)
+            continue
+        ev = {m.group(1) for x in ins[:24] if x.mnemonic == "mov" for m in [re.match(r"^(x\d+), x1$", x.op_str)] if m}
+        if any(x.mnemonic == "ldp" and re.match(rf"^s0, s1, \[({'|'.join(ev) or 'x1'})\]$", x.op_str) for x in ins[:40]):
+            position.add(f)
+    if not stop:
+        raise M.MachOError("listener fields: no stop_propagation store")
+    prop = stop.most_common(1)[0][0]
+    vecs = _listener_vecs(c, {v for vs in _listener_vtables(c, button).values() for v in vs})
     offs = sorted(o for o, n in vecs.items() if n >= 3)
     if len(offs) != 2 or offs[1] - offs[0] != 0x18:
         raise M.MachOError(f"listener fields: button listener Vecs at {[(hex(o), n) for o, n in vecs.items()]}")
-    return offs[0], prop
+    pos = _listener_vecs(c, {v for vs in _listener_vtables(c, position).values() for v in vs}) if position else Counter()
+    above = sorted(o for o in pos if o > offs[1])
+    move = above[0] if above and above[0] == offs[1] + 0x30 else None
+    return offs[0], prop, move
 
 
 # ============================================================================ gateway (platform/mac/gateway_mac.cpp)
@@ -2180,7 +2205,7 @@ def build(img, problems=None):
 def fields(img):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
     footer_text_size, footer_text_colour, request_frame_force, row_message_id, listeners_mouse_down,
-    app_propagate}.
+    app_propagate, listeners_mouse_move}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -2203,7 +2228,9 @@ def fields(img):
     except M.MachOError:
         pass
     try:
-        out["listeners_mouse_down"], out["app_propagate"] = _listener_fields(c)
+        out["listeners_mouse_down"], out["app_propagate"], move = _listener_fields(c)
+        if move is not None:
+            out["listeners_mouse_move"] = move
     except M.MachOError:
         pass
     return out

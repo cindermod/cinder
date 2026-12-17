@@ -11,7 +11,7 @@
 // "message:<id>" (MessageAccessories) goes under the row's content. The chat bar's button builders
 // (ui_site_chatbar_*): the slot "chatbar-buttons" (ChatBarButton API) left of the first button
 // drawn, as on Windows. Clicks on plugin elements: a mouse-down listener pushed into the element's
-// Div (ui_inject_add_press, below). Hovers (onMouseEnter / onMouseLeave) are not wired yet.
+// Div (ui_inject_add_press, below); onMouseEnter / onMouseLeave a mouse-move listener (ui_inject_add_hover).
 #include "core/symbols.h"
 #include "json.hpp"
 #include "platform/mac/guard_mac.h"
@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -200,6 +201,30 @@ void noop_drop(void*) {}
 // Box<dyn Fn> vtable for a zero-sized closure: {drop, size, align, call_once, call_mut, call}.
 const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&on_press, (void*)&on_press, (void*)&on_press};
 
+// onMouseEnter / onMouseLeave: a mouse-move listener (listeners_mouse_move; it sees every move in
+// the window) that reports when the element's hitbox starts or stops being hovered, to JS as
+// buttons 3 (enter) and 4 (leave), as ui/click_actions.cpp's ui_move. Ids are new with each render
+// of the tree, so the first state seen for an id is always reported; JS keeps the hovered state
+// under a key that outlives renders. UI thread only.
+int64_t g_mouse_move = -1;
+std::unordered_map<uint64_t, bool> g_hover_state;
+void on_move(void* data, const uint8_t*, uint32_t phase, const void* hitbox, void* window, uint8_t*) {
+    if (phase & 1 || !g_click) return;
+    static thread_local bool armed = mac_guard_thread();
+    (void)armed;
+    bool hovered = false;
+    if (!mac_guarded([&] { hovered = g_hovered(hitbox, window); })) return;
+    uint64_t id = (uint64_t)(uintptr_t)data;
+    auto it = g_hover_state.find(id);
+    if (it != g_hover_state.end() && it->second == hovered) return;
+    if (g_hover_state.size() > 4096) g_hover_state.clear();
+    g_hover_state[id] = hovered;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 4) vp_log("ui: hover %s plugin element %llu", hovered ? "on" : "off", (unsigned long long)id);
+    g_click(id, hovered ? 3 : 4);
+}
+const void* const kMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&on_move, (void*)&on_move, (void*)&on_move};
+
 void push_listener(uint8_t* vec, void* data, const void* vtable) {
     uint64_t* v = (uint64_t*)vec;   // cap, ptr, len; 16-byte items
     if (v[2] == v[0]) {
@@ -284,7 +309,14 @@ void ui_inject_set(const std::string& name, const std::string& json) {
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
-void ui_inject_add_hover(uint8_t*, uint64_t) {}
+void ui_inject_add_hover(uint8_t* div, uint64_t id) {
+    if (!g_press_on || g_mouse_move <= 0) return;
+    uint8_t* inter = nullptr;
+    if (!mac_safe_read(&inter, div + 8, 8) || !inter) return;
+    push_listener(inter + g_mouse_move, (void*)(uintptr_t)id, kMoveVtable);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 2) vp_log("ui: hover listener on plugin element %llu", (unsigned long long)id);
+}
 
 // After native_page_init (the element trees need the native page functions).
 void ui_inject_mac_install() {
@@ -293,11 +325,15 @@ void ui_inject_mac_install() {
     g_hovered = (Hovered)cinder_symbol_opt("click_hitbox_is_hovered");
     g_mouse_down = cinder_field("listeners_mouse_down", kNoField);
     g_propagate = cinder_field("app_propagate", kNoField);
+    g_mouse_move = cinder_field("listeners_mouse_move", kNoField);
     g_press_on = g_alloc && g_dealloc && g_hovered && g_mouse_down > 0 && g_mouse_down < 0x1000 &&
                  g_propagate > 0 && g_propagate < 0x4000;
+    if (g_mouse_move >= 0x1000) g_mouse_move = -1;
     vp_log(g_press_on ? "ui: clicks on plugin elements on (mouse-down listeners at +%#llx, propagate at App+%#llx)"
                       : "ui: clicks on plugin elements off (listener symbols missing) %lld %lld",
            (long long)g_mouse_down, (long long)g_propagate);
+    vp_log(g_press_on && g_mouse_move > 0 ? "ui: hovers on plugin elements on (mouse-move listeners at +%#llx)"
+                                          : "ui: hovers on plugin elements off (%lld)", (long long)g_mouse_move);
     int chat = 0;
     for (int i = 0; i < kChatKinds; i++) {
         char sym[48];
