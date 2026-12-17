@@ -328,8 +328,49 @@ Phoenix's own `rust_alloc(size, align)` and `rust_dealloc(ptr, size, align)` all
 String and free the old, so ownership stays as Phoenix expects; names are new SmolStrs from
 `smolstr_new`. **Checked live** in cinder forge #general with PlatformIndicators on: Inimi's
 message header reads "12/15/26, 5:18 PM · [desktop icon]" and the member list row "Inimi [desktop
-icon]", both icons tinted the idle colour; no faults or crashes. Not ported yet:
-`header_author_name` (plugin author names), role colours, the user popout, inline images.
+icon]", both icons tinted the idle colour; no faults or crashes. Not ported yet: the user popout,
+inline images. (Plugin author names and role colours: see the next section.)
+
+The pre-hook table has **16 slots** (it had 8); `decor_pre_hook(name, fn)` lets other files
+(colors_mac.cpp) use it. text_paint is now always hooked: the icon pass and the recolouring share
+the one pre-hook.
+
+## Author names and name colours (platform/mac/decor_mac.cpp, colors_mac.cpp)
+
+What ShowMeYourName (`messageAuthorName`), RoleColorEverywhere (mentions, member list role
+headers, voice user names) and TypingTweaks (typing names) need. Ports ui/message_header.cpp's name
+hook, ui/role_colors.cpp and the recolouring half of plugins/messageLogger/render.cpp.
+
+| symbol | mac RVA | mac ABI | how it was checked |
+|---|---|---|---|
+| `header_author_name` | 0x503e4b8 | x0 = message id, x1 = the name's ArcInner<str>, x2 = its length (both moved in), 10 arguments (8 in registers, 2 on the stack), result in x0, **no sret** | Of the functions both "message-time-text" builders call and nothing else calls, the one reading the most arguments (10, the next has 4). Its head: `stp x1, x2, [sp, #0x1d0]; add x0, x1, #0x10; mov x1, x2; (str x4, ..); bl` (copies the name out of the Arc), and later releases the Arc (`ldaddl`). The Windows rule's "no string references" does not hold here (7 adrp pairs), so argument count plus this shape check replace it. Live: "inimidev (Develini)" above a faked message in forge. |
+| `voice_user_row` | 0x413fbb4 | x8 = out, x0, w1/x2 = Option<GuildId> {tag, id} (callers pass `mov w1, #1`), x3 = a record whose +0x48 is the user id | The one function referencing "voice-user-name-leaf" (it also references "voice-user-name-box"), which reads `ldr x8, [x3 copy, #0x48]` early. Equals the value mac_symbols had already. |
+| `voice_name_leaf` | 0x3f36234 | x8 = out Div, x0 = Div (moved, 0x88 bytes), x1 = env {&u8 speaking, &u32 speaking colour, &theme, ..} | Of the functions only the row calls (at most 0x200 bytes), the one branching twice to a single function with 50+ callers: a tail `b` when speaking (`ldr w1, [env[1]]`), a `bl` with the theme's +0x1fc otherwise, as Windows' leaf calls Div::text_color twice. |
+| `role_text_color` | 0x95ef5c4 | x8 = out Div, x0 = Div (moved), w1 = 0xRRGGBBAA | The function the leaf calls twice; it copies the Div (`ldr x8, [x0, #0x80]` in its first ops). |
+
+* **Author names** (decor_mac.cpp `name_pre`, a pre-hook): asks JS `messageAuthorName` (3 s cache
+  per message; "\x01" = not known yet), and when the name changes builds a new ArcInner (counts
+  1/1, `rust_alloc`), puts it in x1/x2 and releases the old one (both counts to zero: dealloc).
+* **Voice names** (colors_mac.cpp): a pre-hook on the row keeps the guild and user for the thread;
+  the leaf is hooked with its own asm post-hook (the sret hook table in native_page_mac.cpp is
+  full). After the original, when not speaking and JS `userColor("voice", {guildId, userId})` gives a
+  colour, the Div is restyled by `role_text_color(out, copy of out, rgb << 8 | 0xff)`.
+* **Paint recolouring** (colors_mac.cpp): pre-hooks on text_paint (through decor_mac.cpp),
+  wrapped_line_paint, shaped_line_paint, shaped_line_paint_runs (runs in x3/x4) and
+  rich_text_glyph_runs (the span's layout `arc + 0x10` is the runs paint's self; checked live: "runs
+  paint: self X, span layout X"). The run colours are changed in place as render.cpp does: "@" text
+  in the mention colour, "Name is typing..." names (bright grey runs), short grey texts (member list
+  role headers). The mac mention colour is **hsl 0.637, 0.966, 0.771** (Windows 0.632, 1.0, 0.831),
+  read live. Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
+  that hook's recolouring off with a log line) and directly after that.
+
+**Checked live** in cinder forge #general with faked, local-only frames (`gwfake`: MESSAGE_CREATE,
+TYPING_START, VOICE_STATE_UPDATE, GUILD_MEMBER_LIST_UPDATE for Develini, who has the hoisted "cinder
+pink" role): `@Develini` in pink in two messages, "Develini is typing..." with the name in pink,
+the voice row "Develini" in pink, the member list header "cinder pink" in pink (the " — 1" count
+is a separate text and stays grey), and the header "inimidev (Develini)" (ShowMeYourName). No
+faults. Note for faked frames: Cinder's gateway hook finds `"t":"` only in compact JSON (as Discord
+sends it); a frame with spaces still reaches Phoenix but not Cinder's JS.
 
 ## Message rows (platform/mac/ui_inject_mac.cpp)
 
@@ -577,12 +618,12 @@ They were out of this task's three priority groups and were **not attempted**:
   notice symbols are mapped now: see Toasts, Notices and Inline decorations; `header_time_build`
   and `member_row_a/b/c` too.)
 * Chat / messages: `autocomplete_enter`, `chat_pane_type_id`,
-  `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`, `header_author_name`,
+  `click_msg_edit_handler`, `click_msg_reply_handler`, `emoji_query`,
   `relative_time_bucket`, `submit_classify`, `dm_order_update`, `workspace_lookup`.
   (`click_hitbox_is_hovered` and the `ui_site_chatbar_*` builders, apps included, are mapped now:
   see Chat bar buttons.)
-* Members / profile / voice: `profile_roles_count`,
-  `role_text_color`, `rtc_status_label`, `voice_name_leaf`.
+* Members / profile / voice: `profile_roles_count`, `rtc_status_label`. (`header_author_name`,
+  `role_text_color` and `voice_name_leaf` are mapped now: see Author names and name colours.)
 * Theme: `theme_builtin`, `theme_current`, `theme_rebuild_derived`, `theme_resolve`,
   `theme_tokens_json`, `app_refresh_windows`.
 * Transport: `client_mods_false`. (`gateway_decode`, `gateway_decode_text`, `gateway_ws_next` and
