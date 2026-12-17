@@ -386,7 +386,8 @@ func firstBuildOutcome(dock: Bool) -> String {
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Giving Discord back its Dock tile, links and login item...")
     var failed: [String] = []
-    if exists(cinderExe) {
+    // Only when it was ever switched on: an older Cinder has no --takeover.
+    if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist)) {
         let (ok, out) = setTakeover(false)
         if !ok { failed.append("Open Cinder when Discord opens (\(out.split(separator: "\n").joined(separator: "; ")))") }
     }
@@ -991,7 +992,7 @@ func runCLI() -> Int32 {
         print("in dock: \(inDock())")
         print("cinder discord pids: \(cinderDiscordPids())")
         print("open cinder when discord opens: \(takeoverEnabled())")
-        if exists(cinderExe) { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
+        if exists(cinderExe) && exists(takeoverState) { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
         return 0
     }
     if flag("--launch") {
