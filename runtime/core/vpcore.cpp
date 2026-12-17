@@ -101,15 +101,24 @@ static void* __fastcall parse_b_hook(void* out, const uint8_t* ptr, size_t len) 
 static gateway_parse_t g_utf8_orig = nullptr;
 static uint8_t* g_utf8_ret_a = nullptr;
 static uint8_t* g_utf8_ret_b = nullptr;
+// Logs where a gateway-like frame was parsed, its op and its length; never its text (an outgoing
+// IDENTIFY carries the account token).
 static void diag_utf8_site(uint8_t* ret, const uint8_t* ptr, size_t len) {
     static std::mutex mu;
     static std::vector<uint8_t*> seen;
-    if (len < 16 || ptr[0] != '{' || !memmem(ptr, len < 96 ? len : 96, "\"op\":", 5)) return;
+    if (len < 16 || ptr[0] != '{') return;
+    const uint8_t* op = (const uint8_t*)memmem(ptr, len < 96 ? len : 96, "\"op\":", 5);
+    if (!op) return;
+    int opn = -1;
+    if (op + 5 < ptr + len && op[5] >= '0' && op[5] <= '9') {
+        opn = op[5] - '0';
+        if (op + 6 < ptr + len && op[6] >= '0' && op[6] <= '9') opn = opn * 10 + (op[6] - '0');
+    }
     std::lock_guard<std::mutex> lk(mu);
     if (std::find(seen.begin(), seen.end(), ret) != seen.end() || seen.size() > 64) return;
     seen.push_back(ret);
-    vp_log("diag: gateway-like frame via from_utf8, return address +0x%llx (%zu bytes): %.60s",
-           (unsigned long long)(ret - (uint8_t*)cinder_exe_lo()), len, (const char*)ptr);
+    vp_log("diag: gateway-like frame via from_utf8, return address +0x%llx (op %d, %zu bytes)",
+           (unsigned long long)(ret - (uint8_t*)cinder_exe_lo()), opn, len);
 }
 
 static void* utf8_hook(void* out, const uint8_t* ptr, size_t len) {

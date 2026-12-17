@@ -777,25 +777,36 @@ void read_look(void* app) {
     g_look.warn_line = themes_token(app, "border-feedback-warning", 0xfcb529ff);
 }
 
-uint8_t* style_of(DivBuf& d) {
+// macOS writes only the StyleRefinement fields checked on its build (docs/mac-ui-abi.md: text
+// colour, font size, padding) until native_tree_style_ok() says the rest are; text_style_of is for
+// those three, style_of for everything else (nullptr there, so the write is skipped).
+uint8_t* text_style_of(DivBuf& d) {
     uint8_t* inter = *(uint8_t**)(d.b + 8);
     return inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
 }
+uint8_t* style_of(DivBuf& d) {
+#ifdef __APPLE__
+    if (!native_tree_style_ok()) return nullptr;
+#endif
+    return text_style_of(d);
+}
 void st_text(DivBuf& d, float size, float weight, uint32_t color) {
-    uint8_t* S = style_of(d);
+    uint8_t* S = text_style_of(d);
     if (!S) return;
     if (size > 0) put_len(S + kFontSize, 0, size);
-    if (weight > 0) put_len(S + kFontWeight, 1, weight);
+    if (weight > 0 && style_of(d)) put_len(S + kFontWeight, 1, weight);
     uint32_t one = 1;
     memcpy(S + kTextColor, &one, 4);
     put_hsla(S + kTextColor + 4, color);
 }
 // Background (0: none), corner radius, padding top/bottom and left/right (< 0: unset).
 void st_box(DivBuf& d, uint32_t bg, float radius, float py, float px) {
-    uint8_t* S = style_of(d);
+    uint8_t* S = text_style_of(d);
     if (!S) return;
-    if (bg) { memset(S + kBackground, 0, 0x48); put_hsla(S + kBackground + 8, bg); }
-    if (radius > 0) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, radius);
+    if (style_of(d)) {
+        if (bg) { memset(S + kBackground, 0, 0x48); put_hsla(S + kBackground + 8, bg); }
+        if (radius > 0) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, radius);
+    }
     if (py >= 0) { put_len(S + kPadding, 0, py); put_len(S + kPadding + 16, 0, py); }
     if (px >= 0) { put_len(S + kPadding + 8, 0, px); put_len(S + kPadding + 24, 0, px); }
 }
@@ -828,8 +839,8 @@ void st_stretch(DivBuf& d) { if (uint8_t* S = style_of(d)) S[kAlignItems] = 6; }
 // Scroll vertically (Overflow::Scroll needs an element id, which keeps the offset between frames);
 // sid: a stable id of at most 23 bytes (an inline SmolStr, nothing to free). Clips when ids are unknown.
 void st_scroll(DivBuf& d, const char* sid) {
-    uint8_t* inter = *(uint8_t**)(d.b + 8);
     uint8_t* S = style_of(d);
+    uint8_t* inter = S ? *(uint8_t**)(d.b + 8) : nullptr;
     if (!inter || !S) return;
     size_t n = strlen(sid);
     if (kElementId && n < 0x18 && inter[kElementId] == 0xff) {
