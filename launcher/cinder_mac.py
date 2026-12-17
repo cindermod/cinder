@@ -15,7 +15,12 @@ updates itself by installing phoenix-<new> next to the old folder. A copy anywhe
    DYLD_INSERT_LIBRARIES works), quarantine stripped, libcinder.dylib + vp-symbols.json beside
    the copy. Built as phoenix-<ver>.partial and renamed when complete. The newest 2 are kept.
 3. Start the copy with `open -n --env DYLD_INSERT_LIBRARIES=...` (LaunchServices: Dock icon and
-   notifications work) and exit.
+   notifications work) and exit. If a copy already runs, it is brought to the front instead (and
+   gets the discord:// URL Cinder was opened with). The copy's Info.plist also carries
+   LSEnvironment DYLD_INSERT_LIBRARIES, so any LaunchServices start of it runs with Cinder.
+
+"Open Cinder when Discord opens" (mac_takeover.py): `--takeover on|off|status` and the LaunchAgent
+entry point `--redirect-watch`. Start Cinder with Option held (or `--stock`) for stock Discord.
 
 If the symbol map lacks what the runtime needs to run safely (the crash-report gate, the
 gateway), the patched copy is NOT started: a dialog offers stock Discord instead. If macOS privacy
@@ -23,7 +28,10 @@ protection blocks the reads, it says how to allow Cinder, waits for that and goe
 Details go to ~/Library/Application Support/Cinder/launcher.log.
 
 Usage:
-  python3 launcher/cinder_mac.py [--source DIR] [--out DIR] [--force] [--build-only] [-- discord args]
+  python3 launcher/cinder_mac.py [--source DIR] [--out DIR] [--force] [--build-only] [--stock]
+                                 [discord://URL..] [-- discord args]
+  python3 launcher/cinder_mac.py --takeover on|off|status [--app CINDER.app]
+  python3 launcher/cinder_mac.py --redirect-watch [--app CINDER.app] [--source DIR]
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
 CINDER_REST_GET_ONLY=1); nothing is set by default.
 """
@@ -37,6 +45,7 @@ PATCHER_DIR = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.join(
 if not FROZEN:
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy)
+import mac_takeover as takeover  # noqa: E402  (Open Cinder when Discord opens)
 
 HOME = os.path.expanduser("~")
 DEFAULT_SOURCE = os.path.join(HOME, "Library", "Application Support", "discord")
@@ -44,6 +53,7 @@ STOCK_HOSTS = ("/Applications/Discord.app", os.path.join(HOME, "Applications", "
 CINDER_HOME = os.path.join(HOME, "Library", "Application Support", "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
+REDIRECT_LOG = os.path.join(CINDER_HOME, "redirect.log")   # the redirect watcher (LaunchAgent)
 PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")   # "<percent>\t<text>", read by the installer
 RESULT_PATH = os.path.join(CINDER_HOME, "build-result.txt")  # "<ok|failed|blocked|nodiscord>\t<text>", same
 SAVED_STATE = os.path.join(HOME, "Library", "Saved Application State", "com.hnc.Discord.savedState")
@@ -61,7 +71,7 @@ KEEP = 2
 # The map finders: a change to any of them makes every build stale. mac_ui_symbols is optional.
 MAP_FILES = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
 # Bump when the build steps below change in a way old builds lack.
-BUILD_RECIPE = 1
+BUILD_RECIPE = 2   # 2: LSEnvironment in the copy's Info.plist
 # Without these the runtime cannot run safely (crash reports would stay on) or does nothing.
 REQUIRED = ("crash_reports_gate_branch", "gateway_peek", "gateway_parse_a", "gateway_parse_b")
 
@@ -254,13 +264,36 @@ def relaunch_command(argv, frozen=FROZEN, exe=sys.executable, script=os.path.abs
     return [exe, *argv] if frozen else [exe, script, *argv]
 
 
-def launch_command(app, dylib, env, discord_args=()):
-    """The `open` command that starts the patched copy. Only CINDER_* variables are passed on."""
+def launch_command(app, dylib, env, discord_args=(), urls=()):
+    """The `open` command that starts the patched copy. Only CINDER_* variables are passed on.
+    discord:// URLs go last, as Phoenix's positional argument."""
     cmd = ["/usr/bin/open", "-n", "--env", f"DYLD_INSERT_LIBRARIES={dylib}"]
     for k in sorted(env):
         if k.startswith("CINDER_"):
             cmd += ["--env", f"{k}={env[k]}"]
-    return cmd + [app, "--args", "-ApplePersistenceIgnoreState", "YES", *discord_args]
+    return cmd + [app, "--args", "-ApplePersistenceIgnoreState", "YES", *discord_args, *urls]
+
+
+def activate_command(app, urls=()):
+    """A copy already runs: bring it to the front, and hand it the URLs (LaunchServices sends them
+    to the running instance of that app; no second instance)."""
+    return ["/usr/bin/open", "-a", app, *urls]
+
+
+def copy_environment(info, dylib):
+    """The copy's Info.plist with LSEnvironment DYLD_INSERT_LIBRARIES: LaunchServices sets it on
+    every start of the copy (a kept Dock tile, a notification), not only on Cinder's."""
+    info = dict(info)
+    env = dict(info.get("LSEnvironment") or {})
+    env["DYLD_INSERT_LIBRARIES"] = dylib
+    info["LSEnvironment"] = env
+    return info
+
+
+def app_of(binary):
+    """.../X.app/Contents/MacOS/Discord -> .../X.app"""
+    suffix = "/Contents/MacOS/Discord"
+    return binary[:-len(suffix)] if binary.endswith(suffix) else None
 
 
 # ---------------------------------------------------------------- side effects
@@ -406,6 +439,13 @@ def build(name, src_app, out, runtime, phash):
         how = clone_tree(src_app, app)
         report_progress(15, "Preparing the copy")
         run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app])
+        # LaunchServices starts of the copy load Cinder too (the path is the final one, after the rename).
+        plist = os.path.join(app, "Contents", "Info.plist")
+        with open(plist, "rb") as f:
+            raw = f.read()
+        fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+        with open(plist, "wb") as f:
+            plistlib.dump(copy_environment(plistlib.loads(raw), os.path.join(final, "libcinder.dylib")), f, fmt=fmt)
         report_progress(20, "Signing the copy")
         # Ad-hoc signature, no --options runtime and no entitlements: the official restricted
         # entitlements (team id, keychain groups) cannot be kept without Discord's certificate,
@@ -439,6 +479,7 @@ def build(name, src_app, out, runtime, phash):
             os.rename(final, old)
             shutil.rmtree(old, ignore_errors=True)
         os.rename(partial, final)
+        run([takeover.LSREGISTER, "-f", os.path.join(final, APP)])   # LaunchServices reads the new Info.plist
         log.info("built %s (%s, %d symbols, %d map problems)", final, how, len(m["symbols"]), len(problems))
         report_progress(100, "Done")
         return True, ""
@@ -456,35 +497,46 @@ def prune(out, keep, protect):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def running_copies(out):
-    """pids of patched Discord processes (any build under `out`) owned by this user."""
+def running_copy_list(out):
+    """[(pid, binary path)] of patched Discord processes (any build under `out`) owned by this user."""
     prefix = os.path.realpath(out) + "/"
     r = subprocess.run(["/bin/ps", "-axo", "pid=,uid=,comm="], capture_output=True, text=True)
-    pids = []
+    found = []
     for line in r.stdout.splitlines():
         parts = line.strip().split(None, 2)
         if len(parts) == 3 and parts[1] == str(os.getuid()) and parts[2].startswith(prefix) \
                 and parts[2].endswith("/" + BINARY):
-            pids.append(int(parts[0]))
-    return pids
+            found.append((int(parts[0]), parts[2]))
+    return found
 
 
-def start_patched(build_dir, discord_args):
+def running_copies(out):
+    """pids of patched Discord processes (any build under `out`) owned by this user."""
+    return [pid for pid, _ in running_copy_list(out)]
+
+
+def start_patched(build_dir, discord_args, urls=()):
     app = os.path.join(build_dir, APP)
     dylib = os.path.join(build_dir, "libcinder.dylib")
-    if not running_copies(os.path.dirname(build_dir)):
+    running = running_copy_list(os.path.dirname(build_dir))
+    if running:
+        # One Discord: the copy that runs comes to the front (no second instance).
+        cmd = activate_command(app_of(running[0][1]) or app, urls)
+    else:
         # Window state from an earlier run: Phoenix restores it badly when started this way.
         shutil.rmtree(SAVED_STATE, ignore_errors=True)
-    cmd = launch_command(app, dylib, os.environ, discord_args)
+        cmd = launch_command(app, dylib, os.environ, discord_args, urls)
     r = run(cmd)
     if r.returncode != 0:
         raise RuntimeError(f"open failed: {(r.stderr or r.stdout).strip()[:300]}")
 
 
-def start_stock():
+def start_stock(urls=()):
+    """Stock Discord, on purpose: the redirect watcher lets this start through."""
     host = next((a for a in STOCK_HOSTS if os.path.isdir(a)), None)
     if host:
-        run(["/usr/bin/open", host])
+        takeover.allow_stock()
+        run(["/usr/bin/open", "-a", host, *urls] if urls else ["/usr/bin/open", host])
 
 
 # ---------------------------------------------------------------- main flow
@@ -542,6 +594,10 @@ def wait_blocked(a, argv):
 
 def launch_checked(a):
     gui = not a.build_only
+    if gui and (a.stock or takeover.option_key_held()):
+        log.info("stock Discord asked for (%s)", "--stock" if a.stock else "Option key held")
+        start_stock(a.urls)
+        return 0
     name, src_app = find_source(a.source)
     if not name:
         host = next((h for h in STOCK_HOSTS if os.path.isdir(h)), None)
@@ -552,7 +608,7 @@ def launch_checked(a):
         report_result("nodiscord", msg)
         if gui:
             if host and ask(msg, ok="Open Discord", cancel="Cancel"):
-                start_stock()
+                start_stock(a.urls)
             elif not host:
                 ask(msg, error=True)
         return 1
@@ -580,14 +636,14 @@ def launch_checked(a):
             if gui and ask(f"Cinder could not prepare Discord {ver}.\n\n{why}\n\nThe modded client was not "
                            f"started. Start Discord without Cinder instead?\n\nDetails: {LOG_PATH}",
                            ok="Start Discord", cancel="Cancel", error=True):
-                start_stock()
+                start_stock(a.urls)
             return 1
         prune(a.out, a.keep, protect=(name,))
 
     report_result("ok", name)
     if a.build_only:
         return 0
-    start_patched(dst, a.discord_args)
+    start_patched(dst, a.discord_args, a.urls)
     return 0
 
 
@@ -599,6 +655,7 @@ def parse_args(argv):
         argv, extra = argv[:i], argv[i + 1:]
     # LaunchServices may add -psn_0_12345 when starting the app from Finder.
     argv = [x for x in argv if not x.startswith("-psn_")]
+    argv, urls = takeover.split_urls(argv)   # from Cinder Link or the redirect watcher
     ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
     ap.add_argument("--source", default=DEFAULT_SOURCE, help="Discord's per-user folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
@@ -606,15 +663,39 @@ def parse_args(argv):
     ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
     ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
     ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
+    ap.add_argument("--stock", action="store_true", help="start stock Discord (also: hold Option while starting Cinder)")
+    ap.add_argument("--takeover", choices=("on", "off", "status"),
+                    help="Open Cinder when Discord opens: switch on / off, or show what is set")
+    ap.add_argument("--redirect-watch", action="store_true", help=argparse.SUPPRESS)   # the LaunchAgent
+    ap.add_argument("--app", default=takeover.INSTALLED_APP, help=argparse.SUPPRESS)   # Cinder.app (tests)
     a = ap.parse_args(argv)
     a.discord_args = extra
+    a.urls = urls
     return a
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     a = parse_args(argv)
+    if a.redirect_watch:
+        setup_logging(REDIRECT_LOG)
+        try:
+            return takeover.watch(a.app, a.source)
+        except Exception:
+            log.error("redirect watcher crashed:\n%s", traceback.format_exc())
+            return 1
     setup_logging()
+    if a.takeover:
+        log.info("takeover %s (%s)", a.takeover, a.app)
+        if a.takeover == "status":
+            lines, ok = takeover.takeover_status(), True
+        else:
+            ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
+                         takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+        for line in lines:
+            log.info("  %s", line)
+            print(line)
+        return 0 if ok else 1
     log.info("cinder launcher (macOS): %s", " ".join(argv))
     passed = sorted(k for k in os.environ if k.startswith("CINDER_"))
     if passed:
