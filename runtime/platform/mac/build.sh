@@ -36,6 +36,6 @@ done
 
 clang++ -arch arm64 -mmacosx-version-min=13.0 -dynamiclib -o "$OUT/libcinder.dylib" \
     "$OUT"/obj/*.o "$OUT"/qjs/*.o \
-    -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics \
+    -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics -framework UserNotifications \
     -install_name @rpath/libcinder.dylib
 echo "built $OUT/libcinder.dylib"

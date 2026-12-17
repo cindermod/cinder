@@ -6,7 +6,6 @@
 #include "core/gateway.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
-#include "core/notify.h"
 #include "core/toast.h"
 #include "ui/ui_inject.h"
 #include "core/platform.h"
@@ -30,10 +29,6 @@ void notice_set_listener(NoticeListener) {}
 // core/toast.cpp
 bool toast_available() { return false; }
 void toast_show(const std::string&, int) {}
-// core/notify.cpp (Windows tray balloon); macOS notifications need UNUserNotificationCenter.
-void cinder_notify(const std::string& title, const std::string&, std::function<void()>) {
-    vp_log("notify: not available on macOS yet (%s)", title.c_str());
-}
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }

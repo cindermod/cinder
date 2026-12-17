@@ -29,6 +29,7 @@ void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/imp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
 void http_mac_install();                                             // platform/mac/http_mac.cpp
 void rest_mac_install();                                             // platform/mac/rest_mac.cpp
+void notify_mac_install();                                           // platform/mac/notify_mac.mm
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
 namespace {
@@ -134,6 +135,7 @@ void install_hooks() {
     gateway_mac_install();
     http_mac_install();
     rest_mac_install();
+    notify_mac_install();
 }
 
 void cinder_main() {
