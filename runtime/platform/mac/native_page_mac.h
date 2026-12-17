@@ -1,0 +1,32 @@
+#pragma once
+// macOS side of ui/native_page.cpp (included there instead of <windows.h>): the few Win32 names it
+// uses, and the arm64 call shims (platform/mac/native_page_mac.cpp). See docs/mac-ui-abi.md.
+#include <strings.h>
+#include <cstddef>
+#include <cstdint>
+#include "platform/mac/guard_mac.h"
+
+#define __fastcall
+#define _stricmp strcasecmp
+
+// A thunk that calls `target` (a Phoenix function returning its value through x8) with the
+// Windows argument order: thunk(out, a, b, ...) runs target(a, b, ...) with x8 = out. Float
+// arguments (s0..) pass through untouched. nullptr when the thunks are used up.
+void* mac_sret_thunk(void* target);
+// The reverse, for hooks: Phoenix calls the returned entry as target(a, b, ...) with x8 = out, and
+// it runs c_fn(out, a, b, ...) (up to 7 arguments after out). nullptr when used up.
+void* mac_sret_entry(void* c_fn);
+
+// alloc_or_oom's shape (align, size) over __rust_alloc(size, align): size 0 gives `align` (a
+// dangling, well-aligned pointer, as Rust uses); out of memory aborts, as Phoenix would.
+bool mac_alloc_init(void* rust_alloc);
+void* mac_alloc(size_t align, size_t size);
+
+// Redraws: App::notify on the settings view (ui_app_notify, from the map). mac_redraw_note_view
+// takes the view's Context (App* at +0, its entity id at +8) on the UI thread, inside a render.
+bool mac_redraw_init();
+void mac_redraw_note_view(void* cx);
+
+// Whether element trees (ui/native_page.cpp build_tree/tree_style) may run: only the
+// StyleRefinement fields checked on this build are written.
+bool native_tree_style_ok();

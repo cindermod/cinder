@@ -981,6 +981,30 @@ def ui_field_set_value_vtable(c):
     return _one(_set_value(c)[1], "ui_field_set_value_vtable")
 
 
+def ui_app_notify(c):
+    """gpui App::notify(app: x0, entity id: w1 lo, w2 hi): what a view calls after a change
+    (cx.notify()); native_page.cpp uses it to redraw the settings view. Anchor: Discord's
+    FieldState::set_value closure calls a setter that ends with cx.notify(); among the functions
+    those callees call, the one with over 1000 callers that stores its (w1, w2) id pair to the
+    stack within its first instructions (the hash-map key of window_invalidators_by_entity)."""
+    found = set()
+    for t in c.calls(ui_field_set_value_call(c)):
+        try:
+            inner = c.calls(t)
+        except M.MachOError:
+            continue
+        for u in inner:
+            try:
+                if c.ncallers(u) < 1000:
+                    continue
+                head = c.img.disasm(u, u + 0x60)
+            except M.MachOError:
+                continue
+            if any(x.mnemonic == "stp" and re.match(r"^w1, w2, \[sp", x.op_str) for x in head):
+                found.add(u)
+    return _one(found, "ui_app_notify")
+
+
 @_cached
 def _arena_alloc(c):
     """The element-arena allocator every AnyElement::new::<T> calls: the call in Div's into_any whose
@@ -1184,7 +1208,7 @@ SYMBOLS = [
     "ui_button_new", "ui_select_new", "ui_select_label", "ui_select_option_new", "ui_select_options",
     "ui_select_value", "ui_field_state_new", "ui_field_state_text", "ui_text_input_new",
     "ui_text_input_placeholder", "ui_entity_map_get", "ui_update_entity", "ui_field_set_value_call",
-    "ui_field_set_value_vtable", "rust_alloc",
+    "ui_field_set_value_vtable", "rust_alloc", "ui_app_notify",
     # text paint (vpcore.cpp, messageLogger/render.cpp)
     "text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs",
     "rich_text_glyph_runs", "icon_names",

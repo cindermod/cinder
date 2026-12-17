@@ -8,9 +8,13 @@
 //
 // Threading: everything here except native_page_request_redraw runs on Phoenix's UI thread, inside
 // a render (the element arena is live). Elements are built and handed over in the same call.
+#ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#else
+#include "platform/mac/native_page_mac.h"
+#endif
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -34,8 +38,10 @@
 extern void vp_log(const char* fmt, ...);
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
+#ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
+#endif
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
@@ -244,6 +250,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ({"settings": {...}}) plus "cinder": 1; an import of a Cinder backup replaces settings.json (which
 // Cinder re-reads on change), a Vencord backup goes through the importer (same-name plugins get its
 // enabled state and matching option values). The file dialogs run on their own thread.
+#ifdef _WIN32
 std::mutex g_backup_mu;
 std::string g_backup_status;
 std::atomic<bool> g_backup_busy{false};
@@ -339,9 +346,11 @@ DWORD WINAPI backup_thread(LPVOID param) {
     g_backup_busy = false;
     return 0;
 }
+#endif  // _WIN32 (backup & restore: not on macOS yet)
 
 void __fastcall on_click(Capture* self, void*, void*, void* app) {
     uint64_t a = self->action;
+#ifdef _WIN32
     if (kind_of(a) == K_BACKUP) {   // opt 1: export, 0: import
         bool expect = false;
         vp_log("backup: %s clicked", opt_of(a) ? "export" : "import");
@@ -350,6 +359,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         if (t) CloseHandle(t); else g_backup_busy = false;
         return;
     }
+#endif
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
         themes_apply(app);
@@ -358,6 +368,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
     }
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
+#ifdef _WIN32
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder
         std::wstring dir = native_page_cinder_dir();
         if (opt_of(a) == 1) dir += L"\\userplugins";
@@ -373,6 +384,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         if (t) CloseHandle(t); else free(copy);
         return;
     }
+#endif
     if (kind_of(a) == K_EXPAND) {
         bool open;
         {
@@ -658,12 +670,18 @@ std::string sstr_text(const SStr& s) {
 // through us; if it would, the string is leaked rather than freed with Phoenix's allocator.
 void sstr_release(SStr& s) {
     if (s.tag != 0x19 || !s.ptr) return;
+#ifdef _WIN32
     volatile LONG64* strong = (volatile LONG64*)s.ptr;
     for (LONG64 c = *strong; c > 1;) {
         LONG64 seen = InterlockedCompareExchange64(strong, c - 1, c);
         if (seen == c) return;
         c = seen;
     }
+#else
+    int64_t* strong = (int64_t*)s.ptr;
+    for (int64_t c = __atomic_load_n(strong, __ATOMIC_RELAXED); c > 1;)
+        if (__atomic_compare_exchange_n(strong, &c, c - 1, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
+#endif
 }
 
 std::string search_text() {
@@ -790,6 +808,7 @@ bool contains_ci(const char* hay, const std::string& needle) {
     return lower(h).find(lower(needle)) != std::string::npos;
 }
 
+#ifdef _WIN32
 void build_backup(DivBuf& root) {
     add_text(root, "Backup & Restore");
     add_text(root, "Import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.");
@@ -804,6 +823,7 @@ void build_backup(DivBuf& root) {
     { std::lock_guard<std::mutex> lk(g_backup_mu); st = g_backup_status; }
     if (!st.empty()) add_text(root, pooled(st));
 }
+#endif
 
 void build_cinder(DivBuf& root) {
     add_text(root, "Cinder: plugins for Discord's new desktop app.");
@@ -814,15 +834,19 @@ void build_cinder(DivBuf& root) {
         for (const auto& p : ps) on += cinder_plugin_enabled(p.name, p.enabledByDefault);
         add_text(root, pooled(std::to_string(ps.size()) + " plugins, " + std::to_string(on) + " enabled."));
     }
+#ifdef _WIN32
     DivBuf r;
     row(r);
     add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
     add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
     add_div(root, r);
+#endif
     add_text(root, "Notifications");
     add_select(root, "cinder-notif-style", "Notification Style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
                action(K_NOTIF_STYLE));
+#ifdef _WIN32
     build_backup(root);
+#endif
 }
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
@@ -830,6 +854,10 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
 // A COMPONENT setting: the plugin's component, rendered by cinder/ui.js into its slot while the
 // plugin's settings are open.
 void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+#ifndef _WIN32
+    // Element trees write StyleRefinement fields not all checked on macOS yet (docs/mac-ui-abi.md).
+    if (!native_tree_style_ok()) return;
+#endif
     auto tree = ui_inject_slot(std::string("setting:") + p.name + ":" + key);
     if (!tree || !tree->is_object()) return;
     native_tree_set_context(g_app, g_window);
@@ -914,6 +942,7 @@ bool build(int page, void* out) {
 
 // A fault inside a builder (a wrong guess about this build) turns the native pages off for the
 // rest of the session instead of taking Discord down; the body is then rendered by Phoenix.
+#ifdef _WIN32
 bool build_guarded(int page, void* out, DWORD* code) {
     __try {
         return build(page, out);
@@ -934,11 +963,26 @@ uint32_t find_token_offset(const uint8_t* wndproc) {
         }
     return 0;
 }
+#else
+// macOS: the guard of platform/mac/guard_mac.cpp, armed on Phoenix's UI thread the first time.
+bool build_guarded(int page, void* out, int* code) {
+    static thread_local bool armed = mac_guard_thread();
+    (void)armed;
+    bool ok = false;
+    if (mac_guarded([&] { ok = build(page, out); })) return ok;
+    unsigned long long pc = 0, addr = 0;
+    mac_guard_last_fault(code, &pc, &addr);
+    vp_log("native page: fault at pc %#llx (image +%#llx), address %#llx", pc,
+           pc - (unsigned long long)(uintptr_t)cinder_exe_base(), addr);
+    return false;
+}
+#endif
 
 std::atomic<int> g_builds{0};
 
 // The FnMut vtable {drop, size 0x18, align 8, call_once, call_mut} whose call_mut is Discord's
 // set_value closure. 2.0.101321 has it at 0x11b56348; otherwise .rdata is scanned for it.
+#ifdef _WIN32
 const void* find_set_value_vtable(uint8_t* exe) {
     if (!g_fn[F_SET_VALUE_CALL] || !g_fn[F_UPDATE_ENTITY]) return nullptr;
     const uint64_t call = (uint64_t)g_fn[F_SET_VALUE_CALL];
@@ -956,6 +1000,16 @@ const void* find_set_value_vtable(uint8_t* exe) {
     }
     return nullptr;
 }
+#else
+// macOS: the map has it (ui_field_set_value_vtable, in __DATA_CONST: its pointers are rebased at
+// load, so it is checked by shape instead of by its first bytes).
+const void* find_set_value_vtable(uint8_t*) {
+    if (!g_fn[F_SET_VALUE_CALL] || !g_fn[F_UPDATE_ENTITY]) return nullptr;
+    const uint64_t* q = (const uint64_t*)cinder_symbol_unchecked("ui_field_set_value_vtable");
+    if (q && q[1] == 0x18 && q[2] == 8 && q[4] == (uint64_t)(uintptr_t)g_fn[F_SET_VALUE_CALL]) return q;
+    return nullptr;
+}
+#endif
 }  // namespace
 
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
@@ -980,6 +1034,7 @@ void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner
 
 // Each function is taken from vp-symbols.json ("ui_<name>", found by pattern when the patcher
 // ran on this build), else from the fixed table for 2.0.101321 when its first bytes still match.
+#ifdef _WIN32
 bool native_page_init(uint8_t* exe) {
     int from_map = 0;
     for (int i = 0; i < F_COUNT; i++) {
@@ -1019,6 +1074,69 @@ bool native_page_init(uint8_t* exe) {
     g_ready = true;
     return true;
 }
+#else
+// macOS: every function from the map (no fixed table). Phoenix's functions that return through
+// x8 get a thunk that takes the out pointer as the first argument, so every call above keeps the
+// Windows shape (see platform/mac/native_page_mac.cpp). C-ABI ones are called directly.
+bool native_page_init(uint8_t* exe) {
+    int from_map = 0;
+    for (int i = 0; i < F_COUNT; i++) {
+        if (i == F_WNDPROC) continue;   // no window procedure on macOS: redraws go through App::notify
+        if (i == F_ALLOC) {             // __rust_alloc(size, align), wrapped into alloc_or_oom's shape
+            if (!mac_alloc_init(cinder_symbol_opt("rust_alloc"))) {
+                vp_log("native page: rust_alloc not found on this build, native pages off");
+                return false;
+            }
+            g_fn[i] = (void*)&mac_alloc;
+            from_map++;
+            continue;
+        }
+        char sym[64];
+        snprintf(sym, sizeof sym, "ui_%s", kFns[i].name);
+        uint8_t* p = cinder_symbol_opt(sym);
+        if (p) {
+            from_map++;
+        } else if (i == F_SW_LABEL && (p = cinder_symbol_opt("ui_switch_inner_label"))) {
+            g_sw_inner_label = (SwInnerStr)mac_sret_thunk(p);
+            if (!g_sw_inner_label) return false;
+            g_fn[i] = (void*)&sw_label_inlined;
+            continue;
+        } else if (i == F_SW_DESC && (p = cinder_symbol_opt("ui_switch_inner_description"))) {
+            g_sw_inner_desc = (SwInnerStr)mac_sret_thunk(p);
+            if (!g_sw_inner_desc) return false;
+            g_fn[i] = (void*)&sw_desc_inlined;
+            continue;
+        } else if (i == F_SPACING) {
+            vp_log("native page: spacing not found, using 4px steps");
+            continue;
+        } else if (i == F_DEFERRED_ANY) {
+            vp_log("native page: deferred not found, zIndex ignored");
+            continue;
+        } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
+            vp_log("native page: %s not found, text options read-only", kFns[i].name);
+            continue;
+        } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
+                   i == F_CHILD_INPUT || i == F_ENTITY_GET) {
+            vp_log("native page: %s not found, no text fields (search, text options)", kFns[i].name);
+            continue;
+        } else {
+            vp_log("native page: %s not found on this build, native pages off", kFns[i].name);
+            return false;
+        }
+        bool c_abi = i == F_SPACING || i == F_ENTITY_GET || i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL;
+        g_fn[i] = c_abi ? (void*)p : mac_sret_thunk(p);
+        if (!g_fn[i]) { vp_log("native page: out of call thunks, native pages off"); return false; }
+    }
+    vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT - 1);
+    g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
+                    g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
+    g_set_value_vtable = find_set_value_vtable(exe);
+    if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
+    vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
+    g_ready = true;
+    return true;
+}
+#endif
 
 bool native_page_ready() { return g_ready; }
 
@@ -1085,18 +1203,28 @@ bool native_page_build(int page, void* out, void* window, void* cx) {
     if (!g_ready || !cx) return false;
     g_app = *(void**)cx;
     g_window = window;
+#ifdef _WIN32
     DWORD code = 0;
+#else
+    mac_redraw_note_view(cx);   // the view this body belongs to: App::notify on it redraws the page
+    int code = 0;
+#endif
     bool ok = build_guarded(page, out, &code);
     int n = ++g_builds;
     if (!ok) {
         g_ready = false;
+#ifdef _WIN32
         vp_log("native page: building page %d faulted (%#lx), native pages off", page, code);
+#else
+        vp_log("native page: building page %d faulted (exception %d), native pages off", page, code);
+#endif
     } else if (n <= 3 || n % 100 == 0) {
         vp_log("native page: built page %d (#%d)", page, n);
     }
     return ok;
 }
 
+#ifdef _WIN32
 static BOOL CALLBACK redraw_one(HWND h, LPARAM) {
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
@@ -1117,6 +1245,7 @@ void native_page_request_redraw() {
     if (!g_token_off) return;
     EnumWindows(redraw_one, 0);
 }
+#endif  // _WIN32 (macOS: platform/mac/native_page_mac.cpp)
 
 // ------------------------------------------------------------------ element trees
 // Plugin elements in Phoenix's UI (ui/ui_inject.cpp): a description made by js/cinder/ui.js,
