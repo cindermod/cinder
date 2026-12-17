@@ -7,7 +7,7 @@
 
 struct MsgLogStats {
     size_t cached = 0, in_cache = 0, deletes_logged = 0, deletes_uncached = 0, edits_logged = 0, parse_errors = 0,
-           frames_rewritten = 0;
+           frames_rewritten = 0, outgoing_stripped = 0;
 };
 
 void msglog_open(const std::filesystem::path& path);
@@ -16,8 +16,8 @@ bool msglog_wants(const std::string& t);
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n);
 MsgLogStats msglog_stats();
-// True once the paint hook is live: rewrite with invisible line markers (Vencord look)
-// instead of the text-only "-# (edited)" / "deleted" lines.
+// True once the paint hook is live: a deleted message's words get invisible red markers (Vencord
+// look); without it its content stays as it was and index.tsx draws a "deleted" label.
 void msglog_set_styled(bool on);
 // MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
 std::string msglog_update_frame(const std::string& id, const std::string& content);
@@ -31,10 +31,12 @@ struct MsgLogMenuState {
     bool cached = false, deleted = false, edited = false, highlight_off = false;
 };
 MsgLogMenuState msglog_menu_state(const std::string& id);
-// Flips the deleted highlight of a deleted message; returns the MESSAGE_UPDATE to inject ("" if none).
+// Flips the deleted highlight of a deleted message; returns the MESSAGE_UPDATE to inject ("" if none
+// is needed: without the paint hook the highlight is index.tsx's label).
 std::string msglog_toggle_highlight(const std::string& id);
-// Forgets the logged history: a deleted message really goes away (MESSAGE_DELETE), an edited one
-// shows only its current text (MESSAGE_UPDATE). Returns the frame to inject ("" if none).
+// Forgets the logged history at once (the drawn history and label go on the next draw). A deleted
+// message should leave the chat: returns the MESSAGE_DELETE to inject. An edited one needs a frame
+// only if the editsInContent fallback wrote its history into the content. "" if none.
 std::string msglog_clear_history(const std::string& id);
 // Cached messages of a channel that are deleted or have edit history (Vencord: the channel menu's
 // "Clear Message Log" shows when there are any).
@@ -47,3 +49,15 @@ void msglog_mark_own_delete(const std::string& id);
 // Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
 // deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
 void msglog_remember(const nlohmann::json& messages);
+// Messages of a channel with logged history, for drawing it (index.tsx's message accessory):
+// JSON {id: {edits: [{content, timestamp}], deleted, label}}. edits is empty where the
+// editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint
+// hook's red is not in the content and the highlight is on).
+std::string msglog_entries_json(const std::string& channel_id);
+// Outgoing message bodies (PATCH /channels/:id/messages/:id, POST /channels/:id/messages): if the
+// content holds text Cinder wrote into a message (the fallback's history prefix, or a whole
+// rewritten content), exactly that is taken out. Returns the new JSON body, "" to leave it alone.
+std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body);
+// Sends a frame to Phoenix as if the gateway had sent it (native.cpp on Windows; none on macOS,
+// where clearing a deleted message's history forgets it but cannot take the row away).
+void msglog_set_injector(bool (*fn)(const std::string& frame));

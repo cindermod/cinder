@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include "core/js.h"
 #include "core/symbols.h"
+#include "plugins/messageLogger/logger.h"
 extern void vp_log(const char* fmt, ...);
 
 void rest_capture(const uint8_t* future);   // core/rest.cpp
@@ -161,15 +162,23 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     const Req* req = t_cur;
     if (!req || out[0] != -1) return r;
     std::string key = "req:" + req->route;
-    if (!cinder_js_wants(key)) return r;
+    // A message sent or edited: checked by MessageLogger's guard even when no plugin listens.
+    bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages";
+    bool js = cinder_js_wants(key);
+    if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
-        cinder_js_http(key, req->path, 0, std::string());
+        if (js) cinder_js_http(key, req->path, 0, std::string());
         return r;
     }
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return r;
-    std::string res = cinder_js_http(key, req->path, 0, text);
+    std::string res = js ? cinder_js_http(key, req->path, 0, text) : std::string();
+    // Last word: no history text Cinder wrote into a message may reach Discord (logger.cpp).
+    if (message) {
+        std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
+        if (!clean.empty()) res = std::move(clean);
+    }
     if (!res.empty()) set_bytes(body, res);
     return r;
 }

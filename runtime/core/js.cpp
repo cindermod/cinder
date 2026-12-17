@@ -247,9 +247,9 @@ JSValue n_native_helpers(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_UNDEFINED;
     std::string plugin = arg_str(ctx, argv[0]), name = arg_str(ctx, argv[1]);
-    if (!cinder_native_helpers_ready())
-        return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     const NativeHelper* h = cinder_native_helper(plugin, name);
+    if (h && !h->portable && !cinder_native_helpers_ready())
+        return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     if (!h) return JS_ThrowReferenceError(ctx, "%s has no native helper %s", plugin.c_str(), name.c_str());
     json args = json::parse(arg_str(ctx, argv[2]), nullptr, false);
     if (!args.is_array()) args = json::array();

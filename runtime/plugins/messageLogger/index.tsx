@@ -1,36 +1,56 @@
 /*
  * Cinder's MessageLogger (after Vencord's MessageLogger): temporarily logs deleted and edited
- * messages. Deleted messages stay in chat marked in red, edits keep their earlier text under the
- * message, and both can be written to msglog.jsonl.
+ * messages. Deleted messages stay in chat marked in red, each message's earlier versions are drawn
+ * with it, dimmed, each with a small "(edited)" (Vencord's look), and both can be written to
+ * msglog.jsonl.
  *
  * Logging happens on Phoenix's gateway task and in its message painting, so it is native
- * (logger.cpp, render.cpp, run by core while the plugin is enabled). The context menus are
- * Vencord's, here: the message menu ("Toggle Deleted Highlight", "Clear Message History") and the
- * channel menu's "Clear Message Log". Their actions call native.cpp through
- * VencordNative.pluginHelpers, as a Vencord plugin calls its native.ts.
+ * (logger.cpp, render.cpp, run by core while the plugin is enabled). The edit history is drawn
+ * from that cache as a message accessory (under the message's content: Phoenix offers no place
+ * above it yet). It is never written into the message's text, so Phoenix's edit box and whatever
+ * it sends to Discord never contain it; logger.cpp's guard also takes any history text Cinder ever
+ * wrote out of an outgoing message. The context menus are Vencord's: the message menu ("Toggle
+ * Deleted Highlight", "Clear Message History") and the channel menu's "Clear Message Log". They
+ * call logger.cpp through VencordNative.pluginHelpers, as a Vencord plugin calls its native.ts.
  */
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, UserStore } from "@webpack/common";
+
+interface Entry {
+    edits: { content: string; timestamp?: string; }[];
+    deleted: boolean;
+    label: boolean;   // draw "deleted" (the red is not in the content: no paint hook, or macOS)
+}
 
 const Native = VencordNative.pluginHelpers.MessageLogger as {
     toggleHighlight(messageId: string): boolean;
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
+    entries(channelId: string): Record<string, Entry> | undefined;
     ownDelete(messageId: string): void;
     remember(messages: any[]): void;
+    guardOutgoing(method: string, path: string, body: string): any;
 };
 
+// Vencord's settings, names and defaults (deleteStyle "overlay", collapseDeleted and
+// logDeletedAttachments are not available on Phoenix yet), plus Cinder's own two at the end.
 const settings = definePluginSettings({
-    showDeleted: {
+    logDeletes: {
         type: OptionType.BOOLEAN,
-        description: "Whether to keep deleted messages in chat, marked as deleted",
+        description: "Whether to log deleted messages",
         default: true,
     },
-    showEdits: {
+    logEdits: {
+        type: OptionType.BOOLEAN,
+        description: "Whether to log edited messages",
+        default: true,
+    },
+    inlineEdits: {
         type: OptionType.BOOLEAN,
         description: "Whether to display edit history as part of message content",
         default: true,
@@ -45,12 +65,131 @@ const settings = definePluginSettings({
         description: "Whether to ignore messages by yourself",
         default: false,
     },
+    ignoreUsers: {
+        type: OptionType.STRING,
+        description: "Comma-separated list of user IDs to ignore",
+        default: "",
+        multiline: true,
+    },
+    ignoreChannels: {
+        type: OptionType.STRING,
+        description: "Comma-separated list of channel IDs to ignore",
+        default: "",
+        multiline: true,
+    },
+    ignoreGuilds: {
+        type: OptionType.STRING,
+        description: "Comma-separated list of guild IDs to ignore",
+        default: "",
+        multiline: true,
+    },
     logToFile: {
         type: OptionType.BOOLEAN,
         description: "Whether to save deleted and edited messages to msglog.jsonl",
         default: true,
     },
+    editsInContent: {
+        type: OptionType.BOOLEAN,
+        description: "Fallback: write other people's edit history into their message text (above it, as Vencord draws it) instead of drawing it under the message. Never used for your own messages.",
+        default: false,
+    },
 });
+
+// ---- Drawing the history ----------------------------------------------------------------------
+// Vencord: each old version, parsed as markdown, in .messagelogger-edited (dark theme:
+// brightness 80%), then a small "(edited)". Phoenix's dark theme colours with that filter applied.
+const EDITED = "#afb2b4";      // --text-default #dbdee1 at 80%
+const EDITED_MUTED = "#767c83"; // --text-muted #949ba4 at 80%: the "(edited)" label
+const CODE_BG = "#232428";
+const DANGER = "#da3e44";      // --status-danger (render.cpp's red)
+
+// The channel's entries, read once per drawing pass (MessageAccessories asks for every message).
+let cache = { channel: "", at: 0, data: {} as Record<string, Entry> };
+function entries(channelId: string) {
+    const now = Date.now();
+    if (cache.channel !== channelId || now - cache.at > 100) {
+        let data: Record<string, Entry> = {};
+        try { data = Native.entries(channelId) ?? {}; } catch { }
+        cache = { channel: channelId, at: now, data };
+    }
+    return cache.data;
+}
+function redraw() {
+    cache.at = 0;
+    (globalThis as any).__cinder?.uiSchedule?.(true);
+}
+
+const userName = (id: string) => {
+    const u: any = UserStore.getUser(id);
+    return u ? (u.globalName ?? u.username ?? id) : id;
+};
+
+// Discord's markup in a line, made readable: <@id> -> @name, <#id> -> #channel, <:e:id> -> :e:,
+// <t:...> -> a date. Then **bold**, `code` and ||spoilers|| become runs; ~~ __ * _ markers go.
+function inline(text: string, guildId: string | undefined, key: string) {
+    const t = text
+        .replace(/<@!?(\d+)>/g, (_, id) => "@" + userName(id))
+        .replace(/<@&(\d+)>/g, (_, id) => "@" + ((GuildStore.getGuild(guildId as any) as any)?.roles?.[id]?.name ?? "role"))
+        .replace(/<#(\d+)>/g, (_, id) => "#" + ((ChannelStore.getChannel(id) as any)?.name ?? "channel"))
+        .replace(/<a?:(\w+):\d+>/g, ":$1:")
+        .replace(/<t:(-?\d+)(?::\w)?>/g, (_, s) => new Date(+s * 1000).toLocaleString());
+    const out: any[] = [];
+    const re = /(\*\*[^*]+\*\*|`[^`]+`|\|\|[^|]+\|\|)/g;
+    let last = 0, m: RegExpExecArray | null, n = 0;
+    const plain = (s: string) => s.replace(/~~|__/g, "").replace(/(^|\W)[*_](\S(?:[^*_]*\S)?)[*_](?=\W|$)/g, "$1$2");
+    while ((m = re.exec(t))) {
+        if (m.index > last) out.push(plain(t.slice(last, m.index)));
+        const s = m[0];
+        if (s.startsWith("**")) out.push(<strong key={key + n++}>{s.slice(2, -2)}</strong>);
+        else if (s.startsWith("`")) out.push(<code key={key + n++} style={{ background: CODE_BG, borderRadius: 3, padding: "0 2px" }}>{s.slice(1, -1)}</code>);
+        else out.push(<span key={key + n++} style={{ background: CODE_BG, borderRadius: 3 }}>{s.slice(2, -2)}</span>);
+        last = m.index + s.length;
+    }
+    if (last < t.length) out.push(plain(t.slice(last)));
+    return out;
+}
+
+// One old version: line by line (headings, -# subtext, > quotes, code blocks), the "(edited)" label
+// after its last line.
+function EditedVersion({ content, guildId, k }: { content: string; guildId?: string; k: string; }) {
+    const lines = content.split("\n");
+    const rows: any[] = [];
+    let fence = false;
+    lines.forEach((line, i) => {
+        const last = i === lines.length - 1;
+        const label = last ? <span style={{ color: EDITED_MUTED, fontSize: 10 }}> (edited)</span> : null;
+        if (/^\s*```/.test(line)) { fence = !fence; if (last) rows.push(<div key={k + i}>{label}</div>); return; }
+        let style: any = { color: EDITED };
+        let text = line;
+        if (fence) style = { ...style, background: CODE_BG, padding: "0 4px" };
+        else if (/^#{1,3} /.test(line)) {
+            const level = line.indexOf(" ");
+            style = { ...style, fontSize: [0, 20, 18, 16][level], fontWeight: 700 };
+            text = line.slice(level + 1);
+        } else if (line.startsWith("-# ")) { style = { ...style, fontSize: 12, color: EDITED_MUTED }; text = line.slice(3); }
+        else if (/^>>?>? /.test(line)) text = "\u258e " + line.replace(/^>>?>? /, "");
+        rows.push(<div key={k + i} style={style}>{fence ? text : inline(text, guildId, k + i + ":")}{label}</div>);
+    });
+    return <div style={{ display: "flex", flexDirection: "column" }}>{rows}</div>;
+}
+
+function renderHistory({ message }: { message: any; }) {
+    const channelId = message?.channel_id ?? message?.channelId;
+    if (!channelId || !message.id) return null;
+    const entry = entries(channelId)[message.id];
+    if (!entry) return null;
+    const items: any[] = [];
+    if (settings.store.inlineEdits)
+        entry.edits.forEach((edit, i) => items.push(<EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id} />));
+    if (entry.label) items.push(<div key="d" style={{ color: DANGER, fontSize: 12 }}>{"\u{1F5D1}\uFE0F deleted"}</div>);
+    return items.length ? <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>{items}</div> : null;
+}
+
+// Phoenix may send a message whose text Cinder once rewrote: the guard takes Cinder's text out.
+function guard(method: string, body: any, path: string) {
+    if (typeof body?.content !== "string") return undefined;
+    try { return Native.guardOutgoing(method, path, JSON.stringify(body)) ?? undefined; } catch { return undefined; }
+}
 
 // Same list and ids as Vencord: a deleted message cannot be edited, replied to, pinned...
 const buttonsToRemove = [
@@ -89,7 +228,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
                 key={TOGGLE_DELETE_STYLE_ID}
                 label="Toggle Deleted Highlight"
                 icon="Eye"
-                action={() => Native.toggleHighlight(id)}
+                action={() => { Native.toggleHighlight(id); redraw(); }}
             />
         ));
     }
@@ -101,7 +240,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             label="Clear Message History"
             icon="Clock"
             color="danger"
-            action={() => Native.clearHistory(id)}
+            action={() => { Native.clearHistory(id); redraw(); }}
         />
     ));
 };
@@ -120,6 +259,7 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
             color="danger"
             action={() => {
                 for (const id of Native.historyIds(channel.id)) Native.clearHistory(id);
+                redraw();
             }}
         />
     );
@@ -145,7 +285,14 @@ export default definePlugin({
         "DELETE /channels/:id/messages/:id"(_, { path }) {
             Native.ownDelete(path.split("?")[0].split("/").pop()!);
         },
+        // Defence in depth (Windows also checks natively in core/http.cpp, after every plugin).
+        "PATCH /channels/:id/messages/:id"(body, { path }) { return guard("PATCH", body, path); },
+        "POST /channels/:id/messages"(body, { path }) { return guard("POST", body, path); },
     },
+
+    // Above Translate's (4) and other accessories, right under the message.
+    start() { addMessageAccessory("MessageLogger", renderHistory, -1); },
+    stop() { removeMessageAccessory("MessageLogger"); },
 
     contextMenus: {
         "message": patchMessageContextMenu,

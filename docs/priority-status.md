@@ -5,7 +5,7 @@ Cinder plugin), **core** (what Vencord's API plugin provides is part of Cinder),
 does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
-Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
+Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -53,7 +53,7 @@ Counts: core 10, done 53, partial 19, n/a 13, stock 4, todo 6
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time) |
 | MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend`; async listeners are awaited, network included, for up to 5 s (`__native.waitIO`) |
 | MessageLatency | done | delay shown as text after the header time (message decorations); no icon/tooltip |
-| MessageLogger | done | `runtime/plugins/messageLogger` |
+| MessageLogger | partial | `runtime/plugins/messageLogger`. Edit history is render-only: kept in the native cache and drawn as a message accessory **under** the message (Phoenix has no slot above the content yet; Vencord draws it above), each old version dimmed (brightness 80%) with a small "(edited)", light markdown only (headings, -#, quotes, code, **bold**, mentions/emoji/timestamps as text; no italics, links or custom emoji images). Own messages included (Vencord's ignoreSelf, default off). The message text Phoenix stores is never changed for edits, so the edit box and what is sent never hold history; an outgoing guard (core/http.cpp on Windows, the plugin's httpRequest on both) strips any text Cinder ever wrote into a message. Deleted: kept in chat, red words via the paint hook on Windows (content markers; a deleted message cannot be edited), elsewhere the content stays and a red "deleted" label is drawn. Vencord's settings and defaults (logDeletes, logEdits, inlineEdits, ignoreBots/Self/Users/Channels/Guilds); `editsInContent` (off) is the old in-text look, other people's messages only. Clear Message History / Toggle Deleted Highlight work on macOS too (portable helpers), except that a cleared deleted message stays until the channel reloads there (no gateway injection on macOS). Not ported: the history modal, deleteStyle "overlay", collapseDeleted, deleted attachments. |
 | MessagePopoverAPI | core | message context menu |
 | MessageUpdaterAPI | core | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
 | MutualGroupDMs | done | `runtime/plugins/mutualGroupDMs` |

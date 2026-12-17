@@ -61,11 +61,14 @@ void cinder_install_native_patches();
 // synchronously (a Vencord plugin's `await` on it still works):
 //     static NativeHelper clear{"MessageLogger", "clearHistory", clear_history};
 using NativeHelperFn = nlohmann::json (*)(const nlohmann::json& args);
+// portable: the helper only uses Cinder's own state (no Phoenix offsets), so it runs on every
+// build and platform, not only where the native patches were installed.
 struct NativeHelper {
     const char* plugin;
     const char* name;
     NativeHelperFn fn;
-    NativeHelper(const char* plugin, const char* name, NativeHelperFn fn);
+    bool portable;
+    NativeHelper(const char* plugin, const char* name, NativeHelperFn fn, bool portable = false);
 };
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);
 std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
