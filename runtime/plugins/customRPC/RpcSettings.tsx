@@ -13,10 +13,11 @@ import { Divider } from "@components/Divider";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { openModal } from "@utils/modal";
+import { useAwaiter } from "@utils/react";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { Select, TextInput, useState } from "@webpack/common";
 
-import CustomRPCPlugin, { ActivityConfig, getProfiles, RpcProfile, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
+import CustomRPCPlugin, { ActivityConfig, activitySharingEnabled, getProfiles, previewActivity, RpcProfile, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
 
 type SettingsKey = keyof ActivityConfig;
 
@@ -174,6 +175,45 @@ function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOptio
     );
 }
 
+// Vencord: ActivityPreview, Discord's activity card (ActivityView) for the profile. Cinder draws its
+// own card from the same activity: header, images, name, details, state with party, time, buttons.
+const VERBS = { 0: "Playing", 1: "Streaming", 2: "Listening to", 3: "Watching", 5: "Competing in" };
+const clock = (ms: number) => {
+    const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return h ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+};
+const muted = { color: "var(--text-muted, #949ba4)", fontSize: 12 };
+
+function ActivityPreview({ profile }: { profile: RpcProfile; }) {
+    // Keyed on the profile's contents: the store may hand out a new object on every render.
+    const key = JSON.stringify(profile);
+    const [activity] = useAwaiter(() => previewActivity(profile), { fallbackValue: undefined, deps: [key] });
+    if (!activity) return null;
+
+    const { large_image, small_image } = activity.assets ?? {};
+    const { start, end } = activity.timestamps ?? {};
+    const time = end ? `${clock(end - Date.now())} left` : start ? `${clock(Date.now() - start)} elapsed` : null;
+    const party = activity.party?.size ? ` (${activity.party.size[0]} of ${activity.party.size[1]})` : "";
+
+    return (
+        <div style={{ ...column, gap: 8, padding: 12, borderRadius: 8, background: "var(--background-mod-muted, #2b2d31)", maxWidth: 284 }}>
+            <Paragraph style={{ ...muted, fontWeight: 600 }}>{VERBS[activity.type] ?? "Playing"}</Paragraph>
+            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                {large_image && <img src={large_image} alt="" style={{ width: 64, height: 64, borderRadius: 8 }} />}
+                {small_image && <img src={small_image} alt="" style={{ width: 20, height: 20, borderRadius: 10 }} />}
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <Paragraph style={{ fontWeight: 600 }}>{activity.name}</Paragraph>
+                    {activity.details && <Paragraph style={muted}>{activity.details}</Paragraph>}
+                    {(activity.state || party) && <Paragraph style={muted}>{(activity.state ?? "") + party}</Paragraph>}
+                    {time && <Paragraph style={muted}>{time}</Paragraph>}
+                </div>
+            </div>
+            {activity.buttons?.map((label: string) => <Button variant="secondary" size="small">{label}</Button>)}
+        </div>
+    );
+}
+
 // Vencord: crypto.randomUUID (no crypto on Cinder).
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -215,6 +255,13 @@ export function RPCSettings() {
                     </Button>
                 </Card>
             )}
+            {!activitySharingEnabled() && (
+                <Card variant="danger" defaultPadding>
+                    <Heading tag="h4" weight="bold">Activity Sharing disabled</Heading>
+                    <Paragraph>Activity Sharing isn't enabled, so people won't be able to see your custom rich presence!</Paragraph>
+                    <Paragraph>Turn on "Share your detected activities with others" in Discord's Activity Privacy settings.</Paragraph>
+                </Card>
+            )}
             <Card defaultPadding>
                 <Heading>Images</Heading>
                 <Paragraph>To use an image link, you need to upload it to imgur first: go to Imgur (imgur.com/upload) and upload your image, right-click it and click "Copy image address", and use the copied link as your image link.</Paragraph>
@@ -250,6 +297,7 @@ export function RPCSettings() {
                     <Heading>Profile name</Heading>
                     <TextInput value={profile.label} onChange={label => editProfile({ label })} />
 
+                    <ActivityPreview profile={profile} />
                     <ActivityEditor profile={profile} />
 
                     <Button variant="dangerSecondary" onClick={() => deleteProfile(profile)}>
