@@ -170,6 +170,14 @@ void cinder_main() {
     cinder_js_start();
 }
 
+bool g_start_main = false;   // constant-initialised: set by the constructor, read by init_last.cpp's
+
+// Runs as the first of libcinder's initialisers: dyld runs this file's constructor before the
+// dynamic initialisers of every file linked after it (settings.cpp, symbols.cpp, native_page.cpp,
+// the toast, notice and ui_inject files...). cinder_main must not start here: on a thread of its
+// own it raced them, and when it won, settings.cpp's initialiser reset the settings it had just
+// loaded (an empty path: every plugin read as its default, PlatformIndicators off). The thread
+// starts from platform/mac/init_last.cpp, which build.sh links last, so every initialiser has run.
 __attribute__((constructor)) void cinder_ctor() {
     // Helpers Phoenix starts must not load Cinder: clear the variable before any of them exists.
     if (const char* v = getenv("DYLD_INSERT_LIBRARIES"); v && strstr(v, "libcinder")) unsetenv("DYLD_INSERT_LIBRARIES");
@@ -178,9 +186,17 @@ __attribute__((constructor)) void cinder_ctor() {
     if (cinder_dir().empty()) return;
     g_log = fopen((cinder_dir() / "cinder.log").c_str(), "a");
     load_map_early();
-    plat::start_thread(1 << 20, cinder_main);
+    g_start_main = true;
 }
 }  // namespace
+
+// Called by the last initialiser of libcinder (platform/mac/init_last.cpp).
+extern "C" void cinder_mac_start_main() {
+    static bool started = false;
+    if (!g_start_main || started) return;
+    started = true;
+    plat::start_thread(1 << 20, cinder_main);
+}
 
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;

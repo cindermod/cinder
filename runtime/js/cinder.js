@@ -752,7 +752,19 @@
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
-            for (const p of plugins) (isEnabled(p) ? startPlugin : stopPlugin)(p);
+            for (const p of plugins) globalThis.__cinder.syncOne(p.name);
+        },
+        // One plugin; core/js.cpp calls this per plugin, each with its own time budget. A plugin whose
+        // start() was cut off by the budget (uncatchable) is left alone from then on.
+        syncOne(name) {
+            const p = byName.get(name);
+            if (!p) return;
+            if (p.cinderStarting) return;
+            if (!isEnabled(p)) return stopPlugin(p);
+            if (p.started) return;
+            p.cinderStarting = true;
+            startPlugin(p);
+            p.cinderStarting = false;
         },
 
         flux(type, frameText) {

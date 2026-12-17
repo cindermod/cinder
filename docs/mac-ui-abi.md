@@ -363,6 +363,24 @@ the "settings-footer" slot's text in them. **Checked live**: the Cinder line's g
 line's colour, 0x81828aff in the dark theme, at the same left edge and size. The rows keep their
 own pitch: Phoenix's rows are 12 px lines with a 4 px gap, the slot follows the last row directly.
 
+## Startup order (platform/mac/main_mac.cpp, init_last.cpp)
+
+dyld runs a dylib's initialisers in link order (`__TEXT,__init_offsets`), and a file's
+`__attribute__((constructor))` runs before that file's own dynamic initialisers. The old build
+ran `cinder_ctor` 7th of 18, ahead of `__GLOBAL__sub_I_` of main_mac, minhook_arm64, native_page,
+settings, symbols, toast_mac and ui_inject_mac, and started `cinder_main` on a thread from it. That
+thread raced the rest. When it won, `cinder_settings_init` loaded settings.json and settings.cpp's
+initialiser then reset `g_path`/`g_settings`: every plugin read as its default (PlatformIndicators
+off although settings.json enabled it; touching the file did not help, the path was empty). It was
+intermittent, and it is what made a test user plugin look like the cause. A test build with a
+300 ms sleep after the thread start crashed on every launch (minhook's `unordered_map` used before
+its constructor ran). Now the constructor only prepares the start, and `cinder_init_last` in
+init_last.cpp, which build.sh links after every other object, starts the thread. Check with
+`__init_offsets`: `cinder_init_last` must be the last entry. With the same 300 ms sleep the fixed
+build started PlatformIndicators on 3 of 3 launches, with no crash. Windows is not affected: the CRT
+runs all initialisers before `DllMain`, and the thread `DllMain` creates cannot run before the
+loader lock is released.
+
 ## Not on the mac, or not mapped
 
 | Windows symbol | why |
