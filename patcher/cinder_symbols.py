@@ -11,8 +11,8 @@ is not good enough to start Cinder. Plain data (standard library only): the Wind
 
 Without a symbol that is not required, the runtime turns its feature off (the group's heading says
 which). A finder for each platform in `on` lives in that platform's patcher, registered under the
-same name; test/symbols_decl_check.py checks that every registry, and every name the runtime looks
-up, agrees with this list.
+same name; patcher/tests/test_symbol_decls.py checks that every registry, and every name the runtime
+looks up, agrees with this list.
 
 Not listed: the helpers gen_native_patterns.py adds to native_patterns.PATTERNS so other patterns
 can be checked through their calls (ui_aux_<rva>, <name>_fn, modal_opts_user). They are generated,

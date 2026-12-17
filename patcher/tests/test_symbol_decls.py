@@ -25,7 +25,7 @@ PREFIXES = ("ui_site_chatbar_", "ui_site_", "ui_", "click_", "crash_reports_gate
 # Names the runtime looks up that no patcher has declared, and why. Keep this short: each entry is a
 # feature that can never turn on.
 UNDECLARED_LOOKUPS = {
-    "listeners_push": "click_actions.cpp: no patcher finds it yet; without it plugin clicks use own_push",
+    "click_listeners_push": "click_actions.cpp: no patcher finds it yet; without it plugin clicks use own_push",
     "volume_slider_call_ret": "volumeBooster: no finder yet; 2.0.101321's call site is checked instead",
 }
 
@@ -65,6 +65,8 @@ def test_windows_registry():
         f"registered, not declared: {sorted(set(reg) - helpers - set(C.declared('w')))}; "
         f"declared, not registered: {sorted(set(C.declared('w')) - set(reg))}")
     assert P.OPTIONAL_SYMBOLS == set(reg) - set(C.required("w"))
+    # fails closed: a registered, undeclared symbol is required
+    assert all(C.is_declared(n) or C.is_pattern_helper(n) for n in P.OPTIONAL_SYMBOLS)
 
 
 def test_linux_registry():
@@ -145,6 +147,38 @@ def test_runtime_has_no_near_miss_names():
             close = sorted({d for c in cands for d in declared if _near(c, d)})
             if close:
                 bad.append(f"{rel}: {lit!r} is one edit from {close}")
+    assert not bad, "\n".join(bad)
+
+
+def _initializers(text):
+    """The string literals of each brace initializer (`= { ... };`), as lists."""
+    for m in re.finditer(r"=\s*\{", text):
+        depth, i = 0, m.end() - 1
+        while i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        yield re.findall(r'"((?:[^"\\]|\\.)*)"', text[m.end():i])
+
+
+def _resolves(s, names):
+    return any(c in names for c in _expand(s))
+
+
+def test_runtime_name_tables_are_declared():
+    """A table holding any declared name (in full or after a prefix) is a symbol table: every
+    identifier in it must be declared (the lookups through "ui_%s" and the like)."""
+    names = {n for n, _, _ in C.DECLS} | set(UNDECLARED_LOOKUPS)
+    bad = []
+    for rel, text in runtime_sources():
+        for strings in _initializers(text):
+            ids = [x for x in strings if re.fullmatch(r"[a-z][a-z0-9_]*", x)]
+            # a table of symbols: most of its identifiers are names (a lone match could be chance)
+            hits = [x for x in ids if _resolves(x, names)]
+            if not hits or len(hits) * 2 < len(ids):
+                continue
+            bad += [f"{rel}: table entry {x!r} is not a declared symbol" for x in ids if not _resolves(x, names)]
     assert not bad, "\n".join(bad)
 
 
