@@ -1524,6 +1524,73 @@ def shown_notice_dismiss(c):
     return _one(hits, "shown_notice_dismiss")
 
 
+# ============================================================================ frames (frame_mac.mm)
+
+@_cached
+def _request_frame(c):
+    """(closure, call_once shim): GPUI's per-frame closure, the FnMut that Window::new gives the
+    platform window as its request-frame callback (`on_request_frame`); the display link's step and
+    the view's displayLayer: call it once per frame. call_mut(x0 = &mut env, x1 = &options).
+    Anchor: the one function referencing the log string "deferring window draw request while the App
+    is borrowed" that also references "frame duration" (its profiler scope). Check: it sits right
+    after a call_once shim in a FnMut vtable {drop, size, align, call_once, call_mut}, and that shim
+    calls it."""
+    f = _one(c.funcs_ref("deferring window draw request while the App is borrowed") &
+             c.funcs_ref("frame duration"), "window_request_frame")
+    shims = set()
+    for sec, q in c.img.qwords():
+        for i in np.nonzero(q == np.uint64(f))[0].tolist():
+            if i >= 4 and int(q[i - 2]) in (1, 2, 4, 8, 16) and int(q[i - 3]) > 0:
+                once = int(q[i - 1])
+                try:
+                    if f in c.calls(once):
+                        shims.add(once)
+                except M.MachOError:
+                    pass
+    return f, _one(shims, "window_request_frame call_once")
+
+
+def window_request_frame(c):
+    """The request-frame closure's call_mut (x0 = &mut env, x1 = &RequestFrameOptions). Discord's
+    options are 0x18 bytes (the call_once shim copies `ldr q0, [x1]` and `ldr x8, [x1, #0x10]`):
+    a time at +0/+8, then bytes require_presentation, force_render (field request_frame_force),
+    and one more. Hooked by frame_mac.mm to force a draw, as Windows posts 0x405."""
+    return _request_frame(c)[0]
+
+
+def _request_frame_force(c):
+    """Field: the force_render byte of the options. The closure keeps x0 (env) and x1 (options) in
+    callee-saved registers, and when the App is borrowed it remembers the byte in the env
+    (`ldrb wA, [xOpts, #F]; ldrb wB, [xEnv, #L]; orr; strb .., [xEnv, #L]`); the draw test then reads
+    the remembered value again (`ldrb .., [xEnv, #L]; strb wzr, [xEnv, #L]`) before the draw
+    decision. F is that option byte (0x11 on 2.0.101652)."""
+    ins = c.ins(window_request_frame(c))
+    env = opts = None
+    for x in ins[:16]:
+        m = re.match(r"^(x\d+), x([01])$", x.op_str)
+        if x.mnemonic == "mov" and m:
+            if m.group(2) == "0":
+                env = m.group(1)
+            else:
+                opts = m.group(1)
+    if not env or not opts:
+        raise M.MachOError("request_frame_force: env/options registers not kept")
+    hits = set()
+    for k in range(len(ins) - 3):
+        a, b, o, s = ins[k:k + 4]
+        ma = re.match(rf"^(w\d+), \[{opts}, #(0x[0-9a-f]+)\]$", a.op_str)
+        mb = re.match(rf"^(w\d+), \[{env}, #(0x[0-9a-f]+)\]$", b.op_str)
+        if a.mnemonic != "ldrb" or b.mnemonic != "ldrb" or not ma or not mb or o.mnemonic != "orr":
+            continue
+        if s.mnemonic == "strb" and s.op_str.endswith(f"[{env}, #{mb.group(2)}]") and \
+                any(y.mnemonic == "strb" and y.op_str == f"wzr, [{env}, #{mb.group(2)}]" for y in ins):
+            hits.add(int(ma.group(2), 16))
+    off = _one(hits, "request_frame_force")
+    if not 0x10 <= off < 0x18:
+        raise M.MachOError(f"request_frame_force: {off:#x} is outside the options' flag bytes")
+    return off
+
+
 # ============================================================================ map
 
 SYMBOLS = [
@@ -1553,6 +1620,8 @@ SYMBOLS = [
     # notices (platform/mac/notice_mac.cpp)
     "shown_notice_clear", "shown_notice_get", "shown_notice_set", "shown_notice_render_ret",
     "message_notice_new", "shown_notice_dismiss",
+    # frames (platform/mac/frame_mac.mm)
+    "window_request_frame",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
@@ -1581,7 +1650,8 @@ def build(img, problems=None):
 
 
 def fields(img):
-    """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message}.
+    """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
+    footer_text_size, footer_text_colour, request_frame_force}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -1593,6 +1663,10 @@ def fields(img):
         pass
     try:
         out["footer_text_size"], out["footer_text_colour"] = _footer_text(c)
+    except M.MachOError:
+        pass
+    try:
+        out["request_frame_force"] = _request_frame_force(c)
     except M.MachOError:
         pass
     return out
