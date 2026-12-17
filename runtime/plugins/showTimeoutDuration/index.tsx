@@ -30,16 +30,14 @@ const settings = definePluginSettings({
     }
 });
 
-// Discord's CountDown with showUnits and stopAtOneSec: "1d 2h 3m 4s", leading zero units left out.
+// Discord's CountDown with showUnits and stopAtOneSec: "05h 03m 09s", or "1d 00h 00m 05s" with days.
+// Only the days are left out when zero; within 1.2s of the end it stays at 01s.
 function countdown(deadline: number) {
-    let s = Math.max(1, Math.floor((deadline - Date.now()) / 1000));
-    const parts: string[] = [];
-    for (const [unit, len] of [["d", 86400], ["h", 3600], ["m", 60], ["s", 1]] as const) {
-        const n = Math.floor(s / len);
-        s -= n * len;
-        if (n || parts.length || unit === "s") parts.push(`${n}${unit}`);
-    }
-    return parts.join(" ");
+    let left = deadline - Date.now();
+    const units: [string, number][] = [["d", 86400000], ["h", 3600000], ["m", 60000], ["s", 1000]];
+    const values = left < 1200 ? [0, 0, 0, 1] : units.map(([, ms]) => { const n = Math.floor(left / ms); left -= n * ms; return n; });
+    const parts = values.map((n, i) => `${n < 10 ? "0" : ""}${n}${units[i][0]}`);
+    return (values[0] ? parts : parts.slice(1)).join(" ");
 }
 
 function renderTimeout(message: any, inline: boolean) {

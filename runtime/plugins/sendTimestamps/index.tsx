@@ -50,29 +50,48 @@ function clock(d: Date, seconds: boolean) {
     const h = d.getHours() % 12 || 12;
     return `${h}:${pad(d.getMinutes())}${seconds ? ":" + pad(d.getSeconds()) : ""} ${d.getHours() < 12 ? "AM" : "PM"}`;
 }
-function relative(time: number) {
-    const diff = time - Date.now() / 1000, abs = Math.abs(diff);
-    const units: [number, string][] = [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
-    const [size, name] = units.find(([s]) => abs >= s) ?? [1, "second"];
-    const n = Math.round(abs / size);
-    const text = `${n} ${name}${n === 1 ? "" : "s"}`;
-    return diff >= 0 ? `in ${text}` : `${text} ago`;
+// moment's add(n, "months"): the day of month is clamped to the target month's length.
+function addMonths(d: Date, n: number) {
+    const m = d.getMonth() + n, y = d.getFullYear() + Math.floor(m / 12), mm = (m % 12 + 12) % 12;
+    const r = new Date(+d);
+    r.setFullYear(y, mm, Math.min(d.getDate(), new Date(y, mm + 1, 0).getDate()));
+    return r;
 }
-// What Discord shows for <t:time:format> (en-US).
+// moment's fromNow() with the thresholds Discord sets for <t:x:R> (s 60, ss -1, m 60). Like moment it
+// counts whole calendar months between the two dates, then the milliseconds left over.
+function relative(time: number) {
+    const to = new Date(time * 1000), now = new Date(), future = +to > +now;
+    const [a, b] = future ? [now, to] : [to, now];
+    let months = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
+    if (+addMonths(a, months) > +b) months--;
+    const ms = +b - +addMonths(a, months);
+    const r = Math.round, days = r(months * 146097 / 4800);
+    const sec = r(days * 86400 + ms / 1000), min = r(days * 1440 + ms / 6e4), hr = r(days * 24 + ms / 36e5), d = r(days + ms / 864e5);
+    const mo = r(months + ms / 864e5 * 4800 / 146097), yr = r((months + ms / 864e5 * 4800 / 146097) / 12);
+    const text =
+        sec < 60 ? `${sec || 1} seconds` :
+        min <= 1 ? "a minute" : min < 60 ? `${min} minutes` :
+        hr <= 1 ? "an hour" : hr < 22 ? `${hr} hours` :
+        d <= 1 ? "a day" : d < 26 ? `${d} days` :
+        mo <= 1 ? "a month" : mo < 11 ? `${mo} months` :
+        yr <= 1 ? "a year" : `${yr} years`;
+    return future ? `in ${text}` : `${text} ago`;
+}
+// What Discord shows for <t:time:format>: moment's en-US formats (t LT, T LTS, d L, D LL, f LLL, F LLLL, s "L LT", S "L LTS").
 function preview(time: number, format: Format) {
     const d = new Date(time * 1000);
-    const short = `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
-    const long = `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+    const L = `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`;
+    const LL = `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
     switch (format) {
         case "R": return relative(time);
         case "t": return clock(d, false);
         case "T": return clock(d, true);
-        case "d": return short;
-        case "s": return `${short}, ${clock(d, false)}`;
-        case "S": return `${short}, ${clock(d, true)}`;
-        case "D": return long;
-        case "f": return `${long} at ${clock(d, false)}`;
-        case "F": return `${DAYS[d.getDay()]}, ${long} at ${clock(d, false)}`;
+        case "d": return L;
+        case "s": return `${L} ${clock(d, false)}`;
+        case "S": return `${L} ${clock(d, true)}`;
+        case "D": return LL;
+        case "f": return `${LL} ${clock(d, false)}`;
+        case "F": return `${DAYS[d.getDay()]}, ${LL} ${clock(d, false)}`;
     }
 }
 
