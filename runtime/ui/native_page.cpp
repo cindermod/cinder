@@ -359,7 +359,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         if (t) CloseHandle(t); else g_backup_busy = false;
         return;
     }
-#else
+#elif defined(__APPLE__)
     if (kind_of(a) == K_BACKUP) { mac_backup_start(opt_of(a) != 0); return; }   // platform/mac/backup_mac.mm
 #endif
     if (kind_of(a) == K_THEME_RELOAD) {
@@ -386,7 +386,7 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
         if (t) CloseHandle(t); else free(copy);
         return;
     }
-#else
+#elif defined(__APPLE__)
     if (kind_of(a) == K_OPEN) { mac_open_dir(opt_of(a)); return; }   // platform/mac/backup_mac.mm
 #endif
     if (kind_of(a) == K_EXPAND) {
@@ -812,6 +812,7 @@ bool contains_ci(const char* hay, const std::string& needle) {
     return lower(h).find(lower(needle)) != std::string::npos;
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
 void build_backup(DivBuf& root) {
     add_text(root, "Backup & Restore");
     add_text(root, "Import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.");
@@ -830,6 +831,7 @@ void build_backup(DivBuf& root) {
 #endif
     if (!st.empty()) add_text(root, pooled(st));
 }
+#endif
 
 void build_cinder(DivBuf& root) {
     add_text(root, "Cinder: plugins for Discord's new desktop app.");
@@ -840,15 +842,19 @@ void build_cinder(DivBuf& root) {
         for (const auto& p : ps) on += cinder_plugin_enabled(p.name, p.enabledByDefault);
         add_text(root, pooled(std::to_string(ps.size()) + " plugins, " + std::to_string(on) + " enabled."));
     }
+#if defined(_WIN32) || defined(__APPLE__)
     DivBuf r;
     row(r);
     add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
     add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
     add_div(root, r);
+#endif
     add_text(root, "Notifications");
     add_select(root, "cinder-notif-style", "Notification Style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
                action(K_NOTIF_STYLE));
+#if defined(_WIN32) || defined(__APPLE__)
     build_backup(root);
+#endif
 }
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below

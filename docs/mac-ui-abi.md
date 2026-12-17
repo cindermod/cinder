@@ -404,9 +404,11 @@ and a left click ran its onClick: "ui: press on plugin element 67", the plugin's
 toast. A second click worked once a frame had been drawn. In the ssh test session the display link
 does not run, so hitboxes stay from the last drawn frame until `draw`. Phoenix's gift button,
 next to it, did not react (propagation stopped). The right click (onContextMenu) is **not checked**:
-the debug `rclick` event was delivered at another position.
+the debug `rclick` produced no press (it logged "right down ... at 905,112", which may be screen
+coordinates), and a left click right after it produced none either; neither is explained.
 
-ChatButtons.js itself draws nothing on the mac yet: `chatProps()` needs the channel from
+Only the raw slot was tested live. ChatButtons.js itself (`chatBarButton` / `addChatBarButton`)
+draws nothing on the mac yet: `chatProps()` needs the channel from
 ChannelStore, and the stores only get the cached guilds' channels after Cinder's IDENTIFY rewrite
 (cinder/stores.js), which needs a gateway send hook the mac does not have. With the partial READY,
 cinder forge's channels are missing, so chatProps returns null and no button is drawn.
@@ -423,7 +425,8 @@ settings.json, Vencord backups go through `cinder_import_vencord`. **Checked liv
 plugins folder" opened it ("open folder ...: ok"); the test build's `backup export <path>` /
 `backup import <path>` (the same functions without the panels) wrote `{"cinder": 1, "settings":
 ...}` and read it back ("Settings imported." on the page); "Export Settings" opened the save panel
-("backup: export clicked", and the main queue waited in the modal panel). Choosing a file in the
+("backup: export clicked"; the debug commands sent after it were not run, which fits the modal
+panel holding the main queue, but the panel itself was not observed). Choosing a file in the
 panels was not checked: the panels cannot be driven from the ssh test session.
 
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
