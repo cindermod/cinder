@@ -116,7 +116,7 @@ json trim(const json& d) {
 // The message without Cinder's own fields, as Phoenix may see it.
 json clean(const json& full) {
     json d = full;
-    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off", "_cinder_in_content", "_cinder_marked"})
+    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off", "_cinder_in_content", "_cinder_marked", "_cinder_first_edit"})
         d.erase(k);
     return d;
 }
@@ -408,6 +408,7 @@ std::string process(const std::string& t, const json& frame) {
             return {};
         }
         std::string before = c->original, after = d["content"].get<std::string>();
+        json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
         for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
         if (before == after) return {};
         c->original = after;
@@ -422,6 +423,10 @@ std::string process(const std::string& t, const json& frame) {
         g_stats.edits_logged++;
         // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
         json hist = c->full.value("_cinder_history", json::array());
+        // Vencord's firstEditTimestamp: when the oldest logged version was written (the message's
+        // own time unless it had been edited before Cinder saw it).
+        if (hist.empty() && !c->full.contains("_cinder_first_edit"))
+            c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
         c->full["_cinder_history"] = hist;
@@ -522,6 +527,7 @@ std::string msglog_message_json(const std::string& id) {
     for (const json& h : d.value("_cinder_history", json::array()))
         hist.push_back(h.is_object() ? h : json{{"content", h}});
     d["editHistory"] = hist;
+    if (d.contains("_cinder_first_edit")) d["firstEditTimestamp"] = d["_cinder_first_edit"];
     d = clean(d);
     d["content"] = c->original;
     return d.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -581,6 +587,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
     // the cache, so it is gone on the next draw. Only the fallback's history in the content needs a
     // frame to take it out again.
     c->full.erase("_cinder_history");
+    c->full.erase("_cinder_first_edit");
     if (!c->full.value("_cinder_in_content", false)) return {};
     c->full.erase("_cinder_in_content");
     json d = clean(c->full);
@@ -610,6 +617,10 @@ std::string msglog_entries_json(const std::string& channel_id) {
         if (!c.full.value("_cinder_in_content", false))   // else the fallback already shows it
             for (const json& h : hist) edits.push_back(h.is_object() ? h : json{{"content", hist_text(h)}});
         e["edits"] = edits;
+        // For the history modal: the current text and when the oldest logged version was written.
+        e["content"] = c.original;
+        e["timestamp"] = c.full.value("timestamp", json());
+        e["firstEditTimestamp"] = c.full.value("_cinder_first_edit", c.full.value("timestamp", json()));
         e["deleted"] = deleted;
         e["label"] = deleted && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
         out[id] = e;
