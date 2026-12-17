@@ -7,8 +7,9 @@
 // "settings-footer" slot holds the Settings plugin's "Cinder <hash>". Its text is drawn like
 // Phoenix's build line just above it: the font size and theme colour the footer gives that line
 // (fields footer_text_size / footer_text_colour, read out of the footer's code by
-// patcher/mac_ui_symbols.py) replace the slot's own. Clicks and hovers on plugin elements are not
-// wired yet (ui_inject_add_press / _hover do nothing).
+// patcher/mac_ui_symbols.py) replace the slot's own. Message rows (click_row_render): the slot
+// "message:<id>" (MessageAccessories) goes under the row's content. Clicks and hovers on plugin
+// elements are not wired yet (ui_inject_add_press / _hover do nothing).
 #include "core/symbols.h"
 #include "json.hpp"
 #include "platform/mac/guard_mac.h"
@@ -16,6 +17,7 @@
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 #include <atomic>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,6 +25,41 @@
 
 void vp_log(const char* fmt, ...);
 void* toast_theme_current_orig();   // platform/mac/toast_mac.cpp
+
+// Message rows: click_row_render(x8 = out, x0 = row, x1..x7, s0, one stack argument) is too wide
+// for mac_sret_entry, so its entry calls the original with every register and the caller's first
+// four stack slots copied, then cinder_row_post(out, row) with Phoenix's x0 kept for the return.
+extern "C" {
+__attribute__((used)) void* cinder_row_orig = nullptr;
+__attribute__((used)) void* cinder_row_post_fn = nullptr;
+void cinder_row_entry();
+}
+asm(R"(
+.text
+.p2align 2
+.globl _cinder_row_entry
+_cinder_row_entry:
+    sub sp, sp, #0x50
+    stp x29, x30, [sp, #0x40]
+    add x29, sp, #0x40
+    stp x8, x0, [sp, #0x20]
+    ldp x16, x17, [x29, #0x10]
+    stp x16, x17, [sp]
+    ldp x16, x17, [x29, #0x20]
+    stp x16, x17, [sp, #0x10]
+    adrp x16, _cinder_row_orig@PAGE
+    ldr x16, [x16, _cinder_row_orig@PAGEOFF]
+    blr x16
+    str x0, [sp, #0x30]
+    ldp x0, x1, [sp, #0x20]
+    adrp x16, _cinder_row_post_fn@PAGE
+    ldr x16, [x16, _cinder_row_post_fn@PAGEOFF]
+    blr x16
+    ldr x0, [sp, #0x30]
+    ldp x29, x30, [sp, #0x40]
+    add sp, sp, #0x50
+    ret
+)");
 
 namespace {
 std::mutex g_mu;
@@ -102,7 +139,32 @@ void* hook_footer(void* out, void* a, void* b, void* c, void* d, void* e, void* 
     }
     return r;
 }
+// After the row is built: wrap it with the message's slot, if there is one.
+int64_t g_row_id = -1;
+std::atomic<int> g_message_slots{0};
+
+void row_post(void* out, const uint8_t* row) {
+    if (g_failed || g_message_slots.load(std::memory_order_relaxed) <= 0 || !native_page_ready()) return;
+    uint64_t id = 0;
+    if (!mac_safe_read(&id, row + g_row_id, 8) || (id >> 22) == 0) return;
+    char name[40];
+    snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
+    auto node = slot(name);
+    if (!node || !node->is_object()) return;
+    static thread_local bool armed = mac_guard_thread();
+    (void)armed;
+    bool ok = false;
+    if (!mac_guarded([&] { ok = native_tree_wrap(out, *node, true, nullptr); }) || !ok) {
+        g_failed = true;
+        vp_log("ui: building slot %s failed, plugin elements off", name);
+        return;
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("ui: message %llu: accessories drawn", (unsigned long long)id);
+}
 }  // namespace
+
+extern "C" void cinder_row_post(void* out, const uint8_t* row) { row_post(out, row); }
 
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
@@ -113,6 +175,9 @@ void ui_inject_set(const std::string& name, const std::string& json) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (node) g_slots[name] = node; else g_slots.erase(name);
+        int n = 0;
+        for (auto& [k, v] : g_slots) n += k.compare(0, 8, "message:") == 0;
+        g_message_slots = n;
     }
     native_page_request_redraw();
 }
@@ -124,6 +189,14 @@ void ui_inject_add_hover(uint8_t*, uint64_t) {}
 
 // After native_page_init (the element trees need the native page functions).
 void ui_inject_mac_install() {
+    g_row_id = cinder_field("row_message_id", kNoField);
+    if (g_row_id <= 0 || g_row_id > 0x4000 || !cinder_symbol_opt("click_row_render")) {
+        vp_log("ui: message rows not found on this build, no message accessories");
+    } else {
+        cinder_row_post_fn = (void*)&cinder_row_post;
+        if (cinder_hook("click_row_render", (void*)&cinder_row_entry, &cinder_row_orig))
+            vp_log("ui: message rows hooked (message id at row+%#llx)", (unsigned long long)g_row_id);
+    }
     if (!cinder_symbol_opt("ui_site_settings_footer")) {
         vp_log("ui: settings footer not found on this build, no settings-footer slot");
         return;

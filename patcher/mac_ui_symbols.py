@@ -1695,6 +1695,48 @@ def _member_rows(c):
     return {"a": one[0], "b": two[0][1], "c": two[1][1]}
 
 
+ROW_BODY_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+               "discord-desktop-message-row/src/chat/row_body.rs")
+
+
+def click_row_render(c):
+    """A message row's render (x8 = out element, x0 = &row, x1..x7, s0, one stack argument): the
+    largest function with a panic Location in discord-desktop-message-row's chat/row_body.rs (the
+    Windows anchor's file), at least 0x8000 bytes (0xf74c here). platform/mac/ui_inject_mac.cpp
+    wraps its element with the slot "message:<id>"."""
+    fs = sorted((c.size(f), f) for f in c.location_funcs(ROW_BODY_RS))
+    if not fs or fs[-1][0] < 0x8000 or (len(fs) > 1 and fs[-2][0] >= 0x8000):
+        raise M.MachOError(f"click_row_render: row_body.rs functions {[(hex(f), hex(n)) for n, f in fs]}")
+    return fs[-1][1]
+
+
+def _row_message_id(c):
+    """Field: the message id's offset in a message row (0x7e0 on 2.0.101652, as on Windows). The
+    render keeps x0 in one stack slot (`str x0, [sp, #S]` before x0 is first overwritten); the field
+    is the one offset in 0x700..0x900 read as `ldr x1, [xB, #F]` right after `ldr xB, [sp, #S]`
+    (the id passed on as a second argument). Run-time check: the value is a snowflake."""
+    ins = c.ins(click_row_render(c))
+    slots = set()
+    for x in ins[:40]:   # until x0 is overwritten
+        m = re.match(r"^x0, \[sp, #(0x[0-9a-f]+)\]$", x.op_str)
+        if x.mnemonic == "str" and m:
+            slots.add(int(m.group(1), 16))
+        elif x.op_str.startswith("x0,") and x.mnemonic not in ("str", "stp", "stur", "cmp", "tst"):
+            break
+    if len(slots) != 1:
+        raise M.MachOError(f"row_message_id: x0 kept in {len(slots)} stack slots")
+    slot = slots.pop()
+    hits = set()
+    for a, b in zip(ins, ins[1:]):
+        ma = re.match(rf"^(x\d+), \[sp, #{slot:#x}\]$", a.op_str)
+        mb = re.match(r"^x1, \[(x\d+), #(0x[0-9a-f]+)\]$", b.op_str)
+        if a.mnemonic == "ldr" and b.mnemonic == "ldr" and ma and mb and mb.group(1) == ma.group(1):
+            off = int(mb.group(2), 16)
+            if 0x700 <= off < 0x900:
+                hits.add(off)
+    return _one(hits, "row_message_id")
+
+
 def member_row_a(c):
     return _member_rows(c)["a"]
 
@@ -1740,6 +1782,8 @@ SYMBOLS = [
     "window_request_frame",
     # inline decorations (decor_mac.cpp)
     "header_time_build", "paint_svg", "member_row_a", "member_row_b", "member_row_c",
+    # message rows (ui_inject_mac.cpp)
+    "click_row_render",
 ]
 
 # Windows symbols with no mac counterpart, and why (see docs/mac-ui-abi.md).
@@ -1769,7 +1813,7 @@ def build(img, problems=None):
 
 def fields(img):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
-    footer_text_size, footer_text_colour, request_frame_force}.
+    footer_text_size, footer_text_colour, request_frame_force, row_message_id}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -1785,6 +1829,10 @@ def fields(img):
         pass
     try:
         out["request_frame_force"] = _request_frame_force(c)
+    except M.MachOError:
+        pass
+    try:
+        out["row_message_id"] = _row_message_id(c)
     except M.MachOError:
         pass
     return out
