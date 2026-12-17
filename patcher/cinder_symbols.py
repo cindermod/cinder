@@ -1,0 +1,298 @@
+"""Every symbol in vp-symbols.json, declared once: which platforms have it and where a map without it
+is not good enough to start Cinder. Plain data (standard library only): the Windows patcher
+(phxpatch.py), the Linux installer (linux.py) and the frozen mac launcher (cinder_mac.py) all read it.
+
+    (name, on, required)
+    on        the platforms whose patcher finds it: w = Windows (phxpatch.SYMBOLS), l = Linux
+              (phxpatch.LINUX_SYMBOLS), m = macOS (mac_symbols.build_map and mac_ui_symbols.SYMBOLS)
+    required  the platforms where a build without it is refused (Windows: update.py; macOS:
+              cinder_mac.REQUIRED). Linux records the same intent but does not enforce it:
+              linux.py turns any missing symbol's feature off and starts.
+
+Without a symbol that is not required, the runtime turns its feature off (the group's heading says
+which). A finder for each platform in `on` lives in that platform's patcher, registered under the
+same name; patcher/tests/test_symbol_decls.py checks that every registry, and every name the runtime
+looks up, agrees with this list.
+
+Not listed: the helpers gen_native_patterns.py adds to native_patterns.PATTERNS so other patterns
+can be checked through their calls (ui_aux_<rva>, <name>_fn, modal_opts_user). They are generated,
+Windows only, optional, and the runtime never reads them.
+
+To add a symbol: one line here, its finder in each platform's patcher, then the runtime lookup.
+"""
+
+GROUPS = [
+    ("Startup safety: without these Cinder does not start (crash reports off, incoming gateway events)", [
+        ("crash_reports_gate_branch", "lm", "lm"),     # Windows patches the gate instead (crash-reports-off)
+        ("crash_reports_gate_branch_2", "lm", ""),
+        ("crash_reports_gate_branch_3", "lm", ""),
+        ("crash_reports_gate_branch_4", "lm", ""),
+        ("gateway_peek", "wlm", "wlm"),                # no runtime lookup: checked by the patchers only
+        ("gateway_parse_a", "wlm", "wlm"),
+        ("gateway_parse_b", "wm", "wm"),               # Linux: inlined into gateway_decode
+    ]),
+    ("Gateway: decoding and the event stream (core/vpcore.cpp, core/gateway_out.cpp, mac gateway_mac.cpp)", [
+        ("gateway_decode", "wlm", "wl"),
+        ("gateway_on_message", "wlm", "wl"),
+        ("gateway_decode_text", "wlm", "wl"),
+        ("gateway_poll", "wlm", "wl"),
+        ("gateway_ws_next", "wm", "w"),
+        ("gateway_utf8_got", "l", "l"),
+        ("gateway_utf8_ret_a", "l", "l"),
+        ("gateway_utf8_ret_b", "l", "l"),
+        ("ws_buffer_frame_a", "wm", "w"),
+        ("ws_buffer_frame_b", "wm", "w"),
+        ("bytes_static_clone", "wm", "w"),
+    ]),
+    ("REST and async: the RestAPI and HTTP requests (core/http.cpp, core/rest.cpp, mac rest_mac.cpp)", [
+        ("rest_request", "wm", "w"),
+        ("rest_encode_body", "wm", "w"),
+        ("rest_future_poll", "wm", "w"),
+        ("rest_future_drop", "wm", "w"),
+        ("tokio_try_current", "wm", ""),
+        ("tokio_enter", "wm", ""),
+        ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
+        ("rust_alloc", "m", ""),
+    ]),
+    ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
+        ("text_paint", "wm", "w"),
+        ("wrapped_line_paint", "wm", "w"),
+        ("shaped_line_paint", "wm", "w"),
+        ("shaped_line_paint_runs", "wm", "w"),
+        ("rich_text_glyph_runs", "wm", "w"),
+        ("icon_names", "wlm", "wl"),
+    ]),
+    ("Message context menu: plugin menu items (core/context_menu.cpp)", [
+        ("message_menu_item", "wm", "w"),
+        ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
+        ("message_menu_collect", "wm", ""),
+    ]),
+    ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
+        ("settings_sidebar", "wm", ""),
+        ("settings_page_vec", "wm", ""),               # no runtime lookup
+        ("settings_page_icons", "wlm", "l"),
+        ("settings_page_title", "wlm", "l"),
+        ("settings_set_page", "wm", ""),
+        ("settings_page_changed", "wlm", "l"),
+        ("settings_page_visible", "wlm", "l"),
+        ("settings_category_header", "wlm", "l"),
+        ("settings_page_dispatch", "wlm", "l"),
+        ("settings_category_table", "m", ""),
+        ("settings_page_dispatch_table", "m", ""),
+        ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
+    ]),
+    ("Native pages: Cinder's settings pages and plugin modals in gpui widgets (ui/native_page.cpp)", [
+        ("ui_div", "wlm", ""),
+        ("ui_flex", "wlm", ""),
+        ("ui_flex_col", "wlm", ""),
+        ("ui_gap", "wlm", ""),
+        ("ui_spacing", "wlm", ""),
+        ("ui_style_mut", "wm", ""),                    # no runtime lookup
+        ("ui_items_center", "wlm", ""),
+        ("ui_child_div", "wlm", ""),
+        ("ui_child_str", "wlm", ""),
+        ("ui_child_any", "wlm", ""),
+        ("ui_child_button", "wlm", ""),
+        ("ui_child_text_input", "wlm", ""),
+        ("ui_child_switch", "m", ""),                  # no runtime lookup
+        ("ui_div_into_any", "wlm", ""),
+        ("ui_select_into_any", "wlm", ""),
+        ("ui_deferred_into_any", "wm", ""),
+        ("ui_switch_new", "wlm", ""),
+        ("ui_switch_label", "w", ""),
+        ("ui_switch_description", "w", ""),
+        ("ui_switch_inner_label", "wlm", ""),          # where Switch::label is inlined
+        ("ui_switch_inner_description", "wlm", ""),
+        ("ui_switch_row", "wlm", ""),
+        ("ui_button_new", "wlm", ""),
+        ("ui_select_new", "wlm", ""),
+        ("ui_select_label", "wlm", ""),
+        ("ui_select_value", "wlm", ""),
+        ("ui_select_options", "wlm", ""),
+        ("ui_select_option_new", "wm", ""),
+        ("ui_select_option_new_str", "l", ""),
+        ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_text", "wlm", ""),
+        ("ui_text_input_new", "wlm", ""),
+        ("ui_text_input_placeholder", "wlm", ""),
+        ("ui_entity_map_get", "wlm", ""),
+        ("ui_update_entity", "wlm", ""),
+        ("ui_field_set_value_call", "wlm", ""),
+        ("ui_field_set_value_vtable", "m", ""),
+        ("ui_alloc_or_oom", "w", ""),
+        ("ui_gpui_wndproc", "wm", ""),
+        ("ui_app_notify", "lm", ""),
+        ("scroll_handle_new", "l", ""),
+    ]),
+    ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
+        ("modal_open", "wl", ""),
+        ("modal_close", "wl", ""),
+        ("modal_opts_vtable_lea", "wl", ""),
+        ("workspace_lookup", "wl", ""),
+        ("smol_str_new", "wl", ""),
+        ("window_request_frame", "lm", ""),
+        ("app_refresh_windows", "wl", ""),
+    ]),
+    ("Themes and toasts: theme colours, Cinder's toasts (ui/themes.cpp, core/toast.cpp)", [
+        ("theme_current", "wlm", ""),
+        ("theme_resolve", "wl", ""),
+        ("theme_rebuild_derived", "wlm", ""),
+        ("theme_builtin", "wl", ""),
+        ("theme_tokens_json", "wl", ""),
+        ("toast_show", "wm", ""),
+        ("smolstr_new", "wm", ""),                     # core/smolstr.cpp
+    ]),
+    ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
+        ("ui_site_rail_item", "wlm", ""),
+        ("ui_site_account_panel", "wm", ""),           # Linux: a frame region, no site (see LINUX_UI_SITES)
+        ("ui_site_typing", "wlm", ""),
+        ("ui_site_chatbar_gift", "wlm", ""),
+        ("ui_site_chatbar_gif", "wlm", ""),
+        ("ui_site_chatbar_sticker", "wlm", ""),
+        ("ui_site_chatbar_emoji", "wlm", ""),
+        ("ui_site_chatbar_apps", "wlm", ""),
+        ("ui_site_chatbar_send", "wlm", ""),
+        ("ui_site_settings_footer", "wlm", ""),
+        ("footer_copy_text", "l", ""),
+        ("footer_version_child_call", "l", ""),
+        ("footer_version_child", "l", ""),
+        ("footer_text_new", "l", ""),
+        ("footer_text_into_any", "l", ""),
+        ("entity_read_rich_text", "w", ""),            # chat drafts (insertTextIntoChatInputBox)
+        ("rich_text_set_text", "w", ""),
+        ("entity_handle_clone", "w", ""),
+        ("entity_weak_drop", "w", ""),
+        ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
+    ]),
+    ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
+        ("click_row_render", "wm", ""),
+        ("click_hitbox_is_hovered", "wlm", ""),
+        ("click_msg_command_mods", "w", ""),
+        ("click_msg_edit_handler", "w", ""),
+        ("click_msg_reply_handler", "w", ""),
+        ("chat_pane_type_id", "w", ""),
+    ]),
+    ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
+        ("msg_text_build", "wm", ""),
+        ("ui_node_new_node", "wm", ""),
+        ("ui_node_add_cached", "wm", ""),
+        ("ui_node_keyed_element", "wm", ""),
+    ]),
+    ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, core/inline_icons.cpp)", [
+        ("header_time_build", "wm", ""),
+        ("header_author_name", "wm", ""),
+        ("member_row_a", "wm", ""),
+        ("member_row_b", "wm", ""),
+        ("member_row_c", "wm", ""),
+        ("dm_row_render", "wm", ""),
+        ("paint_svg", "wm", ""),
+        ("paint_image", "wm", ""),
+    ]),
+    ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
+        ("voice_user_row", "wm", ""),
+        ("voice_name_leaf", "wm", ""),
+        ("role_text_color", "wm", ""),
+    ]),
+    ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
+        ("shown_notice_get", "wm", ""),
+        ("shown_notice_set", "wm", ""),
+        ("shown_notice_clear", "wm", ""),
+        ("shown_notice_dismiss", "m", ""),
+        ("shown_notice_dismiss_click", "w", ""),
+        ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
+        ("message_notice_new", "wm", ""),
+        ("string_clone", "w", ""),
+    ]),
+    ("Composer: Enter in the message box (ui/composer.cpp)", [
+        ("submit_classify", "w", ""),
+        ("autocomplete_enter", "w", ""),
+    ]),
+    ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
+        ("menu_user_build", "wm", ""),
+        ("menu_user_collect", "w", ""),
+        ("menu_channel_build", "wm", ""),
+        ("menu_gdm_build", "wm", ""),
+        ("menu_finish", "w", ""),
+        ("rc_alloc", "w", ""),
+        ("menu_item_new_u64", "w", ""),
+        ("menu_items_push", "w", ""),
+        ("menu_guild_build", "wm", ""),
+        ("menu_guild_finish", "w", ""),
+        ("menu_guild_click", "wm", ""),
+        ("menu_guild_item_new", "w", ""),
+        ("menu_guild_items_push", "w", ""),
+        ("menu_emoji_build", "wm", ""),
+        ("menu_chain_item_new", "w", ""),
+        ("menu_chain_icon", "w", ""),
+        ("menu_chain_set_click", "w", ""),
+        ("menu_chain_push", "w", ""),
+        ("menu_role_item", "w", ""),
+        ("menu_role_open", "w", ""),
+        ("menu_profile_actions_build", "wm", ""),
+        ("user_profile_open", "w", ""),
+        ("menu_search_result_build", "wm", ""),
+        ("context_menu_open", "w", ""),
+    ]),
+    ("Channel list: channel names and rows (ui/channel_list.cpp)", [
+        ("channel_list_label", "w", ""),
+        ("channel_list_item", "wm", ""),
+    ]),
+    ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
+        ("slider_new", "w", ""),                       # volumeBooster
+        ("volume_to_slider_position", "w", ""),
+        ("char_counter_state", "w", ""),               # characterCounter
+        ("char_counter_render", "wm", ""),
+        ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
+        ("profile_roles_count", "w", ""),              # alwaysExpandRoles
+        ("profile_roles_section", "wm", ""),
+        ("rtc_panel_text", "w", ""),                   # callTimer
+        ("rtc_status_label", "w", ""),
+        ("emoji_query", "w", ""),                      # favoriteEmojiFirst
+        ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("composer_plus_clicked", "w", ""),            # betterUploadButton
+        ("composer_render", "wm", ""),
+        ("dm_sort_key", "w", ""),                      # pinDms
+        ("dm_order_update", "w", ""),
+        ("dm_order_rebuild", "w", ""),
+        ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
+    ]),
+    ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
+        ("client_mods_false", "w", ""),
+    ]),
+]
+
+PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
+DECLS = [d for _, ds in GROUPS for d in ds]
+_NAMES = {name for name, _, _ in DECLS}
+
+
+def _key(platform):
+    return platform if platform in PLATFORMS else {v: k for k, v in PLATFORMS.items()}[platform]
+
+
+def declared(platform):
+    """Names on this platform ("w", "l", "m" or "windows", "linux", "mac"), in declaration order."""
+    p = _key(platform)
+    return [name for name, on, _ in DECLS if p in on]
+
+
+def required(platform):
+    p = _key(platform)
+    return [name for name, on, req in DECLS if p in req]
+
+
+def is_declared(name):
+    return name in _NAMES
+
+
+def is_pattern_helper(name):
+    """A helper gen_native_patterns.py adds for checking other patterns (not declared here)."""
+    return name.startswith("ui_aux_") or name.endswith("_fn") or name == "modal_opts_user"
+
+
+def group_of(name):
+    for heading, ds in GROUPS:
+        if any(d[0] == name for d in ds):
+            return heading
+    return None

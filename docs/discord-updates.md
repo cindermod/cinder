@@ -31,6 +31,21 @@ The addresses come from `patcher/phxpatch.py`:
   sets SuperProperties' `has_client_mods` to a constant false; update.py prints a WARNING if not
   (see `docs/detections.md`).
 
+## Adding a symbol
+
+Every symbol is declared once in `patcher/cinder_symbols.py`: its name, the platforms whose
+patcher finds it (`w`, `l`, `m`) and where a map without it is refused. The optional sets each
+platform uses (`phxpatch.OPTIONAL_SYMBOLS`, `LINUX_OPTIONAL_SYMBOLS`, `cinder_mac.REQUIRED`) come
+from there. To add one:
+
+1. A line in its feature's group in `cinder_symbols.py`.
+2. A finder in each platform's patcher, registered under the same name (`phxpatch.SYMBOLS`,
+   `LINUX_SYMBOLS`, `mac_ui_symbols.SYMBOLS` or `mac_symbols.build_map`).
+3. The runtime lookup (`cinder_symbol_opt("name")`, or a name table).
+4. `python patcher/tests/test_symbol_decls.py`. It checks that each registry holds exactly the
+   declared names, and that every name the runtime looks up is declared and not one typo away from
+   one.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
