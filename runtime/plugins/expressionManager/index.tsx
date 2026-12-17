@@ -7,13 +7,22 @@
  * - "Clone Emoji to <server>" uploads the emoji to the server you have open, when you may create
  *   emojis there (Vencord opens Discord's upload dialog, where you pick the server and name).
  * - "Delete Emoji" asks for a second click within a few seconds instead of a confirm dialog.
- * Not ported: Edit Emoji (Discord's emoji studio), stickers, "Remove From Recents", and the clone
- * items in the message and image menus (Phoenix's message menu does not say which emoji or
- * sticker was clicked).
+ * In the message menu (Phoenix's does not say which emoji, sticker or image was right-clicked, so
+ * each one in the message gets its own item, named):
+ * - "Clone :name: to <server>" for each custom emoji in the text (FakeNitro emoji links included),
+ *   named as Vencord's resolveEmojiName names them; same upload as the picker's item.
+ * - "Upload <file> as Emoji" for each image attachment, to the server you have open (Vencord opens
+ *   Discord's emoji studio, which also crops; an image over Discord's 256 KiB limit is refused here).
+ * - "Copy Sticker Link" / "Open Sticker Link" for each sticker but Lottie ones (stickerCopyAndOpen).
+ * Not ported: cloning stickers (Discord takes them only as a multipart upload, and Cinder's
+ * RestAPI sends JSON), sticker items in the picker (its menu reaches Cinder for emojis only), Edit
+ * (Discord's emoji and sticker studios), "Remove From Recents" (a write to your synced settings),
+ * and the image, forum tag and status emoji menus (none on Phoenix).
  */
 
 import { migratePluginSettings, definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { EmojiStore, GuildStore, Menu, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, Toasts, UserStore } from "@webpack/common";
@@ -25,6 +34,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: 'Add a "Delete" option to the expression picker context menu (Edit is not available in Phoenix)',
         default: true,
+    },
+    stickerCopyAndOpen: {
+        type: OptionType.BOOLEAN,
+        description: 'Add "Copy Sticker Link" and "Open Sticker Link" options to the sticker context menu',
+        default: true
     },
 });
 
@@ -93,6 +107,121 @@ async function deleteEmoji(emoji, guild) {
     }
 }
 
+// ---- the message menu ------------------------------------------------------------------------------
+// Vencord: resolveEmojiName (emojis.ts), for an emoji of the message.
+function resolveEmojiName(id: string, message: any) {
+    const emoji = EmojiStore.getCustomEmojiById(id);
+    if (emoji) return emoji.name;
+
+    const reaction = Array.isArray(message.reactions) && message.reactions.find(r => r.emoji?.id === id);
+    if (reaction) return reaction.emoji.name;
+
+    const match = String(message.content ?? "").match(RegExp(`<a?:(\\w+)(?:~\\d+)?:${id}>|https://cdn\\.discordapp\\.com/emojis/${id}\\.[\\w?&=%]*`));
+    if (!match) return null;
+
+    let linkName: string | null = null;
+    if (!match[1]) try { linkName = new URL(match[0]).searchParams.get("name"); } catch { }
+    return match[1] ?? linkName ?? "FakeNitroEmoji";
+}
+
+// The custom emojis in a message's text, in order, once each: <:name:id>, <a:name:id> and
+// FakeNitro's emoji links.
+function messageEmojis(message: any) {
+    const out: { id: string; animated: boolean; }[] = [];
+    const seen = new Set<string>();
+    const re = /<(a?):\w+(?:~\d+)?:(\d+)>|https:\/\/cdn\.discordapp\.com\/emojis\/(\d+)\.(\w+)([\w?&=%]*)/g;
+    for (const m of String(message.content ?? "").matchAll(re)) {
+        const id = m[2] ?? m[3];
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, animated: m[2] ? m[1] === "a" : m[4] === "gif" || /animated=true/.test(m[5] ?? "") });
+    }
+    return out;
+}
+
+// Vencord: formatStickerURL (stickers.tsx), on Discord's media proxy.
+const StickerExt = { 1: "png", 2: "png", 3: "json", 4: "gif" };
+const LOTTIE = 3;
+const formatStickerURL = (sticker: any, size: number) =>
+    `https://media.discordapp.net/stickers/${sticker.id}.${StickerExt[sticker.format_type]}?size=${size}&lossless=true&animated=true`;
+
+const MAX_EMOJI_BYTES = 256 * 1024;
+const isImage = (a: any) => typeof a?.content_type === "string" && a.content_type.startsWith("image/");
+
+async function uploadAsEmoji(attachment: any, guild) {
+    if (attachment.size > MAX_EMOJI_BYTES) {
+        showToast(`Could not upload: ${attachment.filename} is over Discord's 256 KiB emoji limit`, Toasts.Type.FAILURE);
+        return;
+    }
+    try {
+        const res0 = await fetch(attachment.url);
+        if (!res0.ok) throw new Error(`the image could not be downloaded (HTTP ${res0.status})`);
+        const bytes = new Uint8Array(await res0.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000)
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
+        const image = `data:${attachment.content_type.split(";")[0]};base64,${btoa(bin)}`;
+        const name = emojiName(String(attachment.filename ?? "emoji").replace(/\.\w+$/, ""));
+        const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name, image, roles: [] } });
+        showToast(`Uploaded :${res.body?.name ?? name}: to ${guild.name}`, Toasts.Type.SUCCESS);
+    } catch (e: any) {
+        logger.error("Failed to upload emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        showToast(`Could not upload the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
+    }
+}
+
+const MAX_ITEMS = 5;   // per kind, so a message full of emojis does not fill the menu
+
+function patchMessageContextMenu(children, { message: msg }: { message: any; }) {
+    const message = msg?.message_snapshots?.[0]?.message ?? msg;
+    if (!message) return;
+    const items: any[] = [];
+
+    const selected = GuildStore.getGuild(SelectedGuildStore.getGuildId());
+    const canUpload = selected && canCreate(selected);
+
+    if (canUpload) {
+        for (const { id, animated } of messageEmojis(message).slice(0, MAX_ITEMS)) {
+            const name = resolveEmojiName(id, message);
+            if (!name || EmojiStore.getCustomEmojiById(id)?.guildId === selected.id) continue;
+            items.push(
+                <Menu.MenuItem
+                    id={`vc-em-clone-${items.length}`}
+                    label={`Clone :${name}: to ${selected.name}`}
+                    icon="PlusLarge"
+                    action={() => cloneEmoji(id, name, animated, selected)}
+                />
+            );
+        }
+        for (const a of (message.attachments ?? []).filter(isImage).slice(0, MAX_ITEMS)) {
+            items.push(
+                <Menu.MenuItem
+                    id={`vc-em-upload-${items.length}`}
+                    label={`Upload ${a.filename} as Emoji`}
+                    icon="PlusLarge"
+                    action={() => uploadAsEmoji(a, selected)}
+                />
+            );
+        }
+    }
+
+    if (settings.store.stickerCopyAndOpen) {
+        const stickers = (message.sticker_items ?? []).filter(s => s.format_type !== LOTTIE);
+        for (const sticker of stickers) {
+            const suffix = stickers.length > 1 ? ` (${sticker.name})` : "";
+            const url = formatStickerURL(sticker, 512);
+            items.push(
+                <Menu.MenuItem id={`vc-copy-sticker-${items.length}`} label={`Copy Sticker Link${suffix}`} icon="Link"
+                    action={() => copyWithToast(url, "Link copied!")} />,
+                <Menu.MenuItem id={`vc-open-sticker-${items.length}`} label={`Open Sticker Link${suffix}`} icon="Link"
+                    action={() => open(url)} />
+            );
+        }
+    }
+
+    if (items.length) children.push(<Menu.MenuGroup>{items}</Menu.MenuGroup>);
+}
+
 migratePluginSettings("ExpressionManager", "ExpressionCloner", "EmoteCloner");
 export default definePlugin({
     name: "ExpressionManager",
@@ -102,6 +231,7 @@ export default definePlugin({
     settings,
 
     contextMenus: {
+        "message": patchMessageContextMenu,
         "expression-picker"(children, { target }: { target: Target; }) {
             const { type, id, name, animated } = target?.dataset ?? {} as Target["dataset"];
             if (type !== "emoji" || !id) return;
