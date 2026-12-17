@@ -429,6 +429,25 @@ plugins folder" opened it ("open folder ...: ok"); the test build's `backup expo
 panel holding the main queue, but the panel itself was not observed). Choosing a file in the
 panels was not checked: the panels cannot be driven from the ssh test session.
 
+## Themes: not ported
+
+Blockers, besides the symbols:
+* **No page.** settings_entry_mac.cpp borrows only two pages of the staff category (Cinder,
+  Plugins); the third (Developer Options) keeps Phoenix's own visibility, so a Themes page needs
+  another page source.
+* **Shared file.** ui/themes.cpp is Win32 (FindFirstFileW, VirtualQuery, `__try`). PR #1
+  (linux-native-ui) rewrites those same lines (core/seh.h `SEH_TRY`, core/wpath.h), so compiling it
+  on the mac should build on that PR rather than fork it.
+
+Symbols (none verified): `theme_current` is mapped (toast_mac.cpp hooks it; call it through
+`toast_theme_current_orig()`). `theme_tokens_json`: the built-in theme blob (`{\n  "name": "Man...`)
+is at 0x1293b1be (one match). `theme_rebuild_derived`: no function references all of
+"gg sans mono", "shadow-high" and "shadow-low" on the mac (3, 2 and 1 referencing functions), so the
+Windows string rule does not carry over as is. `theme_builtin` (Windows: `base + id * 0xc28` after a
+lazy init): small functions with `#0xc28` and a multiply-add are 0x98c1a3c, 0x9d23e94, 0x9d23ee8 and
+0x9d25e7c, none checked. `theme_resolve` and `app_refresh_windows` were not searched. The ThemeDef
+offsets (table +0x60, id +0xc24) and whether resolve returns through x8 are unchecked.
+
 ## Settings footer text (platform/mac/ui_inject_mac.cpp)
 
 Phoenix's build line ("stable 693288 (5d078b9) · 0.0.421 arm64") is the design system's Text:
