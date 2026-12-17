@@ -1653,6 +1653,7 @@ bool build_guarded(int page, void* out, DWORD* code) {
     } SEH_EXCEPT(*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+    return false;   // not reached; the Linux SEH_EXCEPT is an else-if
 }
 #else
 // macOS: the guard of platform/mac/guard_mac.cpp, armed on Phoenix's UI thread the first time.
@@ -2038,6 +2039,7 @@ bool build_modal_guarded(const std::string& key, void* out, DWORD* code) {
     } SEH_EXCEPT(*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+    return false;   // not reached; the Linux SEH_EXCEPT is an else-if
 }
 }  // namespace
 
