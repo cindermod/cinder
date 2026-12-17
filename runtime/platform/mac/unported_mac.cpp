@@ -8,6 +8,10 @@
 #include "core/notice.h"
 #include "core/toast.h"
 #include "ui/ui_inject.h"
+#include "ui/themes.h"
+#include "json.hpp"
+#include <memory>
+#include <vector>
 #include "core/platform.h"
 #include <string>
 
@@ -43,10 +47,17 @@ void ui_inject_set_draft_listener(void (*)(bool)) {}
 bool modal_request_open(const std::string&) { return false; }
 bool modal_request_close(const std::string&) { return false; }
 void modal_set_closed_listener(void (*)(const std::string&)) {}
-// ui/native_page.cpp
-void native_page_request_redraw() {}
-void native_tree_set_input_listener(void (*)(const std::string&, const std::string&)) {}
-void native_page_set_expand_listener(void (*)(const std::string&, bool)) {}
+// ui/ui_inject.cpp (used by ui/native_page.cpp's element trees)
+std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string&) { return nullptr; }
+void ui_inject_add_press(uint8_t*, uint64_t) {}
+void ui_inject_add_hover(uint8_t*, uint64_t) {}
+// ui/themes.cpp (the Themes page is not borrowed on macOS)
+bool themes_ready() { return false; }
+void themes_reload() {}
+void themes_apply(void*) {}
+std::vector<ThemeInfo> themes_list() { return {}; }
+void themes_set_enabled(const std::string&, bool) {}
+std::wstring themes_dir() { return {}; }
 // ui/click_actions.cpp
 bool click_actions_last_press(float*, float*) { return false; }
 // ui/nav_menus.cpp

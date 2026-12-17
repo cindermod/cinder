@@ -12,6 +12,9 @@ uint8_t* cinder_exe_base();
 // Address of a symbol whose first bytes still match this build, nullptr otherwise (logged).
 uint8_t* cinder_symbol(const char* name);
 uint8_t* cinder_symbol_opt(const char* name);   // no log when absent
+// Address of a symbol without the first-bytes check, nullptr when absent: for data whose bytes
+// change at load (pointers rebased by dyld). The caller must check what it finds there.
+uint8_t* cinder_symbol_unchecked(const char* name);
 // Detour (MinHook API) on a verified symbol. Logs the outcome; false if missing or not installed.
 bool cinder_hook(const char* name, void* detour, void** orig);
 

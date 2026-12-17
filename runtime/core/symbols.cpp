@@ -50,6 +50,12 @@ uint8_t* cinder_symbol_opt(const char* name) {
     return cinder_symbol(name);
 }
 
+uint8_t* cinder_symbol_unchecked(const char* name) {
+    Symbol s;
+    if (!g_exe || !find_symbol(g_symbols_json, name, s)) return nullptr;
+    return g_exe + s.rva;
+}
+
 static std::string g_build;
 
 const char* cinder_build() {

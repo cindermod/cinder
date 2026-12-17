@@ -1,0 +1,270 @@
+// Test-build driver, off unless CINDER_DEBUG_CMD=1 is in the environment (the test scripts set it;
+// the launcher never does). It lets a test drive and see Phoenix's own window from an ssh session,
+// which has neither Screen Recording nor Accessibility permission: a Cinder thread reads commands
+// from <Cinder dir>/debug-cmd.txt (one per line; the file is removed once read) and runs them on
+// the main queue, on this process's own windows only:
+//   shot <path>        PNG of the main window (an app may capture its own windows)
+//   grab <path>        PNG of the last frame GPUI rendered (read back from its Metal drawable:
+//                      the window server does not update a window of a session not on screen)
+//   click <x> <y>      left click at window coordinates (points, origin top left)
+//   move <x> <y>       mouse move there
+//   scroll <x> <y> <dy> scroll wheel there (lines; negative scrolls down)
+//   type <text>        key presses for the text (ASCII)
+//   key <code>         one key press by virtual key code (51 delete, 36 return, 53 escape)
+//   settings           the app menu's item with the key equivalent "," (User Settings)
+//   activate           bring this app and its main window to the front
+//   draw [n]           make GPUI draw n frames now (its display link does not run while this
+//                      macOS session is not the one on screen); each frame is a displayLayer: call
+// Results go to cinder.log ("debug: ...").
+#include "core/platform.h"
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#include <dlfcn.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Metal/Metal.h>
+#include <unistd.h>
+#include <functional>
+#include <sstream>
+#include <string>
+
+void vp_log(const char* fmt, ...);
+
+namespace {
+
+NSWindow* main_window() {
+    NSWindow* best = nil;
+    for (NSWindow* w in NSApp.windows) {
+        if (!w.visible) continue;
+        if (!best || w.frame.size.width * w.frame.size.height > best.frame.size.width * best.frame.size.height) best = w;
+    }
+    return best;
+}
+
+void shot(const std::string& path) {
+    NSWindow* w = main_window();
+    if (!w) { vp_log("debug: shot: no window"); return; }
+    using Create = CGImageRef (*)(CGRect, uint32_t, uint32_t, uint32_t);
+    auto create = (Create)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    if (!create) { vp_log("debug: shot: CGWindowListCreateImage unavailable"); return; }
+    CGImageRef img = create(CGRectNull, 1 << 3 /* IncludingWindow */, (uint32_t)w.windowNumber, 1 << 0 /* IgnoreFraming */);
+    if (!img) { vp_log("debug: shot: no image"); return; }
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    CGImageDestinationRef d = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, nullptr);
+    bool ok = false;
+    if (d) {
+        CGImageDestinationAddImage(d, img, nullptr);
+        ok = CGImageDestinationFinalize(d);
+        CFRelease(d);
+    }
+    vp_log("debug: shot %s: %zux%zu, window %.0fx%.0f %s", path.c_str(), CGImageGetWidth(img), CGImageGetHeight(img),
+           w.contentView.bounds.size.width, w.contentView.bounds.size.height, ok ? "saved" : "NOT saved");
+    CGImageRelease(img);
+}
+
+// The newest drawable GPUI took from its layer (CAMetalLayer -nextDrawable, patched while the
+// debug driver is on), and how many it took.
+id<CAMetalDrawable> g_last_drawable = nil;
+long g_drawables = 0, g_nil_drawables = 0;
+IMP g_next_drawable = nullptr;
+
+id next_drawable(CAMetalLayer* self, SEL sel) {
+    if (self.framebufferOnly) self.framebufferOnly = NO;   // so the frame can be read back
+    id<CAMetalDrawable> d = ((id (*)(id, SEL))g_next_drawable)(self, sel);
+    if (d) { g_last_drawable = d; g_drawables++; } else g_nil_drawables++;
+    return d;
+}
+
+void grab(const std::string& path) {
+    id<CAMetalDrawable> d = g_last_drawable;
+    vp_log("debug: grab: %ld drawables (%ld nil)", g_drawables, g_nil_drawables);
+    if (!d) return;
+    id<MTLTexture> t = d.texture;
+    if (t.pixelFormat != MTLPixelFormatBGRA8Unorm && t.pixelFormat != MTLPixelFormatBGRA8Unorm_sRGB) {
+        vp_log("debug: grab: pixel format %d not read", (int)t.pixelFormat);
+        return;
+    }
+    size_t w = t.width, h = t.height, row = w * 4;
+    id<MTLBuffer> buf = [t.device newBufferWithLength:row * h options:MTLResourceStorageModeShared];
+    id<MTLCommandQueue> q = [t.device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    [blit copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                 toBuffer:buf destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * h];
+    [blit endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf.contents, w, h, 8, row, cs,
+                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGImageRef img = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+    bool ok = false;
+    if (img) {
+        NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+        CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, nullptr);
+        if (dst) {
+            CGImageDestinationAddImage(dst, img, nullptr);
+            ok = CGImageDestinationFinalize(dst);
+            CFRelease(dst);
+        }
+        CGImageRelease(img);
+    }
+    if (ctx) CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    vp_log("debug: grab %s: %zux%zu %s", path.c_str(), w, h, ok ? "saved" : "NOT saved");
+}
+
+NSPoint at(NSWindow* w, double x, double y) { return NSMakePoint(x, w.contentView.bounds.size.height - y); }
+
+void mouse(NSEventType type, double x, double y, int clicks) {
+    NSWindow* w = main_window();
+    if (!w) return;
+    NSEvent* e = [NSEvent mouseEventWithType:type location:at(w, x, y) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
+    [NSApp postEvent:e atStart:NO];
+}
+
+void scroll(double x, double y, int dy) {
+    NSWindow* w = main_window();
+    if (!w) return;
+    mouse(NSEventTypeMouseMoved, x, y, 0);
+    CGEventRef ce = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitLine, 1, dy);
+    NSPoint p = [w convertPointToScreen:at(w, x, y)];
+    CGFloat sh = NSScreen.screens.firstObject.frame.size.height;
+    CGEventSetLocation(ce, CGPointMake(p.x, sh - p.y));
+    NSEvent* e = [NSEvent eventWithCGEvent:ce];
+    CFRelease(ce);
+    if (e) [w sendEvent:e];
+}
+
+void key(unsigned short code, NSString* chars) {
+    NSWindow* w = main_window();
+    if (!w) return;
+    for (NSEventType t : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+        NSEvent* e = [NSEvent keyEventWithType:t location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:w.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
+                                     isARepeat:NO keyCode:code];
+        [NSApp postEvent:e atStart:NO];
+    }
+}
+
+bool menu_item(NSMenu* m, NSString* equiv) {
+    for (NSInteger i = 0; i < m.numberOfItems; i++) {
+        NSMenuItem* it = [m itemAtIndex:i];
+        if (it.submenu && menu_item(it.submenu, equiv)) return true;
+        if ([it.keyEquivalent isEqualToString:equiv] && it.enabled) {
+            vp_log("debug: menu item \"%s\"", it.title.UTF8String);
+            [m performActionForItemAtIndex:i];
+            return true;
+        }
+    }
+    return false;
+}
+
+void run(const std::string& line) {
+    std::istringstream in(line);
+    std::string cmd;
+    in >> cmd;
+    double x = 0, y = 0;
+    if (cmd == "shot") {
+        std::string p;
+        in >> p;
+        shot(p);
+    } else if (cmd == "grab") {
+        std::string p;
+        in >> p;
+        grab(p);
+    } else if (cmd == "click") {
+        in >> x >> y;
+        mouse(NSEventTypeMouseMoved, x, y, 0);
+        mouse(NSEventTypeLeftMouseDown, x, y, 1);
+        mouse(NSEventTypeLeftMouseUp, x, y, 1);
+        vp_log("debug: click %.0f,%.0f", x, y);
+    } else if (cmd == "move") {
+        in >> x >> y;
+        mouse(NSEventTypeMouseMoved, x, y, 0);
+    } else if (cmd == "scroll") {
+        int dy = 0;
+        in >> x >> y >> dy;
+        scroll(x, y, dy);
+    } else if (cmd == "type") {
+        std::string rest;
+        std::getline(in, rest);
+        if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        for (char c : rest) key(0, [NSString stringWithFormat:@"%c", c]);
+    } else if (cmd == "key") {
+        int code = 0;
+        in >> code;
+        NSString* ch = code == 51 ? @"\x7f" : code == 36 ? @"\r" : code == 53 ? @"\x1b" : @"";
+        key((unsigned short)code, ch);
+    } else if (cmd == "activate") {
+        [NSApp activateIgnoringOtherApps:YES];
+        [main_window() makeKeyAndOrderFront:nil];
+        vp_log("debug: active %d, key window %d", (int)NSApp.active, main_window().keyWindow ? 1 : 0);
+    } else if (cmd == "draw") {
+        int n = 1;
+        in >> n;
+        SEL sel = NSSelectorFromString(@"displayLayer:");
+        NSView* v = main_window().contentView;
+        while (v && ![v respondsToSelector:sel] && v.subviews.count) v = v.subviews.firstObject;
+        if (!v || ![v respondsToSelector:sel]) { vp_log("debug: draw: no view with displayLayer:"); return; }
+        for (int i = 0; i < n && i < 120; i++) {
+            ((void (*)(id, SEL, id))objc_msgSend)(v, sel, v.layer);
+            [CATransaction flush];
+        }
+        vp_log("debug: drew %d frame(s) (%s)", n, class_getName(v.class));
+    } else if (cmd == "views") {
+        std::function<void(NSView*, int)> dump = [&](NSView* v, int d) {
+            unsigned n = 0;
+            std::string sels;
+            Method* m = class_copyMethodList(v.class, &n);
+            for (unsigned i = 0; i < n; i++) {
+                const char* nm = sel_getName(method_getName(m[i]));
+                if (strcasestr(nm, "display") || strcasestr(nm, "draw") || strcasestr(nm, "frame") || strcasestr(nm, "layer"))
+                    (sels += nm) += ' ';
+            }
+            free(m);
+            vp_log("debug: view %*s%s layer=%s [%s]", d * 2, "", class_getName(v.class),
+                   v.layer ? class_getName(v.layer.class) : "-", sels.c_str());
+            for (NSView* c in v.subviews) dump(c, d + 1);
+        };
+        for (NSWindow* w in NSApp.windows)
+            if (w.visible) { vp_log("debug: window %s", class_getName(w.class)); dump(w.contentView, 1); }
+    } else if (cmd == "settings") {
+        if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
+    } else if (!cmd.empty()) {
+        vp_log("debug: unknown command %s", cmd.c_str());
+    }
+}
+
+}  // namespace
+
+void debug_mac_start() {
+    const char* on = getenv("CINDER_DEBUG_CMD");
+    if (!on || strcmp(on, "1") != 0) return;
+    std::string file = (plat::data_dir() / "debug-cmd.txt").string();
+    vp_log("debug: command file %s", file.c_str());
+    Method m = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+    if (m) g_next_drawable = method_setImplementation(m, (IMP)&next_drawable);
+    plat::start_thread(256 << 10, [file] {
+        for (;;) {
+            usleep(300 * 1000);
+            std::string text;
+            if (!plat::read_file(file, text)) continue;
+            unlink(file.c_str());
+            std::istringstream lines(text);
+            std::string line;
+            while (std::getline(lines, line)) {
+                std::string* l = new std::string(line);
+                dispatch_async_f(dispatch_get_main_queue(), l, [](void* p) {
+                    std::string* s = (std::string*)p;
+                    @autoreleasepool { run(*s); }
+                    delete s;
+                });
+                usleep(150 * 1000);
+            }
+        }
+    });
+}

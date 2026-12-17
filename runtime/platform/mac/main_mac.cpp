@@ -30,6 +30,8 @@ void gateway_mac_install();                                          // platform
 void http_mac_install();                                             // platform/mac/http_mac.cpp
 void rest_mac_install();                                             // platform/mac/rest_mac.cpp
 void notify_mac_install();                                           // platform/mac/notify_mac.mm
+void settings_entry_mac_install();                                   // platform/mac/settings_entry_mac.cpp
+void debug_mac_start();                                              // platform/mac/debug_mac.mm (test builds)
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 
 namespace {
@@ -136,6 +138,7 @@ void install_hooks() {
     http_mac_install();
     rest_mac_install();
     notify_mac_install();
+    settings_entry_mac_install();
 }
 
 void cinder_main() {
@@ -153,6 +156,7 @@ void cinder_main() {
     cinder_import_vencord_file(cinder_dir());
     vp_log("cinder loaded (macOS): pid=%d exe=%s", (int)getpid(), exe_path().c_str());
     install_hooks();
+    debug_mac_start();
     cinder_js_start();
 }
 
