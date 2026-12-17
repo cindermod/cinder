@@ -14,9 +14,14 @@
  * that fails is not retried until it is changed or Discord restarts. Asset names are looked up in
  * the application's assets (GET /oauth2/applications/:id/assets), fetched again once if missing.
  *
- * Not ported: the activity preview in the settings (Discord's activity card is not a component
- * Cinder can draw), the Vencord toolbox menu, the settings warnings (they are in the profile editor
- * instead, without the Activity Sharing check), and Vencord's patch that shows your own buttons.
+ * As in Discord's client (and so Vencord), the activity is left out while you are invisible or have
+ * "Share your detected activities" off (see Activity Sharing below).
+ *
+ * The settings show Vencord's warnings (Enable Presence, Activity Sharing: no "Enable" button, as
+ * that would write your synced Discord settings) and a preview of the activity drawn by Cinder
+ * (Discord's activity card is not a component Cinder can draw; its images come from the link or
+ * the application's CDN, so the preview sends nothing). Not ported: the Vencord toolbox menu and
+ * Vencord's patch that shows your own buttons.
  * Profiles are kept in Cinder's settings; a Vencord settings import does not carry them over.
  */
 
@@ -86,6 +91,7 @@ export const settings = definePluginSettings({
         component: RPCSettings
     },
 }).withPrivateSettings<{
+    activitySharing?: boolean;
     profiles?: RpcProfile[];
     selectedProfileId?: string;
     externalAssets?: Record<string, string>;
@@ -178,7 +184,9 @@ async function getApplicationAsset(appID: string, key: string): Promise<string> 
 
 const isTruthy = <T,>(v: T): v is NonNullable<T> => Boolean(v);
 
-export async function createActivity(profile: RpcProfile): Promise<any | undefined> {
+type AssetResolver = (appID: string, key: string) => Promise<string | null> | string | null;
+
+export async function createActivity(profile: RpcProfile, resolveAsset: AssetResolver = getApplicationAsset): Promise<any | undefined> {
     if (!profile.appName) {
         return;
     }
@@ -268,7 +276,7 @@ export async function createActivity(profile: RpcProfile): Promise<any | undefin
 
     if (imageBig) {
         activity.assets = {
-            large_image: await getApplicationAsset(applicationId, imageBig),
+            large_image: await resolveAsset(applicationId, imageBig),
             large_text: imageBigTooltip || undefined,
             large_url: imageBigURL || undefined
         };
@@ -277,7 +285,7 @@ export async function createActivity(profile: RpcProfile): Promise<any | undefin
     if (imageSmall) {
         activity.assets = {
             ...activity.assets,
-            small_image: await getApplicationAsset(applicationId, imageSmall),
+            small_image: await resolveAsset(applicationId, imageSmall),
             small_text: imageSmallTooltip || undefined,
             small_url: imageSmallURL || undefined
         };
@@ -298,6 +306,76 @@ export async function createActivity(profile: RpcProfile): Promise<any | undefin
 
     return activity;
 }
+
+// ---- Activity Sharing ------------------------------------------------------------------------------
+// Discord's client leaves an activity like this one out of your presence while you are invisible or
+// "Share your detected activities" (the synced setting status.showCurrentGame) is off
+// (SelfPresenceStore); Vencord's goes through that, so Cinder leaves it out the same way. The
+// setting comes from READY and USER_SETTINGS_PROTO_UPDATE, and the last value is kept in the
+// plugin's settings for the first IDENTIFY of the next launch.
+const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
+
+// A protobuf reader over a base64 string that decodes only the bytes it reads: skipping a
+// length-delimited field costs nothing, so finding one field in READY's settings is a few dozen
+// lookups, not a decode of the whole proto.
+const B64_INDEX = new Int8Array(128).fill(-1);
+for (let i = 0; i < 64; i++) B64_INDEX["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".charCodeAt(i)] = i;
+function sextet(s: string, i: number) {
+    const c = s.charCodeAt(i), v = c < 128 ? B64_INDEX[c] : -1;
+    if (v < 0) throw new Error("not base64");
+    return v;
+}
+function byteAt(s: string, k: number) {
+    const q = (k / 3 | 0) * 4, r = k % 3;
+    if (r === 0) return sextet(s, q) << 2 | sextet(s, q + 1) >> 4;
+    if (r === 1) return (sextet(s, q + 1) & 15) << 4 | sextet(s, q + 2) >> 2;
+    return (sextet(s, q + 2) & 3) << 6 | sextet(s, q + 3);
+}
+const byteLength = (s: string) => { let n = s.length; while (n && s.charCodeAt(n - 1) === 61) n--; return n * 3 >> 2; };
+// The last field number `field` (wire type `wire`) between start and end: [start, end) of a
+// length-delimited one, or { value } of a varint. A repeated message field: the last one wins,
+// as protobuf merges them, which is enough for the singular fields read here.
+function lastField(s: string, field: number, wire: number, start: number, end: number) {
+    let i = start;
+    let found: { value?: number; start?: number; end?: number; } | null = null;
+    const varint = () => { let r = 0, m = 1, c; do { if (i >= end) throw new Error("truncated"); c = byteAt(s, i++); r += (c & 0x7f) * m; m *= 128; } while (c & 0x80); return r; };
+    while (i < end) {
+        const key = varint(), f = Math.floor(key / 8), w = key & 7;
+        if (w === 0) { const v = varint(); if (f === field && w === wire) found = { value: v }; }
+        else if (w === 2) { const len = varint(); if (f === field && w === wire) found = { start: i, end: i + len }; i += len; }
+        else if (w === 1) i += 8;
+        else if (w === 5) i += 4;
+        else throw new Error("unknown wire type");
+    }
+    if (i > end) throw new Error("truncated");
+    return found;
+}
+// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto; undefined when not in it.
+function showCurrentGameOf(base64: string): boolean | undefined {
+    try {
+        const status = lastField(base64, PRELOADED_STATUS, 2, 0, byteLength(base64));
+        if (!status) return undefined;
+        const game = lastField(base64, STATUS_SHOW_CURRENT_GAME, 2, status.start!, status.end!);
+        if (!game) return undefined;
+        return Boolean(lastField(base64, 1, 0, game.start!, game.end!)?.value);   // BoolValue: false is an empty message
+    } catch { return undefined; }
+}
+
+function setActivitySharing(on: boolean) {
+    if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
+}
+
+export const activitySharingEnabled = () => settings.store.activitySharing !== false;
+
+// ---- Preview -------------------------------------------------------------------------------------
+// The activity as createActivity builds it, with images resolved without the network: a link as
+// itself, an asset name from the application's assets if already fetched.
+function previewAsset(appID: string, key: string) {
+    if (isLink(key)) return key;
+    const id = appAssets.get(appID)?.[key]?.id;
+    return id ? `https://cdn.discordapp.com/app-assets/${appID}/${id}.png` : null;
+}
+export const previewActivity = (profile: RpcProfile) => createActivity(profile, previewAsset);
 
 let revision = 0;
 // The activity added to Phoenix's presence (Vencord's LOCAL_ACTIVITY_UPDATE activity).
@@ -322,6 +400,8 @@ export async function setRpc(disable = !settings.store.enablePresence) {
 
 // Phoenix's own activities, with ours added last.
 const withActivity = (activities: any) => [...(Array.isArray(activities) ? activities : []), current];
+// Discord's SelfPresenceStore: no activity while invisible or with Activity Sharing off.
+const shouldAdd = (status: unknown) => current != null && status !== "invisible" && activitySharingEnabled();
 
 export default definePlugin({
     name: "CustomRPC",
@@ -340,18 +420,28 @@ export default definePlugin({
 
     flux: {
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
-        READY() {
+        READY(e: any) {
+            const sharing = typeof e?.userSettingsProto === "string" ? showCurrentGameOf(e.userSettingsProto) : undefined;
+            // Not in READY's settings: Discord's default (on).
+            if (typeof e?.userSettingsProto === "string") setActivitySharing(sharing ?? true);
             setRpc();
-        }
+        },
+        USER_SETTINGS_PROTO_UPDATE(e: any) {
+            if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
+            const sharing = showCurrentGameOf(e.settings.proto);
+            // A partial update leaves out what did not change; a full one leaves out defaults.
+            if (sharing !== undefined) setActivitySharing(sharing);
+            else if (!e.partial) setActivitySharing(true);
+        },
     },
 
     gatewaySend: {
         IDENTIFY(d: any) {
-            if (!current || !d?.presence) return;
+            if (!d?.presence || !shouldAdd(d.presence.status)) return;
             return { ...d, presence: { ...d.presence, activities: withActivity(d.presence.activities) } };
         },
         PRESENCE_UPDATE(d: any) {
-            if (!current || !d) return;
+            if (!d || !shouldAdd(d.status)) return;
             return { ...d, activities: withActivity(d.activities) };
         },
     },
