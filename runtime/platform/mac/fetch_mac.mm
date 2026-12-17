@@ -1,0 +1,59 @@
+// fetch() for plugins on macOS: NSURLSession, independent of Phoenix's HTTP stack (and its Discord
+// auth). Same contract as core/fetch.cpp (WinHTTP): done() runs on a worker thread.
+#include "core/fetch.h"
+#import <Foundation/Foundation.h>
+
+void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+                  std::string body, std::function<void(FetchResult)> done) {
+    auto* cb = new std::function<void(FetchResult)>(std::move(done));
+    @autoreleasepool {
+        NSString* us = [[NSString alloc] initWithBytes:url.data() length:url.size() encoding:NSUTF8StringEncoding];
+        NSURL* u = us ? [NSURL URLWithString:us] : nil;
+        if (!u || !([u.scheme isEqualToString:@"https"] || [u.scheme isEqualToString:@"http"])) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                FetchResult r;
+                r.error = "bad url";
+                (*cb)(std::move(r));
+                delete cb;
+            });
+            return;
+        }
+        static NSURLSession* session = [] {
+            NSURLSessionConfiguration* c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+            c.timeoutIntervalForRequest = 15;
+            c.timeoutIntervalForResource = 60;
+            c.HTTPCookieStorage = nil;
+            c.URLCache = nil;
+            c.HTTPAdditionalHeaders = @{@"User-Agent": @"Cinder"};
+            return [NSURLSession sessionWithConfiguration:c];
+        }();
+        NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:u];
+        req.HTTPMethod = [NSString stringWithUTF8String:method.c_str()] ?: @"GET";
+        for (auto& [k, v] : headers) {
+            NSString* hk = [NSString stringWithUTF8String:k.c_str()];
+            NSString* hv = [NSString stringWithUTF8String:v.c_str()];
+            if (hk && hv) [req setValue:hv forHTTPHeaderField:hk];
+        }
+        if (!body.empty()) req.HTTPBody = [NSData dataWithBytes:body.data() length:body.size()];
+        NSURLSessionDataTask* task = [session dataTaskWithRequest:req
+                                                completionHandler:^(NSData* data, NSURLResponse* resp, NSError* err) {
+            FetchResult r;
+            if (err) {
+                r.error = err.localizedDescription ? std::string(err.localizedDescription.UTF8String) : "network error";
+            } else if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+                NSHTTPURLResponse* h = (NSHTTPURLResponse*)resp;
+                r.status = (int)h.statusCode;
+                // Raw "Name: value\r\n" lines after a status line, like WinHTTP's RAW_HEADERS_CRLF.
+                r.headers = "HTTP/1.1 " + std::to_string(r.status) + "\r\n";
+                for (id k in h.allHeaderFields)
+                    r.headers += std::string([[k description] UTF8String]) + ": " + [[h.allHeaderFields[k] description] UTF8String] + "\r\n";
+                if (data) r.body.assign((const char*)data.bytes, data.length);
+            } else {
+                r.error = "not an HTTP response";
+            }
+            (*cb)(std::move(r));
+            delete cb;
+        }];
+        [task resume];
+    }
+}
