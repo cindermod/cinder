@@ -67,6 +67,7 @@ Counts: core 10, done 52, partial 20, n/a 13, stock 4, todo 6
 | NormalizeMessageLinks | stock | Equicord plugin: only rewrites the host of copied message links; Phoenix stable already copies discord.com links |
 | NoticesAPI | core | `@api/Notices` in Phoenix's notice bar (`core/notice.cpp`): text, colour, button and close, queued like Vencord's |
 | OpenInApp | done | `runtime/plugins/openInApp` |
+| OverrideForumDefaults | todo C | needs a native hook: Vencord patches the channel record's `getDefaultLayout()`/`getDefaultSortOrder()` (the data stays as the server sent it). Rewriting `default_forum_layout`/`default_sort_order` on channel objects instead would show the override as the server default in an admin's channel settings, and could send it back to Discord on save; it also could not cover media and game-invite channels, which Discord forces to grid before reading the default. No finder yet for Phoenix's forum default getter |
 | PauseInvitesForever | done | `runtime/plugins/pauseInvitesForever` |
 | PermissionsViewer | done | `runtime/plugins/permissionsViewer`: Vencord's permissions modal from the user, channel and server menus; role icons and member avatars in the list; right-click a row for Vencord's role menu (Copy Role Color, View Role Icon, Copy Role ID; checked live) or user menu (Copy User ID); no "View As Role", no profile role-list button (popout) or permission descriptions yet |
 | PictureInPicture | todo D | needs UI_INJECT |
