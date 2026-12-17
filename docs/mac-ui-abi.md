@@ -144,8 +144,8 @@ Offsets used by native_page.cpp that were checked in mac code:
 * `ui_switch_row` is `div(Location in discord-desktop-kit/src/forms.rs)`, then 0x9b438cc, 0xa00ac5c,
   `spacing(12)`, `0x9b226cc` (gap), `memcpy(0x258)`, `child::<Switch>`.
 
-Checked on the mac (2.0.101652) from the `ui_style_mut` callers, for the element trees the settings
-footer uses (ui/native_page.cpp tree_style keeps only these keys on the mac):
+Checked on the mac (2.0.101652) from the `ui_style_mut` callers first, the subset tree_style keeps
+when the full layout is not in the map (see "The whole StyleRefinement layout" below):
 
 * text colour: `mov w8, #1; str w8, [x0, #0x88]; stur q0, [x0, #0x8c]` (e.g. after the call at
   0x4a35c10): Option tag 1 at **+0x88**, Hsla at +0x8c. Same as Windows.
@@ -184,14 +184,58 @@ with the right button), `menutest` (a native message-menu item that only logs), 
 and `notice colour text` / `notice clear`. `CINDER_DEBUG_SETTINGS_PAGE=<0|1>` makes the first Cinder
 page drawn show that page instead.
 
-**Not checked on the mac** (native_page.cpp writes these directly; they match Windows only if the
-layouts did not move, and App and the settings state did move): the
-StyleRefinement fields at +0x30, +0x218, +0x1e8, +0x1f0, +0x150, +0x130,
-+0x27c, +0x27d, +0x270, +0x271, +0x210, +0x275 and +0x1c8, and the element id at +0x390. The fields
-the mac builders were seen writing are +0x277, +0x278, +0x279 and +0x1b8/+0x1c0. They are the same
-as on Windows, which makes it likely the StyleRefinement layout is the same, but this is not proof.
-Verify the others before relying on them, for example by finding each Phoenix style setter
-(`ui_style_mut` callers) that writes the offset.
+### The whole StyleRefinement layout, from the map (native_tree_style_ok)
+
+The patcher now reads every StyleRefinement offset out of the build, so native_page.cpp writes the
+full style on the mac when they match its constants (`native_tree_style_ok()` in
+platform/mac/native_page_mac.cpp; log "native page: element styles full (StyleRefinement layout
+checked from the map)", otherwise "element styles partial (<field> is <v> here, <want> expected)"
+and the colour, size and padding subset above stays).
+
+**Anchor**: gpui's `#[derive(Refineable)]` with `#[refineable(Debug)]` gives StyleRefinement a
+`Debug::fmt` that names every field: `debug_struct("StyleRefinement")` (0xddd1918), then per
+field `adrp/add x1 = "name"; mov w2 = len; x3 = &self.field; adrp/add x4 = Debug vtable;
+bl DebugStruct::field` (0xddcff18). patcher/mac_ui_symbols.py `_style_debug` finds the one
+function whose debug_struct name is "StyleRefinement" (0xa139154 on 2.0.101652) and
+`_debug_struct` walks it path by path (registers tracked symbolically, so writeback addressing
+on branch paths is followed: a linear walk got SizeRefinement wrong). The nested refinements
+are read the same way from each field's vtable (`fmt` at +0x18). Enum values are checked by
+name from the enums' own Debug impls (`_enum_names`: a u16/u8 offset table into a blob of
+names, a pointer table with a length table, or a csel between two names). `_style_layout`
+raises unless every field tree_style writes is found and the inner orders hold (SizeRefinement
+width +0 / height +8; EdgesRefinement top, right, bottom, left 8 apart; overflow x, y one byte
+apart; Overflow Hidden 2 / Scroll 3; Position Relative 0 / Absolute 1; JustifyContent and
+AlignItems in taffy's order, Center 4, SpaceBetween 6, Stretch 6; CursorStyle PointingHand 5).
+The map carries them as `style_*` fields (`interactivity_element_id` for the id).
+
+Layout on 2.0.101652 (all equal to the Windows constants):
+
+| field | offset | notes and setter evidence (`ui_style_mut` callers) |
+|---|---|---|
+| text (TextStyleRefinement) | +0x0 | color +0x88 (Option tag 1, Hsla +0x8c), font_size +0x38, font_weight +0x30 (`mov w8, #1; str w8, [0x30]; str s8, [0x34]`, 0x9b433f8), line_height +0x58 |
+| padding / margin / inset | +0x198 / +0x218 / +0x1c8 | Edges (top, right, bottom, left). margin setter 0x94cb12c writes +0x218; inset is Edges<Option<Length>> (None tag -2) |
+| size / min_size / max_size | +0x1e8 / +0x1f8 / +0x208 | width +0, height +8: w(px) 0x9b223e4 writes +0x1e8, h 0x9b22368 writes +0x1f0. Length tag 0 = px (setters write `px << 32`), DefiniteLength tag 2 = Fraction (Display 0xa132328 prints it x100 with "%"), Auto -1 |
+| background | +0x150 | 0x9b20dd4: `str xzr, [x0, #0x150]`, Hsla at +0x158, zeroes up to +0x198 (the 0x48 bytes native_page.cpp clears); None when [+0x154] == 2 |
+| corner_radii | +0x130 | top_left, top_right, bottom_right, bottom_left 8 apart; 0x9b22950 writes all four (tag wzr, value s8) |
+| display / flex_direction / flex_wrap | +0x277 / +0x278 / +0x276 | Display Block, Flex, Grid, None; FlexDirection Row, Column, ... |
+| align_items / align_self / align_content / justify_content | +0x279 / +0x27a / +0x27b / +0x27c | None 0xff; justify setter 0x9b43578 writes 4 (Center) |
+| overflow | +0x270 (x), +0x271 (y) | 0x9b427e0 writes 2 (Hidden) |
+| position | +0x275 | 0x9b42d60 writes 1 (Absolute); None 2 |
+| mouse_cursor | +0x27d | 0x95ef1e8 `mov w8, #5; strb [0x27d]` (PointingHand) |
+| gap | +0x1b8 | as `ui_gap` |
+| flex_grow / flex_shrink / flex_basis | +0xf0 / +0xf8 / +0x238 | Option<f32> tag 1; mapped for the settings redesign (st_grow, st_no_shrink) |
+| border_widths / border_color / border_style | +0x110 / +0x250 / +0x264 | Edges<Option<AbsoluteLength>> (None 2), Option<Hsla> |
+| others | | visibility +0x272, scrollbar_width +0x108, aspect_ratio +0xe8, box_shadow +0xd0, opacity +0x100, grid_cols +0x268, grid_rows +0x26c, grid_location +0x240 |
+
+**Element id** (Interactivity +0x390, Option<ElementId>, 0xff = None, 2 = Name with an inline
+SmolStr at +8): anchored on mana's Scroll component, which names its div "mana-scroll" when it
+has none. The three functions referencing that string (0x97cdd08, 0x8efd28c, 0x97ce8c0) call the
+Interactivity accessor 0x9ffb30c (`ldr x8, [x0]; ...; ldr x0, [x0, #8]; ret`) and test
+`ldrb w8, [x0, #0x390]; cmp w8, #0xff` right after it (`_element_id`, one offset required).
+
+The check in `native_tree_style_ok()` covers the fields native_page.cpp writes, including the
+settings redesign's flex and border fields; one missing or different field keeps the partial
+style (and hover off).
 
 ## Text paint (runtime/core/vpcore.cpp, plugins/messageLogger/render.cpp)
 
@@ -394,27 +438,39 @@ the message, lined up with its text; when the plugin changed the accessory every
 showed the new text 0.2 s later without any input (ui_inject_set's forced frames rebuild the row:
 no cached-row staleness).
 
-### Above the message text: not ported
+### Above the message text (platform/mac/message_top_mac.cpp)
 
-Windows draws `{ top: true }` accessories (MessageLogger's edit history) between the author header
-and the text (runtime/ui/message_top.cpp, docs/ui-inject-research.md section 11). On macOS
-`__native.messageTopSlot()` stays false (core/js.cpp), so they are drawn under the message here.
-A port needs, on the mac build:
+The port of runtime/ui/message_top.cpp (docs/ui-inject-research.md section 11): `{ top: true }`
+accessories (MessageLogger's edit history) are drawn between the author header and the text.
+Log: "message top: text builder hook: on (message id at props+0x1f8)", then "element added above
+message <id>" and "drawn above message <id>", which also sets `__native.messageTopSlot()` (the
+MessageAccessories JS falls back to the slot under the message until then, and again after a
+fault).
 
-* `msg_text_build`: the content text builder, `node fn(node parent, Env* env)` (x0, x1; node in
-  x0). Windows anchor: the callee of the "age-verification-retry" function holding the font sizes
-  16.0/22.0 as one x86 immediate (arm64 likely builds that constant differently: check, or anchor
-  on the call graph from the "age-verification-retry" function instead).
-* `content_props_message_id`: `[env+8]` is MessageContentProps, the id at +0x1f8 on Windows.
-* The node API, from the reaction bar ("reaction-bar-"): `ui_node_new_node()` -> node,
-  `ui_node_keyed_element(out, &key String, RcBox*, vtable, &placeholder)` (check whether `out` comes
-  in x8 on arm64, as other sret functions do), `ui_node_add_cached(node, &element)` -> node; the
-  placeholder variant 5 (a boxed node) and the block/element sizes.
-* The closure ABI: `body(out, &env, window, cx)` with `out` in x8 or x0 (Phoenix's closures
-  that return an AnyElement on macOS), so the vtable entries need an arm64 entry stub like
-  `mac_sret_entry`.
-* Then a mac message_top (hook with the platform's detour, `cinder_message_top_set(true)` once the
-  closure drew).
+| symbol | mac RVA | ABI | anchor (patcher/mac_ui_symbols.py) |
+|---|---|---|---|
+| `msg_text_build` | 0x506ca8c | `x0 = parent node, x1 = &env` -> x0 node (no sret). If bit 0 of `[[env]]` is clear it drops the Rcs at env+0x38/+0x40 and returns the parent | the one callee of the "age-verification-retry" function (0x50f1110) holding the font sizes 16.0/22.0 as `mov xN, #0x41800000; movk xN, #0x41b0, lsl #48` (Windows: one x86 immediate) |
+| `content_props_message_id` (field) | 0x1f8 | env is copied to the stack; `[sp]` (env+8) is MessageContentProps; the id is `ldr x1, [xP, #0x1f8]` (0x506cc4c) | `_content_props_message_id`: the copy of env+8 and the one `ldr x1, [props, #K]` |
+| `ui_node_new_node` | 0x8ea9cec | `() -> x0` node (an Rc of 0x110 bytes, `mov w0, #0x110`) | from the reaction bar (below): the call whose result is stored in the 8-byte box |
+| `ui_node_keyed_element` | 0x6ae3594 | `x8 = out (0x160 bytes), x0 = &key String, x1 = RcBox env, x2 = closure vtable, x3 = &block (0xf8 bytes, moved)` | the call in the reaction bar's wrapper 0x5026168 taking its vtable in x2 (`adrp/add x2`) and out in x8 |
+| `ui_node_add_cached` | 0x85c457c | `x0 = node, x1 = &element` -> x0 node (stores child tag 0xa) | the call right after the wrapper |
+
+The reaction bar (0x51a6a80, the only function referencing the format piece "\rreaction-bar-")
+does, at 0x51a7164..0x51a71c4: `node = new_node(); box = rust_alloc(8, 8); *box = node;
+block = {5, box}`, then the wrapper (which boxes the env into an Rc of 0x148 bytes and calls
+keyed_element with vtable 0x189f20a8) and `add_cached(parent, &out)`. Cinder calls keyed_element
+directly through `mac_sret_thunk` with its own RcBox {1, 1, id} (0x18 bytes) and closure vtable
+`{drop, size 8, align 8, call_once, call_mut, call}`. Phoenix calls the closure body as
+`x8 = out AnyElement, x0 = &env, x1 = window, x2 = cx` (the reaction bar's body 0x50f045c keeps x8
+in x19 and ends with `mov x8, x19; bl ...into_any`), so the vtable entries are an asm stub
+(`cinder_mtop_call_entry`) that moves x8 to the first argument. The calls into Phoenix run under
+`mac_guarded`; a fault turns the feature off (the history then stays under the message).
+
+**Checked live** (2.0.101652, cinder forge #general, CINDER_REST_GET_ONLY=1): a gwfake
+MESSAGE_CREATE of a local test message and two MESSAGE_UPDATE edits drew the two earlier texts,
+grey with "(edited)", between the "Cinder Test" header and the current text, with no fault or
+crash. With `CINDER_DEBUG_CMD=1` the hook logs the ids whose text is built ("message top: debug:
+text of <id> built"), which shows which channel is on screen.
 
 ## Chat bar buttons (platform/mac/ui_inject_mac.cpp)
 
@@ -488,13 +544,13 @@ window. Note: the grab is 2 px per point here (2560x1600 for a 1280x800 window).
 "ui: hover on plugin element 9" over the button, "hover off" away from it, and Tooltip's bubble
 ("Open Translate Modal") appears while hovered. JS drops a hover when `plat::pointer_inside()`
 says the real pointer is outside the window (checked every 200 ms), so for the test the debug
-command `pointer 1` pins that answer (`pointer -1` unpins). **Off by default**: while the tooltip
-is shown, the chat bar's slot gets as wide as the bubble and the icon moves down and left. The cause
-is that `native_tree_style_ok()` is false on the mac, so tree_style keeps only colour, font size and
-padding and drops the width, height and margin that make Tooltip's layer zero-size (see the note
-under Native page builders). So `ui_inject_add_hover` adds the listener only when the full style is
-on, or with `CINDER_MAC_HOVER=1` (for testing). Hover needs the remaining StyleRefinement fields
-checked on the mac first.
+command `pointer 1` pins that answer (`pointer -1` unpins). **On by default** when
+`native_tree_style_ok()` (or with `CINDER_MAC_HOVER=1`): with only colour, font size and padding
+written, Tooltip's zero-size layer lost its width, height and margin and the bubble pushed the icon
+down and left, so hover waited for the full style. **Checked live** with the full style
+(SilentMessageToggle in cinder forge #general, `pointer 1` and `move` over the button): the
+bubble "Enable Silent Message" is drawn centred above the button, and the button stays where it
+was without hover (same pixel position in both grabs).
 
 ChatButtons.js itself (`chatBarButton` / `addChatBarButton`) works on the mac now that the
 IDENTIFY rewrite runs there (see Gateway): `chatProps()` needs the channel from ChannelStore, which

@@ -136,4 +136,34 @@ void native_page_request_redraw() {
     });
 }
 
-bool native_tree_style_ok() { return false; }
+// Whether ui/native_page.cpp's tree_style may write every StyleRefinement field it knows. Its
+// offsets are constants (the Windows layout); the patcher reads this build's layout out of gpui's
+// derived Debug impls (patcher/mac_ui_symbols.py _style_layout, docs/mac-ui-abi.md) and the map
+// carries it as fields. Full styles only when every one is found and equals the constant
+// tree_style uses; otherwise it keeps the checked colour, font size and padding.
+bool native_tree_style_ok() {
+    static const bool ok = [] {
+        static const struct { const char* name; int64_t want; } kFields[] = {
+            {"style_text_font_weight", 0x30}, {"style_text_font_size", 0x38}, {"style_text_color", 0x88},
+            {"style_padding", 0x198},         {"style_margin", 0x218},        {"style_size", 0x1e8},
+            {"style_max_size", 0x208},        {"style_background", 0x150},    {"style_corner_radii", 0x130},
+            {"style_justify_content", 0x27c}, {"style_align_items", 0x279},   {"style_mouse_cursor", 0x27d},
+            {"style_overflow", 0x270},        {"style_position", 0x275},      {"style_inset", 0x1c8},
+            {"style_cursor_pointing_hand", 5}, {"interactivity_element_id", 0x390},
+            // flex items and borders (the settings redesign's st_grow, st_no_shrink, st_border)
+            {"style_flex_grow", 0xf0}, {"style_flex_shrink", 0xf8}, {"style_flex_basis", 0x238},
+            {"style_min_size", 0x1f8}, {"style_border_widths", 0x110}, {"style_border_color", 0x250},
+        };
+        for (const auto& f : kFields) {
+            int64_t v = cinder_field(f.name, kNoField);
+            if (v != f.want) {
+                vp_log("native page: element styles partial (%s is %lld here, %#llx expected)", f.name, (long long)v,
+                       (long long)f.want);
+                return false;
+            }
+        }
+        vp_log("native page: element styles full (StyleRefinement layout checked from the map)");
+        return true;
+    }();
+    return ok;
+}

@@ -5,8 +5,8 @@
 // the message text, as Discord's do.
 // Cinder: an accessory added with { top: true } (MessageLogger's edit history) is drawn above the
 // message text instead, under the author, where Vencord's MessageLogger draws it: the slot
-// "message-top:<id>" (ui/message_top.cpp). Until that slot has drawn on this build (never on
-// macOS) it is drawn under the message like the others.
+// "message-top:<id>" (ui/message_top.cpp, platform/mac/message_top_mac.cpp). Until that slot has
+// drawn on this build it is drawn under the message like the others.
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 import { ChannelStore, MessageStore, SelectedChannelStore } from "cinder/stores";
 

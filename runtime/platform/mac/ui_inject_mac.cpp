@@ -147,6 +147,7 @@ void* hook_footer(void* out, void* a, void* b, void* c, void* d, void* e, void* 
 // After the row is built: wrap it with the message's slot, if there is one.
 int64_t g_row_id = -1;
 std::atomic<int> g_message_slots{0};
+std::atomic<bool> g_message_top{false};   // the slot "message-top" (elements above messages wanted)
 
 void row_post(void* out, const uint8_t* row) {
     if (g_failed || g_message_slots.load(std::memory_order_relaxed) <= 0 || !native_page_ready()) return;
@@ -303,16 +304,21 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         int n = 0;
         for (auto& [k, v] : g_slots) n += k.compare(0, 8, "message:") == 0;
         g_message_slots = n;
+        if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
 }
 
+// Plugins have elements for above messages (platform/mac/message_top_mac.cpp).
+bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
+
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
-// Off unless the element trees get their full style here (native_tree_style_ok) or
-// CINDER_MAC_HOVER=1: the hover's main use, Tooltip, puts its bubble in a zero-size layer, and with
-// the size and margin keys dropped on the mac the bubble pushes the button out of place.
+// On when the element trees get their full style here (native_tree_style_ok: the map has this
+// build's StyleRefinement layout), or with CINDER_MAC_HOVER=1: the hover's main use, Tooltip, puts
+// its bubble in a zero-size layer, and with the size and margin keys dropped the bubble would push
+// the button out of place.
 static bool hover_wanted() {
     static const bool env = [] { const char* e = getenv("CINDER_MAC_HOVER"); return e && *e == '1'; }();
     return env || native_tree_style_ok();
@@ -368,6 +374,7 @@ void ui_inject_mac_install() {
         if (cinder_hook("click_row_render", (void*)&cinder_row_entry, &cinder_row_orig))
             vp_log("ui: message rows hooked (message id at row+%#llx)", (unsigned long long)g_row_id);
     }
+    { extern bool message_top_mac_install(); message_top_mac_install(); }   // platform/mac/message_top_mac.cpp
     if (!cinder_symbol_opt("ui_site_settings_footer")) {
         vp_log("ui: settings footer not found on this build, no settings-footer slot");
         return;
