@@ -2806,8 +2806,10 @@ for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
 # Which Windows symbols a build may lack (update.py: a warning, and the runtime leaves that feature
-# off) comes from the declarations (cinder_symbols.py); the pattern helpers are all optional.
-OPTIONAL_SYMBOLS = {name for name, _, _ in SYMBOLS} - set(cinder_symbols.required("w"))
+# off) comes from the declarations (cinder_symbols.py); the pattern helpers are all optional. A
+# symbol registered here but not declared there counts as required (patcher/tests catches it).
+OPTIONAL_SYMBOLS = {name for name, _, _ in SYMBOLS if cinder_symbols.is_pattern_helper(name)
+                    or (cinder_symbols.is_declared(name) and name not in cinder_symbols.required("w"))}
 
 
 # ---------------------------------------------------------------- Linux symbols
@@ -4274,7 +4276,8 @@ def linux_fields(img):
     return out, errors
 # From the declarations, like OPTIONAL_SYMBOLS. linux.py does not enforce it: every missing symbol
 # turns its feature off (cinder_symbols.py).
-LINUX_OPTIONAL_SYMBOLS = {name for name, _ in LINUX_SYMBOLS} - set(cinder_symbols.required("l"))
+LINUX_OPTIONAL_SYMBOLS = {name for name, _ in LINUX_SYMBOLS
+                          if cinder_symbols.is_declared(name) and name not in cinder_symbols.required("l")}
 
 
 def symbols(img, progress=None):
