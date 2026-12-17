@@ -521,7 +521,9 @@ bool may_hold_marker(const uint8_t* line) {
 int collect(uint64_t st, Draw* out, int cap) {
     uint8_t h[0x98];
     memcpy(h, (const void*)st, sizeof h);
-    if (!(*(uint32_t*)(h + 0x7c) & 1)) return 0;
+    // text_paint leaves a state whose +0x18 is 2 before reading its lines (0x9fad784), and one
+    // without valid bounds (+0x7c bit 0).
+    if (*(uint32_t*)(h + 0x18) == 2 || !(*(uint32_t*)(h + 0x7c) & 1)) return 0;
     float x = *(float*)(h + 0x80), y = *(float*)(h + 0x84), lh = *(float*)(h + 0x90);
     if (!(lh > 1 && lh < 500)) return 0;
     uint64_t count = *(uint64_t*)(h + 0x30), lines, n;
