@@ -13,10 +13,15 @@
 //   key <code>         one key press by virtual key code (51 delete, 36 return, 53 escape)
 //   settings           the app menu's item with the key equivalent "," (User Settings)
 //   activate           bring this app and its main window to the front
+//   redraw             native_page_request_redraw() (App::notify on the settings view)
+//   count              how many settings bodies were built so far
+//   slot <name>        the JSON of a plugin element slot
 //   draw [n]           make GPUI draw n frames now (its display link does not run while this
 //                      macOS session is not the one on screen); each frame is a displayLayer: call
 // Results go to cinder.log ("debug: ...").
 #include "core/platform.h"
+#include "json.hpp"
+#include "ui/native_page.h"
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
@@ -31,6 +36,8 @@
 #include <string>
 
 void vp_log(const char* fmt, ...);
+long settings_entry_mac_dispatches();   // platform/mac/settings_entry_mac.cpp
+std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // platform/mac/ui_inject_mac.cpp
 
 namespace {
 
@@ -232,6 +239,16 @@ void run(const std::string& line) {
         };
         for (NSWindow* w in NSApp.windows)
             if (w.visible) { vp_log("debug: window %s", class_getName(w.class)); dump(w.contentView, 1); }
+    } else if (cmd == "redraw") {
+        native_page_request_redraw();
+        vp_log("debug: redraw requested");
+    } else if (cmd == "count") {
+        vp_log("debug: settings bodies built: %ld", settings_entry_mac_dispatches());
+    } else if (cmd == "slot") {
+        std::string n;
+        in >> n;
+        auto j = ui_inject_slot(n);
+        vp_log("debug: slot %s: %s", n.c_str(), j ? j->dump().c_str() : "(empty)");
     } else if (cmd == "settings") {
         if (!menu_item(NSApp.mainMenu, @",")) vp_log("debug: no menu item with key equivalent ,");
     } else if (!cmd.empty()) {

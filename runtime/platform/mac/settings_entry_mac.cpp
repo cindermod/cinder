@@ -133,7 +133,10 @@ void* hook_header(uint8_t* out, const uint8_t* category) {
 // settings body is built (writes the page byte as set_page does, without its side effects).
 int g_debug_page = -1;
 
+std::atomic<long> g_dispatches{0};   // settings bodies built (debug_mac.mm "count")
+
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
+    g_dispatches++;
     if (ours() && native_page_ready()) {
         if (g_debug_page >= 0 && g_debug_page < g_npages) {
             vp_log("settings entry: debug: showing page %d", g_debug_page);
@@ -199,6 +202,8 @@ bool hook_sret(const char* name, void* c_fn, T* orig_call) {
     return *orig_call != nullptr;
 }
 }  // namespace
+
+long settings_entry_mac_dispatches() { return g_dispatches; }
 
 void settings_entry_mac_install() {
     static const char* const kSyms[] = {"settings_page_title", "settings_page_visible", "settings_category_header",
