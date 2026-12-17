@@ -171,6 +171,9 @@ MH_STATUS set_enabled(Hook& h, bool on) {
 }  // namespace
 
 extern "C" {
+// Raw code write (all other threads suspended), for one-off instruction patches.
+bool cinder_patch_code(void* at, const void* bytes, size_t n) { return write_code((uint8_t*)at, bytes, n); }
+
 MH_STATUS MH_Initialize(void) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_init) return MH_ERROR_ALREADY_INITIALIZED;
