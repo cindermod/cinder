@@ -110,21 +110,31 @@ C.pluginHooks.add({
 // message, a thrown or returned error is shown with sendBotMessage.
 // Whether "/name ..." names a Cinder command (the message box asks before Phoenix's command picker
 // takes the Enter).
-C.hasCommand = text => {
-    const m = /^\/([\w-]+)(?:\s|$)/.exec(String(text).trim());
-    return !!(m && commands.has(m[1]));
-};
+// The command "/name ..." names: the longest registered name followed by a space or the end, so
+// names with spaces work as in Vencord ("create friend invite"). [entry, rest of the text] or null.
+function findCommand(text) {
+    const t = String(text).trim();
+    if (t[0] !== "/") return null;
+    let best = null;
+    for (const name of commands.keys()) {
+        const end = name.length + 1;
+        if ((!best || name.length > best.length) && t.startsWith(name, 1) && (t.length === end || /\s/.test(t[end]))) best = name;
+    }
+    return best ? [commands.get(best), t.slice(best.length + 1).trim()] : null;
+}
+
+C.hasCommand = text => !!findCommand(text);
 
 C.runCommand = (text, channelId) => {
-    const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(String(text).trim());
-    const entry = m && commands.get(m[1]);
-    if (!entry) return false;
+    const found = findCommand(text);
+    if (!found) return false;
+    const [entry, rest] = found;
     const { command } = entry;
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
     Promise.resolve().then(async () => {
-        const args = parseArgs(command, m[2] ?? "");
+        const args = parseArgs(command, rest);
         const r = await command.execute(args, ctx);
         // As Discord does: only text commands (/shrug style) send what they return.
         if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
