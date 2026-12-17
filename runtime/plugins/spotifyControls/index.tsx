@@ -26,7 +26,7 @@ export const settings = definePluginSettings({
     },
     useSpotifyUris: {
         type: OptionType.BOOLEAN,
-        description: "Open Spotify URIs instead of Spotify URLs. Will only work if you have Spotify installed and might not work on all platforms",
+        description: "Open Spotify URIs instead of Spotify URLs. Will only work if you have Spotify installed and might not work on all platforms (not on Cinder yet)",
         default: false
     },
     previousButtonRestartsTrack: {
