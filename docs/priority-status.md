@@ -88,7 +88,7 @@ UserMessagesPronouns, ViewIcons).
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet. macOS: mentions, member list role headers and voice user names too (platform/mac/colors_mac.cpp; all three checked live in forge with faked frames: `@Develini`, the "cinder pink" header and the voice row in pink) |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut, and the chat bar button with the timestamp picker modal (Copy, Insert, the 9 formats). Differs: the date is a text field ("YYYY-MM-DD HH:MM"; Phoenix has no date picker) with step buttons beside it, and the previews are en-US text, not Discord's parser |
-| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none) and member avatars, user tabs list members Cinder has seen |
+| ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none), the banner, the owner's avatar and member avatars, user tabs list members Cinder has seen |
 | ServerListAPI | core | `@api/ServerList`: UI slots (`js/cinder/ui.js`, `ui/ui_inject.cpp`), below the Home button |
 | ServerListIndicators | done | `runtime/plugins/serverListIndicators` (Vencord's, unchanged) |
 | Settings | core | Cinder's settings pages |
