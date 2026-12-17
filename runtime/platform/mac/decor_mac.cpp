@@ -42,12 +42,15 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // c
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);
+bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);
+void colors_mac_text_state(uint64_t st);   // platform/mac/colors_mac.cpp
+void colors_mac_install();
 
 // ---- pre-hook entries ---------------------------------------------------------------------------
 using PreFn = void (*)(uint64_t* regs /* x0..x8 */, uint64_t* stack /* the caller's stack arguments */);
 extern "C" {
-__attribute__((used)) void* cinder_pre_c[8];
-__attribute__((used)) void* cinder_pre_orig[8];
+__attribute__((used)) void* cinder_pre_c[16];
+__attribute__((used)) void* cinder_pre_orig[16];
 void cinder_pre_entries();
 void cinder_pre_entries_end();
 }
@@ -57,7 +60,7 @@ asm(R"(
 .p2align 4
 .globl _cinder_pre_entries
 _cinder_pre_entries:
-.irp k, 0,1,2,3,4,5,6,7
+.irp k, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
     sub sp, sp, #0xe0
     stp x29, x30, [sp, #0xd0]
     add x29, sp, #0xd0
@@ -101,9 +104,9 @@ int g_pre_used = 0;
 
 // Hooks `name` with fn running before it. False if the symbol is missing or the hook failed.
 bool pre_hook(const char* name, PreFn fn) {
-    if (g_pre_used >= 8) { vp_log("decor: no pre-hook entry left for %s", name); return false; }
+    if (g_pre_used >= 16) { vp_log("decor: no pre-hook entry left for %s", name); return false; }
     if (!cinder_symbol_opt(name)) { vp_log("decor: %s not in the symbol map", name); return false; }
-    size_t step = ((uint8_t*)(void*)&cinder_pre_entries_end - (uint8_t*)(void*)&cinder_pre_entries) / 8;
+    size_t step = ((uint8_t*)(void*)&cinder_pre_entries_end - (uint8_t*)(void*)&cinder_pre_entries) / 16;
     int k = g_pre_used;
     cinder_pre_c[k] = (void*)fn;
     void* entry = (uint8_t*)(void*)&cinder_pre_entries + step * k;
@@ -194,6 +197,66 @@ void time_pre(uint64_t* regs, uint64_t* stack) {
     if (old.cap) g_dealloc(old.ptr, old.cap, 1);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("header: message %llu: \"%s\"", (unsigned long long)id, full.c_str());
+}
+
+// ================================================================================ author name
+// As ui/message_header.cpp's name hook (ShowMeYourName): header_author_name(x0 = message id, x1 =
+// the author name's ArcInner<str>, x2 = its length, both moved in; 10 arguments). A plugin's name
+// goes in as a new Arc<str> from Phoenix's allocator (counts 1/1; the producer releases it like
+// its own) and the caller's reference to Phoenix's name is released here, as the producer would.
+std::mutex g_name_mu;
+std::unordered_map<std::string, Entry> g_names;
+std::atomic<bool> g_name_failed{false};
+
+std::string author_name_for(uint64_t id, const std::string& name) {
+    std::string key = std::to_string(id) + ":" + name;
+    uint64_t now = now_ms();
+    {
+        std::lock_guard<std::mutex> lk(g_name_mu);
+        auto it = g_names.find(key);
+        if (it != g_names.end() && now - it->second.at < kTtlMs) return it->second.text;
+    }
+    std::string text;
+    bool asked = cinder_js_message_author_name(id, name, text);
+    std::lock_guard<std::mutex> lk(g_name_mu);
+    if (text == "\x01") return std::string();   // author not known yet: ask again next time
+    if (!asked) {
+        auto it = g_names.find(key);
+        return it != g_names.end() ? it->second.text : std::string();
+    }
+    if (g_names.size() >= kMaxCache) g_names.clear();
+    g_names[key] = {text, now};
+    return text;
+}
+
+void name_pre(uint64_t* regs, uint64_t*) {
+    if (g_name_failed.load(std::memory_order_relaxed)) return;
+    uint64_t id = regs[0], arc = regs[1], len = regs[2];
+    // The producer has a second caller: anything without a message id is left alone.
+    if (!snowflake_like(id) || arc < 0x10000 || !len || len > 512) return;
+    uint64_t counts[2];
+    if (!rd(&counts, arc) || counts[0] == 0 || counts[0] > (1ull << 32) || counts[1] == 0 || counts[1] > (1ull << 32)) {
+        g_name_failed = true;
+        vp_log("header: unexpected author name layout, plugin author names off");
+        return;
+    }
+    std::string name(len, '\0');
+    if (!mac_safe_read(&name[0], (void*)(arc + 16), len)) return;
+    std::string ours = author_name_for(id, name);
+    if (ours.empty() || ours == name) return;
+    size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counts, then the bytes
+    uint8_t* fresh = (uint8_t*)g_alloc(size, 8);
+    if (!fresh) return;
+    ((uint64_t*)fresh)[0] = 1;
+    ((uint64_t*)fresh)[1] = 1;
+    memcpy(fresh + 16, ours.data(), ours.size());
+    regs[1] = (uint64_t)fresh;
+    regs[2] = ours.size();
+    int64_t* old = (int64_t*)arc;
+    if (__atomic_sub_fetch(old, 1, __ATOMIC_ACQ_REL) == 0 && __atomic_sub_fetch(old + 1, 1, __ATOMIC_ACQ_REL) == 0)
+        g_dealloc(old, (16 + len + 7) & ~7ull, 8);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("header: author name of %llu replaced (%zu bytes)", (unsigned long long)id, ours.size());
 }
 
 // ================================================================================ member rows
@@ -548,6 +611,7 @@ int collect(uint64_t st, Draw* out, int cap) {
 }
 
 void text_pre(uint64_t* regs, uint64_t*) {
+    if (regs[0] >= 0x10000) colors_mac_text_state(regs[0]);   // name colours, before the icon gates
     if (g_count.load(std::memory_order_relaxed) == 0 || !g_paint) return;
     uint64_t st = regs[0];
     uint8_t pass = (uint8_t)regs[1];
@@ -617,11 +681,16 @@ void decor_mac_install() {
     g_alloc = (Alloc)cinder_symbol_opt("rust_alloc");
     if (!g_dealloc || !g_alloc) { vp_log("decor: rust_alloc/rust_dealloc not found, inline decorations off"); return; }
     g_paint = (PaintSvg)cinder_symbol_opt("paint_svg");
-    if (g_paint && !pre_hook("text_paint", &text_pre)) g_paint = nullptr;
+    if (!pre_hook("text_paint", &text_pre)) g_paint = nullptr;   // icons and name colours
     vp_log("inline icons: %s", g_paint ? "ready" : "paint_svg or text_paint missing, icons in text are left blank");
     bool hdr = pre_hook("header_time_build", &time_pre);
     vp_log("header: message decorations %s", hdr ? "ready" : "off (header_time_build missing)");
+    vp_log("header: plugin author names %s", pre_hook("header_author_name", &name_pre) ? "ready" : "off (header_author_name missing)");
     int rows = pre_hook("member_row_a", &row_a) + pre_hook("member_row_b", &row_b) + pre_hook("member_row_c", &row_c);
     vp_log("member row: %d/3 hooks", rows);
     vp_log("dm row: DM decorators %s", pre_hook("dm_row_render", &dm_pre) ? "ready" : "off (dm_row_render missing)");
+    colors_mac_install();
 }
+
+// For colors_mac.cpp: the same pre-hook entries (16 in all).
+bool decor_pre_hook(const char* name, PreFn fn) { return pre_hook(name, fn); }

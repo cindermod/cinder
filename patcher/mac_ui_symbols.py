@@ -1659,6 +1659,102 @@ def header_time_build(c):
     return n[1][1]
 
 
+def header_author_name(c):
+    """The header's author name producer (x0 = message id, x1 = the name's ArcInner<str>, x2 = its
+    length, both moved in; 10 arguments, x0..x7 and 2 on the stack, as on Windows 2.0.101652; the
+    result comes back in x0, no sret). Of the functions both "message-time-text" builders call and
+    nothing else calls, the one reading the most arguments, clearly ahead of the next (4 here).
+    Unlike the Windows rule, string references are not excluded: this one loads 7 addresses. Shape
+    check: its head copies the name out of the Arc (`add x0, x1, #0x10; mov x1, x2`, then a bl
+    within two instructions) after
+    keeping x1 and x2 (`stp x1, x2, [sp, ..]`)."""
+    fs = set(_time_text_funcs(c))
+    common = set(c.calls(min(fs))) & set(c.calls(max(fs)))
+    scored = []
+    for t in common:
+        try:
+            if c.img.func_of(t)[0] != t or c.caller_funcs(t) != fs:
+                continue
+        except M.MachOError:
+            continue
+        r, s = _arm_args(c, t)
+        scored.append((r + s, t))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] < 8 or (len(scored) > 1 and scored[1][0] * 2 > scored[0][0]):
+        raise M.MachOError(f"header_author_name: argument counts {[(hex(t), n) for n, t in scored]}")
+    f = scored[0][1]
+    ops = c.ops(f)[:40]
+    head = [o for o in ops if o[0] in ("stp", "add", "mov", "bl")]
+    keeps = any(m == "stp" and o.startswith("x1, x2, [sp") for m, o in head)
+    copy = any(ops[k] == ("add", "x0, x1, #0x10") and ops[k + 1] == ("mov", "x1, x2")
+               and any(m == "bl" for m, _ in ops[k + 2:k + 4]) for k in range(len(ops) - 2))
+    if not (keeps and copy):
+        raise M.MachOError(f"header_author_name: {f:#x} does not copy the name out of x1/x2")
+    return f
+
+
+def voice_user_row(c):
+    """The voice channel user row builder (x8 = out, x0, w1/x2 = Option<GuildId> {tag, id}, x3 =
+    a record whose +0x48 is the user id, ...; Windows' a3/a4/a5 with the sret shift). Anchor: the
+    one function referencing "voice-user-name-leaf" (it also references "voice-user-name-box").
+    Shape check: it reads `ldr xN, [x3's copy, #0x48]` early."""
+    f = _one(c.funcs_ref("voice-user-name-leaf"), "voice_user_row")
+    if f not in c.funcs_ref("voice-user-name-box"):
+        raise M.MachOError(f"voice_user_row: {f:#x} does not reference voice-user-name-box")
+    ins = c.ins(f)[:80]
+    keep = {x.op_str.split(",")[0] for x in ins if x.mnemonic == "mov" and x.op_str.endswith(", x3")}
+    if not any(x.mnemonic == "ldr" and re.match(rf"^x\d+, \[({'|'.join(keep) or 'x3'}), #0x48\]$", x.op_str) for x in ins):
+        raise M.MachOError(f"voice_user_row: {f:#x} does not read the user id at x3 + 0x48")
+    return f
+
+
+def _branch_targets(c, f):
+    """Targets of bl and of tail branches (b out of the function), islands resolved."""
+    b, e = c.img.func_of(f)
+    out = []
+    for x in c.ins(f):
+        if x.mnemonic in ("bl", "b") and x.op_str.startswith("#"):
+            t = int(x.op_str[1:], 16)
+            if x.mnemonic == "bl" or not b <= t < e:
+                out.append(c.resolve(t))
+    return out
+
+
+@_cached
+def _voice_leaf(c):
+    """(leaf, text_color): of the functions only the voice row calls, the one that calls a single
+    other function twice (a tail branch when speaking, a call otherwise), as Windows' leaf calls
+    Div::text_color(u32) twice. That function copies a 0x88-byte Div (`ldr x8, [x0, #0x80]`)."""
+    row = voice_user_row(c)
+    hits = []
+    for t in set(c.calls(row)):
+        try:
+            if c.img.func_of(t)[0] != t or c.caller_funcs(t) != {row} or c.size(t) > 0x200:
+                continue
+        except M.MachOError:
+            continue
+        n = Counter(_branch_targets(c, t))
+        twice = [u for u, k in n.items() if k == 2 and c.ncallers(u) >= 50]
+        if len(twice) == 1 and ("ldr", "x8, [x0, #0x80]") in c.ops(twice[0])[:12]:
+            hits.append((t, twice[0]))
+    if len(hits) != 1:
+        raise M.MachOError(f"voice_name_leaf: {len(hits)} candidates {[(hex(a), hex(b)) for a, b in hits]}")
+    return hits[0]
+
+
+def voice_name_leaf(c):
+    """The voice user name's styling closure (x8 = out Div, x0 = Div (moved), x1 = env {&u8
+    speaking, &u32 speaking colour, &theme, ..}): role_text_color with the speaking colour when
+    *env[0], else with the theme's (+0x1fc) and more styling. See _voice_leaf."""
+    return _voice_leaf(c)[0]
+
+
+def role_text_color(c):
+    """Div::text_color(u32 0xRRGGBBAA) (x8 = out Div, x0 = Div (moved), w1 = rgba): the function
+    the voice name leaf calls twice. See _voice_leaf."""
+    return _voice_leaf(c)[1]
+
+
 def paint_svg(c):
     """Window::paint_svg(x0 = Window*, x1 = &Bounds<f32>, x2 = &SharedString path (moved), x3 = svg
     bytes or NULL, x4 = len, x5 = &[f32; 6] transform, x6 = &Hsla, x7 = App*) -> x0 anyhow::Error*
@@ -2044,7 +2140,9 @@ SYMBOLS = [
     # frames (platform/mac/frame_mac.mm)
     "window_request_frame",
     # inline decorations (decor_mac.cpp)
-    "header_time_build", "paint_svg", "member_row_a", "member_row_b", "member_row_c",
+    "header_time_build", "header_author_name", "paint_svg", "member_row_a", "member_row_b", "member_row_c",
+    # name colours (colors_mac.cpp)
+    "voice_user_row", "voice_name_leaf", "role_text_color",
     # message rows (ui_inject_mac.cpp)
     "click_row_render",
     # chat bar buttons and plugin element clicks (ui_inject_mac.cpp)
