@@ -543,22 +543,24 @@ std::string msglog_toggle_highlight(const std::string& id) {
     return dump_frame("MESSAGE_UPDATE", d);
 }
 
-std::string msglog_clear_history(const std::string& id) {
+std::string msglog_clear_history(const std::string& id, bool can_remove) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    if (c->full.value("_cinder_deleted", false)) {
+    if (c->full.value("_cinder_deleted", false) && can_remove) {
         // Vencord: a deleted message leaves the chat. Forgotten here at once (its label and history
-        // go on the next draw); the MESSAGE_DELETE removes the row where Cinder can inject it.
+        // go on the next draw); the MESSAGE_DELETE removes the row.
         json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
         if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
         g_order.erase(c->lru);
         g_cache.erase(id);
         return dump_frame("MESSAGE_DELETE", d);
     }
+    // An edited message (or a deleted one where Cinder cannot take the row away, macOS: it stays
+    // marked deleted rather than look like a live message) loses its edit history. It is drawn from
+    // the cache, so it is gone on the next draw. Only the fallback's history in the content needs a
+    // frame to take it out again.
     c->full.erase("_cinder_history");
-    // The history is drawn from the cache, so it is gone on the next draw. Only the fallback's
-    // history in the content needs a frame to take it out again.
     if (!c->full.value("_cinder_in_content", false)) return {};
     c->full.erase("_cinder_in_content");
     json d = clean(c->full);
@@ -670,6 +672,8 @@ void msglog_mark_own_delete(const std::string& id) {
 // "deleted" label need none, index.tsx draws them again from the cache.
 namespace {
 bool (*g_injector)(const std::string& frame) = nullptr;
+bool (*g_can_inject)() = nullptr;
+bool can_inject() { return g_injector && g_can_inject && g_can_inject(); }
 
 std::string arg_id(const json& args) {
     if (!args.is_array() || args.empty()) return {};
@@ -681,7 +685,7 @@ void send(const std::string& frame) {
 // toggleHighlight(messageId): Vencord's "Toggle Deleted Highlight".
 json h_toggle(const json& args) { send(msglog_toggle_highlight(arg_id(args))); return true; }
 // clearHistory(messageId): Vencord's clearMessageHistory (the edits go; a deleted message leaves).
-json h_clear(const json& args) { send(msglog_clear_history(arg_id(args))); return true; }
+json h_clear(const json& args) { send(msglog_clear_history(arg_id(args), can_inject())); return true; }
 // historyIds(channelId): the cached messages of a channel that have history (deleted or edited).
 json h_ids(const json& args) { return msglog_history_ids(arg_id(args)); }
 // entries(channelId): {id: {edits: [{content, timestamp}], deleted, label}} for drawing.
@@ -707,4 +711,7 @@ NativeHelper h6{"MessageLogger", "ownDelete", h_own_delete, true};
 NativeHelper h7{"MessageLogger", "guardOutgoing", h_guard, true};
 } // namespace
 
-void msglog_set_injector(bool (*fn)(const std::string& frame)) { g_injector = fn; }
+void msglog_set_injector(bool (*inject)(const std::string& frame), bool (*can)()) {
+    g_injector = inject;
+    g_can_inject = can;
+}

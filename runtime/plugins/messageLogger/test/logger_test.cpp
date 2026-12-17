@@ -135,6 +135,9 @@ int main() {
     check(!entry("900", "116").is_null(), "116 has history");
     check(msglog_clear_history("116").empty() && entry("900", "116").is_null() && !msglog_menu_state("116").edited,
           "clear edits: gone from the drawn history, no frame needed");
+    // macOS (no gateway injection): a cleared deleted message keeps its "deleted" mark, loses its edits
+    check(msglog_clear_history("111", false).empty() && entry("900", "111")["deleted"] == true &&
+          entry("900", "111")["edits"].empty() && entry("900", "111")["label"] == true, "clear deleted without injection: stays marked deleted, edits gone");
     check(msglog_toggle_highlight("111").empty() && entry("900", "111")["label"] == false, "toggle highlight (no paint hook): label off");
     msglog_toggle_highlight("111");
     check(entry("900", "111")["label"] == true, "toggle highlight again: label on");
@@ -208,7 +211,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.parse_errors == 1 && s.deletes_uncached == 1 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 16 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 9 && s.parse_errors == 1 &&
+          s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

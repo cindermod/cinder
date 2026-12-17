@@ -179,7 +179,8 @@ function renderHistory({ message }: { message: any; }) {
     const entry = entries(channelId)[message.id];
     if (!entry) return null;
     const items: any[] = [];
-    if (settings.store.inlineEdits)
+    // showEdits: Cinder's old name for inlineEdits, still honoured when turned off.
+    if (settings.store.inlineEdits && (settings.store as any).showEdits !== false)
         entry.edits.forEach((edit, i) => items.push(<EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id} />));
     if (entry.label) items.push(<div key="d" style={{ color: DANGER, fontSize: 12 }}>{"\u{1F5D1}\uFE0F deleted"}</div>);
     return items.length ? <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>{items}</div> : null;
