@@ -1707,6 +1707,9 @@ def click_row_render(c):
     fs = sorted((c.size(f), f) for f in c.location_funcs(ROW_BODY_RS))
     if not fs or fs[-1][0] < 0x8000 or (len(fs) > 1 and fs[-2][0] >= 0x8000):
         raise M.MachOError(f"click_row_render: row_body.rs functions {[(hex(f), hex(n)) for n, f in fs]}")
+    stack = _arm_args(c, fs[-1][1])[1]
+    if stack > 4:   # ui_inject_mac.cpp's entry copies four stack slots
+        raise M.MachOError(f"click_row_render: reads {stack} stack arguments, the hook passes 4")
     return fs[-1][1]
 
 
