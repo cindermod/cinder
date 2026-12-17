@@ -995,7 +995,7 @@ func runCLI() -> Int32 {
         print("in dock: \(inDock())")
         print("cinder discord pids: \(cinderDiscordPids())")
         print("open cinder when discord opens: \(takeoverEnabled())")
-        if exists(cinderExe) && exists(takeoverState) { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
+        if exists(cinderExe) && takeoverEnabled() { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
         return 0
     }
     if flag("--launch") {

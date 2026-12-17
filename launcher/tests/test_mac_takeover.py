@@ -270,3 +270,25 @@ def test_takeover_off_records_the_choice(tmp_path, monkeypatch):
     ok, _ = tk.takeover_off()
     assert ok
     assert tk.load_state() == {"enabled": False}   # off, not "never chosen"
+
+
+def test_dock_write_writes_again_when_the_dock_puts_its_tiles_back(monkeypatch):
+    old = {"persistent-apps": [tile("/Applications/Discord.app")]}
+    new = {"persistent-apps": [tile(CINDER)]}
+    prefs, calls = [old], []
+
+    def run(cmd, inp=None):
+        calls.append(cmd[0].rsplit("/", 1)[-1])
+        if cmd[1] == "import":
+            prefs[0] = plistlib.loads(inp)
+        elif cmd[0].endswith("killall") and calls.count("killall") == 1:
+            prefs[0] = old            # the Dock, still starting, saves its old tiles
+        elif cmd[1] == "export":
+            return 0, plistlib.dumps(prefs[0])
+        return 0, b""
+
+    monkeypatch.setattr(tk, "_run", run)
+    monkeypatch.setattr(tk.time, "sleep", lambda s: None)
+    assert tk.dock_write(new)
+    assert tk.dock_paths(prefs[0]) == [CINDER]
+    assert calls.count("killall") == 2
