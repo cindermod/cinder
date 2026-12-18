@@ -20,7 +20,8 @@
 // /gifs routes (Klipy). Phoenix's picker has no store to patch, so its own /gifs responses are
 // replaced: the handler asks the provider and waits for it (as MessageEvents waits for async
 // listeners) for up to 4 seconds; if the provider fails or is too slow, Discord's Klipy results
-// stay. The media format and locale come from Phoenix's request. Not on Cinder: the provider
+// stay. The media format and locale come from Phoenix's request (the format Phoenix asks for is
+// the one handed back, since it may not play the others; GIF when it names none). Not on Cinder: the provider
 // selector in the picker (only in the plugin's settings) and the /tenor command.
 
 import { definePluginSettings } from "@api/Settings";
@@ -74,7 +75,7 @@ function params(path: string) {
     const p = new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
     return {
         get: (k: string) => p.get(k) ?? "",
-        mediaFormat: p.get("media_format") ?? "tinywebp",
+        mediaFormat: p.get("media_format") ?? "",
         locale: p.get("locale") || "en-US",
         limit: Math.max(1, Math.min(100, Number(p.get("limit")) || 50)),
     };
@@ -84,10 +85,16 @@ function params(path: string) {
  * What Phoenix gets instead of Discord's answer to a /gifs request, or undefined to keep Discord's.
  * `route` is "METHOD /path" without the query, `path` has it.
  */
+const formatsSeen = new Set<string>();
+
 export async function replacement(route: string, path: string, body: any): Promise<any> {
     const p = provider();
     if (!p) return undefined;
     const q = params(path);
+    if (!formatsSeen.has(q.mediaFormat)) {
+        formatsSeen.add(q.mediaFormat);
+        logger.info(`Phoenix asks for GIFs as "${q.mediaFormat || "(no media_format)"}"`);
+    }
     switch (route) {
         case "GET /gifs/search":
             return p.search(q.get("q"), q.limit, q.mediaFormat, q.locale);

@@ -63,11 +63,22 @@ async function fetchTenorResults(path: string, locale: string, limit: number, ex
     return items;
 }
 
+// The Tenor format for the one Phoenix asked Discord for (media_format). Vencord picks webp for
+// "tinywebp" and tinywebm otherwise; Phoenix plays what it asks for, so that is followed (Tenor only
+// has "webp", not "tinywebp"). Without one, GIF, which every client can draw.
+export function tenorFormat(mediaFormat: string) {
+    const f = mediaFormat.toLowerCase();
+    if (f.includes("webp")) return "webp";
+    if (f.includes("webm")) return "tinywebm";
+    if (f.includes("mp4")) return "tinymp4";
+    return "tinygif";
+}
+
 function toDiscordGif(item: TenorResult, mediaFormat: string): DiscordGif | null {
-    // Discord uses tinywebp on Linux, webm on rest (including web Linux). Tenor only has "webp", not "tinywebp"
-    const format = mediaFormat.includes("webp") ? "webp" : "tinywebm";
+    const media = item.media?.[0] ?? {};
+    const { gif } = media;
+    const mediaItem = media[tenorFormat(mediaFormat)] ?? media.tinygif ?? gif;
     const { title, h1_title, id, itemurl } = item;
-    const { gif, [format]: mediaItem } = item.media?.[0] ?? {};
     if (!gif || !mediaItem) return null;
     return {
         id,
