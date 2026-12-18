@@ -4,8 +4,13 @@
  * The new-session notifications work from the session list Phoenix loads itself (Settings >
  * Devices): every session Cinder has not seen before raises a notification, and the list is kept
  * in the same DataStore key as Vencord's. Renaming sessions and the exact timestamps are drawn in
- * Discord's Devices page, which Cinder cannot draw into yet. The background check asks Discord for
- * the session list (GET /auth/sessions) through Phoenix's client, as Vencord does.
+ * Discord's Devices page, which Cinder cannot draw into yet. As in Vencord, the list is checked
+ * once at startup and, with the background check on, every few minutes (GET /auth/sessions,
+ * through Phoenix's client).
+ *
+ * Deliberately not like Vencord: on the very first run (no saved session list yet) the sessions
+ * found are saved without a notification each; Vencord notifies for every one of them, a flood at
+ * install time. Every later start notifies about sessions new since the saved list, as Vencord does.
  */
 
 import * as DataStore from "@api/DataStore";
@@ -32,19 +37,22 @@ const settings = definePluginSettings({
 
 const savedSessionsCache = new Map<string, { name: string; isNew: boolean; }>();
 const getDataKey = () => `BetterSessions_savedSessions_${UserStore.getCurrentUser()?.id}`;
-let loaded = false;
+let loaded = false, firstRun = false;
 
 async function load() {
     if (loaded || !UserStore.getCurrentUser()) return;
     const saved = await DataStore.get(getDataKey()) as Map<string, { name: string; isNew: boolean; }> | undefined;
+    firstRun = saved == null;
     saved?.forEach((data, idHash) => savedSessionsCache.set(idHash, data));
     loaded = true;
 }
 
 async function checkSessions(sessions: any[]) {
     await load();
-    // The first list ever seen is the baseline, not a flood of "new session" notifications.
-    const first = savedSessionsCache.size === 0;
+    if (!loaded) return;
+    // The very first list (nothing saved yet) is the baseline, not a notification per session.
+    const first = firstRun;
+    firstRun = false;
     const current = new Set<string>();
     for (const session of sessions) {
         current.add(session.id_hash);
@@ -70,12 +78,13 @@ export default definePlugin({
     settings,
 
     start() {
-        if (!settings.store.backgroundCheck) return;
         const check = () => RestAPI.get({ url: "/auth/sessions" })
             .then(r => Array.isArray(r.body?.user_sessions) && checkSessions(r.body.user_sessions))
             .catch(() => { });
-        this.timeout = setTimeout(check, 30_000);   // after Phoenix's own startup requests
-        this.interval = setInterval(check, Math.max(1, settings.store.checkInterval) * 60_000);
+        // Vencord checks once on start (backgroundCheck or not); here after Phoenix's own startup requests.
+        this.timeout = setTimeout(check, 30_000);
+        if (settings.store.backgroundCheck)
+            this.interval = setInterval(check, Math.max(1, settings.store.checkInterval) * 60_000);
     },
 
     stop() {
