@@ -7,13 +7,13 @@
 // Cinder: Vencord reacts to Discord's game detection (RUNNING_GAMES_CHANGE) and changes your synced
 // status setting. Phoenix has no such event for plugins, but the presence it sends carries a
 // "Playing" activity (type 0) while it detects a game, so that is the detector: the presence goes
-// out unchanged. The status setting is changed as in Vencord, through Discord's settings API
-// (PATCH /users/@me/settings-proto/1, PreloadedUserSettings.status.status), so other sessions and
+// out unchanged. The status setting is changed as in Vencord, through Discord's settings API (PATCH
+// /users/@me/settings-proto/1, PreloadedUserSettings.status.status), so other sessions and
 // Phoenix's own status menu follow. The current setting comes from READY and later updates; Phoenix
-// identifies with the settings version it has cached, so READY often leaves the proto out, and
-// then it is fetched (GET /users/@me/settings-proto/1) when first needed. A change waits a few seconds, so a presence that flaps does
-// not send several. Only Phoenix's own "Playing" activity counts: plugins see the presence in
-// folder order, so CustomRPC's is added after this one looks.
+// identifies with the settings version it has cached, so READY often leaves the proto out, and then
+// it is fetched (GET /users/@me/settings-proto/1) when first needed. A change waits a few seconds,
+// so a presence that flaps does not send several. Only Phoenix's own "Playing" activity counts:
+// plugins see the presence in folder order, so CustomRPC's is added after this one looks.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
