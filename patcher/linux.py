@@ -768,7 +768,8 @@ def print_health(root):
             for line in f:
                 if "vpcore loaded:" in line:
                     lines = []
-                elif _OFF_LINE.search(line) and not line[13:].startswith(("symbol ", "field ", "hook ")):
+                elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
+                      and not line[13:].startswith(("symbol ", "field ", "hook "))):
                     lines.append(line[13:].rstrip())
     except OSError:
         return
