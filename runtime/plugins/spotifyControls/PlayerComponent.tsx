@@ -93,8 +93,7 @@ function SeekBar() {
     );
 }
 
-// Vencord's menus (right-click on a link or the cover). The cover menu's volume slider is left out:
-// Phoenix menus made by Cinder have plain items only.
+// Vencord's menus (right-click on a link or the cover).
 function CopyContextMenu({ type, name, path }: { type: string; name: string; path: string; }) {
     return (
         <Menu.Menu navId="spotify-copy-menu" onClose={() => { }} aria-label={`Spotify ${type} Menu`}>
@@ -105,11 +104,34 @@ function CopyContextMenu({ type, name, path }: { type: string; name: string; pat
     );
 }
 
+// Vencord: debounce((v: number) => SpotifyStore.setVolume(v)) from @shared/debounce (300 ms after the
+// last change), so dragging sends one volume request, not one per step.
+let volumeTimer: any;
+function setVolume(v: number) {
+    clearTimeout(volumeTimer);
+    volumeTimer = setTimeout(() => SpotifyStore.setVolume(v), 300);
+}
+
 function AlbumContextMenu({ track }: { track: any; }) {
     return (
         <Menu.Menu navId="spotify-album-menu" onClose={() => { }} aria-label="Spotify Album Menu">
             <Menu.MenuItem id="open-album" label="Open Album" action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
             <Menu.MenuItem id="view-cover" label="View Album Cover" action={() => openImageModal(track.album.image)} />
+            <Menu.MenuControlItem
+                id="spotify-volume"
+                key="spotify-volume"
+                label="Volume"
+                control={(props: any, ref: any) => (
+                    <Menu.MenuSliderControl
+                        {...props}
+                        ref={ref}
+                        value={SpotifyStore.volume}
+                        minValue={0}
+                        maxValue={100}
+                        onChange={setVolume}
+                    />
+                )}
+            />
         </Menu.Menu>
     );
 }

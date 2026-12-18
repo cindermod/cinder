@@ -108,7 +108,9 @@ thread_local Ctx t_ctx;
 
 // ---- the plugins' items, cached per menu target
 // phoenix: a "phoenixAction" (JSON) run natively in the click, instead of the plugin's JS action.
-struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; std::string phoenix; };
+// disabled: greyed out with Phoenix's own flag where it is known; never runs either way.
+struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; std::string phoenix;
+              bool disabled = false; };
 
 std::mutex g_native_mu;
 std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins' patches
@@ -131,6 +133,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         item.label = it.value("label", "");
         item.icon = it.value("icon", "");
         item.danger = it.value("danger", false);
+        item.disabled = it.value("disabled", false);
         if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) item.phoenix = it["phoenixAction"].dump();
         if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
     }
@@ -143,6 +146,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }
         for (MenuItem& m : add) {
             Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
+            item.disabled = m.disabled;
             auto action = m.action;
             item.native = [action] { if (action) action(0); };
             t_cache.items.push_back(std::move(item));
@@ -280,13 +284,15 @@ void append_a(void* vec, const Ctx& c) {
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;
+        m.disabled = it.disabled;   // convert() sets Phoenix's flag and leaves the click empty
         std::string plugin = it.plugin, id = it.id;
         std::function<void()> native = it.native;
         std::string nav = c.nav, phoenix = it.phoenix;
-        m.action = [nav, plugin, id, native, phoenix](uint64_t) {
-            if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
-            else run_item(nav, plugin, id, native);
-        };
+        if (!it.disabled)
+            m.action = [nav, plugin, id, native, phoenix](uint64_t) {
+                if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
+                else run_item(nav, plugin, id, native);
+            };
         context_menu_convert_item(buf, m);
         push_item(vec, buf, PUSH_A, GROW_A, g_inline_a, g_item_a);   // moves the item into the Vec
     }
@@ -404,6 +410,9 @@ u64 __fastcall finish_a_hook(ARGS20) {
 }
 
 // ---- server menu (0x488-byte records, clicks by id)
+// A record's disabled flag ("Mark As Read" with nothing unread stores !unread there): +0x476 of
+// 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9).
+size_t guild_disabled_offset() { return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : 0; }
 std::mutex g_guild_mu;
 struct GuildAction { std::string plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
@@ -428,7 +437,10 @@ void append_b(void* vec, const Ctx& c) {
             vp_log("menus: unexpected server menu record, plugin items in server menus off");
             return;
         }
-        {
+        if (it.disabled) {
+            // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
+            if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
+        } else {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
             g_guild_actions[id] = {it.plugin, it.id, it.native};
@@ -539,7 +551,8 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         {
             std::lock_guard<std::mutex> lk(g_chain_mu);
             seq = ++g_chain_next;
-            g_chain[seq % 256] = ChainClick{seq, c.nav, it.plugin, it.id, it.native};
+            // A disabled item gets no click (no flag known on these items: it keeps the normal style).
+            g_chain[seq % 256] = it.disabled ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
@@ -701,6 +714,7 @@ bool nav_menus_install() {
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
              (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
     // The emoji, role, profile "..." and search result menus are only known on the baseline.
     const bool rest = cinder_is_baseline();
     if (!rest) vp_log("menus: on this build only the user, channel, group DM and server menus take plugin items");
