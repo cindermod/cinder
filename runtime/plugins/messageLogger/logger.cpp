@@ -50,6 +50,9 @@ FILE* g_out = nullptr;
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
+// Channel id -> its parent (a channel's category, a thread's channel), from READY and the channel
+// events: Vencord's ignoreChannels also ignores a channel whose parent is listed.
+std::unordered_map<std::string, std::string> g_parent;
 
 // Every text Cinder wrote into a message's content instead of Discord's: the whole content it put
 // there and, for the editsInContent fallback, the history prefix in front of the real text. The
@@ -172,10 +175,27 @@ bool own_message(const json& msg) {
     return a && !g_self_id.empty() && str(*a, "id") == g_self_id;
 }
 
+void note_channel(const json& c) {
+    if (!c.is_object()) return;
+    std::string id = str(c, "id"), parent = str(c, "parent_id");
+    if (id.empty()) return;
+    if (parent.empty()) g_parent.erase(id);
+    else g_parent[id] = std::move(parent);
+}
+void note_channels(const json& d, const char* key) {
+    auto it = d.find(key);
+    if (it != d.end() && it->is_array()) for (const json& c : *it) note_channel(c);
+}
+std::string parent_of(const std::string& channel) {
+    auto it = g_parent.find(channel);
+    return it == g_parent.end() ? std::string() : it->second;
+}
+
 // Vencord's ignore settings. ignoreSelf (default false): the user's own messages get their edit
 // history and stay when deleted, like everyone else's (shown, never written into their text).
 bool ignored(const json& msg) {
-    if (listed("ignoreChannels", str(msg, "channel_id")) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
+    std::string channel = str(msg, "channel_id");
+    if (listed("ignoreChannels", channel) || listed("ignoreChannels", parent_of(channel)) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
     if (opt("ignoreBots", true) && a->value("bot", false)) return true;
@@ -388,8 +408,16 @@ std::string process(const std::string& t, const json& frame) {
     const json& d = frame["d"];
     if (t == "READY") {
         if (d.contains("user") && d["user"].is_object()) g_self_id = str(d["user"], "id");
+        g_parent.clear();
+        auto gs = d.find("guilds");
+        if (gs != d.end() && gs->is_array())
+            for (const json& g : *gs) if (g.is_object()) { note_channels(g, "channels"); note_channels(g, "threads"); }
         return {};
     }
+    if (t == "GUILD_CREATE") { note_channels(d, "channels"); note_channels(d, "threads"); return {}; }
+    if (t == "THREAD_LIST_SYNC") { note_channels(d, "threads"); return {}; }
+    if (t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "THREAD_CREATE" || t == "THREAD_UPDATE") { note_channel(d); return {}; }
+    if (t == "CHANNEL_DELETE" || t == "THREAD_DELETE") { g_parent.erase(str(d, "id")); return {}; }
     if (t == "MESSAGE_CREATE") {
         std::string id = str(d, "id");
         if (!id.empty()) { put(id, d); g_stats.cached++; }
@@ -470,8 +498,15 @@ void msglog_open(const std::filesystem::path& path) {
 #endif
 }
 
+// Channel events: only read, for the parents (never change the frame).
+static bool channel_event(const std::string& t) {
+    return t == "GUILD_CREATE" || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" ||
+           t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE" || t == "THREAD_LIST_SYNC";
+}
+
 bool msglog_wants(const std::string& t) {
-    return t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK";
+    return t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK" ||
+           channel_event(t);
 }
 
 static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
@@ -485,15 +520,22 @@ static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
 }
 
 // Runs on Phoenix's gateway thread, so only what can change the frame stays there. READY (Cinder
-// reads the user id from megabytes of JSON) and MESSAGE_CREATE (cached) never change it: they are
-// copied and parsed on Cinder's background thread. An edit or delete may be rewritten, so it is
+// reads the user id and channels from megabytes of JSON), MESSAGE_CREATE (cached) and the channel
+// events never change it: they are copied and parsed on Cinder's background thread. An edit or delete may be rewritten, so it is
 // handled here, after the queued messages are in the cache.
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (!msglog_wants(t)) return {};
-    // READY is read even while the plugin is off: the user's id decides which messages are their
-    // own once it is turned on (their own edits are never rewritten).
-    if (t != "READY" && !cinder_plugin_enabled("MessageLogger", true)) return {};
-    if (t == "READY" || t == "MESSAGE_CREATE") {
+    // READY and the channel events are read even while the plugin is off: the user's id decides
+    // which messages are their own once it is turned on (their own edits are never rewritten), and
+    // the channels' parents which are ignored.
+    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
+    // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
+    // lists something. Servers in READY and the small channel events are always read.
+    if (t == "GUILD_CREATE") {
+        json v = cinder_setting("MessageLogger", "ignoreChannels");
+        if (!v.is_string() || v.get<std::string>().find_first_not_of(" ,") == std::string::npos) return {};
+    }
+    if (t == "READY" || t == "MESSAGE_CREATE" || channel_event(t)) {
         auto copy = std::make_shared<std::string>((const char*)p, n);
         cinder_defer([t, copy] { handle(t, (const uint8_t*)copy->data(), copy->size()); });
         return {};
