@@ -206,7 +206,7 @@ types) and `<textarea>` are Phoenix's own text fields: `value`, `defaultValue`, 
 `onChange`/`onInput` (the event's `currentTarget.value`), and `width` in `style`; `TextInput` and
 `TextArea` from `@webpack/common` work as in Discord (`onChange(value, name)`). A field keeps its
 text by its `id` or `name`, else by its place in the tree; a controlled `value` that changes is put
-into the field. Not yet: focus, selection, `onKeyDown`.
+into the field. Not yet: focus, selection, `onKeyDown` on an element (for window-wide keys see `keybinds`).
 
 Hooks: `useState`, `useReducer`, `useRef`, `useMemo`, `useCallback`, `useEffect` (and
 `useLayoutEffect`) from `@webpack/common` or `React` keep their state as in React, and a state
@@ -308,6 +308,16 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
+- `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`
+  (Cinder only; Vencord plugins add a `keydown` listener to `document` instead): the combos the
+  plugin wants. While it runs, Cinder catches them in Phoenix's window and Phoenix never sees them
+  (Vencord's `preventDefault()`, done natively, so there is no way to let one through). `onKeyDown`
+  gets a KeyboardEvent-like object: `key`, `code`, `keyCode`, `ctrlKey`, `shiftKey`, `altKey`,
+  `repeat` (held down), and no-op `preventDefault()`/`stopPropagation()`. The match is exact: a
+  `ctrl` combo does not fire on Ctrl+Shift. `key` is a single letter or digit, `F1`-`F24`, or one
+  of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab` `Backspace` `Delete`
+  `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is reported when the plugin
+  starts. Windows only for now.
   Messages Cinder has not seen (author unknown) are not reported.
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
   as Vencord's message decorations: return a string or an element and it is shown after the time

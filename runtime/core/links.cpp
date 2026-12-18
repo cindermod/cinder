@@ -107,11 +107,35 @@ namespace {
 ULONGLONG g_key_down_at[256] = {};
 HHOOK g_msg_hook = nullptr;
 
+// Plugin keybinds (__native.keyWant): combo (vk | mods << 8, mods 1 ctrl, 2 shift, 4 alt) -> how many
+// plugins want it. A wanted key-down is swallowed here, on Phoenix's UI thread, and handed to the
+// listener (JS): JS runs on its own thread, too late to stop Phoenix seeing the key.
+SRWLOCK g_keys_lock = SRWLOCK_INIT;
+int g_key_wants[256 * 8] = {};
+void (*g_key_cb)(int vk, int mods, bool repeat) = nullptr;
+
+int key_mods() {
+    return ((GetKeyState(VK_CONTROL) & 0x8000) ? 1 : 0) | ((GetKeyState(VK_SHIFT) & 0x8000) ? 2 : 0) |
+           ((GetKeyState(VK_MENU) & 0x8000) ? 4 : 0);
+}
+
 LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
-        const MSG* m = (const MSG*)lp;
-        if ((m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam < 256)
+        MSG* m = (MSG*)lp;
+        if ((m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam < 256) {
             g_key_down_at[m->wParam] = GetTickCount64();
+            // Only when the message is taken off the queue (a PM_NOREMOVE peek sees it again later).
+            if (wp == PM_REMOVE) {
+                int vk = (int)m->wParam, mods = key_mods();
+                AcquireSRWLockShared(&g_keys_lock);
+                bool want = g_key_wants[vk | mods << 8] > 0;
+                ReleaseSRWLockShared(&g_keys_lock);
+                if (want && g_key_cb) {
+                    g_key_cb(vk, mods, (m->lParam & (1 << 30)) != 0);
+                    m->message = WM_NULL;   // Phoenix never sees it, as Vencord's preventDefault()
+                }
+            }
+        }
     }
     return CallNextHookEx(g_msg_hook, code, wp, lp);
 }
@@ -140,6 +164,16 @@ DWORD WINAPI watch_keys(LPVOID) {
     return 0;
 }
 }  // namespace
+
+void cinder_key_want(int vk, int mods, bool on) {
+    if (vk < 0 || vk > 255 || mods < 0 || mods > 7) return;
+    AcquireSRWLockExclusive(&g_keys_lock);
+    int& n = g_key_wants[vk | mods << 8];
+    n = on ? n + 1 : (n > 0 ? n - 1 : 0);
+    ReleaseSRWLockExclusive(&g_keys_lock);
+}
+
+void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat)) { g_key_cb = fn; }
 
 bool cinder_key_pressed_within(int vk, unsigned ms) {
     if (vk < 0 || vk > 255) return false;
