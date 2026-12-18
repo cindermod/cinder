@@ -3197,6 +3197,38 @@ def _dm_order(img):
     return cache
 
 
+def sym_composer_plus_clicked(img):
+    """BetterUploadButton: plus_clicked(view, click_count, window, cx), the chat composer's "+"
+    ("ta-attach"): upload on a double click, else open or close the attach menu. Its click listener
+    is a leaf thunk without unwind info that takes the click count from the ClickEvent (1 for a
+    keyboard click, event + 0x2e is 2, else the mouse event's count) and tail-jumps to it.
+    It is the only listener of that shape on both builds. The target must open with the view's
+    state check (`cmp dword ptr [rcx], 1`) and compare the count with 2. 0x6e2a6a5 on 2.0.101321,
+    0x7264390 on 2.0.101652 (which inlines the upload and menu calls, 0xa9 -> 0xe9 bytes)."""
+    pat = "48 89 d0 48 8b 49 ?? ba 01 00 00 00 80 79 ?? 02 74 ?? 48 8b 51 ?? 48 89 c1 e9"
+    hits = set()
+    for t in find_pattern(img, pat, leaf=True):
+        j = next(iter(img.disasm(t + 25, t + 30)), None)
+        if j is None or j.mnemonic != "jmp" or not j.op_str.startswith("0x"):
+            continue
+        f = int(j.op_str, 16)
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            continue
+        if b != f or e - b > 0x200:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        if ("cmp", "dword ptr [rcx], 1") not in ops[:12]:
+            continue
+        if not any(m == "cmp" and o.endswith(", 2") and not o.startswith(("byte", "word", "dword", "qword")) for m, o in ops):
+            continue
+        hits.add(f)
+    if len(hits) != 1:
+        raise PatchError(f"composer_plus_clicked: expected 1 click-count listener target, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3266,6 +3298,7 @@ NATIVE_FALLBACKS = {
     "char_counter_render": sym_char_counter_render,
     "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
     "dm_sort_key": lambda img: _dm_order(img)["key"],
+    "composer_plus_clicked": sym_composer_plus_clicked,
 }
 
 

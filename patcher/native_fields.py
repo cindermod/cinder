@@ -22,4 +22,5 @@ FIELDS = {
     'dm_key_flag': {'pattern': ['mov byte ptr m, r'], 'at': 0, 'what': 'disp', 'value': 16, 'func': 'dm_sort_key'},
     'dm_key_channel': {'pattern': ['mov qword ptr m, r', 'movaps r, xmmword ptr m'], 'at': 0, 'what': 'disp', 'value': 24, 'func': 'dm_sort_key'},
     'dm_update_changed': {'pattern': ['mov byte ptr m, i', 'jmp i'], 'at': 0, 'what': 'disp', 'value': 24, 'func': 'dm_order_update'},
+    'composer_plus_bounds': {'pattern': ['nop ', 'mov r, qword ptr m', 'mov r, qword ptr m', 'inc qword ptr m', 'je i'], 'at': 2, 'what': 'disp', 'value': 1040, 'func': 'composer_render'},
 }
