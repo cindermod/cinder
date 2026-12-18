@@ -528,6 +528,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         (void)any;
     }
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+    // Styled display names paint their glyphs in a canvas while their effect runs (a hovered DM
+    // row), past text_paint: their icons are drawn from the canvas's glyphs (ui/display_name.cpp).
+    // Painter and glyph loop found per build by the patcher; without them the feature stays off.
+    { extern bool display_name_install(); display_name_install(); }
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); click_actions_install(); }
