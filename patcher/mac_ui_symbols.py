@@ -933,7 +933,7 @@ def _style_layout(c):
         ws = tsub.get("white_space")
         if ws and ws[0] is not None and _enum_names(c, ws[1])[:2] == ["Normal", "Nowrap"]:
             out["text_white_space"] = out["text"] + ws[0]
-    except M.MachOError:
+    except (M.MachOError, KeyError, IndexError, ValueError, TypeError, AttributeError):
         pass
     # The enum values tree_style writes (taffy's and gpui's numbering), checked by name.
     _, ov = _debug_struct(c, _debug_fmt(c, top["overflow"][1]))
@@ -2827,9 +2827,9 @@ def fields(img):
             out["interactivity_element_id" if k == "element_id" else "style_" + k] = v
     except M.MachOError:
         pass
-    try:
+    try:   # optional: text buttons without them; a failure here must not drop the other fields
         out.update(_button_style(c))
-    except M.MachOError:
+    except (M.MachOError, KeyError, IndexError, ValueError, TypeError, AttributeError):
         pass
     try:
         out["listeners_mouse_down"], out["app_propagate"], move = _listener_fields(c)
