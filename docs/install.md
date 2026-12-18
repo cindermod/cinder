@@ -203,10 +203,37 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 `--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
 logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
-`CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) only work
+`CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
+`CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step) only work
 together with a dry run.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
 real installs on Linux and macOS.
+
+### A real install from local files (testing only)
+
+`CINDER_ALLOW_LOCAL=1` lets a real (not dry) run take `CINDER_BASE_URL` as a local folder, or a
+`file:///` URL, holding a release made by `install/make_manifest.py`. No HTTPS server or
+self-signed certificate is needed, and every file is still checked against that folder's
+manifest. The installer warns that it is installing from a local folder. This is for testing:
+the published scripts never need it.
+
+```
+CINDER_ALLOW_LOCAL=1 CINDER_BASE_URL=/path/to/release sh install.sh --yes
+$env:CINDER_ALLOW_LOCAL = '1'; $env:CINDER_BASE_URL = 'C:\path\to\release'; .\install.ps1 -Yes
+```
+
+A base set by `CINDER_BASE_URL` (a local folder, a test server or a mirror) is used for that run
+only. The facts say so ("source: CINDER_BASE_URL, for this run only (not saved)"), and
+`install.conf` / `install.json` keep `base_url` empty.
+
+A Cinder installed some other way (the GUI installer on macOS or Windows, `install-linux.sh`) shows
+its version with "(not installed by this script)". The version comes from `Cinder.app`'s
+Info.plist, `%LOCALAPPDATA%\Cinder\app\version.txt` or `linux.json`.
+
+On macOS the installer's first build goes through Cinder.app. When macOS asks for the
+Files & Folders OK, the step's status line says "waiting for macOS permission: click Allow on the
+Mac (Files & Folders)" and counts down the 10 minutes Cinder.app waits. Without a terminal it prints
+that once. Over ssh someone still has to click Allow on the Mac itself.
 
 ## What still needs native work
 

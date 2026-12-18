@@ -401,3 +401,9 @@ def test_symbol_map_reports_each_function_found_and_missing(monkeypatch, tmp_pat
     assert "crash_reports_gate_branch_2" not in missing   # only some builds have it
     assert recs[-1] == ["done", "2", "4", "rest_request", "settings_sidebar"]
     assert scan["found"] == 2 and scan["at"] == {"gateway_peek": "0x10", "ui_div": "0x20"}
+
+def test_install_sh_knows_the_permission_wait():
+    """install.sh shows the wait for macOS's OK from progress.txt: same text, same time limit."""
+    sh = open(os.path.join(os.path.dirname(__file__), "..", "..", "install", "install.sh"), encoding="utf-8").read()
+    assert f'MAC_WAIT_TEXT="{cm.WAIT_TEXT}"' in sh
+    assert f"MAC_WAIT_SECONDS={cm.WAIT_SECONDS}" in sh
