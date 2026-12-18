@@ -108,6 +108,92 @@
         };
     }
 
+    // Blob, File and FormData (QuickJS has none): Vencord plugins build files and forms with them,
+    // e.g. ExpressionManager's sticker clone. Bytes are held in memory; no streams.
+    const bytesOfPart = p => {
+        if (p instanceof Blob) return p._bytes;
+        if (p instanceof ArrayBuffer) return new Uint8Array(p);
+        if (ArrayBuffer.isView(p)) return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+        return new TextEncoder().encode(String(p));
+    };
+    class Blob {
+        constructor(parts = [], opts = {}) {
+            const list = Array.from(parts, bytesOfPart);
+            const out = new Uint8Array(list.reduce((n, b) => n + b.byteLength, 0));
+            let at = 0;
+            for (const b of list) { out.set(b, at); at += b.byteLength; }
+            this._bytes = out;
+            const type = String(opts?.type ?? "");
+            this.type = /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : "";
+        }
+        get size() { return this._bytes.byteLength; }
+        async arrayBuffer() { return this._bytes.slice().buffer; }
+        async bytes() { return this._bytes.slice(); }
+        async text() { return new TextDecoder().decode(this._bytes); }
+        slice(start = 0, end = this.size, type = "") {
+            const n = this.size, at = v => v < 0 ? Math.max(n + v, 0) : Math.min(v, n);
+            return new Blob([this._bytes.subarray(at(start), Math.max(at(start), at(end)))], { type });
+        }
+        get [Symbol.toStringTag]() { return "Blob"; }
+    }
+    class File extends Blob {
+        constructor(parts, name, opts = {}) {
+            super(parts, opts);
+            this.name = String(name);
+            this.lastModified = Number(opts?.lastModified ?? Date.now());
+        }
+        get [Symbol.toStringTag]() { return "File"; }
+    }
+    class FormData {
+        constructor() { this._entries = []; }
+        _entry(name, value, filename) {
+            if (value instanceof Blob) {
+                const fname = filename !== undefined ? String(filename) : value instanceof File ? value.name : "blob";
+                if (!(value instanceof File) || value.name !== fname) value = new File([value], fname, { type: value.type });
+            } else value = String(value);
+            return [String(name), value];
+        }
+        append(name, value, filename) { this._entries.push(this._entry(name, value, filename)); }
+        set(name, value, filename) {
+            const e = this._entry(name, value, filename), i = this._entries.findIndex(([k]) => k === e[0]);
+            this._entries = this._entries.filter(([k], j) => k !== e[0] || j === i);
+            if (i < 0) this._entries.push(e); else this._entries[this._entries.findIndex(([k]) => k === e[0])] = e;
+        }
+        get(name) { return this._entries.find(([k]) => k === String(name))?.[1] ?? null; }
+        getAll(name) { return this._entries.filter(([k]) => k === String(name)).map(([, v]) => v); }
+        has(name) { return this._entries.some(([k]) => k === String(name)); }
+        delete(name) { this._entries = this._entries.filter(([k]) => k !== String(name)); }
+        forEach(fn, self) { for (const [k, v] of this._entries) fn.call(self, v, k, this); }
+        entries() { return this._entries.map(e => e.slice())[Symbol.iterator](); }
+        keys() { return this._entries.map(([k]) => k)[Symbol.iterator](); }
+        values() { return this._entries.map(([, v]) => v)[Symbol.iterator](); }
+        [Symbol.iterator]() { return this.entries(); }
+        get [Symbol.toStringTag]() { return "FormData"; }
+    }
+    globalThis.Blob ??= Blob;
+    globalThis.File ??= File;
+    globalThis.FormData ??= FormData;
+    // A form as multipart/form-data bytes (WHATWG's encoding: quotes and line breaks in names are
+    // percent-escaped, text values get CRLF line breaks). The boundary has the shape of the one Rust's
+    // reqwest (Phoenix's HTTP stack) writes: four 16-digit hex groups.
+    const hex16 = () => Array.from({ length: 16 }, () => "0123456789abcdef"[Math.random() * 16 | 0]).join("");
+    const escName = v => String(v).replace(/\r\n|\r|\n/g, "\r\n").replace(/[\n\r"]/g, c => ({ "\n": "%0A", "\r": "%0D", '"': "%22" })[c]);
+    globalThis.__cinderEncodeForm = (form) => {
+        const boundary = `${hex16()}-${hex16()}-${hex16()}-${hex16()}`;
+        const enc = new TextEncoder(), parts = [];
+        for (const [name, value] of form) {
+            let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escName(name)}"`;
+            if (typeof value !== "string") {
+                head += `; filename="${escName(value.name)}"\r\nContent-Type: ${value.type || "application/octet-stream"}\r\n\r\n`;
+                parts.push(enc.encode(head), value._bytes, enc.encode("\r\n"));
+            } else {
+                parts.push(enc.encode(`${head}\r\n\r\n${value.replace(/\r\n|\r|\n/g, "\r\n")}\r\n`));
+            }
+        }
+        parts.push(enc.encode(`--${boundary}--\r\n`));
+        return { bytes: new Blob(parts)._bytes, contentType: `multipart/form-data; boundary=${boundary}` };
+    };
+
     // fetch(): a small WHATWG-style fetch over WinHTTP (no Discord auth, no streaming).
     const fetches = new Map();
     let fetchId = 0;
@@ -142,7 +228,7 @@
         async json() { return JSON.parse(await this.text()); }
         async arrayBuffer() { return this._bytes ? this._bytes.slice(0) : new TextEncoder().encode(this._body).buffer; }
         async bytes() { return new Uint8Array(await this.arrayBuffer()); }
-        async blob() { const b = await this.arrayBuffer(); return { size: b.byteLength, type: this.headers.get("content-type") ?? "", arrayBuffer: async () => b }; }
+        async blob() { return new Blob([await this.arrayBuffer()], { type: this.headers.get("content-type") ?? "" }); }
     }
     globalThis.Headers = Headers;
     globalThis.Response = Response;
@@ -153,6 +239,8 @@
         let body = init.body ?? "";
         if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
+            else if (body instanceof FormData) { const f = __cinderEncodeForm(body); body = f.bytes; headers["content-type"] = f.contentType; }
+            else if (body instanceof Blob) { if (body.type) headers["content-type"] ??= body.type; body = body._bytes; }
             else body = JSON.stringify(body);
         }
         const id = String(++fetchId);

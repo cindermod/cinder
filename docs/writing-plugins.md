@@ -132,7 +132,7 @@ Imports use Vencord's paths. What exists:
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
 | `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet |
-| `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }`) |
+| `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@api/Badges` | `addProfileBadge(badge)`, `removeProfileBadge(badge)`, `BadgePosition` (profile badges: `description`, `iconSrc`, `link`, `position`, `shouldShow({ userId, guildId })`, `getBadges(...)`; `name`, `rarity` (`BadgeRarity`) and `largeIconSrc` are used in "Your badges", the list that opens when you click a badge on your own profile). `iconSrc` must be on `cdn.discordapp.com` or be a Discord badge icon hash; `component` and `onClick` are not supported. `guildId` is the open server (Phoenix fetches profiles without one). Badges show when Phoenix next fetches the profile |
 | `@api/MemberListDecorators` | `addMemberListDecorator(id, fn, onlyIn?)`, `removeMemberListDecorator(id)`; or `renderMemberListDecorator(props)` in `definePlugin` (text and icons after the name in a server member list row, `props` = `{ type: "guild", user, guildId, isOwner }`, and in a DM list row, `props` = `{ type: "dm", user, channel }`; `onlyIn` "guilds" or "dms" limits it to one) |
@@ -152,11 +152,16 @@ Imports use Vencord's paths. What exists:
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
-API root (`/users/@me`); requests are only sent once Phoenix has made one of its own.
+API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. A `body` that
+is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
+Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
+with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
+variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
-Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fetch` (with
-`Headers`/`Response`; bodies may be strings, `ArrayBuffer`s or typed arrays, and responses have
-`text()`, `json()`, `arrayBuffer()`, `bytes()`; `redirect: "manual"` gives a 3xx with its
+Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
+`FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
+`ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,
+`arrayBuffer()`, `bytes()`, `blob()`; `redirect: "manual"` gives a 3xx with its
 `Location` header instead of following it, on Windows and Linux; on macOS it rejects),
 `TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
 browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,

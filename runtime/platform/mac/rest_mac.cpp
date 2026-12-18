@@ -62,6 +62,7 @@ struct Job {
     int method;
     std::string path, body;
     RestDone done;
+    std::string content_type;   // "" for JSON; read by Phoenix while the request runs
 };
 std::mutex g_mu;
 std::condition_variable g_cv;
@@ -119,13 +120,20 @@ void default_opts(uint8_t* o) {
     d(0x218, -1); d(0x228, -1); d(0x238, -1);
 }
 
-bool set_body(uint8_t* o, const std::string& body) {
+bool set_body(uint8_t* o, const std::string& body, const std::string& content_type) {
     const void* vt = cinder_bytes_static_vtable();
     if (!vt) return false;
     auto q = [o](size_t off, uint64_t v) { memcpy(o + off, &v, 8); };
+    // The content type is a String {cap 0 (never freed), ptr, len}: our static text, or the job's
+    // own (it outlives the request).
     q(0x178, 0);
-    q(0x180, (uint64_t)kJson);
-    q(0x188, sizeof kJson - 1);
+    if (content_type.empty()) {
+        q(0x180, (uint64_t)kJson);
+        q(0x188, sizeof kJson - 1);
+    } else {
+        q(0x180, (uint64_t)content_type.data());
+        q(0x188, content_type.size());
+    }
     q(0x190, (uint64_t)vt);
     q(0x198, (uint64_t)body.data());
     q(0x1a0, body.size());
@@ -182,7 +190,7 @@ void run(Job& j) {
     uint8_t* opts = (uint8_t*)malloc(kOptsSize);
     if (!opts) return finish(j, 0, {}, "out of memory");
     default_opts(opts);
-    if (!j.body.empty() && !set_body(opts, j.body)) {
+    if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         free(opts);
         return finish(j, 0, {}, "no body support");
     }
@@ -331,9 +339,14 @@ bool path_ok(const std::string& p) {
     return true;
 }
 
-void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done) {
+void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
+                 const std::string& content_type) {
     if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
+        return;
+    }
+    if (!rest_content_type_ok(content_type) || body.size() > kRestMaxBody) {
+        if (done) done(0, {}, "bad content type or body too large");
         return;
     }
     std::lock_guard<std::mutex> lk(g_mu);
@@ -345,6 +358,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    g_jobs.push_back({method, path, body, std::move(done)});
+    g_jobs.push_back({method, path, body, std::move(done), content_type});
     g_cv.notify_one();
 }

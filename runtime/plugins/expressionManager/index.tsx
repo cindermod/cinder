@@ -13,9 +13,10 @@
  *   named as Vencord's resolveEmojiName names them; same upload as the picker's item.
  * - "Upload <file> as Emoji" for each image attachment, to the server you have open (Vencord opens
  *   Discord's emoji studio, which also crops; an image over Discord's 256 KiB limit is refused here).
+ * - "Clone Sticker <name> to <server>" for each sticker but Lottie ones, to the server you have open:
+ *   Vencord's doClone (the largest size under Discord's 512 KiB limit, sent as a multipart form).
  * - "Copy Sticker Link" / "Open Sticker Link" for each sticker but Lottie ones (stickerCopyAndOpen).
- * Not ported: cloning stickers (Discord takes them only as a multipart upload, and Cinder's
- * RestAPI sends JSON), sticker items in the picker (its menu reaches Cinder for emojis only), Edit
+ * Not ported: sticker items in the picker (its menu reaches Cinder for emojis only), Edit
  * (Discord's emoji and sticker studios), "Remove From Recents" (a write to your synced settings),
  * and the image, forum tag and status emoji menus (none on Phoenix).
  */
@@ -145,6 +146,42 @@ const LOTTIE = 3;
 const formatStickerURL = (sticker: any, size: number) =>
     `https://media.discordapp.net/stickers/${sticker.id}.${StickerExt[sticker.format_type]}?size=${size}&lossless=true&animated=true`;
 
+// Vencord: fetchSticker, fetchBlob and doClone (stickers.tsx).
+const MAX_STICKER_BYTES = 512 * 1024;
+
+async function fetchSticker(id: string) {
+    const { body } = await RestAPI.get({ url: `/stickers/${id}` });
+    return body;
+}
+
+async function fetchStickerBlob(sticker: any) {
+    for (let size = 4096; size >= 16; size /= 2) {
+        const url = formatStickerURL(sticker, size);
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+        if (Number(res.headers.get("Content-Length")) > MAX_STICKER_BYTES) continue;
+        const blob = await res.blob();
+        if (blob.size <= MAX_STICKER_BYTES) return blob;
+    }
+    throw new Error(`Failed to fetch sticker within size limit of ${MAX_STICKER_BYTES / 1024}KiB`);
+}
+
+export async function cloneSticker(item: any, guild) {
+    try {
+        const sticker = { ...item, ...await fetchSticker(item.id) };
+        const data = new FormData();
+        data.append("name", sticker.name);
+        data.append("file", await fetchStickerBlob(sticker));
+        data.append("tags", sticker.tags ?? "\u{1F47B}"); // cannot be empty
+        data.append("description", sticker.description ?? "");
+        const { body } = await RestAPI.post({ url: `/guilds/${guild.id}/stickers`, body: data });
+        showToast(`Successfully cloned ${body?.name ?? sticker.name} to ${guild.name}!`, Toasts.Type.SUCCESS);
+    } catch (e: any) {
+        logger.error("Failed to clone sticker", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        showToast(`Failed to clone sticker: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
+    }
+}
+
 const MAX_EMOJI_BYTES = 256 * 1024;
 const isImage = (a: any) => typeof a?.content_type === "string" && a.content_type.startsWith("image/");
 
@@ -190,6 +227,16 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                     label={`Clone :${name}: to ${selected.name}`}
                     icon="PlusLarge"
                     action={() => cloneEmoji(id, name, animated, selected)}
+                />
+            );
+        }
+        for (const sticker of (message.sticker_items ?? []).filter(s => s.format_type !== LOTTIE).slice(0, MAX_ITEMS)) {
+            items.push(
+                <Menu.MenuItem
+                    id={`vc-em-clone-sticker-${items.length}`}
+                    label={`Clone Sticker ${sticker.name} to ${selected.name}`}
+                    icon="PlusLarge"
+                    action={() => cloneSticker(sticker, selected)}
                 />
             );
         }
