@@ -52,7 +52,7 @@ GROUPS = [
         ("tokio_try_current", "wm", ""),
         ("tokio_enter", "wm", ""),
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
-        ("rust_alloc", "m", ""),
+        ("rust_alloc", "wm", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),

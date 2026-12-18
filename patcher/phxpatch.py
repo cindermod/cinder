@@ -766,6 +766,25 @@ def _paint_line(img):
     return hits[0]
 
 
+def _text_run_size(img):
+    """sizeof(ShapedRun) in a LineLayout's runs (Vec at +8/+0x10; glyphs {ptr +8, len +0x10}, 0x18
+    bytes each), which core/inline_icons.cpp walks: paint_line's first `mov r, [L + 8];
+    mov n, [L + 0x10]; shl n, K` (the runs' end). 0x20 on 2.0.101321 and 2.0.101652; 0x40 on
+    2.0.101989 (its font id moved from +0x18 to +0x38, the glyphs stayed)."""
+    import re
+    ins = img.disasm(*img.func_of(_paint_line(img)))
+    for k in range(2, len(ins)):
+        a, b, c = ins[k - 2], ins[k - 1], ins[k]
+        ma = re.match(r"^(r\w+), qword ptr \[(r\w+) \+ 8\]$", a.op_str)
+        mb = re.match(r"^(r\w+), qword ptr \[(r\w+) \+ 0x10\]$", b.op_str)
+        if a.mnemonic == b.mnemonic == "mov" and ma and mb and ma.group(2) == mb.group(2) \
+                and c.mnemonic == "shl" and c.op_str.startswith(mb.group(1) + ", "):
+            size = 1 << int(c.op_str.split(", ")[1], 0)
+            if 0x20 <= size <= 0x80:
+                return size
+    raise PatchError("text_run_size: paint_line's runs loop not found")
+
+
 def _line_paint_wrapper(img, inline_cap_cmp):
     """Callers of paint_line that read a line's SmallVec by its capacity field (cmp rcx, N)."""
     pl = _paint_line(img)
@@ -3595,6 +3614,197 @@ def _dominant_copy(name, ratio=10):
     return find
 
 
+def _style_mut(img):
+    """gpui's Styled::style() for Div (&mut StyleRefinement): the one callee of ui_items_center,
+    `mov rax, [rcx]; ...; mov rax, [rcx + 8]; mov rax, [rax + BOX]` (the Div's Interactivity at
+    +8, its boxed base style at BOX). Returns (function, BOX). The same on 2.0.101321 and
+    2.0.101652 (BOX 0x410); 2.0.101989's gpui moved the box to 0x448."""
+    import re
+    cache = img.__dict__.setdefault("_style_mut", {})
+    if "v" in cache:
+        return cache["v"]
+    ic = pattern_copies(img, "ui_items_center")[0]
+    calls = [int(x.op_str, 16) for x in img.disasm(*img.func_of(ic)) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+    if len(calls) < 1:
+        raise PatchError("style_mut: ui_items_center calls nothing")
+    f = calls[0]
+    ins = img.disasm(f, f + 0x40)[:12]
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    box = None
+    for k in range(len(ops) - 1):
+        if ops[k] == ("mov", "rax, qword ptr [rcx + 8]"):
+            m = re.match(r"^rax, qword ptr \[rax \+ (0x[0-9a-f]+)\]$", ops[k + 1][1])
+            if ops[k + 1][0] == "mov" and m:
+                box = int(m.group(1), 16)
+            break
+    if box is None or not 0x100 <= box < 0x1000 or ("mov", "rax, qword ptr [rcx]") not in ops[:3]:
+        raise PatchError(f"style_mut: {f:#x} is not Div's style() ({ops[:8]})")
+    cache["v"] = (f, box)
+    return cache["v"]
+
+
+def sym_ui_flex(img):
+    """Div::flex(self) (display: Some(Flex), StyleRefinement +0x277 = 1) where the arena-checked
+    copy the 2.0.101321 pattern describes is gone (2.0.101989): the small function that calls
+    style() and stores that byte before moving the 0x88-byte Div out. StyleRefinement itself is
+    unchanged there (every style() caller writes the same set of offsets on 2.0.101652 and
+    2.0.101989, display 0x277 and flex direction 0x278 with the same values)."""
+    helper = _style_mut(img)[0]
+    hits = set()
+    for c in _call_sites(img, helper):
+        ins = img.disasm(c, c + 0x18)
+        if len(ins) >= 4 and ins[1].mnemonic == "nop" and ins[2].mnemonic == "mov" \
+                and ins[2].op_str == "byte ptr [rax + 0x277], 1" and ins[3].op_str == "r8d, 0x88":
+            b, e = img.func_of(c)
+            if e - b <= 0x60:
+                hits.add(b)
+    if not hits:
+        raise PatchError("ui_flex: no style() caller stores display flex")
+    # identical copies (one per caller crate) do the same: the most called one
+    return max(sorted(hits), key=lambda f: len(_call_sites(img, f)))
+
+
+def sym_rust_alloc(img):
+    """__rust_alloc(size, align): what Div::new calls to box its Interactivity (`mov ecx, SIZE;
+    mov edx, 8; call`). The runtime wraps it into alloc_or_oom's (align, size) where that wrapper
+    is gone (2.0.101989)."""
+    div = pattern_copies(img, "ui_div")[0]
+    ins = img.disasm(*img.func_of(div))
+    for k in range(2, len(ins)):
+        if ins[k].mnemonic == "call" and ins[k - 1].op_str == "edx, 8" and ins[k - 2].op_str.startswith("ecx, 0x") \
+                and ins[k].op_str.startswith("0x"):
+            return int(ins[k].op_str, 16)
+    raise PatchError("rust_alloc: Div::new's allocation not found")
+
+
+def sym_click_hitbox_is_hovered(img):
+    """Hitbox::is_hovered(&Hitbox: rcx, &Window: rdx) -> bool: `mov rcx, [rcx]`, the hitbox id
+    looked up in the Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp r8, 9`), with
+    `cmp rcx, [r9 + r10]` in a loop. Of the functions with that shape, the most called (the same
+    code on 2.0.101652 and 2.0.101989, only the Window offsets moved)."""
+    import re
+    sec = img.secs[".text"]
+    data = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    cands = {}
+    for m in re.finditer(rb"\x49\x83\xf8\x09", data):
+        try:
+            b, e = img.func_of(sec.VirtualAddress + m.start())
+        except PatchError:
+            continue
+        if e - b > 0xc0 or b in cands:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        if ("mov", "rcx, qword ptr [rcx]") in ops[:4] and \
+                any(o == "cmp" and re.match(r"^rcx, qword ptr \[r\w+ \+ r\w+\]$", a) for o, a in ops):
+            cands[b] = len(_call_sites(img, b))
+    ranked = sorted(((n, f) for f, n in cands.items()), reverse=True)
+    if not ranked or ranked[0][0] < 50 or (len(ranked) > 1 and ranked[1][0] * 2 > ranked[0][0]):
+        raise PatchError(f"click_hitbox_is_hovered: {[(hex(f), n) for n, f in ranked[:3]]}")
+    return ranked[0][1]
+
+
+def sym_paint_svg(img):
+    """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x4xxx]`). 2.0.101989's
+    gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
+    small caller that stores the -1), so the runtime's call is the same on every build."""
+    import re, collections
+    calls = collections.Counter()
+    for f in _location_funcs_any(img, _DESKTOP + "vendor/gpui-pre/src\\elements\\svg.rs"):
+        b, e = img.func_of(f)
+        calls.update(int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x"))
+    inner = set()
+    for t, n in calls.items():
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if b != t:
+            continue
+        ins = img.disasm(b, e)
+        if any(re.search(r"\[rcx \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
+            inner.add(b)
+    inner = _one(inner, "paint_svg")
+    ins = img.disasm(*img.func_of(inner))
+    if not any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins):
+        return inner   # 8 arguments (2.0.101321, 2.0.101652)
+    wrap = set()
+    for c in _call_sites(img, inner):
+        b, e = img.func_of(c)
+        body = img.disasm(b, e)
+        if e - b <= 0x80 and any(x.mnemonic == "mov" and x.op_str.endswith("], 0xffffffff") for x in body) \
+                and sum(x.mnemonic == "call" for x in body) == 1:
+            wrap.add(b)
+    return _one(wrap, "paint_svg (8-argument wrapper)")
+
+
+def _listener_fields(img):
+    """gpui Interactivity's mouse-down listeners (a Vec {cap, ptr, len} of Box<dyn Fn>) and App's
+    propagate_event byte, from code (as phxpatch _lx_listener_fields on Linux):
+      app_propagate         `mov byte [app + P], 0` (stop propagation) in the listeners that call
+                            Hitbox::is_hovered
+      listeners_mouse_down  the inline Vec pushes (`mov r, [rX + V + 0x10]; cmp r, [rX + V]`) whose
+                            closure (the vtable `lea` after it) reads the event's button
+                            (`[rdx + 0x10]`) go to two Vecs, mouse-down and mouse-up; down is the lower.
+    2.0.101652: 0x198 and 0x5f0 (the runtime's constants); 2.0.101989: 0x198 and 0x5f8."""
+    import re, collections
+    cache = img.__dict__.setdefault("_listener_fields", {})
+    if "v" in cache:
+        return cache["v"]
+    H = sym_click_hitbox_is_hovered(img)
+    stop = collections.Counter()
+    for f in {img.func_of(c)[0] for c in _call_sites(img, H)}:
+        b, e = img.func_of(f)
+        if e - b > 0x400:
+            continue
+        for x in img.disasm(b, e):
+            m = re.match(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m and 0x400 <= int(m.group(2), 16) < 0x1000:
+                stop[int(m.group(2), 16)] += 1
+    if not stop:
+        raise PatchError("listener fields: no stop_propagation store")
+    (prop, n), *rest = stop.most_common(2)
+    if n < 20 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"listener fields: propagate {stop.most_common(3)}")
+    sec = img.secs[".text"]
+    d = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
+    vecs = collections.Counter()
+    for m in pat.finditer(d):
+        a, b2 = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
+        if a != b2 + 0x10 or not 0x100 <= b2 <= 0x400:
+            continue
+        site = sec.VirtualAddress + m.start()
+        for x in img.disasm(site, site + 0x60):
+            if x.mnemonic != "lea" or "rip +" not in x.op_str:
+                continue
+            v = rip_target(x)
+            try:
+                q = struct.unpack_from("<6Q", img.data, img.rva_to_off(v))
+                fe = img.func_of(q[3] - img.base) if q[2] in (1, 2, 4, 8, 16) else None
+            except (PatchError, struct.error, ValueError):
+                fe = None
+            if fe and any("byte ptr [rdx + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
+                vecs[b2] += 1
+            break
+    offs = sorted(o for o, k in vecs.items() if k >= 5)
+    if len(offs) != 2 or offs[1] - offs[0] != 0x18:
+        raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
+    cache["v"] = {"listeners_mouse_down": offs[0], "app_propagate": prop}
+    return cache["v"]
+
+
+# Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
+# Linux reads the same names from linux_fields.
+DERIVED_FIELDS.update({
+    "ui_style_box": lambda img: _style_mut(img)[1],
+    "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
+    "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "text_run_size": _text_run_size,
+})
+
+
 NATIVE_FALLBACKS = {
     "shown_notice_clear": sym_shown_notice_clear,
     "shown_notice_render_ret": sym_shown_notice_render_ret,
@@ -3611,6 +3821,9 @@ NATIVE_FALLBACKS = {
     "smolstr_new": _dominant_copy("smolstr_new"),
     "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
+    "ui_flex": sym_ui_flex,
+    "click_hitbox_is_hovered": sym_click_hitbox_is_hovered,
+    "paint_svg": sym_paint_svg,
     "ui_div_into_any": sym_ui_div_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
     "ui_select_label": lambda img: _select_setters(img)["label"],
@@ -3733,6 +3946,8 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
+# Phoenix's allocator, for alloc_or_oom where that wrapper is gone (2.0.101989).
+SYMBOLS.append(("rust_alloc", sym_rust_alloc, "discord.exe"))
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
