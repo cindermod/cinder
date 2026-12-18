@@ -412,7 +412,24 @@ bool click_actions_install() {
         g_mouse_down_list = (size_t)down;
         g_app_propagate = (size_t)prop;
         g_hover_ok = down == (int64_t)kMouseDownList && prop == (int64_t)kAppPropagate;
-        if (!g_hover_ok) vp_log("clicks: gpui's layout moved on this build: no onMouseEnter/Leave, no Shift for Reply");
+        if (!g_hover_ok) {
+            // 2.0.101989: plugin element clicks only (Hitbox::is_hovered, the mouse-down Vec and the
+            // propagate byte are checked there); the message row hook and its Reply/Edit handlers
+            // are not, and neither are the mouse-move Vec and the Shift byte.
+            g_fn[S_HOVERED] = cinder_symbol_opt("click_hitbox_is_hovered");
+            g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
+            if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;
+            g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
+            if (!g_fn[S_HOVERED] || !g_alloc || !g_dealloc) {
+                vp_log("clicks: Hitbox::is_hovered or the allocator not found, plugin elements take no clicks");
+                return false;
+            }
+            g_push = &own_push;
+            vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#zx, propagate at App+%#zx); "
+                   "gpui's layout moved on this build: message clicks, onMouseEnter/Leave and Shift for Reply off",
+                   g_mouse_down_list, g_app_propagate);
+            return false;
+        }
     }
 #endif
     for (int i = 0; i < S_COUNT; i++) {
