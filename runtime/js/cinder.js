@@ -418,6 +418,8 @@
     const MENU_ITEM = Symbol("MenuItem");
     const el = (kind, props) => ({ $$typeof: MENU_ITEM, type: kind, props: props ?? {} });
     const Menu = {
+        // <Menu.Menu navId=...> around a menu's items (ContextMenuApi.openContextMenu); its children are the items
+        Menu: p => el("Menu", p),
         MenuItem: p => el("MenuItem", p),
         MenuCheckboxItem: p => el("MenuCheckboxItem", p),
         MenuRadioItem: p => el("MenuRadioItem", p),
