@@ -5,17 +5,20 @@
  * Vencord patches Discord's client checks. On Phoenix:
  * - READY reports your account as Nitro to Phoenix (not to Discord), so its emoji and sticker
  *   pickers let you choose anything;
- * - on the way out (send and edit), emojis and stickers your real account cannot use become
- *   links to the image, as in Vencord;
- * - on the way in, messages that are only such links are shown as the real emoji or sticker.
+ * - on the way out (send and edit), emojis and stickers your real account cannot use here become
+ *   links to the image, with Vencord's checks (Nitro tier, external emoji/sticker permissions,
+ *   subscription and Twitch emojis) and Vencord's links;
+ * - on the way in, fake emoji and sticker links are shown as the real emoji or sticker, with
+ *   Vencord's rules (one link, or any with transformCompoundSentence) on the message as it arrives.
  * Stream quality: Phoenix picks the quality from the same Nitro flag; whether Discord's media
- * servers accept it is up to them. Animated (APNG/Lottie) stickers are left alone.
+ * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
+ * upload, are left as stickers; the "can't embed links here" warning (sending can't wait for it).
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore } from "@webpack/common";
+import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
 
 const mediaSizes = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024];
 const DEFAULT_EMOJI_SIZE = 48;
@@ -88,95 +91,229 @@ const settings = definePluginSettings({
 
 const fakeNitroEmojiRegex = /\/emojis\/(\d+?)\.(png|webp|gif)/;
 const fakeNitroStickerRegex = /\/stickers\/(\d+?)\./;
+const fakeNitroGifStickerRegex = /\/attachments\/\d+?\/\d+?\/(\d+?)\.gif/;
 const hyperLinkRegex = /\[.+?\]\((https?:\/\/.+?)\)/;
+const hyperLinkOnlyRegex = new RegExp(`^${hyperLinkRegex.source}$`);
+
+type Sticker = { id: string; name: string; format_type: number; guild_id?: string; available?: boolean; };
 
 // Your real Nitro tier (READY says what Discord thinks; Phoenix is told 2).
 let realPremiumType = 0;
-const emojis = new Map<string, { id: string; name: string; animated: boolean; guildId: string; available?: boolean; }>();
-const stickers = new Map<string, { id: string; name: string; format_type: number; guild_id?: string; available?: boolean; }>();
+// Server stickers by id (Vencord's StickersStore), from READY, GUILD_CREATE and GUILD_STICKERS_UPDATE.
+const stickers = new Map<string, Sticker>();
 
-function indexGuild(g: any) {
-    const id = g?.id;
-    for (const e of g?.emojis ?? []) emojis.set(e.id, { id: e.id, name: e.name, animated: !!e.animated, guildId: id, available: e.available });
-    for (const s of g?.stickers ?? []) stickers.set(s.id, { ...s, guild_id: s.guild_id ?? id });
+function indexStickers(guildId: string, list: any[] | undefined) {
+    for (const st of list ?? []) stickers.set(st.id, { ...st, guild_id: st.guild_id ?? guildId });
 }
 
-const wordBoundary = (s: string, i: number) => (!s[i] || /\s/.test(s[i])) ? "" : " ";
+const parseUrl = (url: string) => { try { return new URL(url); } catch { return null; } };
+const getWordBoundary = (s: string, i: number) => (!s[i] || /\s/.test(s[i])) ? "" : " ";
 
-function linkFor(url: string, name: string) {
+function hasPermission(channelId: string, permission: bigint) {
+    const channel = ChannelStore.getChannel(channelId);
+    if (!channel || channel.isPrivate()) return true;
+    return PermissionStore.can(permission, channel);
+}
+
+function linkFor(url: URL, name: string) {
     const s = settings.store;
-    return s.useHyperLinks ? `[${s.hyperLinkText.replaceAll("{{NAME}}", name)}](${url})` : url;
+    return s.useHyperLinks ? `[${s.hyperLinkText.replaceAll("{{NAME}}", name)}](${url})` : String(url);
 }
 
-function emojiUrl(id: string, animated: boolean, name: string) {
-    const size = settings.store.emojiSize ?? DEFAULT_EMOJI_SIZE;
-    return `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=${size}&name=${encodeURIComponent(name)}&lossless=true`;
+// Discord's (an emoji locked to a server subscription role you could buy but don't have is
+// unusable, unless you are an admin of the server you are in).
+function isUnusableRoleSubscriptionEmoji(e: any, guildId: string | undefined) {
+    if (!e.roles?.length || e.guildId == null) return false;
+    const roles = GuildStore.getRoles(e.guildId);
+    const subscription = (r: string) => roles[r]?.tags?.subscription_listing_id != null;
+    if (!e.roles.some((r: string) => subscription(r) && roles[r].tags.available_for_purchase !== undefined)) return false;
+    const mine: string[] = GuildMemberStore.getMember(e.guildId, UserStore.getCurrentUser()?.id)?.roles ?? [];
+    if (e.roles.some((r: string) => subscription(r) && mine.includes(r))) return false;
+    return !(guildId === e.guildId && PermissionStore.can(PermissionsBits.ADMINISTRATOR, GuildStore.getGuild(e.guildId)));
 }
 
-function canUseEmote(id: string, animated: boolean, channelId: string) {
-    const e = emojis.get(id);
-    if (e?.available === false) return false;
+function canUseEmote(e: any, channelId: string) {
+    if (e.available === false) return false;
     const guildId = ChannelStore.getChannel(channelId)?.guild_id;
-    if (realPremiumType > 0) return true;
-    return !animated && e != null && e.guildId === guildId;
+    if (isUnusableRoleSubscriptionEmoji(e, guildId)) return false;
+
+    let isUsableTwitchSubEmote = false;
+    if (e.managed && e.guildId) {
+        const myRoles: string[] = GuildMemberStore.getMember(e.guildId, UserStore.getCurrentUser()?.id)?.roles ?? [];
+        isUsableTwitchSubEmote = (e.roles ?? []).some((r: string) => myRoles.includes(r));
+    }
+
+    if (realPremiumType > 0 || isUsableTwitchSubEmote)
+        return e.guildId === guildId || hasPermission(channelId, PermissionsBits.USE_EXTERNAL_EMOJIS);
+    return !e.animated && e.guildId === guildId;
 }
 
-function bypassEmojis(content: string, channelId: string) {
-    if (!settings.store.enableEmojiBypass || typeof content !== "string") return content;
-    return content.replace(/(?<!\\)<(a?):(\w+):(\d+)>/g, (str, a, name, id, offset, orig) => {
-        const animated = a === "a";
-        if (canUseEmote(id, animated, channelId)) return str;
-        return wordBoundary(orig, offset - 1) + linkFor(emojiUrl(id, animated, name), name) + wordBoundary(orig, offset + str.length);
+// The link Vencord sends: Discord's IconUtils.getEmojiURL (desktop: webp, "animated=true" for
+// animated ones) with Vencord's size, name and lossless params.
+function emojiLink(e: any) {
+    const size = settings.store.emojiSize ?? DEFAULT_EMOJI_SIZE;
+    const url = new URL(`https://cdn.discordapp.com/emojis/${e.id}.webp?size=${size}${e.animated ? "&animated=true" : ""}`);
+    url.searchParams.set("name", e.name);
+    url.searchParams.set("lossless", "true");
+    return linkFor(url, e.name);
+}
+
+// Server emojis you can't use here become links. Emojis Discord doesn't know stay as they are.
+// Editing (Vencord's pre-edit listener): every <:name:id> by id.
+function bypassEditEmojis(content: string, channelId: string) {
+    return content.replace(/(?<!\\)<a?:(?:\w+):(\d+)>/ig, (emojiStr, id, offset, origStr) => {
+        const e = EmojiStore.getCustomEmojiById(id);
+        if (e == null || canUseEmote(e, channelId)) return emojiStr;
+        return `${getWordBoundary(origStr, offset - 1)}${emojiLink(e)}${getWordBoundary(origStr, offset + emojiStr.length)}`;
     });
 }
+// Sending (Vencord's pre-send listener): each emoji Discord's parser found in the message, in order,
+// replaces the first "<:name:id>" written the way Discord writes that emoji.
+function bypassSendEmojis(content: string, channelId: string) {
+    const found = [...content.matchAll(/(?<!\\)<a?:\w+:(\d+)>/g)].map(m => EmojiStore.getCustomEmojiById(m[1])).filter(e => e != null);
+    for (const e of found) {
+        if (canUseEmote(e, channelId)) continue;
+        const emojiString = `<${e.animated ? "a" : ""}:${e.name}:${e.id}>`;
+        content = content.replace(emojiString, (match, offset, origStr) =>
+            `${getWordBoundary(origStr, offset - 1)}${emojiLink(e)}${getWordBoundary(origStr, offset + match.length)}`);
+    }
+    return content;
+}
 
-function rewriteOutgoing(body: any, channelId: string) {
-    if (!body || typeof body !== "object") return;
-    const before = body.content;
-    body.content = bypassEmojis(body.content ?? "", channelId);
-    let changed = body.content !== before;
+function rewriteOutgoing(body: any, channelId: string, send: boolean) {
+    const s = settings.store;
+    if (!body || typeof body !== "object" || typeof body.content !== "string" && !body.sticker_ids?.length) return;
+    const before = body.content ?? "";
+    let content = before, changed = false;
 
-    if (settings.store.enableStickerBypass && Array.isArray(body.sticker_ids) && body.sticker_ids.length) {
+    // The first sticker, as in Vencord. Discord's own stickers are free; animated (APNG) ones are
+    // turned into a GIF upload by Vencord, which Cinder can't do yet, so they are left as stickers.
+    const sticker = send && s.enableStickerBypass ? stickers.get(body.sticker_ids?.[0]) : undefined;
+    if (sticker && sticker.format_type !== 2) {
         const guildId = ChannelStore.getChannel(channelId)?.guild_id;
-        const keep: string[] = [];
-        for (const id of body.sticker_ids) {
-            const st = stickers.get(id);
-            // Standard (Discord's own) stickers, usable ones and animated formats stay as stickers.
-            const usable = !st || st.available !== false && (realPremiumType > 0 || st.guild_id === guildId);
-            if (usable || st.format_type === 2 /* APNG */ || st.format_type === 3 /* LOTTIE */) { keep.push(id); continue; }
-            const ext = st.format_type === 4 ? "gif" : "png";
-            const url = `https://media.discordapp.net/stickers/${id}.${ext}?size=${settings.store.stickerSize ?? DEFAULT_STICKER_SIZE}&name=${encodeURIComponent(st.name)}&lossless=true`;
-            body.content += wordBoundary(body.content, body.content.length - 1) + linkFor(url, st.name);
+        const canUseStickers = realPremiumType > 1 && hasPermission(channelId, PermissionsBits.USE_EXTERNAL_STICKERS);
+        if (!(sticker.available !== false && (canUseStickers || sticker.guild_id === guildId))) {
+            const url = new URL(`https://media.discordapp.net/stickers/${sticker.id}.${sticker.format_type === 4 ? "gif" : "png"}?size=${s.stickerSize}`);
+            url.searchParams.set("name", sticker.name);
+            url.searchParams.set("lossless", "true");
+            content += `${getWordBoundary(content, content.length - 1)}${linkFor(url, sticker.name)}`;
+            body.sticker_ids = [];
             changed = true;
         }
-        body.sticker_ids = keep;
     }
-    return changed ? body : undefined;
+
+    if (s.enableEmojiBypass) content = send ? bypassSendEmojis(content, channelId) : bypassEditEmojis(content, channelId);
+    if (content === before && !changed) return;
+    body.content = content;
+    return body;
 }
 
-// Incoming: a message that is only fake emoji/sticker links shows as the real thing.
+// ---- incoming: fake emoji and sticker links shown as the real thing ----
+// Vencord changes the message as Discord draws it; Cinder changes the message as it arrives, with
+// the same rules.
+
+function getGifSticker(url: string) {
+    const match = url.match(fakeNitroGifStickerRegex);
+    return match && stickers.get(match[1]);
+}
+const getStickerId = (url: string) => url.match(fakeNitroStickerRegex)?.[1] ?? getGifSticker(url)?.id;
+const isStickerLink = (url: string) => fakeNitroStickerRegex.test(url) || !!getGifSticker(url);
+
+function getFakeSticker(item: string) {
+    const imgMatch = item.match(fakeNitroStickerRegex);
+    if (imgMatch) {
+        const name = stickers.get(imgMatch[1])?.name ?? parseUrl(item)?.searchParams.get("name") ?? "FakeNitroSticker";
+        return { id: imgMatch[1], name, format_type: 1 };
+    }
+    const sticker = getGifSticker(item);
+    return sticker ? { id: sticker.id, name: sticker.name, format_type: 2 } : null;
+}
+
+// The parts of the message that are shown as fake stickers.
+function getStickerContentItems(content: string) {
+    const s = settings.store;
+    const contentItems = content.split(/\s/);
+    let items: string[] = [];
+    if (s.transformCompoundSentence || contentItems.length === 1) items = contentItems;
+    else if (hyperLinkOnlyRegex.test(content)) items = [content];
+    // Links in <> have their embed suppressed, so they stay plain links.
+    return items.filter(item => !item.includes("<http") && (s.transformCompoundSentence || item.startsWith("http") || hyperLinkRegex.test(item)));
+}
+
+function shouldIgnoreEmbed(embed: any, content: string) {
+    const s = settings.store;
+    const contentItems = content.split(/\s/);
+    if (contentItems.length > 1 && !s.transformCompoundSentence && !hyperLinkOnlyRegex.test(content)) return false;
+    if (embed?.type !== "image") return false;
+    const url = embed.url ?? embed.image?.url;
+    if (!url) return false;
+    if (!s.transformCompoundSentence && !contentItems.some(item => item === url || item.match(hyperLinkRegex)?.[1] === url) && !hyperLinkOnlyRegex.test(content)) return false;
+    if (s.transformEmojis && fakeNitroEmojiRegex.test(url)) return true;
+    return !!(s.transformStickers && isStickerLink(url));
+}
+
+// Discord's markdown as far as this goes: the message's top-level parts, links ([text](url), <url>,
+// bare urls) and the text between them.
+const LINK = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)|<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
+function parseParts(content: string) {
+    const parts: { raw: string; target?: string; }[] = [];
+    let last = 0;
+    for (const m of content.matchAll(LINK)) {
+        if (m.index! > last) parts.push({ raw: content.slice(last, m.index) });
+        parts.push({ raw: m[0], target: m[1] ?? m[2] ?? m[3] });
+        last = m.index! + m[0].length;
+    }
+    if (last < content.length) parts.push({ raw: content.slice(last) });
+    return parts;
+}
+
+// A link part as Vencord draws it: removed (shown as a sticker), an emoji, or left alone.
+function transformLink(target: string, stickerItems: string[]) {
+    const s = settings.store;
+    if (s.transformStickers) {
+        const stickerId = getStickerId(target);
+        if (stickerId && stickerItems.some(item => getStickerId(item) === stickerId)) return "";
+    }
+    const match = s.transformEmojis && target.match(fakeNitroEmojiRegex);
+    if (!match) return null;
+    const [, id, extension] = match;
+    const params = parseUrl(target)?.searchParams;
+    const name = EmojiStore.getCustomEmojiById(id)?.name ?? params?.get("name") ?? "FakeNitroEmoji";
+    const animated = extension === "gif" || params?.get("animated") === "true";
+    // Message text needs a word-character name; Vencord's emoji node takes any.
+    return `<${animated ? "a" : ""}:${name.replace(/\W/g, "_") || "_"}:${id}>`;
+}
+
 function transformIncoming(m: any) {
     const s = settings.store;
-    if (!m || typeof m.content !== "string" || !m.content.includes("http")) return false;
-    const items = m.content.split(/\s+/).filter(Boolean);
+    if (!m || typeof m.content !== "string" || !(s.transformEmojis || s.transformStickers)) return false;
+    const { content } = m;
+    // Nothing to show differently without a link, an embed or an attachment.
+    if (!m.embeds?.length && !m.attachments?.length && !/http|\/stickers\//.test(content)) return false;
     let changed = false;
-    const urls = new Set<string>();
-    const out = items.map((item: string) => {
-        const url = item.match(hyperLinkRegex)?.[1] ?? (item.startsWith("http") ? item : null);
-        if (!url) return item;
-        let u: URL;
-        try { u = new URL(url); } catch { return item; }
-        const name = u.searchParams.get("name") ?? "FakeNitroEmoji";
-        const em = s.transformEmojis && u.pathname.match(fakeNitroEmojiRegex);
-        if (em) { urls.add(url); changed = true; return `<${em[2] === "gif" ? "a" : ""}:${name.replace(/\W/g, "_")}:${em[1]}>`; }
-        return item;
-    });
-    if (!changed) return false;
-    const onlyLinks = items.length === urls.size;
-    if (!onlyLinks && !s.transformCompoundSentence) return false;
-    m.content = out.join(" ");
-    if (Array.isArray(m.embeds)) m.embeds = m.embeds.filter((e: any) => !urls.has(e.url));
-    return true;
+
+    const stickerItems = getStickerContentItems(content);
+    if (s.transformStickers) {
+        const gifUrls = (m.attachments ?? []).filter((a: any) => a.content_type === "image/gif").map((a: any) => a.url);
+        const fake = [...stickerItems, ...gifUrls].map(getFakeSticker).filter(Boolean);
+        if (fake.length) { m.sticker_items = [...(m.sticker_items ?? []), ...fake]; changed = true; }
+        if (Array.isArray(m.attachments)) {
+            const kept = m.attachments.filter((a: any) => a.content_type !== "image/gif" || !getGifSticker(a.url));
+            if (kept.length !== m.attachments.length) { m.attachments = kept; changed = true; }
+        }
+    }
+
+    if (Array.isArray(m.embeds)) {
+        const kept = m.embeds.filter((e: any) => !shouldIgnoreEmbed(e, content));
+        if (kept.length !== m.embeds.length) { m.embeds = kept; changed = true; }
+    }
+
+    const parts = parseParts(content);
+    if (s.transformCompoundSentence || parts.length <= 1) {
+        const out = parts.map(p => p.target === undefined ? p.raw : transformLink(p.target, stickerItems) ?? p.raw).join("");
+        if (out !== content) { m.content = out; changed = true; }
+    }
+    return changed;
 }
 
 export default definePlugin({
@@ -189,7 +326,7 @@ export default definePlugin({
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
-            for (const g of d?.guilds ?? []) indexGuild(g);
+            for (const g of d?.guilds ?? []) indexStickers(g.id, g.stickers);
             if (d?.user && realPremiumType !== 2) d.user.premium_type = 2;
             return d;
         },
@@ -199,23 +336,19 @@ export default definePlugin({
                 if (realPremiumType !== 2) { d.premium_type = 2; return d; }
             }
         },
-        GUILD_CREATE(d: any) { indexGuild(d); },
-        INITIAL_GUILD(d: any) { indexGuild(d); },
-        GUILD_EMOJIS_UPDATE(d: any) {
-            for (const [id, e] of emojis) if (e.guildId === d.guild_id) emojis.delete(id);
-            indexGuild({ id: d.guild_id, emojis: d.emojis });
-        },
+        GUILD_CREATE(d: any) { indexStickers(d?.id, d?.stickers); },
+        INITIAL_GUILD(d: any) { indexStickers(d?.id, d?.stickers); },
         GUILD_STICKERS_UPDATE(d: any) {
             for (const [id, st] of stickers) if (st.guild_id === d.guild_id) stickers.delete(id);
-            indexGuild({ id: d.guild_id, stickers: d.stickers });
+            indexStickers(d.guild_id, d.stickers);
         },
         MESSAGE_CREATE(d: any) { if (transformIncoming(d)) return d; },
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
     },
 
     httpRequest: {
-        "POST /channels/:id/messages"(body, { path }) { return rewriteOutgoing(body, path.split("/")[2]); },
-        "PATCH /channels/:id/messages/:id"(body, { path }) { return rewriteOutgoing(body, path.split("/")[2]); },
+        "POST /channels/:id/messages"(body, { path }) { return rewriteOutgoing(body, path.split("/")[2], true); },
+        "PATCH /channels/:id/messages/:id"(body, { path }) { return rewriteOutgoing(body, path.split("/")[2], false); },
     },
 
     httpResponse: {
