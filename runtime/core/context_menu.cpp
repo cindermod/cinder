@@ -650,9 +650,22 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
     }
     if (!extra) return g_collect_orig(vec, iter);
     if (extra > kMaxExtra) extra = kMaxExtra;
-    for (size_t i = 0; i < extra; i++) { pairs[2 * (n + i)] = (uint8_t)(kExtraKind + i); pairs[2 * (n + i) + 1] = 0; }
-    *(uint8_t**)(iter + kIterPtr) = pairs;
-    *(uint8_t**)(iter + kIterEnd) = pairs + 2 * (n + extra);
+    // Each plugin item goes right after the stock item it follows in the plugin's tree (MenuItem::after:
+    // Translate after copy-text, as Vencord splices it); one whose anchor is not in this group (or
+    // hidden) goes at the end, as before.
+    uint8_t ordered[2 * (kMaxPairs + kMaxExtra)];
+    bool placed[kMaxExtra] = {};
+    const std::vector<MenuItem>& add = menu_for(message).menu.add;
+    size_t m = 0;
+    auto put = [&](size_t i) { ordered[2 * m] = (uint8_t)(kExtraKind + i); ordered[2 * m + 1] = 0; m++; placed[i] = true; };
+    for (size_t k = 0; k < n; k++) {
+        ordered[2 * m] = pairs[2 * k]; ordered[2 * m + 1] = pairs[2 * k + 1]; m++;
+        const char* id = kind_id(pairs[2 * k]);
+        if (*id) for (size_t i = 0; i < extra && i < add.size(); i++) if (!placed[i] && add[i].after == id) put(i);
+    }
+    for (size_t i = 0; i < extra; i++) if (!placed[i]) put(i);
+    *(uint8_t**)(iter + kIterPtr) = ordered;
+    *(uint8_t**)(iter + kIterEnd) = ordered + 2 * m;
     Extra saved = t_extra;
     t_extra = Extra{message, extra};
     uint8_t* r = g_collect_orig(vec, iter);

@@ -21,6 +21,8 @@ struct MenuItem {
     bool disabled = false; // greyed out by Phoenix's own flag (as its "Mark As Read" with nothing
                            // unread); the action never runs (Vencord: disabled)
     std::function<void(uint64_t message_id)> action;   // runs on the UI thread
+    std::string after;   // the stock item it follows in the plugin's menu tree ("copy-text" for an
+                         // item spliced after it); "" or an item not in the main group: at its end
 };
 
 struct MessageMenu {

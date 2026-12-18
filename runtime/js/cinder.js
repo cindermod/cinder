@@ -674,15 +674,17 @@
 
     // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
     // "<submenu>: <item>". A disabled submenu disables its items.
+    // Each item records the stock item before it in the tree ($after), so the native side can keep
+    // it there (Translate spliced right after "copy-text") instead of at the end of the section.
     function collect(children, stock, out, prefix = "", disabled = false) {
         for (const c of [].concat(children ?? [])) {
             if (c == null || c === false) continue;
             if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled); continue; }
             const p = c.props ?? {};
-            if (c.$stock) { stock.add(p.id); continue; }
+            if (c.$stock) { stock.add(p.id); out.$after = p.id; continue; }
             if (c.type === "MenuControlItem") {
                 const s = p.id ? sliderOf(p) : null;
-                if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled));
+                if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, $after: out.$after ?? "" })));
                 continue;
             }
             if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled); continue; }
@@ -692,7 +694,7 @@
                 collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off);
                 if (!p.action) continue;
             }
-            out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off });
+            out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, $after: out.$after ?? "" });
         }
     }
     // A menu item's action under its key; a disabled item has none (its click never runs anything).
@@ -718,7 +720,7 @@
         const add = added.map(it => {
             setAction(`${pluginName}\0${it.id}`, it);
             const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled };
+            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
         });
         return JSON.stringify({ hide, add });
     }

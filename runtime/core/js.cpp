@@ -835,6 +835,7 @@ void cinder_js_start() {
                 item.icon = it.value("icon", "");
                 item.danger = it.value("danger", false);
                 item.disabled = it.value("disabled", false);
+                item.after = it.value("after", "");
                 std::string id = item.id;
                 item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
                 m.add.push_back(std::move(item));
