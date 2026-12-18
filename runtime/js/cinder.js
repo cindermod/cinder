@@ -422,6 +422,7 @@
         MenuCheckboxItem: p => el("MenuCheckboxItem", p),
         MenuRadioItem: p => el("MenuRadioItem", p),
         MenuControlItem: p => el("MenuControlItem", p),
+        MenuSliderControl: p => el("MenuSliderControl", p),
         MenuGroup: p => el("MenuGroup", p),
         MenuSeparator: p => el("MenuSeparator", p),
     };
@@ -638,23 +639,62 @@
     // trim() would also strip an icon marker's spaces.
     const trimText = s => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 
+    // Phoenix's menus have no slider rows a plugin can fill: a MenuControlItem holding a
+    // MenuSliderControl is listed as its value (a disabled row) and two items that move it a tenth
+    // of its range down or up, calling onChange as Discord's slider does when dragged there.
+    function sliderOf(p) {
+        let ctl = null;
+        try { ctl = typeof p.control === "function" ? p.control({}, null) : p.children; } catch (e) { report("MenuControlItem control", e); }
+        for (const c of [].concat(ctl ?? [])) if (c?.type === "MenuSliderControl") return c.props ?? {};
+        return null;
+    }
+    function sliderItems(p, s, prefix, disabled) {
+        const min = Number(s.minValue ?? 0), max = Number(s.maxValue ?? 100);
+        if (!isFinite(min) || !isFinite(max) || max <= min) return [];
+        const whole = Number.isInteger(min) && Number.isInteger(max) && max - min >= 10;
+        const clamp = v => Math.min(max, Math.max(min, whole ? Math.round(v) : v));
+        const value = clamp(isFinite(Number(s.value)) ? Number(s.value) : min);
+        const fmt = v => {
+            if (typeof s.renderValue === "function") {
+                try { const t = trimText(textOf(s.renderValue(v))); if (t) return t; } catch (e) { report("MenuSliderControl renderValue", e); }
+            }
+            return whole ? String(v) : String(Math.round(v * 100) / 100);
+        };
+        const step = (max - min) / 10, lo = clamp(value - step), hi = clamp(value + step);
+        const label = prefix + (p.label ?? p.id), id = String(p.id).slice(0, 20);
+        const change = v => () => { try { s.onChange?.(v); } catch (e) { report(`${p.id} onChange`, e); } };
+        return [
+            { id: String(p.id), label: `${label}: ${fmt(value)}`, disabled: true },
+            { id: `${id}|-`, label: `Lower to ${fmt(lo)}`, disabled: disabled || lo === value, action: change(lo) },
+            { id: `${id}|+`, label: `Raise to ${fmt(hi)}`, disabled: disabled || hi === value, action: change(hi) },
+        ];
+    }
+
     // Phoenix's menus have no submenus: a submenu's items are listed in its place, labelled
-    // "<submenu>: <item>".
-    function collect(children, stock, out, prefix = "") {
+    // "<submenu>: <item>". A disabled submenu disables its items.
+    function collect(children, stock, out, prefix = "", disabled = false) {
         for (const c of [].concat(children ?? [])) {
             if (c == null || c === false) continue;
-            if (Array.isArray(c)) { collect(c, stock, out, prefix); continue; }
+            if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled); continue; }
             const p = c.props ?? {};
             if (c.$stock) { stock.add(p.id); continue; }
-            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix); continue; }
+            if (c.type === "MenuControlItem") {
+                const s = p.id ? sliderOf(p) : null;
+                if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled));
+                continue;
+            }
+            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled); continue; }
             if (c.type === "MenuSeparator" || !p.id) continue;
+            const off = disabled || !!p.disabled;
             if (p.children) {
-                collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `);
+                collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off);
                 if (!p.action) continue;
             }
-            out.push(prefix ? { ...p, label: prefix + (p.label ?? p.id) } : p);
+            out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off });
         }
     }
+    // A menu item's action under its key; a disabled item has none (its click never runs anything).
+    const setAction = (key, it) => it.disabled ? actions.delete(key) : actions.set(key, it.action);
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
@@ -674,15 +714,15 @@
         collect(children, stock, added);
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
         const add = added.map(it => {
-            actions.set(`${pluginName}\0${it.id}`, it.action);
+            setAction(`${pluginName}\0${it.id}`, it);
             const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger" };
+            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled };
         });
         return JSON.stringify({ hide, add });
     }
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
-    // (user-context, channel-context, gdm-context, guild-context): JSON [{plugin, id, label, icon, danger}].
+    // (user-context, channel-context, gdm-context, guild-context): JSON [{plugin, id, label, icon, danger, disabled}].
     const NAV_ANCHORS = {
         "user-context": props => props.channel ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
         "gdm-context": () => ["mark-channel-read", "leave-channel"],
@@ -711,10 +751,10 @@
             const stock = new Set(), added = [], out = [];
             collect(openMenus.get(navId), stock, added);
             for (const it of added) {
-                actions.set(`Cinder\0${navId}|${it.id}`, it.action);
+                setAction(`Cinder\0${navId}|${it.id}`, it);
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", phoenixAction });
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
             }
             return JSON.stringify(out);
         }
@@ -735,10 +775,10 @@
             const stock = new Set(), added = [];
             collect(children, stock, added);
             for (const it of added) {
-                actions.set(`${p.name}\0${navId}|${it.id}`, it.action);   // same id may be in several menus
+                setAction(`${p.name}\0${navId}|${it.id}`, it);   // same id may be in several menus
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", phoenixAction });
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
             }
         }
         return JSON.stringify(out);

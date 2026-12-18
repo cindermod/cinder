@@ -7,6 +7,7 @@
 // guild-official-unset publish bookmark reminder apps resend mark-unread configure copy-link
 // share-link tts end-poll-early view-interaction-info remove-emoji-reactions remove-reactions delete
 // report staff-test-message-report report-to-mod copy-id.
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -17,6 +18,8 @@ struct MenuItem {
     std::string label;
     std::string icon;    // Phoenix icon name ("Eye", "EyeSlash", "Clock", "Trash", ...); "" keeps a stock icon
     bool danger = false; // red like "Report Message" (Vencord: color="danger")
+    bool disabled = false; // greyed out by Phoenix's own flag (as its "Mark As Read" with nothing
+                           // unread); the action never runs (Vencord: disabled)
     std::function<void(uint64_t message_id)> action;   // runs on the UI thread
 };
 
@@ -45,12 +48,15 @@ std::vector<MenuItem> context_menu_message_items(uint64_t message_id);
 int phoenix_icon(const std::string& name);
 
 // Turns a freshly built stock item (Phoenix's 0x210-byte menu item, with an Rc<dyn Fn> click closure
-// at +0x10) into `item`: label, id (at most 23 bytes, inline), icon, danger, and a click that runs
-// item.action(0) instead of the stock closure. Used by ui/nav_menus.cpp, whose callers checked the
-// item layout.
+// at +0x10) into `item`: label, id (at most 23 bytes, inline), icon, danger, disabled, and a click
+// that runs item.action(0) instead of the stock closure (nothing for a disabled item). Used by
+// ui/nav_menus.cpp, whose callers checked the item layout.
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
 // Whether the menu item layout is known on this build (checked, or learned from built items).
 bool context_menu_layout_known();
+// ui/nav_menus.cpp's item size on this build (0x210 on 2.0.101321, 0x218 on 2.0.101652): where the
+// items keep Phoenix's disabled flag.
+void context_menu_note_item_size(size_t size);
 // Label and id offsets proven on an item nav_menus.cpp made itself (see context_menu.cpp).
 bool context_menu_adopt_layout(size_t label, size_t id);
 // Inside a menu item's action: the three arguments Phoenix passed to the click closure, so the

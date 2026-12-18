@@ -179,7 +179,15 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `{ props: { id } }` in groups (ids: `reply`, `forward`, `thread`, `copy-text`, `copy-link`,
   `tts`, `mark-unread`, `bookmark`, `report`, `copy-id`, ... see `core/context_menu.h`).
   Remove one to hide it, push `<Menu.MenuItem id label icon action color="danger"/>` to add one.
-  `icon` is a Phoenix icon name (`"Eye"`, `"Trash"`, `"Copy"`, `"Clock"`, ...). `props.message`
+  `icon` is a Phoenix icon name (`"Eye"`, `"Trash"`, `"Copy"`, `"Clock"`, ...). `disabled`
+  greys the item out with Phoenix's own flag (as its "Mark As Read" when nothing is unread) and its
+  `action` never runs; a disabled submenu disables its items (the emoji picker's menu drops the
+  click but keeps the normal look). `<Menu.MenuControlItem id label control={(props, ref) =>
+  <Menu.MenuSliderControl {...props} ref={ref} minValue maxValue value onChange renderValue/>}/>` is
+  listed as three items, since Phoenix's menus have no slider a plugin can fill: "`label`:
+  `renderValue(value)`" (disabled) and "Lower to ..." / "Raise to ..." that call `onChange` with the
+  value a tenth of the range away (whole numbers when both ends are whole and ten or more apart;
+  disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
@@ -194,7 +202,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `ContextMenuApi.openContextMenu(event, () => <Menu.Menu ...>...</Menu.Menu>)` (from `@webpack/common`),
   in an element's `onContextMenu`: opens the menu as a Phoenix menu where the element
   was clicked. Its `Menu.MenuItem`s (nested ones flattened as "Parent: Child") become plain items
-  that run `action`; checkboxes, radios and controls (sliders) are not shown yet. Phoenix closes it
+  that run `action`, sliders listed as above; checkboxes and radios are plain items. Phoenix closes it
   (an item, a click elsewhere, Esc). It needs a click on a plugin element (or a Phoenix element
   from `addElementContextMenu`) first, for the position; it works right after start, before you
   open anything.
