@@ -75,6 +75,13 @@ func bundleVersion(_ app: String) -> String? {
     return d["CFBundleShortVersionString"] as? String
 }
 
+/// "0.3.1+1a2b3c4" (as built) -> "Cinder 0.3.1 (1a2b3c4)", the same text as Discord's settings footer.
+func displayVersion(_ v: String) -> String {
+    if v.isEmpty || v == "dev" || v == "unknown" { return v }
+    guard let plus = v.firstIndex(of: "+") else { return "Cinder " + v }
+    return "Cinder \(v[..<plus]) (\(v[v.index(after: plus)...]))"
+}
+
 /// The Cinder.app this installer carries.
 func payloadApp() -> String? {
     guard let r = Bundle.main.resourcePath else { return nil }
@@ -560,8 +567,8 @@ final class InstallerView: FlippedView {
             cy += 22
         }
         row("Discord Phoenix", phoenix ?? "not found", phoenix == nil ? kDangerHot : kText)   // "installed": unreadable here
-        row("Installed Cinder", installed ?? "not installed", kText)
-        row("This installer", version, kText)
+        row("Installed Cinder", installed.map(displayVersion) ?? "not installed", kText)
+        row("This installer", displayVersion(version), kText)
         y = card.maxY + 20
 
         let bw = (w - 2 * m - 24) / 3, bh: CGFloat = 38

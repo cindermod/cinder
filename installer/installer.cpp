@@ -262,6 +262,13 @@ bool register_uninstall(const std::wstring& installer, const std::wstring& versi
     return true;
 }
 
+// "0.3.1+1a2b3c4" (as built) -> "Cinder 0.3.1 (1a2b3c4)", the same text as Discord's settings footer.
+std::wstring display_version(const std::wstring& v) {
+    if (v.empty() || v == L"dev") return v;
+    size_t plus = v.find(L'+');
+    return L"Cinder " + (plus == std::wstring::npos ? v : v.substr(0, plus) + L" (" + v.substr(plus + 1) + L")");
+}
+
 std::wstring installed_version() {
     wchar_t b[128];
     DWORD n = sizeof b;
@@ -634,8 +641,8 @@ void paint(HWND w) {
             cy += px(22);
         };
         row(L"Discord Phoenix", S.phoenix.empty() ? L"not found" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
-        row(L"Installed Cinder", S.installed.empty() ? L"not installed" : S.installed, kText);
-        row(L"This installer", S.version, kText);
+        row(L"Installed Cinder", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
+        row(L"This installer", display_version(S.version), kText);
         y = card.bottom + px(20);
 
         int bw = (rc.right - 2 * m - px(24)) / 3, bh = px(38);

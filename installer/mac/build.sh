@@ -19,8 +19,9 @@ DYLIB=$REPO/runtime/out/mac/libcinder.dylib
 [ -f "$DYLIB" ] || { echo "missing $DYLIB: run runtime/platform/mac/build.sh first" >&2; exit 1; }
 "$PY" -c "import numpy, capstone, PyInstaller" || { echo "$PY needs numpy, capstone and pyinstaller" >&2; exit 1; }
 
-VERSION="0.1.0"
-# CINDER_BUILD_HASH overrides the hash when the tree is not a git checkout of the commit (e.g. a synced copy).
+# X.Y.Z from the commit titles (tools/version.py). A tree that is not a git checkout of the commit
+# (e.g. a git archive copy) needs CINDER_VERSION and CINDER_BUILD_HASH set by whoever made it.
+VERSION=$("$PY" "$REPO/tools/version.py") || VERSION="0.0.0"
 if [ -n "${CINDER_BUILD_HASH:-}" ]; then VERSION="$VERSION+$CINDER_BUILD_HASH"
 elif HASH=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null); then VERSION="$VERSION+$HASH"; fi
 rm -rf "$OUT"
