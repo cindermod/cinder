@@ -137,6 +137,9 @@ std::atomic<int> g_img_count{0};
 // sizeof(ShapedRun) in a LineLayout on Windows (field text_run_size; 0x20 on 2.0.101321 and
 // 2.0.101652, 0x40 on 2.0.101989): only its glyphs {ptr +8, len +0x10} are read.
 size_t g_run_size = 0x20;
+// TextLayout::paint(state, pass, window, app) passes the App on Windows until 2.0.101652;
+// 2.0.101989 dropped it (field text_paint_app 0), so the App Cinder captured is used there.
+bool g_text_paint_app = true;
 
 // One line of laid-out text, as the paint hooks find it.
 struct LineView {
@@ -313,6 +316,8 @@ bool inline_icons_init(uint8_t* exe) {
         return false;
     }
     g_run_size = (size_t)rs;
+    g_text_paint_app = cinder_field("text_paint_app", 1) == 1;
+    if (!g_text_paint_app) vp_log("inline icons: text paint has no App argument on this build, using the captured App");
 #endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
@@ -552,6 +557,7 @@ void paint_line_install() {
 }  // namespace
 
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
+    if (!g_text_paint_app) app = modal_app();   // its 4th register is not an App there
     if (pass == 1 || !window || !app) return;
     if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
     Draw draws[32];

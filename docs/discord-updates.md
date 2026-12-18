@@ -191,7 +191,10 @@ own check before they ship.
   8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
   ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field
   `text_run_size`. Linux's runs grew too (0x28 to 0x30, seen on Linux 2.0.101989): inline_icons.cpp
-  still uses 0x28 there.
+  still uses 0x28 there. TextLayout::paint lost its App argument (paint(state, pass, window); r9 is
+  left over from the caller), and paint_svg needs the App: inline icons use the App Cinder
+  captured (modal_app) where field `text_paint_app` is 0. Passing the stale r9 crashed Discord in
+  its first icon paint.
 - paint_image reads RenderImage 8 bytes later than Cinder builds it; a `LAYOUT_CHECKS` pass drops
   it (images in text off). The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
