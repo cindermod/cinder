@@ -60,6 +60,8 @@ struct Call {
     void* app;
     bool marker;             // the name has an icon marker
     bool pending;            // has markers, no glyph painted yet in this painter call
+    size_t masks;            // the window's content mask depth when the painter was entered
+    float bounds[4];         // the painter's bounds
 };
 thread_local Call tl{};
 
@@ -80,7 +82,27 @@ struct Limiter {
         return true;
     }
 };
-Limiter g_hit_log, g_draw_log, g_path_log, g_miss_log, g_dump_log;
+Limiter g_hit_log, g_draw_log, g_path_log, g_miss_log, g_dump_log, g_mask_log;
+
+// gpui Window's content mask stack (Vec<Bounds<Pixels>>: ptr +0x2cd0, len +0x2cd8), as the painter
+// and Window::content_mask (0xa8bf880) use it on 2.0.101652 and 2.0.101321.
+// Other builds: the masks are left alone.
+constexpr size_t kMaskPtr = 0x2cd0, kMaskLen = 0x2cd8;
+bool g_masks_known = false;
+
+// Draws and painter calls per 2 s while names with icons are painted (the first 15 such windows).
+std::atomic<int> g_draws{0}, g_calls{0}, g_rate_logs{0};
+std::atomic<unsigned long long> g_rate_start{0};
+void count_draw() {
+    g_draws++;
+    unsigned long long now = GetTickCount64(), start = g_rate_start.load();
+    if (!start) { g_rate_start = now; return; }
+    if (now - start < 2000) return;
+    int d = g_draws.exchange(0), c = g_calls.exchange(0);
+    g_rate_start = now;
+    if (now - start < 4000 && g_rate_logs.fetch_add(1) < 15)
+        vp_log("display name: %d icon draws, %d painter calls with a marker in %.1f s", d, c, (now - start) / 1000.0);
+}
 std::atomic<int> g_faults{0};
 
 uint32_t fnv(const void* data, size_t n, uint32_t h = 2166136261u) {
@@ -138,9 +160,12 @@ void __cdecl on_paint(uintptr_t, uintptr_t state, uintptr_t glyphs, uintptr_t co
         tl.bounds_x = **(const float* const*)(rsp + 0x30);
         tl.rsp = rsp;
         tl.window = *(void* const*)(rsp + 0x48);
+        memcpy(tl.bounds, *(const float* const*)(rsp + 0x30), sizeof tl.bounds);
+        tl.masks = tl.window && g_masks_known ? *(const size_t*)((const uint8_t*)tl.window + kMaskLen) : 0;
         tl.app = *(void* const*)(rsp + 0x50);
         tl.marker = marker;
         tl.pending = marker && tl.window;
+        if (tl.pending) g_calls++;
         if (g_hit_log.ok(fnv(t, n, (uint32_t)count)))
             vp_log("display name: painter hit (text has marker: %s, %zu glyphs, %zu bytes, variant %d)",
                    marker ? "yes" : "no", (size_t)count, n, variant);
@@ -195,9 +220,24 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     void* app = tl.app ? tl.app : modal_app();
     float b[5] = {};
     int n = 0;
+    // The painter clips its glyphs to a content mask it pushes (its bounds, padded for the effect);
+    // the icon is drawn under the mask the painter was entered with, as text_paint draws it.
+    size_t* depth = (size_t*)((uint8_t*)window + kMaskLen);
+    size_t now_depth = 0;
+    float top[4] = {}, outer[4] = {};
+    bool lowered = false;
+    if (g_masks_known) SEH_TRY {
+        now_depth = *depth;
+        const float* m = *(const float* const*)((uint8_t*)window + kMaskPtr);
+        if (now_depth && now_depth < 256 && m) memcpy(top, m + (now_depth - 1) * 4, sizeof top);
+        if (tl.masks && tl.masks < now_depth && m) memcpy(outer, m + (tl.masks - 1) * 4, sizeof outer);
+        if (tl.masks < now_depth && now_depth < 256) { *depth = tl.masks; lowered = true; }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { lowered = false; }
     SEH_TRY {
         n = inline_icons_paint_glyphs(tl.text, tl.len, g, ng, font, window, app, b);
+        if (lowered) *depth = now_depth;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        if (lowered) *depth = now_depth;
         if (g_faults.fetch_add(1) < 3) vp_log("display name: fault drawing a name's icons (ignored)");
         return;
     }
@@ -207,6 +247,12 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
                    "origin %.1f,%.1f, %d icon(s), %zu glyphs, via %s from +%#llx)",
                    b[0], b[1], b[0], b[1], b[2], b[3], b[4], font, ox, oy + yoff, n, ng, how, from);
         if (g_draw_log.count.load() <= 3 && g_dump_log.ok(1)) log_glyphs(run);
+        if (g_mask_log.ok(fnv(top, sizeof top, (uint32_t)(now_depth << 8 | tl.masks))))
+            vp_log("display name: content masks %zu at the painter, %zu at the glyph (%s); glyph's mask %.1f %.1f %.1f %.1f, "
+                   "painter's %.1f %.1f %.1f %.1f, painter bounds %.1f %.1f %.1f %.1f",
+                   tl.masks, now_depth, lowered ? "icon drawn under the painter's" : "unchanged", top[0], top[1], top[2],
+                   top[3], outer[0], outer[1], outer[2], outer[3], tl.bounds[0], tl.bounds[1], tl.bounds[2], tl.bounds[3]);
+        count_draw();
         return;
     }
     // Why not: the markers, and how many start on one of the glyphs.
@@ -281,6 +327,7 @@ void __cdecl on_glyph(uintptr_t which, uintptr_t window, uintptr_t, uintptr_t, u
 bool display_name_install() {
     uint8_t* exe = cinder_exe_base();
     g_exe = exe;
+    g_masks_known = !strcmp(cinder_build(), "phoenix-2.0.101652") || !strcmp(cinder_build(), "phoenix-2.0.101321");
     uint8_t* paint = cinder_symbol_opt("display_name_paint");
     uint8_t* glyphs = cinder_symbol_opt("display_name_glyphs");
     if (!exe || !paint || !glyphs) {
