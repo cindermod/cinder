@@ -45,8 +45,8 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2;
-constexpr UINT kMsgWheel = WM_APP + 78;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -353,8 +353,15 @@ void drain() {
 // text changes, but the cached view isn't redrawn until the next mouse move. So while a modal is
 // open, each wheel or key message on Phoenix's UI thread asks for one redraw, coalesced: it is
 // posted after the message, so gpui has applied the scroll or the keystroke by then.
-std::atomic<bool> g_modal_open{false}, g_wheel_pending{false};
+// A click (a switch, a select, the +/- of a number) asks for redraws for a short while after the
+// button comes up instead of one: what it changed can take a few frames to settle (a switch's knob
+// and colour), and the forced frames keep coming until it has. See modal_refresh_from_event for the
+// redraw of the modal's cached view itself.
+std::atomic<bool> g_modal_open{false}, g_wheel_pending{false}, g_click_pending{false};
 HHOOK g_wheel_hook = nullptr;
+constexpr ULONGLONG kClickRedrawMs = 300;   // redraws after a click, every kClickTickMs
+constexpr UINT kClickTickMs = 16;
+ULONGLONG g_click_until = 0;   // UI thread
 LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE && g_modal_open.load(std::memory_order_relaxed)) {
         UINT m = ((const MSG*)lp)->message;
@@ -362,8 +369,11 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
                      m == 0x024F /* WM_POINTERHWHEEL */;
         bool key = m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_CHAR || m == WM_UNICHAR ||
                    m == WM_IME_COMPOSITION || m == WM_IME_CHAR;
+        bool click = m == WM_LBUTTONUP || m == 0x0247 /* WM_POINTERUP */;
         if ((wheel || key) && !g_wheel_pending.exchange(true))
             PostMessageW(g_msg_hwnd, kMsgWheel, 0, 0);
+        if (click && !g_click_pending.exchange(true))
+            PostMessageW(g_msg_hwnd, kMsgClick, 0, 0);
     }
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
 }
@@ -371,6 +381,18 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgWheel) { g_wheel_pending = false; native_page_request_redraw(); return 0; }
+    if (m == kMsgClick) {   // a new click starts the while again
+        g_click_pending = false;
+        g_click_until = GetTickCount64() + kClickRedrawMs;
+        native_page_request_redraw();
+        SetTimer(hwnd, kClickTimer, kClickTickMs, nullptr);
+        return 0;
+    }
+    if (m == WM_TIMER && wp == kClickTimer) {
+        native_page_request_redraw();
+        if (GetTickCount64() >= g_click_until || !g_modal_open.load(std::memory_order_relaxed)) KillTimer(hwnd, kClickTimer);
+        return 0;
+    }
     if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
     if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
@@ -379,7 +401,16 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
 bool handoff_ok() { return g_msg_hwnd != nullptr; }
 bool wake() { return g_msg_hwnd && PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0; }
 void start_poll() { g_modal_open = true; SetTimer(g_msg_hwnd, kPollTimer, 250, nullptr); }
-void stop_poll() { g_modal_open = false; KillTimer(g_msg_hwnd, kPollTimer); }
+void stop_poll() { g_modal_open = false; KillTimer(g_msg_hwnd, kPollTimer); KillTimer(g_msg_hwnd, kClickTimer); }
+
+// A Cinder modal is drawn inside a cached view, which a forced frame redraws as it was unless
+// something notified it. A setting changed in one of Cinder's callbacks (a switch, a select, the +/-
+// of a number) notifies nothing, so the modal kept its old drawing (the switch flipped in
+// settings.json, not on screen) until the next mouse move changed a hover. Linux notifies the
+// Workspace (notify_drawer); Windows has no App::notify symbol, so App::refresh_windows, as the theme
+// switches use from the same callbacks: every view renders again in the next frame.
+using RefreshFn = void (*)(void* app);
+RefreshFn g_refresh_win = nullptr;
 void retry_soon() { SetTimer(g_msg_hwnd, kRetryTimer, 100, nullptr); }
 #else
 // GPUI's request-frame closure, FnMut::call_mut(self, &RequestFrameOptions): no entity is leased
@@ -610,6 +641,8 @@ void modal_capture(void* window, void* app) {
     RegisterClassW(&wc);
     g_msg_hwnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     vp_log("modal: %s", g_msg_hwnd ? "ready" : "no message window, modals off");
+    g_refresh_win = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
+    if (!g_refresh_win) vp_log("modal: app_refresh_windows not found, a setting changed in a modal may show late");
     if (g_msg_hwnd) {
         // On the thread that owns the message window: Phoenix's UI thread, where modals run.
         HMODULE self = nullptr;
@@ -638,6 +671,16 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
     }
     return wake();
 }
+
+#ifdef _WIN32
+// From a click, switch or select callback of Cinder's (UI thread, inside Phoenix's App update, so
+// the refresh is applied at the end of it): while a Cinder modal is open, every view renders again in
+// the next frame, the modal's included. The caller still asks for that frame (native_page_request_redraw).
+void modal_refresh_from_event(void* app) {
+    if (!app || !g_refresh_win || !g_modal_open.load(std::memory_order_relaxed)) return;
+    g_refresh_win(app);
+}
+#endif
 
 #ifndef _WIN32
 // native_page_request_redraw on Linux: from any thread.

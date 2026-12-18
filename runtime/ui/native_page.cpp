@@ -95,6 +95,9 @@ static const char kSourceUrl[] = "https://github.com/InimicalPart/cinder";
 bool nav_user_profile_ready();
 bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app);
 
+#ifdef _WIN32
+void modal_refresh_from_event(void* app);   // ui/modal.cpp
+#endif
 #ifdef __linux__
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
 void modal_redraw_request();
@@ -272,11 +275,23 @@ nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
     return v.is_null() ? o.def : v;
 }
 
+// After a change made in one of Cinder's switch, click or select callbacks (UI thread, app: the
+// callback's App): redraws the page, and on Windows an open modal too (ui/modal.cpp,
+// modal_refresh_from_event: the modal's view is cached and the change does not notify it).
+void redraw_after_change(void* app) {
+#ifdef _WIN32
+    modal_refresh_from_event(app);
+#else
+    (void)app;
+#endif
+    native_page_request_redraw();
+}
+
 void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     uint64_t a = self->action;
     if (kind_of(a) == K_KEEP_STAFF) {   // applies at the next start (settings_entry decide())
         cinder_setting_set_bool("Cinder", "keepStaffPage", checked != 0);
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     }
     if (kind_of(a) == K_THEME) {   // plugin field: index into themes_list()
@@ -300,7 +315,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
             option_changed(p, o);
         }
     }
-    native_page_request_redraw();
+    redraw_after_change(app);
 }
 
 // ------------------------------------------------------------------ backup & restore
@@ -791,15 +806,15 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     case K_NOTIF_DEL:
         notif_delete((uint32_t)plugin_of(a));
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     case K_NOTIF_CLEAR:
         notif_clear();
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     case K_LOG_REFRESH:
         logv_load();
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     case K_LOG_COPY: {
         std::string all;
@@ -912,12 +927,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             option_changed(p, o);
         }
     }
-    native_page_request_redraw();
+    redraw_after_change(app);
 }
 
 // value: the picked option's value, which we set to its index ("0", "1", ...). Ours are static
 // strings (tag 0x18); the callee owns the value, and a heap one (tag 0x19) is left to leak.
-void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
+void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
     uint64_t a = self->action;
     if (!value) return;
     std::string v;
@@ -926,7 +941,7 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
     size_t i = (size_t)atoi(v.c_str());
     if (kind_of(a) == K_FILTER) {
         if (!v.empty() && i < 4) g_filter = (int)i;
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     }
     if (kind_of(a) == K_NOTIF_STYLE) {
@@ -936,7 +951,7 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
         n["useNative"] = kNotifStyles[i];
         cinder_setting_set("Cinder", "notifications", n);
         vp_log("native page: notifications.useNative -> %s", kNotifStyles[i]);
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
@@ -946,7 +961,7 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void*) {
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
     option_changed(p, o);
-    native_page_request_redraw();
+    redraw_after_change(app);
 }
 
 // ------------------------------------------------------------------ building

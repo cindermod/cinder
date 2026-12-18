@@ -157,9 +157,27 @@ function handlers(p, clicks) {
     return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
 }
 
+// Plain text runs (a string or number child, or an unstyled inline element holding only those),
+// marked with a Symbol so the description sent to the native side stays the same. Icons are text
+// runs too (their marker) but are not marked.
+const PLAIN = Symbol("plain");
+const plainText = s => ({ t: "text", s, [PLAIN]: true });
+
+// Adjacent plain runs as one: JSX splits "a {x} b" into several strings, and each run is its own
+// box on the native side.
+function mergeText(kids) {
+    const out = [];
+    for (const k of kids) {
+        const last = out[out.length - 1];
+        if (k[PLAIN] && last?.[PLAIN]) out[out.length - 1] = plainText(last.s + k.s);
+        else out.push(k);
+    }
+    return out;
+}
+
 function convert(node, out, clicks) {
     if (node == null || node === false || node === true) return;
-    if (typeof node === "string" || typeof node === "number") { out.push({ t: "text", s: String(node) }); return; }
+    if (typeof node === "string" || typeof node === "number") { out.push(plainText(String(node))); return; }
     if (Array.isArray(node)) { for (const n of node) convert(n, out, clicks); return; }
     if (typeof node !== "object") return;
     const p = node.props ?? {};
@@ -182,8 +200,9 @@ function convert(node, out, clicks) {
         return;
     }
     const st = styleOf(type, p);
-    const kids = [];
+    let kids = [];
     convert(p.children, kids, clicks);
+    if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
@@ -191,11 +210,25 @@ function convert(node, out, clicks) {
         // One run of text, styled; nested runs keep their own style.
         const text = kids.map(k => k.s).join("");
         const nested = kids.some(k => k.st);
-        if (!nested) { if (text) out.push(st.p || st.m || st.bg ? { t: "div", dir: "row", st, c: [{ t: "text", s: text }], inline: 1 } : { t: "text", s: text, st }); return; }
+        if (!nested) {
+            if (!text) return;
+            if (st.p || st.m || st.bg) out.push({ t: "div", dir: "row", st, c: [{ t: "text", s: text }], inline: 1 });
+            else if (!Object.keys(st).length && kids.every(k => k[PLAIN])) out.push(plainText(text));
+            else out.push({ t: "text", s: text, st });
+            return;
+        }
     }
     const s = p.style ?? {};
+    // A block holding only plain text (Vencord's <p>, Forms.FormText, a settings component's
+    // explanation, ...) is a column: there the text takes the box's width and wraps. In a row, a run
+    // keeps the width of its one line and runs past the edge of a narrower box (a settings modal).
+    // Boxes that size or place their content (a fixed size, alignment, centring) or keep text on one
+    // line stay rows.
+    const textBlock = !INLINE.has(type) && (!s.display || s.display === "block") && kids.length === 1 && kids[0][PLAIN] &&
+        st.w === undefined && st.h === undefined && st.align === undefined && st.justify === undefined && !st.center &&
+        !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
-        : inlineKids ? "row" : "col";
+        : inlineKids && !textBlock ? "row" : "col";
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
