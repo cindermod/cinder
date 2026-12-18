@@ -1409,8 +1409,9 @@ head_size() {
 # (Phoenix) to some accounts only, and Cinder does not change that. Not said when the user already
 # runs a Phoenix this script did not download (they have access), nor on --update/--repair.
 gate_note() {
+   # Also for a Phoenix the user already has or names with --phoenix: an official build that was
+   # never logged in to is just as gated.
    [ "$action" = install ] || return 0
-   [ -n "$phx" ] && [ -z "$phx_owned" ] && [ -z "$want_phoenix" ] && return 0
    section "Good to know"
    say "  Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only."
    say "  If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't"
