@@ -1,0 +1,84 @@
+"""Tests for tools/version.py: python -m pytest tools/test_version.py (or python tools/test_version.py)"""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import version as v  # noqa: E402
+
+
+def test_bump_of():
+    cases = {
+        "feat: add a thing": v.MINOR,
+        "feat(installer): add a thing": v.MINOR,
+        "fix(mac): keep the map": v.PATCH,
+        "perf: faster": v.PATCH,
+        "plugins(NoTrack): block science": v.PATCH,
+        "plugins(A,B): share a helper": v.PATCH,
+        'Revert "feat: add a thing"': v.PATCH,
+        "revert: undo x": v.PATCH,
+        "docs: explain": v.NONE,
+        "chore: tidy": v.NONE,
+        "ci: drop a workflow": v.NONE,
+        "Merge pull request #1 from x/y": v.NONE,
+        "Some old style title": v.NONE,
+        "feat!: drop the old api": v.MAJOR,
+        "fix(core)!: change the settings format": v.MAJOR,
+        "fix: x\n\nBREAKING CHANGE: settings move": v.MAJOR,
+        "refactor: y\n\nBREAKING-CHANGE: z": v.MAJOR,
+    }
+    for message, want in cases.items():
+        assert v.bump_of(message) == want, message
+
+
+def test_apply():
+    assert v.apply((0, 1, 3), v.PATCH) == (0, 1, 4)
+    assert v.apply((0, 1, 3), v.MINOR) == (0, 2, 0)
+    assert v.apply((0, 2, 1), v.MAJOR) == (1, 0, 0)
+    assert v.apply((0, 2, 1), v.NONE) == (0, 2, 1)
+
+
+def _commit(repo, title, body=""):
+    msg = title + ("\n\n" + body if body else "")
+    subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "--no-verify", "-m", msg], check=True)
+
+
+def test_history(tmp_path):
+    repo = str(tmp_path)
+    git = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@t")
+    git("config", "commit.gpgsign", "false")
+    _commit(repo, "feat: before the base")      # not counted
+    _commit(repo, "ci: the base")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "-q", "-b", "topic")
+    _commit(repo, "fix: one")
+    _commit(repo, "feat: two")                  # the branch's biggest change
+    git("checkout", "-q", "main")
+    git("merge", "-q", "--no-ff", "--no-edit", "topic")          # 0.2.0
+    _commit(repo, "fix(mac): three")                             # 0.2.1
+    _commit(repo, "docs: four")                                  # 0.2.1
+    saved = v.REPO, v.BASE_COMMIT, os.environ.pop("CINDER_VERSION", None)
+    v.REPO, v.BASE_COMMIT = repo, base
+    try:
+        assert v.compute() == "0.2.1"
+        _commit(repo, "chore: release", "Release-As: 1.0.0")        # 1.0.0
+        _commit(repo, "plugins(NoTrack): five")                      # 1.0.1
+        assert v.compute() == "1.0.1"
+        os.environ["CINDER_VERSION"] = "9.9.9"
+        assert v.version() == "9.9.9"
+    finally:
+        v.REPO, v.BASE_COMMIT = saved[0], saved[1]
+        os.environ.pop("CINDER_VERSION", None)
+        if saved[2] is not None:
+            os.environ["CINDER_VERSION"] = saved[2]
+
+
+if __name__ == "__main__":   # without pytest
+    import pathlib, tempfile
+    test_bump_of()
+    test_apply()
+    test_history(pathlib.Path(tempfile.mkdtemp()))
+    print("3 passed")

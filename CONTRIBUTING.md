@@ -45,3 +45,31 @@ To check by hand:
 node tools/commit-title.mjs "plugins(PinDMs): sort by last message"
 node tools/commit-title.mjs --range origin/main..HEAD
 ```
+
+## Versions
+
+Nobody edits a version number by hand. `tools/version.py` works it out from the commit titles on
+`main`, so the title types above decide it:
+
+| Commit | Bump | Example |
+| --- | --- | --- |
+| `!` before the colon, or a `BREAKING CHANGE:` footer | major: 0.4.2 -> 1.0.0 | `feat(core)!: move settings to a new format` |
+| `feat` | minor: 0.4.2 -> 0.5.0 | `feat(installer): add a repair button` |
+| `fix`, `perf`, `revert`, `plugins` | patch: 0.4.2 -> 0.4.3 | `plugins(NoTrack): block science` |
+| `docs`, `style`, `refactor`, `test`, `build`, `ci`, `chore` | none | `docs: explain the patcher` |
+
+- **What counts as a step:** each commit on `main`'s first-parent line. A merged PR is one step, and
+  it bumps by the biggest change among its commits.
+- **Setting the version outright:** add a `Release-As: 1.0.0` footer.
+- **Counting starts** at f112984, which is 0.1.0.
+- **Where it shows:** builds put "Cinder X.Y.Z (commit)" in the installer on both Windows and macOS,
+  and at the bottom of Discord's settings.
+
+```
+python tools/version.py            # 0.4.2
+python tools/version.py --full     # 0.4.2+1a2b3c4
+python tools/version.py --explain  # every step and what it bumped
+```
+
+A copy without git history (a `git archive` tree) can't work out its version. Build it with
+`CINDER_VERSION=$(python tools/version.py)` and `CINDER_BUILD_HASH=<commit>` set from a checkout.

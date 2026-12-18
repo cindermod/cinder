@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Cinder's version, worked out from the commit titles (Conventional Commits, see CONTRIBUTING.md).
+
+Nobody edits a version number by hand. Starting from BASE_VERSION at BASE_COMMIT, every commit
+on main's first-parent line is one step: a direct commit counts on its own, a merge counts as
+everything its branch brought in. Each step bumps by its biggest change:
+
+    major  a "!" before the colon (feat!: ..., fix(core)!: ...) or a BREAKING CHANGE: footer
+    minor  feat
+    patch  fix, perf, revert, plugins
+    none   docs, style, refactor, test, build, ci, chore, merges, anything else
+
+A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0).
+
+    python tools/version.py            0.3.1
+    python tools/version.py --full     0.3.1+1a2b3c4 (with -dirty for uncommitted changes)
+    python tools/version.py --explain  each step and what it bumped
+
+A tree without git history (a `git archive` copy) can't work it out: set CINDER_VERSION to the
+version (and CINDER_BUILD_HASH to the commit) before building there.
+"""
+import os
+import re
+import subprocess
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The commit that introduced the title convention; history before it is not counted.
+BASE_COMMIT = "f112984"
+BASE_VERSION = (0, 1, 0)
+
+_TITLE = re.compile(r"^([a-z]+)(?:\([^()]*\))?(!)?: ")
+_RELEASE_AS = re.compile(r"^Release-As:\s*v?(\d+)\.(\d+)\.(\d+)\s*$", re.M)
+_BREAKING = re.compile(r"^BREAKING[ -]CHANGE:", re.M)
+NONE, PATCH, MINOR, MAJOR = 0, 1, 2, 3
+_NAMES = {NONE: "none", PATCH: "patch", MINOR: "minor", MAJOR: "major"}
+
+
+def bump_of(message):
+    """How much one commit message bumps the version."""
+    title, _, body = message.partition("\n")
+    if title.startswith('Revert "'):
+        return PATCH
+    m = _TITLE.match(title)
+    if not m:
+        return NONE
+    if m.group(2) or _BREAKING.search(body):
+        return MAJOR
+    kind = m.group(1)
+    if kind == "feat":
+        return MINOR
+    if kind in ("fix", "perf", "revert", "plugins"):
+        return PATCH
+    return NONE
+
+
+def apply(version, bump):
+    major, minor, patch = version
+    if bump == MAJOR:
+        return (major + 1, 0, 0)
+    if bump == MINOR:
+        return (major, minor + 1, 0)
+    if bump == PATCH:
+        return (major, minor, patch + 1)
+    return version
+
+
+def _git(*args):
+    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, check=True).stdout
+
+
+def _messages(rev_range):
+    out = _git("log", "--format=%B%x00", rev_range)
+    return [m.strip() for m in out.split("\0") if m.strip()]
+
+
+def steps(head="HEAD"):
+    """[(sha, title, bump, release_as)] for each first-parent commit after BASE_COMMIT."""
+    out = _git("rev-list", "--first-parent", "--reverse", "--parents", f"{BASE_COMMIT}..{head}")
+    result = []
+    for line in out.split("\n"):
+        if not line.strip():
+            continue
+        sha, *parents = line.split()
+        own = _git("log", "-1", "--format=%B", sha).strip()
+        messages = _messages(f"{parents[0]}..{parents[1]}") if len(parents) > 1 else [own]
+        bump = max((bump_of(m) for m in messages), default=NONE)
+        release = None
+        for m in [own, *messages]:
+            r = _RELEASE_AS.search(m)
+            if r:
+                release = tuple(int(x) for x in r.groups())
+        result.append((sha, own.split("\n")[0], bump, release))
+    return result
+
+
+def compute(head="HEAD"):
+    version = BASE_VERSION
+    for _, _, bump, release in steps(head):
+        version = release if release else apply(version, bump)
+    return "%d.%d.%d" % version
+
+
+def build_hash():
+    h = os.environ.get("CINDER_BUILD_HASH", "").strip()
+    if h:
+        return h
+    try:
+        h = _git("rev-parse", "--short", "HEAD").strip()
+        if subprocess.run(["git", "-C", REPO, "diff", "--quiet", "HEAD"]).returncode:
+            h += "-dirty"
+        return h
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def version():
+    """X.Y.Z: CINDER_VERSION if set, else worked out from git, else 0.0.0."""
+    v = os.environ.get("CINDER_VERSION", "").strip()
+    if v:
+        return v
+    try:
+        return compute()
+    except (OSError, subprocess.CalledProcessError):
+        return "0.0.0"
+
+
+def full():
+    """X.Y.Z+hash (just X.Y.Z when the commit is unknown)."""
+    h = build_hash()
+    return f"{version()}+{h}" if h else version()
+
+
+def main(argv):
+    if "--explain" in argv:
+        v = BASE_VERSION
+        print(f"{'%d.%d.%d' % v}  {BASE_COMMIT}  (base)")
+        for sha, title, bump, release in steps():
+            v = release if release else apply(v, bump)
+            why = f"Release-As {'%d.%d.%d' % release}" if release else _NAMES[bump]
+            print(f"{'%d.%d.%d' % v}  {sha[:7]}  {why:<7} {title}")
+        return 0
+    print(full() if "--full" in argv else version())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

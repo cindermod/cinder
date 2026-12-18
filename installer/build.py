@@ -16,12 +16,10 @@ VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Bu
 
 
 def version():
-    base = "0.1.0"
-    try:
-        h = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-        return f"{base}+{h}"
-    except (OSError, subprocess.CalledProcessError):
-        return base
+    """X.Y.Z+hash, worked out from the commit titles (tools/version.py)."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import version as v
+    return v.full()
 
 
 def draw_icon(path):

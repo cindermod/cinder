@@ -30,8 +30,11 @@ try:
         _hash += "-dirty"
 except (OSError, subprocess.CalledProcessError):
     _hash = _hash or ""
+# The version is worked out from the commit titles (tools/version.py; CINDER_VERSION overrides it).
+sys.path.insert(0, os.path.join(os.path.dirname(root), "tools"))
+import version as _v
 files.append(("js/cinder/version.js",
-              f'export const version = "0.1.0";\nexport const gitHash = "{_hash}";\n'.encode()))
+              f'export const version = "{_v.version()}";\nexport const gitHash = "{_hash}";\n'.encode()))
 
 out = os.path.join(root, "out", "gen")
 os.makedirs(out, exist_ok=True)

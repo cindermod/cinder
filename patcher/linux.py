@@ -414,6 +414,15 @@ def launcher_path(conf=None):
 
 
 def git_version(src):
+    """X.Y.Z+hash from the commit titles (tools/version.py), else git describe."""
+    tool = os.path.join(src, "tools", "version.py")
+    if os.path.isfile(tool):
+        try:
+            out = subprocess.run([sys.executable, tool, "--full"], capture_output=True, text=True, timeout=30)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
         out = subprocess.run(["git", "-C", src, "describe", "--always", "--dirty", "--tags"], capture_output=True,
                              text=True, timeout=10)
