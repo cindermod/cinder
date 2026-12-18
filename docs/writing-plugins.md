@@ -292,8 +292,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
-  `req` is `{ method, path, route, status }`. Return a new body to replace it. Phoenix waits
-  for the handler, so no I/O in it.
+  `req` is `{ method, path, route, status }`; for a GET, `path` ends with its query
+  (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
+  keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.

@@ -34,7 +34,8 @@ Drop g_drop = nullptr;
 Encode g_encode = nullptr;
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 
-struct Req { std::string method, path, route; bool blocked = false; };
+// `path` is Phoenix's path; `url` adds its query (?k=v&...) for the plugins (see read_query).
+struct Req { std::string method, path, url, route; bool blocked = false; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -89,6 +90,100 @@ bool read_req(const uint8_t* self, Req* r) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+
+// ---- The query. Phoenix keeps a request's query apart from its path, as a Vec<(String, String)>
+// inside the request future (at +0x2d10 on 2.0.101652: q, media_format, locale for /gifs/search).
+// The offset moves between builds, so it is found by its shape: a Vec {cap, ptr, len} of 1..32 pairs
+// of Strings {cap, ptr, len}, keys lowercase parameter names, values printable. It is looked for only
+// in requests a plugin hooks, and once found it is kept per route (each call site builds its own
+// future, so the offset differs: 0x2d48 for /gifs/trending, 0x2d10 for /gifs/search), and checked
+// again on every request.
+struct RawStr { const char* p; size_t n; };
+
+// One String {cap, ptr, len}: true when it reads and its bytes fit (keys: lowercase parameter names).
+bool query_str(const uint64_t* s, size_t max, bool key, RawStr* out) {
+    const char* p = (const char*)s[1];
+    size_t n = (size_t)s[2];
+    if (s[0] < n || n > max || (n && (uintptr_t)p < 0x10000) || (key && n == 0)) return false;
+    if (n && IsBadReadPtr(p, n)) return false;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        bool ok = key ? (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+                      : c >= 0x20 && c != 0x7f;   // values: printable ASCII or UTF-8
+        if (!ok) return false;
+    }
+    *out = {p, n};
+    return true;
+}
+
+// The pairs of the Vec at future+off (at most 32): false when it is not a query Vec (an empty one
+// is true, with *count 0). No C++ objects here: it reads under SEH.
+bool query_raw(const uint8_t* self, size_t off, RawStr* keys, RawStr* vals, size_t* count) {
+    SEH_TRY {
+        const uint64_t* v = (const uint64_t*)(self + off);
+        size_t cap = (size_t)v[0], n = (size_t)v[2];
+        const uint64_t* e = (const uint64_t*)v[1];
+        *count = 0;
+        if (n > 32 || cap < n || cap > 4096 || !e || (uintptr_t)e < 0x10000) return false;
+        if (n == 0) return true;
+        if (IsBadReadPtr(e, n * 48)) return false;
+        for (size_t i = 0; i < n; i++)
+            if (!query_str(e + i * 6, 64, true, &keys[i]) || !query_str(e + i * 6 + 3, 2048, false, &vals[i])) return false;
+        *count = n;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+uint64_t read_u64(const uint8_t* p) {
+    SEH_TRY { return *(const uint64_t*)p; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+std::mutex g_query_mu;
+std::unordered_map<std::string, size_t> g_query_off;   // route -> offset of its query Vec
+
+std::string url_encode(const std::string& s) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : s) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') out += (char)c;
+        else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+    }
+    return out;
+}
+
+// "?k=v&..." for the request at `self` ("" when it has no query or it cannot be found).
+std::string read_query(const uint8_t* self, const std::string& route) {
+    RawStr keys[32], vals[32];
+    size_t n = 0, off = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_query_mu);
+        auto it = g_query_off.find(route);
+        if (it != g_query_off.end()) off = it->second;
+    }
+    bool found = off && query_raw(self, off, keys, vals, &n);
+    if (!found) {
+        // Look for it: the first non-empty query Vec in the future (an empty one says nothing).
+        size_t size = g_state_off ? g_state_off : 0x400;
+        for (size_t o = 0x30; o + 24 <= size; o += 8) {
+            if (read_u64(self + o + 16) == 0) continue;
+            if (query_raw(self, o, keys, vals, &n) && n) {
+                {
+                    std::lock_guard<std::mutex> lk(g_query_mu);
+                    if (g_query_off.size() < 256) g_query_off[route] = o;
+                }
+                vp_log("http: %s query at future+%#zx", route.c_str(), o);
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found || !n) return std::string();
+    std::string out;
+    for (size_t i = 0; i < n; i++)
+        out += (i ? "&" : "?") + url_encode(std::string(keys[i].p, keys[i].n)) + "=" + url_encode(std::string(vals[i].p, vals[i].n));
+    return out;
+}
+
 bool copy_bytes(const uint64_t* b, std::string* s) {
     SEH_TRY {
         s->assign((const char*)b[1], (size_t)b[2]);
@@ -109,7 +204,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
             std::string bkey = "block:" + r.route;
-            r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.path, 0, std::string()) == "BLOCK";
+            bool hooked = cinder_js_wants(bkey) || cinder_js_wants("req:" + r.route) || cinder_js_wants("res:" + r.route);
+            // Only GETs carry a query here; other hooked requests (a message sent) skip the search.
+            r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route) : r.path;
+            r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
             static int logged = 0;
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
             std::lock_guard<std::mutex> lk(g_mu);
@@ -140,7 +238,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = cinder_js_http(key, req->path, status, text);
+                std::string res = cinder_js_http(key, req->url, status, text);
                 if (!res.empty()) set_bytes(body, res);
             }
         }
@@ -168,13 +266,13 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     bool js = cinder_js_wants(key);
     if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
-        if (js) cinder_js_http(key, req->path, 0, std::string());
+        if (js) cinder_js_http(key, req->url, 0, std::string());
         return r;
     }
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return r;
-    std::string res = js ? cinder_js_http(key, req->path, 0, text) : std::string();
+    std::string res = js ? cinder_js_http(key, req->url, 0, text) : std::string();
     // Last word: no history text Cinder wrote into a message may reach Discord (logger.cpp).
     if (message) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
