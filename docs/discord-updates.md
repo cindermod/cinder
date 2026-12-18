@@ -76,9 +76,11 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
   2.0.101321), which the plugin hooks instead, counting the draft's UTF-16 units as Phoenix does.
   The edit field and the forum and forward composers have their own copies there, left alone
   (2.0.101321's `char_counter_state` served the chat composer only).
+- PinDMs: fields `dm_key_flag`, `dm_key_channel`, `dm_update_changed`. `dm_order_rebuild` is
+  `dm_order_update`'s first call; `dm_sort_key` is the key builder its `dm_order.rs` helper calls.
 
-PinDMs, BetterUploadButton and VolumeBooster still wait for their functions (`dm_sort_key`,
-`dm_order_rebuild`, ...), not for offsets.
+BetterUploadButton and VolumeBooster still wait for their functions (`composer_plus_clicked`,
+`volume_to_slider_position`), not for offsets.
 
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,

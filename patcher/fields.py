@@ -57,6 +57,10 @@ ANCHORS = {
     "char_counter_flair": ("char_counter_render", 0x670267e, "disp"),   # cmp byte ptr [rsi + 0x40], 0
     # ... and its upsell state byte, written only by counter_props (0xff: none)
     "char_counter_upsell": ("char_counter_props", 0xbdc9c95, "disp"),  # mov byte ptr [rbx + 0x28], sil
+    # PinDMs: the DM sort key's flag and channel id, and dm_order_update's "changed" byte
+    "dm_key_flag": ("dm_sort_key", 0xc604ae3, "disp"),                 # mov [rax + 0x10], r14b
+    "dm_key_channel": ("dm_sort_key", 0xc604aee, "disp"),              # mov [rax + 0x18], rbx
+    "dm_update_changed": ("dm_order_update", 0xaac92b6, "disp"),       # mov byte ptr [rax + 0x18], 8
 }
 
 MAX_WINDOW = 12
@@ -80,6 +84,9 @@ ALT_WINDOWS = {
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
                                          "mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r"],
                              "at": 2, "what": "disp"}],
+    # 2.0.101652: the key is stored through the out register itself, then `mov rax, rsi`
+    "dm_key_channel": [{"pattern": ["mov byte ptr m, r", "mov qword ptr m, r", "mov qword ptr m, r",
+                                    "mov qword ptr m, r", "mov r, r"], "at": 3, "what": "disp"}],
 }
 
 _MEM = re.compile(r"\[[^\]]*\]")

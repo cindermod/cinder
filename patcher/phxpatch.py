@@ -3153,6 +3153,50 @@ def sym_char_counter_props(img):
     return hits.pop()
 
 
+def _dm_order(img):
+    """PinDMs: {rebuild, key} from dm_order_update(out, order, state, change). Its first call is
+    dm_order_rebuild(order, state) (every call to it is from the update). The update also calls the
+    dm_order.rs helper that sorts the channels, which makes each key with dm_sort_key(&mut key,
+    state, channel): `lea rcx, [rbp + K]; mov rdx, ...; mov r8, rax; call key`, and marks a missing
+    channel's key with `mov byte ptr [rbp + K + 0x10], 2` (the flag, fields.py dm_key_flag).
+    2.0.101321: rebuild 0xaac9bb0, key 0xc604810; 2.0.101652: 0xb98c850, 0xdae0310."""
+    import re
+    cache = img.__dict__.setdefault("_dm_order_cache", {})
+    if cache:
+        return cache
+    upd = _symbol_any(img, "dm_order_update")
+    b, e = img.func_of(upd)
+    calls = _calls_in(img, b, e)
+    if not calls:
+        raise PatchError("dm_order_update: no calls")
+    rebuild = calls[0]
+    sites = _call_sites(img, rebuild)
+    if len(sites) < 2 or any(not b <= s < e for s in sites):
+        raise PatchError(f"dm_order_rebuild: {rebuild:#x} is also called outside dm_order_update")
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/state-core/src\\dm_order.rs"
+    helpers = _location_funcs_any(img, path) & set(calls)
+    keys = set()
+    for h in helpers:
+        hb, he = img.func_of(h)
+        ins = list(img.disasm(hb, he))
+        for i, x in enumerate(ins):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x") or i < 3:
+                continue
+            if (ins[i - 1].mnemonic, ins[i - 1].op_str) != ("mov", "r8, rax") or ins[i - 2].mnemonic != "mov" or \
+                    not ins[i - 2].op_str.startswith("rdx, ") or ins[i - 3].mnemonic != "lea" or \
+                    not ins[i - 3].op_str.startswith("rcx, [rbp "):
+                continue
+            m = re.fullmatch(r"rcx, \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", ins[i - 3].op_str)
+            k = (int(m.group(2), 16) * (-1 if m.group(1) == "-" else 1) if m.group(2) else 0) + 0x10
+            want = f"byte ptr [rbp {'-' if k < 0 else '+'} {abs(k):#x}], 2" if k else "byte ptr [rbp], 2"
+            if any(y.mnemonic == "mov" and y.op_str == want for y in ins[i + 1:i + 8]):
+                keys.add(int(x.op_str, 16))
+    if len(keys) != 1:
+        raise PatchError(f"dm_sort_key: expected 1 key builder in the dm_order.rs helper, found {[hex(k) for k in sorted(keys)]}")
+    cache.update(rebuild=rebuild, key=keys.pop())
+    return cache
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3220,6 +3264,8 @@ NATIVE_FALLBACKS = {
     "rtc_panel_text": sym_rtc_panel_text,
     "hover_bar_render": sym_hover_bar_render,
     "char_counter_render": sym_char_counter_render,
+    "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
+    "dm_sort_key": lambda img: _dm_order(img)["key"],
 }
 
 

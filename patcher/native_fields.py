@@ -19,4 +19,7 @@ FIELDS = {
     'char_counter_count': {'pattern': ['sub r, qword ptr m'], 'at': 0, 'what': 'disp', 'value': 56, 'func': 'char_counter_render'},
     'char_counter_flair': {'pattern': ['cmp byte ptr m, i'], 'at': 0, 'what': 'disp', 'value': 64, 'func': 'char_counter_render'},
     'char_counter_upsell': {'pattern': ['mov byte ptr m, r', 'movups xmmword ptr m, r'], 'at': 0, 'what': 'disp', 'value': 40, 'func': 'char_counter_props'},
+    'dm_key_flag': {'pattern': ['mov byte ptr m, r'], 'at': 0, 'what': 'disp', 'value': 16, 'func': 'dm_sort_key'},
+    'dm_key_channel': {'pattern': ['mov qword ptr m, r', 'movaps r, xmmword ptr m'], 'at': 0, 'what': 'disp', 'value': 24, 'func': 'dm_sort_key'},
+    'dm_update_changed': {'pattern': ['mov byte ptr m, i', 'jmp i'], 'at': 0, 'what': 'disp', 'value': 24, 'func': 'dm_order_update'},
 }

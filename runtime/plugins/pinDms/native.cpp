@@ -11,6 +11,10 @@
 // when the order changed) only now and then, and tells its caller through out (0xff and 8 at +0x18:
 // changed, 0xfe: not). After the pins change, the next update rebuilds it and reports the change;
 // the plugin sends an event that changes nothing else (index.tsx) so that one comes at once.
+//
+// The key's flag and channel id and the update's "changed" byte come from fields.py (dm_key_flag,
+// dm_key_channel, dm_update_changed; the same on 2.0.101652, where dm_sort_key is 0xdae0310 and
+// dm_order_rebuild 0xb98c850).
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -41,6 +45,7 @@ std::mutex g_mu;
 std::vector<u64> g_pins;   // in the user's order
 bool g_custom = false;
 std::atomic<bool> g_resort{false};
+int64_t g_flag = 0x10, g_channel = 0x18, g_changed = 0x18;   // fields
 
 
 bool enabled() {
@@ -67,10 +72,10 @@ long long pin_index(u64 id) {
 void* __fastcall key_hook(uint8_t* out, void* state, void* channel) {
     void* r = g_key_orig(out, state, channel);
     if (!out || !enabled()) return r;
-    u64 id = *(u64*)(out + 0x18);
+    u64 id = *(u64*)(out + g_channel);
     long long i = pin_index(id);
     if (i >= 0) {
-        *(uint8_t*)(out + 0x10) = 1;
+        *(uint8_t*)(out + g_flag) = 1;
         bool custom;
         { std::lock_guard<std::mutex> lk(g_mu); custom = g_custom; }
         if (custom) *(u64*)out = ~0ull - (u64)i;
@@ -83,7 +88,7 @@ void* __fastcall update_hook(void* a0, void* order, void* state, void* change, u
     if (g_resort.exchange(false) && a0 && order && state && g_rebuild(order, state)) {
         // As the update does after its own full rebuild: tell the caller the order changed.
         *(uint8_t*)a0 = 0xff;
-        *((uint8_t*)a0 + 0x18) = 8;
+        *((uint8_t*)a0 + g_changed) = 8;
     }
     return r;
 }
@@ -115,6 +120,13 @@ void start() {
     uint8_t* upd = cinder_symbol_opt("dm_order_update");
     uint8_t* reb = cinder_symbol_opt("dm_order_rebuild");
     if (!key || !upd || !reb) { vp_log("PinDMs: the DM list's order not found on this build (%p %p %p)", key, upd, reb); return; }
+    int64_t flag = cinder_field("dm_key_flag", 0x10), channel = cinder_field("dm_key_channel", 0x18),
+            changed = cinder_field("dm_update_changed", 0x18);
+    if (flag == kNoField || channel == kNoField || changed == kNoField) {
+        vp_log("PinDMs: the DM list's order fields not found on this build");
+        return;
+    }
+    g_flag = flag, g_channel = channel, g_changed = changed;
     g_rebuild = (rebuild_t)reb;
     MH_STATUS st = MH_CreateHook(key, (void*)&key_hook, (void**)&g_key_orig);
     if (st == MH_OK) st = MH_EnableHook(key);
@@ -125,5 +137,5 @@ void start() {
 
 }  // namespace
 
-static NativePatch reg{"PinDMs", start};
-static NativeHelper h1{"PinDMs", "setPins", set_pins};
+static NativePatch reg{"PinDMs", start, true};
+static NativeHelper h1{"PinDMs", "setPins", set_pins, true};   // Cinder's own state
