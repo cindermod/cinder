@@ -3064,6 +3064,38 @@ def sym_rtc_panel_text(img):
     return hits[0]
 
 
+def sym_hover_bar_render(img):
+    """ShowAllMessageButtons: HoverBar::render(props, window, cx). The one function keying its
+    buttons "msg-bar-" (inline SmolStr) that first tests the delete-only flag (`cmp byte ptr
+    [rcx + 0x4c], 0`), tail-calls the delete-only bar when it is set, and walks the extra button
+    kinds (`mov rax, [rsi + 0x20]; mov rdx, [rsi + 0x28]; add rdx, rax`, fields.py
+    hover_bar_extra_kinds). 0xa11fd35 on 2.0.101321, 0x7fe0969 on 2.0.101652 (its "rule" string
+    is now merged into another literal, so the pattern's reference no longer names it)."""
+    import re
+    flag = re.compile(r"byte ptr \[rcx \+ 0x[0-9a-f]+\], 0")
+    hits = []
+    for f in sorted(_smol_funcs(img, "msg-bar-")):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            continue
+        head = list(img.disasm(b, min(e, b + 0xc0)))
+        k = next((i for i, x in enumerate(head[:24]) if x.mnemonic == "cmp" and flag.fullmatch(x.op_str)), None)
+        if k is None or k + 1 >= len(head) or head[k + 1].mnemonic != "je":
+            continue
+        tail = [x for x in head[k + 2:k + 20] if x.mnemonic == "jmp" and x.op_str.startswith("0x")]
+        if not tail or b <= int(tail[0].op_str, 16) < e:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in head]
+        if not any(m == "add" and o == "rdx, rax" and k2 >= 2 and ops[k2 - 1][1].startswith("rdx, qword ptr [")
+                   and ops[k2 - 2][1].startswith("rax, qword ptr [") for k2, (m, o) in enumerate(ops)):
+            continue
+        hits.append(b)
+    if len(hits) != 1:
+        raise PatchError(f"hover_bar_render: expected 1 \"msg-bar-\" render with the delete-only test, found {[hex(h) for h in hits]}")
+    return hits[0]
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3129,6 +3161,7 @@ NATIVE_FALLBACKS = {
     "menu_role_item": lambda img: _role_fns(img)["item"],
     "menu_role_open": lambda img: _role_fns(img)["open"],
     "rtc_panel_text": sym_rtc_panel_text,
+    "hover_bar_render": sym_hover_bar_render,
 }
 
 

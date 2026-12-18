@@ -4,6 +4,8 @@
 // buttons come from a Vec<u8> of kinds in the props (cap +0x18, ptr +0x20, len +0x28; 0 Copy ID,
 // 1 Copy Link, 2 Configure, 3 Mark Unread, 4 Bookmark, 5 Pin, 6 Thread, 7 Reply), see
 // docs/research-buttons-reactions-emoji.md section 1. props+0x4c != 0 is the delete-only bar.
+// Both offsets come from fields.py (hover_bar_extra_kinds: the Vec's pointer, hover_bar_delete_only),
+// the same on 2.0.101652 (HoverBar::render 0x7fe0969 there).
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -30,6 +32,8 @@ fn8_t g_orig = nullptr;
 
 
 bool enabled() { return cinder_plugin_enabled("ShowAllMessageButtons", false); }
+
+int64_t g_vec = -1, g_delete_only = -1;   // fields: hover_bar_extra_kinds - 8, hover_bar_delete_only
 
 // Kinds that need no permission: Copy ID, Copy Link, Mark Unread, Reply. Bookmark, Pin and Thread
 // come from JS (C.messageExtraKinds: the selected channel's permissions, as the web client decides
@@ -65,7 +69,7 @@ const uint8_t* kinds(size_t* n) {
 }
 
 bool read_vec(uint8_t* props, u64 v[3]) {
-    SEH_TRY { memcpy(v, props + 0x18, 24); return props[0x4c] == 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SEH_TRY { memcpy(v, props + g_vec, 24); return props[g_delete_only] == 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 u64 __fastcall render_hook(ARGS8) {
@@ -77,9 +81,9 @@ u64 __fastcall render_hook(ARGS8) {
     size_t n = 0;
     const uint8_t* list = kinds(&n);
     u64 mine[3] = {0, (u64)list, n};
-    memcpy(props + 0x18, mine, 24);
+    memcpy(props + g_vec, mine, 24);
     u64 r = g_orig(PASS8);
-    memcpy(props + 0x18, v, 24);
+    memcpy(props + g_vec, v, 24);
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) vp_log("ShowAllMessageButtons: extra buttons added to the hover bar");
     return r;
@@ -90,6 +94,13 @@ void start() {
     if (!exe) return;
     uint8_t* p = cinder_symbol_opt("hover_bar_render");
     if (!p) { vp_log("ShowAllMessageButtons: hover bar not found on this build"); return; }
+    int64_t ptr = cinder_field("hover_bar_extra_kinds", 0x20), del = cinder_field("hover_bar_delete_only", 0x4c);
+    if (ptr == kNoField || del == kNoField || ptr < 8 || del < 0) {
+        vp_log("ShowAllMessageButtons: hover bar fields not found on this build");
+        return;
+    }
+    g_vec = ptr - 8;   // RawVec: cap, then the pointer and the length
+    g_delete_only = del;
     MH_STATUS st = MH_CreateHook(p, (void*)&render_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("ShowAllMessageButtons: hover bar hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
@@ -98,4 +109,4 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"ShowAllMessageButtons", start};
+static NativePatch reg{"ShowAllMessageButtons", start, true};
