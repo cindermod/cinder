@@ -1,0 +1,117 @@
+// Node test: HideMedia. Hiding a message hands Phoenix a MESSAGE_UPDATE without its attachments,
+// embeds, stickers and components; new, edited and fetched copies come without them while it is
+// hidden; Show Media (or turning the plugin off) gives them back; the hidden ids are kept in the
+// DataStore under Vencord's key. Run: node runtime/test/hidemedia_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-hidemedia-"));
+const entry = path.join(tmp, "entry.js");
+fs.writeFileSync(entry, [
+    `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/hideMedia/index.tsx"))};`,
+    `export { get } from "@api/DataStore";`,
+].join("\n"));
+const alias = { cinder: path.join(R, "js/cinder") };
+for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
+const bundle = path.join(tmp, "bundle.mjs");
+await build({
+    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
+    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
+});
+
+const stored = new Map();
+const injected = [];
+let data = JSON.stringify({});
+let now = 1000;
+globalThis.__native = new Proxy({
+    now: () => now, pluginEnabled: () => true, log: () => { },
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    dataLoad: () => data, dataSave: v => { data = v; },
+    inject: frame => { injected.push(JSON.parse(frame)); return true; },
+}, { get: (t, k) => k in t ? t[k] : () => undefined });
+new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
+const C = globalThis.__cinder;
+const { Plugin, get } = await import(pathToFileURL(bundle).href);
+C.sync();
+
+let n = 0, bad = 0;
+const check = (name, got, want) => {
+    n++;
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (!ok) bad++;
+    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
+};
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; C.tick?.(); };
+await settle();
+
+// A gateway event as Phoenix gets it: plugins first, then Cinder's stores get what Phoenix got.
+const gw = (t, d) => {
+    const frame = JSON.stringify({ op: 0, t, d });
+    const r = C.intercept(t, frame);
+    const out = r && r !== "DROP" ? r : frame;
+    C.flux(t, out);
+    return JSON.parse(out).d;
+};
+const media = { attachments: [{ id: "a1", filename: "cat.png", url: "https://cdn.discordapp.com/a/cat.png" }], embeds: [{ type: "image", url: "https://x.test/i.png" }], sticker_items: [{ id: "s1", name: "wave", format_type: 1 }], components: [{ type: 1, components: [] }] };
+const msg = (id, extra = {}) => ({ id, channel_id: "c1", content: "look", author: { id: "8", username: "u" }, timestamp: "2026-12-18T09:00:00Z", attachments: [], embeds: [], sticker_items: [], components: [], ...extra });
+const items = m => (JSON.parse(C.messageMenu("HideMedia", JSON.stringify(m)) ?? "null")?.add ?? []).filter(i => i.id === "vc-hide-media");
+const label = m => items(m).map(i => i.label);
+const click = async m => { C.menuAction("HideMedia", items(m)[0].id); await settle(); };
+const mediaFields = m => ({ attachments: m.attachments, embeds: m.embeds, sticker_items: m.sticker_items, components: m.components });
+const NONE = { attachments: [], embeds: [], sticker_items: [], components: [] };
+
+const hooked = () => (C.gatewayInterceptors.get("MESSAGE_CREATE")?.size ?? 0) + (C.gatewayInterceptors.get("MESSAGE_UPDATE")?.size ?? 0);
+check("nothing hidden: no gateway hook (no cost per message)", hooked(), 0);
+const m1 = gw("MESSAGE_CREATE", msg("1", media));
+check("not hidden: passes untouched", mediaFields(m1), media);
+check("menu: Hide Media on a message with media", label(m1), ["Hide Media"]);
+check("menu: nothing on a message without media", label(msg("2")), []);
+check("menu: a forwarded message with media counts", label(msg("3", { message_snapshots: [{ message: { content: "", attachments: media.attachments, embeds: [] } }] })), ["Hide Media"]);
+
+// ---- hide
+await click(m1);
+const upd = injected.at(-1);
+check("hide: Phoenix gets a MESSAGE_UPDATE without the media", [upd?.t, upd && mediaFields(upd.d), upd?.d.content, upd?.d.id], ["MESSAGE_UPDATE", NONE, "look", "1"]);
+check("hide: hooks new and edited messages", hooked(), 2);
+check("hide: kept under Vencord's DataStore key", [...(await get("HideAttachments_HiddenIds") ?? [])], ["1"]);
+const shown = { ...m1, ...NONE };   // what Phoenix now has
+check("menu: Show Media once hidden", label(shown), ["Show Media"]);
+check("accessory: Media Hidden", JSON.stringify(Plugin.renderMessageAccessory({ message: shown })).includes("Media Hidden"), true);
+check("accessory: nothing on other messages", Plugin.renderMessageAccessory({ message: msg("2") }), null);
+
+// ---- while hidden
+check("edit: comes without media", mediaFields(gw("MESSAGE_UPDATE", msg("1", { content: "look!", embeds: [{ type: "link", url: "https://late.test" }] }))).embeds, []);
+// (a fetch returns the message as it is now: with the link preview the edit brought)
+const history = JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify([msg("1", { ...media, embeds: [{ type: "link", url: "https://late.test" }] }), msg("4", media)])));
+check("history: the hidden one without media, others untouched", history.map(m => m.attachments.length), [0, 1]);
+
+// ---- show
+await click(shown);
+const back = injected.at(-1);
+check("show: the media back, with the late link preview", [back.t, back.d.attachments, back.d.embeds, back.d.sticker_items, back.d.components],
+    ["MESSAGE_UPDATE", media.attachments, [{ type: "link", url: "https://late.test" }], media.sticker_items, media.components]);
+check("show: last one shown, hooks gone", hooked(), 0);
+check("show: dropped from the DataStore", [...(await get("HideAttachments_HiddenIds") ?? [])], []);
+check("shown: new copies keep their media", gw("MESSAGE_UPDATE", msg("1", media)).attachments.length, 1);
+
+// ---- forwarded messages: the snapshot's media goes too
+const fwd = gw("MESSAGE_CREATE", msg("5", { message_snapshots: [{ message: { content: "orig", attachments: media.attachments, embeds: media.embeds } }] }));
+await click(fwd);
+check("forward: snapshot media hidden", injected.at(-1).d.message_snapshots[0].message.attachments, []);
+
+// ---- turning the plugin off shows everything again; a saved id applies after a restart
+injected.length = 0;
+Plugin.stop();
+check("stop: hooks gone", hooked(), 0);
+check("stop: hidden media handed back", injected.map(f => [f.d.id, f.d.message_snapshots?.[0]?.message.attachments.length]), [["5", 1]]);
+await Plugin.start();
+check("restart: the saved id is hidden again", mediaFields(gw("MESSAGE_CREATE", msg("5", media))), NONE);
+
+process.stdout.write(`\n${n - bad}/${n} passed\n`);
+fs.rmSync(tmp, { recursive: true, force: true });
+process.exit(bad ? 1 : 0);
