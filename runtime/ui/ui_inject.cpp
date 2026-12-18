@@ -60,10 +60,12 @@ std::shared_ptr<const nlohmann::json> slot(const char* name) {
 }
 
 void on_press(uint64_t id, int button, uint64_t) {
+    if (native_page_press(id, button)) return;   // the settings pages' own links
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
+    if (native_page_hover(id, on)) return;
     if (g_click) g_click(id, on ? 3 : 4);
 }
 

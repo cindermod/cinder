@@ -46,3 +46,5 @@ bool click_actions_last_press(float*, float*) { return false; }
 void click_actions_run_later(const std::string&) {}
 // ui/nav_menus.cpp
 bool nav_menu_open(const std::string&, float, float) { return false; }
+bool nav_user_profile_ready() { return false; }
+bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }

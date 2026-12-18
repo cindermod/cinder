@@ -40,6 +40,24 @@ typedef unsigned long DWORD;
 #include <algorithm>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <ctime>
+#include <filesystem>
+#include <functional>
+#ifndef _WIN32
+#include <spawn.h>
+#include <unistd.h>
+#include <climits>
+#include <cstdlib>
+#endif
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#define CINDER_ENVIRON (*_NSGetEnviron())
+#elif !defined(_WIN32)
+extern char** environ;
+#define CINDER_ENVIRON environ
+#endif
 #include <unordered_map>
 #include <unordered_set>
 #include "core/plugins.h"
@@ -48,6 +66,8 @@ typedef unsigned long DWORD;
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
+#include "core/inline_icons.h"
+#include "core/platform.h"
 
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
@@ -65,9 +85,15 @@ std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);  
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-void cinder_open_url_direct(const std::string& url);   // platform/linux/os.cpp
-#endif
+// core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
+// without plugins in between.
+void cinder_open_url_direct(const std::string& url);
+// Vencord's "View Source Code" quick action opens its repository; this is Cinder's.
+static const char kSourceUrl[] = "https://github.com/InimicalPart/cinder";
+// ui/nav_menus.cpp (macOS: platform/mac/unported_mac.cpp): Phoenix's own profile of a user, opened
+// from a click (the click handler's event, window and app).
+bool nav_user_profile_ready();
+bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app);
 
 #ifdef __linux__
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
@@ -182,7 +208,8 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_SOURCE,
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -394,8 +421,411 @@ DWORD WINAPI backup_thread(LPVOID param) {
 }
 #endif  // !__APPLE__ (backup & restore: not on macOS yet)
 
-void __fastcall on_click(Capture* self, void*, void*, void* app) {
+// ------------------------------------------------------------------ Cinder tab: logs, credits, relaunch
+
+// Cinder's own modals (ui/modal.cpp keys; it prefixes them with "cinder:").
+enum ModalId : size_t { M_NOTIFS, M_LOGS, M_CREDIT };
+const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCreditPrefix[] = "credit:";
+
+// The people behind Cinder, shown on the banner. Edit here: name, Discord user id, role, GitHub
+// login, website (nullptr: none).
+struct Credit { const char* name; uint64_t user; const char* role; const char* github; const char* website; };
+const Credit kCredits[] = {
+    {"Inimi", 301062520679170066ull, "Creator", "InimicalPart", "https://inimi.dev"},
+    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", nullptr},
+    {"Ray", 818473146986004500ull, "Contributor", "1rb", nullptr},
+    {"SoulThread", 514961805517258772ull, "Contributor", "soulthread2597", "https://soulthread.dev"},
+};
+constexpr size_t kCreditCount = sizeof kCredits / sizeof kCredits[0];
+std::string credit_key(size_t i) { return std::string(kCreditPrefix) + std::to_string(i); }
+
+// Off the UI thread: the browser (shell, xdg-open) can take a moment to answer.
+void open_url_async(const std::string& url) {
+#ifdef __APPLE__
+    cinder_open_url_direct(url);   // NSWorkspace returns at once
+#else
+    std::thread([url] { cinder_open_url_direct(url); }).detach();
+#endif
+}
+
+// ---- Notification Log (Vencord's): what showNotification showed, newest first, kept in
+// notification-log.json in Cinder's folder so it survives restarts, up to
+// Settings.notifications.logLimit (Vencord's default 50) entries. Written by the JS thread
+// (cinder_notif_log_add), read and edited on the UI thread.
+struct NotifEntry { uint32_t id = 0; std::string title, body; int64_t ts = 0; };
+std::mutex g_notif_mu;
+std::deque<NotifEntry> g_notifs;
+bool g_notifs_loaded = false;
+uint32_t g_notif_next = 1;
+
+std::filesystem::path notif_path() {
+    std::filesystem::path d = plat::data_dir();
+    return d.empty() ? d : d / "notification-log.json";
+}
+void notif_load_locked() {
+    if (g_notifs_loaded) return;
+    g_notifs_loaded = true;
+    std::string text;
+    std::filesystem::path p = notif_path();
+    if (p.empty() || !plat::read_file(p, text)) return;
+    nlohmann::json a = nlohmann::json::parse(text, nullptr, false);
+    if (!a.is_array()) return;
+    for (const auto& e : a) {
+        if (!e.is_object()) continue;
+        NotifEntry n;
+        n.id = g_notif_next++;
+        if (e.contains("title") && e["title"].is_string()) n.title = e["title"].get<std::string>();
+        if (e.contains("body") && e["body"].is_string()) n.body = e["body"].get<std::string>();
+        if (e.contains("timestamp") && e["timestamp"].is_number()) n.ts = e["timestamp"].get<int64_t>();
+        g_notifs.push_back(std::move(n));
+    }
+}
+nlohmann::json notif_json_locked() {
+    nlohmann::json a = nlohmann::json::array();
+    for (const auto& n : g_notifs) a.push_back({{"title", n.title}, {"body", n.body}, {"timestamp", n.ts}, {"id", std::to_string(n.ts)}});
+    return a;
+}
+void notif_save_locked() {
+    std::filesystem::path p = notif_path();
+    if (!p.empty()) plat::write_file_atomic(p, notif_json_locked().dump());
+}
+void notif_delete(uint32_t id) {
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_load_locked();
+    for (auto it = g_notifs.begin(); it != g_notifs.end(); ++it)
+        if (it->id == id) { g_notifs.erase(it); break; }
+    notif_save_locked();
+}
+void notif_clear() {
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_load_locked();
+    g_notifs.clear();
+    notif_save_locked();
+    vp_log("settings: notification log cleared");
+}
+std::vector<NotifEntry> notif_snapshot() {
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_load_locked();
+    return {g_notifs.begin(), g_notifs.end()};
+}
+
+// "3:51 PM" today, "Dec 18, 3:51 PM" before (Vencord shows the time of day).
+std::string notif_time(int64_t ms) {
+    if (ms <= 0) return "";
+    time_t t = (time_t)(ms / 1000), now = time(nullptr);
+    struct tm lt{}, ln{};
+#ifdef _WIN32
+    localtime_s(&lt, &t);
+    localtime_s(&ln, &now);
+#else
+    localtime_r(&t, &lt);
+    localtime_r(&now, &ln);
+#endif
+    static const char* const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    int h = lt.tm_hour % 12;
+    char buf[48];
+    if (lt.tm_year == ln.tm_year && lt.tm_yday == ln.tm_yday)
+        snprintf(buf, sizeof buf, "%d:%02d %s", h ? h : 12, lt.tm_min, lt.tm_hour < 12 ? "AM" : "PM");
+    else
+        snprintf(buf, sizeof buf, "%s %d, %d:%02d %s", kMonths[lt.tm_mon % 12], lt.tm_mday, h ? h : 12, lt.tm_min,
+                 lt.tm_hour < 12 ? "AM" : "PM");
+    return buf;
+}
+
+// ---- Cinder Logs: the end of vpcore.log (the log this runtime writes), read when the viewer opens
+// and on Refresh. Secrets never reach the screen: see redact.
+constexpr size_t kLogLines = 500;
+std::mutex g_logv_mu;
+std::vector<std::string> g_logv;
+int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+
+std::filesystem::path log_path() {
+#ifdef __APPLE__
+    return {};   // macOS logs elsewhere (cinder.log) and has no viewer (no modals there yet)
+#else
+    std::wstring d = native_page_cinder_dir();
+    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "vpcore.log";
+#endif
+}
+
+bool token_char(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.' || c == '+' || c == '/' || c == '='; }
+
+// Token-like values become [redacted]: whatever follows "token", "authorization", "password",
+// "secret" or "cookie" (after ':', '=', quotes or spaces, 12+ characters), and anything shaped like
+// a Discord token (three dot-separated base64 runs) or an mfa. token wherever it appears.
+std::string redact(const std::string& in) {
+    std::string s = in, low = in;
+    for (auto& c : low) c = (char)tolower((unsigned char)c);
+    static const char* const kKeys[] = {"token", "authorization", "password", "secret", "cookie"};
+    std::vector<std::pair<size_t, size_t>> cut;
+    for (const char* k : kKeys) {
+        for (size_t at = low.find(k); at != std::string::npos; at = low.find(k, at + 1)) {
+            size_t i = at + strlen(k);
+            while (i < s.size() && token_char(s[i]) && isalpha((unsigned char)s[i])) i++;   // "tokens", "token_id"...
+            size_t j = i;
+            while (j < s.size() && (s[j] == ':' || s[j] == '=' || s[j] == '"' || s[j] == '\'' || s[j] == ' ' || s[j] == '\t')) j++;
+            if (j < s.size() && low.compare(j, 7, "bearer ") == 0) j += 7;
+            if (j < s.size() && low.compare(j, 4, "bot ") == 0) j += 4;
+            size_t e = j;
+            while (e < s.size() && token_char(s[e])) e++;
+            if (e - j >= 12) cut.push_back({j, e});
+        }
+    }
+    // Discord token shape: [A-Za-z0-9_-]{20,} . [..]{5,} . [..]{20,}
+    for (size_t i = 0; i < s.size();) {
+        auto run = [&](size_t p) { size_t q = p; while (q < s.size() && (isalnum((unsigned char)s[q]) || s[q] == '_' || s[q] == '-')) q++; return q; };
+        size_t a = run(i);
+        if (a - i >= 20 && a < s.size() && s[a] == '.') {
+            size_t b = run(a + 1);
+            if (b - a - 1 >= 5 && b < s.size() && s[b] == '.') {
+                size_t c = run(b + 1);
+                if (c - b - 1 >= 20) { cut.push_back({i, c}); i = c; continue; }
+            }
+        }
+        if (low.compare(i, 4, "mfa.") == 0) {
+            size_t c = run(i + 4);
+            if (c - i - 4 >= 20) { cut.push_back({i, c}); i = c; continue; }
+        }
+        i = a > i ? a : i + 1;
+    }
+    if (cut.empty()) return s;
+    std::sort(cut.begin(), cut.end());
+    std::string out;
+    size_t pos = 0;
+    for (auto [a, b] : cut) {
+        if (b <= pos) continue;
+        if (a < pos) a = pos;
+        out.append(s, pos, a - pos);
+        out += "[redacted]";
+        pos = b;
+    }
+    out.append(s, pos, std::string::npos);
+    return out;
+}
+
+void logv_load() {
+    std::vector<std::string> lines;
+    std::filesystem::path p = log_path();
+    std::ifstream f(p, std::ios::binary);
+    if (!p.empty() && f) {
+        f.seekg(0, std::ios::end);
+        std::streamoff size = f.tellg();
+        std::streamoff from = size > (std::streamoff)(512 * 1024) ? size - 512 * 1024 : 0;
+        f.seekg(from);
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        size_t start = 0;
+        if (from > 0) { size_t nl = text.find('\n'); start = nl == std::string::npos ? text.size() : nl + 1; }   // a partial first line
+        for (size_t i = start; i < text.size();) {
+            size_t e = text.find('\n', i);
+            if (e == std::string::npos) e = text.size();
+            std::string l = text.substr(i, e - i);
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            if (!l.empty()) lines.push_back(redact(l));
+            i = e + 1;
+        }
+        if (lines.size() > kLogLines) lines.erase(lines.begin(), lines.end() - kLogLines);
+    }
+    std::lock_guard<std::mutex> lk(g_logv_mu);
+    g_logv = std::move(lines);
+    g_logv_bottom = 4;
+}
+std::vector<std::string> logv_snapshot() {
+    std::lock_guard<std::mutex> lk(g_logv_mu);
+    return g_logv;
+}
+
+// ---- Relaunch Discord (Vencord's quick action): start Phoenix again the way Cinder started it, so
+// it comes back with Cinder, then end this process. Windows: the running Discord.exe is Cinder's
+// patched build, which loads vpcore.dll by itself; the new process waits (in vpcore's DllMain,
+// CINDER_RELAUNCH_WAIT) for this one to be gone before Phoenix's single-instance check runs.
+// Linux: Cinder's launcher (CINDER_LAUNCHER, as relaunch.cpp uses) once this process has exited.
+// macOS: `open -n` on the patched copy, whose Info.plist sets DYLD_INSERT_LIBRARIES, once this
+// process has exited.
+#ifdef _WIN32
+std::wstring quote_arg(const std::wstring& a) {
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+    std::wstring q = L"\"";
+    for (wchar_t c : a) { if (c == L'"') q += L'\\'; q += c; }
+    return q + L"\"";
+}
+#elif defined(__APPLE__)
+std::string relaunch_app() {   // the .app this process runs from, when it is Cinder's copy
+    char buf[4096];
+    uint32_t n = sizeof buf;
+    if (_NSGetExecutablePath(buf, &n) != 0) return "";
+    char real[PATH_MAX];
+    if (!realpath(buf, real)) return "";
+    std::string exe = real;
+    size_t at = exe.rfind("/Contents/MacOS/");
+    if (at == std::string::npos) return "";
+    std::string app = exe.substr(0, at), plist;
+    if (!plat::read_file(app + "/Contents/Info.plist", plist) || plist.find("DYLD_INSERT_LIBRARIES") == std::string::npos) return "";
+    return app;
+}
+#endif
+
+bool relaunch_possible() {
+#ifdef _WIN32
+    // Cinder's patched build: its Discord.exe loads the vpcore.dll beside it at startup.
+    static const bool ok = [] {
+        wchar_t exe[4096];
+        DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
+        if (!n || n >= 4096) return false;
+        std::wstring dll = exe;
+        size_t slash = dll.find_last_of(L"\\/");
+        if (slash == std::wstring::npos) return false;
+        dll = dll.substr(0, slash + 1) + L"vpcore.dll";
+        return GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
+    }();
+    return ok;
+#elif defined(__APPLE__)
+    static const bool ok = !relaunch_app().empty();
+    return ok;
+#else
+    const char* l = getenv("CINDER_LAUNCHER");
+    return l && *l && access(l, X_OK) == 0;
+#endif
+}
+
+#ifndef _WIN32
+// /bin/sh waits for this process to exit, then runs "$1" (and the rest).
+bool spawn_after_exit(const char* run, std::vector<std::string> args) {
+    std::string pid = std::to_string((long)getpid());
+    std::string script = std::string("while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; ") + run;
+    std::vector<std::string> all = {"sh", "-c", script, pid};
+    all.insert(all.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (auto& a : all) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#ifdef POSIX_SPAWN_SETSID
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);   // not in Discord's process group
+#endif
+    pid_t child = 0;
+    int rc = posix_spawn(&child, "/bin/sh", nullptr, &attr, argv.data(), CINDER_ENVIRON);
+    posix_spawnattr_destroy(&attr);
+    return rc == 0;
+}
+#endif
+
+void relaunch_now() {
+#ifdef _WIN32
+    wchar_t exe[4096];
+    DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
+    if (!n || n >= 4096) { vp_log("settings: relaunch failed (no exe path)"); return; }
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::wstring cmd = quote_arg(exe);
+    for (int i = 1; argv && i < argc; i++) {
+        if (wcsncmp(argv[i], L"--start-", 8) == 0) continue;   // --start-minimized / -inactive: come back visible
+        cmd += L" " + quote_arg(argv[i]);
+    }
+    if (argv) LocalFree(argv);
+    std::wstring dir = exe;
+    dir.resize(dir.find_last_of(L"\\/") == std::wstring::npos ? 0 : dir.find_last_of(L"\\/"));
+    SetEnvironmentVariableW(L"CINDER_RELAUNCH_WAIT", std::to_wstring(GetCurrentProcessId()).c_str());
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr,
+                             dir.empty() ? nullptr : dir.c_str(), &si, &pi);
+    SetEnvironmentVariableW(L"CINDER_RELAUNCH_WAIT", nullptr);
+    if (!ok) { vp_log("settings: relaunch failed (CreateProcess %lu)", GetLastError()); return; }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    vp_log("settings: relaunch via the patched Discord.exe (%ls), pid %lu waits for %lu", exe, pi.dwProcessId, GetCurrentProcessId());
+    cinder_settings_flush();
+    TerminateProcess(GetCurrentProcess(), 0);
+#elif defined(__APPLE__)
+    std::string app = relaunch_app();
+    // As the launcher's launch_command: CINDER_* variables (tests, diagnostics) go on with --env.
+    std::vector<std::string> args = {app};
+    for (char** e = CINDER_ENVIRON; e && *e; e++)
+        if (strncmp(*e, "CINDER_", 7) == 0) { args.push_back("--env"); args.push_back(*e); }
+    if (app.empty() || !spawn_after_exit("app=\"$1\"; shift; exec /usr/bin/open -n \"$@\" \"$app\" --args -ApplePersistenceIgnoreState YES", args)) {
+        vp_log("settings: relaunch failed (%s)", app.empty() ? "not Cinder's copy" : "spawn");
+        return;
+    }
+    vp_log("settings: relaunch via open -n %s", app.c_str());
+    cinder_settings_flush();
+    _exit(0);
+#else
+    const char* launcher = getenv("CINDER_LAUNCHER");
+    if (!relaunch_possible() || !spawn_after_exit("exec \"$1\"", {launcher})) {
+        vp_log("settings: relaunch failed (%s)", relaunch_possible() ? "spawn" : "no CINDER_LAUNCHER");
+        return;
+    }
+    vp_log("settings: relaunch via the launcher %s", launcher);
+    cinder_settings_flush();
+    _exit(0);
+#endif
+}
+
+// ---- the banner's credit links: plain text with a press listener (ui_inject_add_press, routed
+// here by native_page_press) and a hover listener for the hover colour.
+constexpr uint64_t kPressTag = 0xC1DE000000000000ull, kPressMask = 0xffff000000000000ull;
+std::atomic<int> g_link_hover{-1};
+
+void open_credit(size_t i) {
+    if (i >= kCreditCount) return;
+    vp_log("settings: credits: %s", kCredits[i].name);
+    if (modal_ready() && modal_request_open(credit_key(i))) return;
+    open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
+}
+
+void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     uint64_t a = self->action;
+    switch (kind_of(a)) {
+    case K_RELAUNCH:
+        relaunch_now();   // returns only when it failed
+        return;
+    case K_MODAL:   // opt: ModalId; plugin: the credit for M_CREDIT
+        if (opt_of(a) == M_CREDIT) { open_credit(plugin_of(a)); return; }
+        if (opt_of(a) == M_LOGS) logv_load();
+        modal_request_open(opt_of(a) == M_NOTIFS ? std::string(kNotifModal) : std::string(kLogsModal));
+        return;
+    case K_MODAL_CLOSE:
+        modal_request_close(opt_of(a) == M_NOTIFS ? std::string(kNotifModal)
+                            : opt_of(a) == M_LOGS ? std::string(kLogsModal) : credit_key(plugin_of(a)));
+        return;
+    case K_NOTIF_DEL:
+        notif_delete((uint32_t)plugin_of(a));
+        native_page_request_redraw();
+        return;
+    case K_NOTIF_CLEAR:
+        notif_clear();
+        native_page_request_redraw();
+        return;
+    case K_LOG_REFRESH:
+        logv_load();
+        native_page_request_redraw();
+        return;
+    case K_LOG_COPY: {
+        std::string all;
+        for (const auto& l : logv_snapshot()) { all += l; all += '\n'; }
+        bool ok = plat::clipboard_set(all);
+        vp_log("settings: copied %zu bytes of the log (%s)", all.size(), ok ? "ok" : "failed");
+        return;
+    }
+    case K_PROFILE: {   // plugin: the credit
+        size_t i = plugin_of(a);
+        if (i >= kCreditCount) return;
+        modal_request_close(credit_key(i));
+        bool ok = nav_open_user_profile(kCredits[i].user, event, window, app);
+        vp_log("settings: credits: profile of %s %s", kCredits[i].name, ok ? "opened" : "not available");
+        return;
+    }
+    case K_LINK: {   // plugin: the credit; opt 0 GitHub, 1 website
+        size_t i = plugin_of(a);
+        if (i >= kCreditCount) return;
+        if (opt_of(a) == 0) open_url_async(std::string("https://github.com/") + kCredits[i].github);
+        else if (kCredits[i].website) open_url_async(kCredits[i].website);
+        return;
+    }
+    default:
+        break;
+    }
 #ifndef __APPLE__
     if (kind_of(a) == K_BACKUP) {   // opt 1: export, 0: import
         bool expect = false;
@@ -408,6 +838,16 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
 #elif defined(__APPLE__)
     if (kind_of(a) == K_BACKUP) { mac_backup_start(opt_of(a) != 0); return; }   // platform/mac/backup_mac.mm
 #endif
+    if (kind_of(a) == K_SOURCE) {
+        vp_log("native page: opening the source code");
+#ifdef __APPLE__
+        cinder_open_url_direct(kSourceUrl);   // NSWorkspace returns at once
+#else
+        // Off the UI thread: the shell (or xdg-open) can take a moment to answer.
+        std::thread([] { cinder_open_url_direct(kSourceUrl); }).detach();
+#endif
+        return;
+    }
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
         themes_apply(app);
@@ -417,11 +857,12 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
 #ifndef __APPLE__
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
         std::wstring dir = native_page_cinder_dir();
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
-        CreateDirectoryW(dir.c_str(), nullptr);
+        if (opt_of(a) == 3) dir = log_path().wstring();
+        else CreateDirectoryW(dir.c_str(), nullptr);
         // Off the UI thread: Explorer can take a moment to answer.
         wchar_t* copy = _wcsdup(dir.c_str());
         HANDLE t = CreateThread(nullptr, 0, [](LPVOID d) -> DWORD {
@@ -666,16 +1107,6 @@ void div_map(DivBuf& d, Fn f) {
     memcpy(d.b, t.b, kDiv);
 }
 
-// div() + flex: a horizontal row, items centred.
-void row(DivBuf& out) {
-    fn<DivNew>(F_DIV)(out.b, &kLoc);
-    div_map(out, F_FLEX);
-    div_map(out, F_ITEMS_CENTER);
-    DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, out.b, spacing(4));
-    memcpy(out.b, t.b, kDiv);
-}
-
 void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action) {
     ButtonBuf btn;
     SStr l = sstr(label);
@@ -689,7 +1120,8 @@ void add_button(DivBuf& parent, const char* id, const char* label, uint64_t acti
 // Button style fields (written after Button::new, as Phoenix's own call sites do): variant byte,
 // scale byte, icon u16 (0xffff none). Linux and macOS offsets from the patcher (fields
 // ui_button_variant, ui_button_scale, ui_button_icon; read_button_styles); without them buttons
-// keep Phoenix's defaults. Only Linux and macOS read them (read_button_styles).
+// keep Phoenix's defaults. Linux and macOS read them (read_button_styles); Windows checks the
+// offsets of its builds on a fresh Button (probe_button_styles).
 int64_t g_btn_variant = -1, g_btn_scale = -1, g_btn_icon = -1;
 // Variants seen on 2.0.101686 (Linux): 0 primary, 1 secondary (grey), 2 critical, 4 positive,
 // 8 ghost (icon only, no background). Scale 1 = small, 2 = medium (default). macOS 2.0.101652:
@@ -697,6 +1129,31 @@ int64_t g_btn_variant = -1, g_btn_scale = -1, g_btn_icon = -1;
 enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
+#ifdef _WIN32
+// Windows has no style fields in the map: the offsets Button::new writes on 2.0.101321 and
+// 2.0.101652 (`mov word [rax+0x312], 0xffff` no icon, `mov [rax+0x325], 2` medium,
+// `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652, where the call sites were checked).
+// Used only when a fresh Button shows exactly those defaults there; otherwise text buttons, as before.
+void probe_button_styles() {
+    const int64_t variant = 0x32c, scale = 0x325, icon = 0x312;
+    if ((size_t)variant + 2 > kButton) return;
+    ButtonBuf b;
+    memset(b.b, 0xcc, sizeof b.b);
+    SStr l = sstr("");
+    fn<BtnNew>(F_BTN_NEW)(b.b, "cinder-probe", 12, &l);
+    uint16_t ic;
+    memcpy(&ic, b.b + icon, 2);
+    if (ic != 0xffff || b.b[scale] != 2 || b.b[variant] != 0) {
+        vp_log("native page: Button is not laid out as expected, text buttons");
+        return;
+    }
+    g_btn_variant = variant;
+    g_btn_scale = scale;
+    g_btn_icon = icon;
+    vp_log("native page: button styles on (variant +%#llx, scale +%#llx, icon +%#llx)", (long long)variant,
+           (long long)scale, (long long)icon);
+}
+#endif
 void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action, BtnStyle st) {
     ButtonBuf btn;
     if (st.fallback && (st.icon < 0 || g_btn_icon <= 0)) label = st.fallback;   // no icons: a text button
@@ -989,14 +1446,19 @@ void section(DivBuf& sec, const char* name) {
     add_label(sec, name, 16, 600, g_look.text);
 }
 
-// The line between sections, with 20px above and below.
-void divider(DivBuf& root) {
-    space(root, 20);
+// A thin full-width line (Vencord's Divider).
+void rule(DivBuf& parent) {
     DivBuf d;
     fn<DivNew>(F_DIV)(d.b, &kLoc);
     if (uint8_t* S = style_of(d)) put_len(S + kHeight, 0, 1.0f);
     st_box(d, g_look.line, 0, -1, -1);
-    add_div(root, d);
+    add_div(parent, d);
+}
+
+// The line between sections, with 20px above and below.
+void divider(DivBuf& root) {
+    space(root, 20);
+    rule(root);
     space(root, 20);
 }
 
@@ -1329,101 +1791,451 @@ bool contains_ci(const char* hay, const std::string& needle) {
 
 void build_themes(DivBuf& root, bool own_page);
 
-// Grey buttons with icons in an outlined box (Vencord's Quick Actions).
+// Vencord's Quick Actions: a card holding a grid of grey pills (icon and label), three to a row
+// and each as wide as its column. The pills are Phoenix's secondary buttons, so their colours,
+// hover and press are Phoenix's own (Vencord's pill is the secondary control colour too).
 struct QuickAction { const char* id; const char* label; const char* icon; uint64_t act; };
-void quick_actions(DivBuf& parent, std::initializer_list<QuickAction> list) {
-    DivBuf c, r;
-    card(c, 8, 0);
-    hrow(r, 8);
-    for (const QuickAction& q : list) add_button(r, q.id, q.label, q.act, {BV_SECONDARY, -1, phoenix_icon(q.icon)});
-    add_div(c, r);
+void quick_actions(DivBuf& parent, const std::vector<QuickAction>& list) {
+    size_t cols = (std::min)(list.size(), (size_t)3);
+    if (!cols) return;
+    DivBuf c;
+    card(c, 8, 8);
+    for (size_t k = 0; k < list.size(); k += cols) {
+        DivBuf r;
+        hrow(r, 8);
+        st_stretch(r);
+        for (size_t j = 0; j < cols; j++) {
+            if (k + j >= list.size()) { grid_filler(r); continue; }
+            const QuickAction& q = list[k + j];
+            DivBuf cell;   // the column; the button is stretched across it
+            column(cell, 0);
+            st_grow(cell);
+            st_stretch(cell);
+            add_button(cell, q.id, q.label, q.act, {BV_SECONDARY, -1, phoenix_icon(q.icon)});
+            add_div(r, cell);
+        }
+        add_div(c, r);
+    }
     add_div(parent, c);
 }
 
-void build_backup(DivBuf& root) {
+std::string backup_status() {
 #ifdef __APPLE__
-    // macOS: plain rows. The styled cards below are not checked on macOS yet (docs/mac-ui-abi.md).
-    add_text(root, "Backup & Restore");
-    add_text(root, "Import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.");
-    add_text(root, "Importing a settings file will overwrite your current settings.");
-    add_text(root, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.");
-    DivBuf r;
-    row(r);
-    add_button(r, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0));
-    add_button(r, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1));
-    add_div(root, r);
-    std::string st = mac_backup_status();   // platform/mac/backup_mac.mm
-    if (!st.empty()) add_text(root, pooled(st));
+    return mac_backup_status();   // platform/mac/backup_mac.mm
 #else
+    std::lock_guard<std::mutex> lk(g_backup_mu);
+    return g_backup_status;
+#endif
+}
+
+// Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
+// (it borrows Phoenix's three staff pages, two on macOS).
+void build_backup(DivBuf& root) {
     DivBuf sec;
     section(sec, "Backup & Restore");
     info_card(sec, "Warning", {"Importing a settings file will overwrite your current settings."}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup can be imported too: plugins with the same name get its settings.", 14, 0, g_look.text);
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
+              14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
     {
         DivBuf l;
         stack(l, 2);
-        for (const char* t : {"\xE2\x80\x94 Plugin Settings", "\xE2\x80\x94 Enabled Themes", "\xE2\x80\x94 Notification Style"})
-            add_label(l, t, 14, 0, g_look.text);
+        add_label(l, "\xE2\x80\x94 Plugin Settings", 14, 0, g_look.text);
+        if (themes_ready()) add_label(l, "\xE2\x80\x94 Enabled Themes", 14, 0, g_look.text);
+        add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
-    space(sec, 8);
+    space(sec, 4);
     DivBuf b;
-    hrow(b, 16);
-    add_button(b, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0));
-    add_button(b, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1));
+    hrow(b, 8);
+    add_button(b, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0), {BV_PRIMARY, BS_SMALL});
+    add_button(b, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1), {BV_PRIMARY, BS_SMALL});
     add_div(sec, b);
-    std::string st;
-    { std::lock_guard<std::mutex> lk(g_backup_mu); st = g_backup_status; }
+    std::string st = backup_status();
     if (!st.empty()) add_label(sec, pooled(st), 14, 0, g_look.muted);
     add_div(root, sec);
-#endif
 }
 
 std::atomic<bool> g_themes_inline{false};
 std::atomic<bool> g_staff_visible{false};
 
-void build_cinder(DivBuf& root) {
-#ifdef __APPLE__
-    // macOS: plain buttons (platform/mac/backup_mac.mm opens the folders in Finder).
-    {
-        DivBuf r;
-        row(r);
-        add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
-        add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
-        add_div(root, r);
+// Vencord's "Settings" section: its core switches, as rows (title and description on the left,
+// the switch on the right) with a thin line between them. Cinder's core settings: NoTrack's
+// "Block Discord Analytics" (Vencord shows the same option here) and, for accounts that see
+// Discord's staff pages, keeping Experiments.
+void build_core_settings(DivBuf& root) {
+    struct Row { const char* id; bool on; const char* title; const char* desc; uint64_t act; };
+    std::vector<Row> rows;
+    const auto& ps = cinder_plugins();
+    for (size_t i = 0; i < ps.size(); i++) {
+        if (strcmp(ps[i].name, "NoTrack") != 0) continue;
+        for (size_t k = 0; k < ps[i].options.size(); k++) {
+            const PluginOption& o = ps[i].options[k];
+            if (strcmp(o.key, "disableAnalytics") != 0 || o.type != OptionType::Boolean) continue;
+            nlohmann::json v = option_value(ps[i], o);
+            rows.push_back({"cinder-core-analytics", v.is_boolean() && v.get<bool>(), "Block Discord Analytics", o.description,
+                            action(K_BOOL, i, k)});
+        }
     }
-#else   // folders open through the shell (Windows) or xdg-open (Linux)
+    if (g_staff_visible)
+        rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
+                        "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
+                        action(K_KEEP_STAFF)});
+    DivBuf sec;
+    section(sec, "Settings");
+    add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
+    space(sec, 8);
+    for (size_t r = 0; r < rows.size(); r++) {
+        if (r) { space(sec, 8); rule(sec); space(sec, 8); }
+        add_switch(sec, rows[r].id, rows[r].on, rows[r].title, rows[r].desc, rows[r].act);
+    }
+    add_div(root, sec);
+}
+
+// Vencord's Notifications section. Of Vencord's notification settings only the style does
+// anything in Cinder (in-app notifications are Phoenix's toasts, which place and time themselves),
+// so it is shown here instead of behind a "Notification Settings" modal.
+void build_notifications(DivBuf& root) {
+    DivBuf sec;
+    section(sec, "Notifications");
+    add_label(sec, "Settings for notifications sent by Cinder. This does NOT include Discord notifications (messages, etc).",
+              14, 0, g_look.text);
+    space(sec, 4);
+    add_label(sec, "Notification Style", 15, 600, g_look.text);
+    add_label(sec, "Some plugins may show you notifications. Desktop notifications are your system's own (like when you get a ping); Cinder notifications are Discord's in-app toasts.",
+              14, 0, g_look.muted);
+    select_box(sec, 1.0f, true, "cinder-notif-style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
+               action(K_NOTIF_STYLE));
+    add_div(root, sec);
+}
+
+// The Cinder mark (installer/build.py draw_icon: an ember flame in three layers), as SVG paths in
+// its 256-unit square; drawn with the inline icon painter, one tinted layer at a time.
+const char* const kFlamePaths[3] = {
+    // outer
+    "M128 36 132 41 136 45 140 50 144 55 148 59 151 64 155 69 158 73 161 78 165 82 168 87 170 92 173 "
+    "96 176 101 178 106 181 110 183 115 185 120 187 124 189 129 190 134 192 138 193 143 194 148 195 "
+    "152 196 157 196 162 197 166 196 171 196 176 195 180 194 185 193 189 190 194 188 199 184 203 179 "
+    "208 173 213 165 217 153 222 103 222 91 217 83 213 77 208 72 203 68 199 66 194 63 189 62 185 61 "
+    "180 60 176 60 171 59 166 60 162 60 157 61 152 62 148 63 143 64 138 66 134 67 129 69 124 71 120 "
+    "73 115 75 110 78 106 80 101 83 96 86 92 88 87 91 82 95 78 98 73 101 69 105 64 108 59 112 55 116 "
+    "50 120 45 124 41Z",
+    // middle
+    "M128 100 130 103 133 106 135 109 137 111 139 114 141 117 143 120 145 123 147 126 149 128 150 131 "
+    "152 134 153 137 155 140 156 143 158 146 159 148 160 151 161 154 162 157 163 160 164 163 165 166 "
+    "165 168 166 171 166 174 167 177 167 180 167 183 166 186 166 188 165 191 164 194 163 197 162 200 "
+    "160 203 157 205 154 208 149 211 142 214 114 214 107 211 102 208 99 205 96 203 94 200 93 197 92 "
+    "194 91 191 90 188 90 186 89 183 89 180 89 177 90 174 90 171 91 168 91 166 92 163 93 160 94 157 "
+    "95 154 96 151 97 148 98 146 100 143 101 140 103 137 104 134 106 131 107 128 109 126 111 123 113 "
+    "120 115 117 117 114 119 111 121 109 123 106 126 103Z",
+    // core
+    "M128 150 129 151 130 153 131 154 132 156 133 157 134 159 135 160 136 162 137 163 137 164 138 166 "
+    "139 167 140 169 140 170 141 172 141 173 142 175 143 176 143 178 144 179 144 180 144 182 145 183 "
+    "145 185 145 186 145 188 146 189 146 191 146 192 145 194 145 195 145 196 145 198 144 199 143 201 "
+    "142 202 141 204 140 205 138 207 134 208 122 208 118 207 116 205 115 204 114 202 113 201 112 199 "
+    "111 198 111 196 111 195 111 194 110 192 110 191 110 189 111 188 111 186 111 185 111 183 112 182 "
+    "112 180 112 179 113 178 113 176 114 175 115 173 115 172 116 170 116 169 117 167 118 166 119 164 "
+    "119 163 120 162 121 160 122 159 123 157 124 156 125 154 126 153 127 151Z",
+};
+
+const uint32_t kFlameColours[3] = {0xf26b2aff, 0xffbe5aff, 0xffecb4ff};   // as the installer's icon
+
+// The flame in a dark disc (Vencord's card image sits in a 100px circle). Each layer is an inline
+// icon marker (core/inline_icons.h) in a label of its own; the three labels are laid over each
+// other, centred in the disc, so their markers (and the icons painted there) line up. Without
+// the full element style (macOS before its layout is checked) only the outer flame is drawn;
+// without the icon painter there is no image at all.
+void cinder_mark(DivBuf& parent) {
+    std::string marks[3];
+    for (int i = 0; i < 3; i++) {
+        std::string svg = std::string("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"30 30 196 196\"><path d=\"") +
+                          kFlamePaths[i] + "\"/></svg>";
+        marks[i] = inline_icon_marker("", svg, kFlameColours[i], 60);
+        if (marks[i].empty()) return;
+    }
+#ifdef __APPLE__
+    if (!native_tree_style_ok()) {   // a plain label with the outer flame
+        add_label(parent, pooled(marks[0]), 48, 0, kFlameColours[0]);
+        return;
+    }
+#endif
+    DivBuf disc;
+    hrow(disc, 0);
+    st_no_shrink(disc);
+    uint8_t* S = style_of(disc);
+    if (!S) return;   // not reached: Div::new always gives a style
+    st_width(disc, 96, false);
+    put_len(S + kHeight, 0, 96.0f);
+    st_box(disc, 0x1e1f22ff, 48, -1, -1);
+    S[kPosition] = 0;   // relative: the layers are placed against it
+    for (int i = 0; i < 3; i++) {
+        DivBuf layer;
+        hrow(layer, 0);
+        if (uint8_t* L = style_of(layer)) {
+            L[kPosition] = 1;
+            for (int e = 0; e < 4; e++) put_len(L + kInset + e * 8, 0, 0.0f);
+            L[kJustify] = 4;      // centre
+            L[kAlignItems] = 4;
+        }
+        add_label(layer, pooled(marks[i]), 48, 0, kFlameColours[i]);
+        add_div(disc, layer);
+    }
+    add_div(parent, disc);
+}
+
+// Vencord's "Support the Project" card at the top of its tab (SpecialCard: a coloured card, title
+// and text on the left, a round image on the right, a button), as a Cinder card: no donations,
+// the button opens Cinder's repository.
+std::string path_text(const std::filesystem::path& p) {
+#ifdef _WIN32
+    std::wstring w = p.wstring();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? n : 0, '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), out.data(), n, nullptr, nullptr);
+    return out;
+#elif defined(__APPLE__)
+    return p.string();
+#else
+    return cinder_utf8(p.wstring());
+#endif
+}
+
+// "Made with ♥ by Inimi, nathan, Ray and SoulThread": each name opens that person's card.
+void credits_line(DivBuf& parent, uint32_t text) {
+    DivBuf row;
+    hrow(row, 0);
+    add_label(row, "Made with \xe2\x99\xa5 by ", 14, 0, text);
+    int hover = g_link_hover.load();
+    for (size_t i = 0; i < kCreditCount; i++) {
+        if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
+#ifdef __linux__
+        // No press listener for plain text checked on Linux: Phoenix's ghost button instead.
+        add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
+                   action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
+        continue;
+#endif
+        DivBuf link;
+        column(link, 0);
+        add_text(link, kCredits[i].name);
+        st_text(link, 14, 700, hover == (int)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
+        ui_inject_add_press(link.b, kPressTag | i);
+        ui_inject_add_hover(link.b, kPressTag | i);
+        if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
+        add_div(row, link);
+    }
+    add_div(parent, row);
+}
+
+// A Cinder modal (Vencord's ModalRoot): a title and close button, a line, the body (scrolling when
+// `scroll`), and a footer row of equal buttons pinned below it.
+struct FooterButton { const char* id; const char* label; int variant; const char* icon; uint64_t act; };
+void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint64_t close, float width, bool tall,
+                  const std::function<void(DivBuf&)>& body, const std::vector<FooterButton>& footer, bool scroll = true) {
+    column(root, 0);
+    st_box(root, themes_token(g_app, "background-surface-high", 0x393a41ff), 12, -1, -1);
+    st_border(root, g_look.line);
+    st_width(root, width, false);
+    if (uint8_t* S = style_of(root)) {
+        float vh = viewport_height(g_window);
+        float h = vh > 0 ? (std::max)(240.0f, vh - 96.0f) : 640.0f;
+        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f));
+        else put_len(S + kMaxHeight, 0, h);
+        S[kOverflowX] = 2;
+        S[kOverflowY] = 2;
+    }
+    DivBuf head, name, line, b, area;
+    hrow(head, 8);
+    st_box(head, 0, 0, 16, 24);
+    st_no_shrink(head);
+    stack(name, 0);
+    st_grow(name);
+    add_label(name, title, 20, 700, g_look.text);
+    add_div(head, name);
+    icon_action(head, pooled("cinder-close-" + key), "XLarge", "Close", close);
+    add_div(root, head);
+    rule(root);
+    stack(b, 12);
+    st_box(b, 0, 0, 16, 24);
+    if (scroll) {
+        ScrollState& s = g_scrolls[key];
+        st_scroll_tracked(b, pooled("cinder-modal-" + key), s);
+        body(b);
+        scroll_area(area, b, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
+        st_grow(area);
+        add_div(root, area);
+    } else {
+        body(b);
+        add_div(root, b);
+    }
+    if (footer.empty()) return;
+    rule(root);
+    DivBuf foot;
+    hrow(foot, 12);
+    st_stretch(foot);
+    st_box(foot, 0, 0, 16, 24);
+    st_no_shrink(foot);
+    for (const auto& f : footer) {
+        DivBuf cell;
+        column(cell, 0);
+        st_grow(cell);
+        st_stretch(cell);
+        add_button(cell, f.id, f.label, f.act, {f.variant, -1, f.icon ? phoenix_icon(f.icon) : -1});
+        add_div(foot, cell);
+    }
+    add_div(root, foot);
+}
+
+// Vencord's Notification Log: a card per notification, newest first. The title (the plugin's
+// name, mostly) in capitals, the text under it, a close button to drop that one and the time.
+void notif_modal(DivBuf& root) {
+    std::vector<NotifEntry> list = notif_snapshot();
+    cinder_modal(root, kNotifModal, "Notification Log", action(K_MODAL_CLOSE, 0, M_NOTIFS), 720, true, [&](DivBuf& b) {
+        if (list.empty()) {
+            space(b, 24);
+            add_label(b, "No notifications yet.", 16, 600, g_look.text);
+            add_label(b, "Notifications from plugins show up here, and stay until you clear them.", 14, 0, g_look.muted);
+            return;
+        }
+        uint32_t bg = themes_token(g_app, "background-base-lower", 0x2b2d31ff);
+        for (const auto& n : list) {
+            DivBuf c, text, side, top;
+            hrow(c, 16);
+            st_stretch(c);
+            st_box(c, bg, 8, 20, 24);
+            stack(text, 4);
+            st_grow(text);
+            std::string title = n.title.empty() ? "Cinder" : n.title;
+            for (auto& ch : title) ch = (char)toupper((unsigned char)ch);
+            add_label(text, pooled(title), 14, 700, g_look.text);
+            if (!n.body.empty()) add_label(text, pooled(n.body), 14, 0, g_look.text);
+            add_div(c, text);
+            column(side, 0);
+            st_no_shrink(side);
+            st_justify_between(side);
+            if (uint8_t* S = style_of(side)) S[kAlignItems] = 3;   // flex-end: the right edge
+            icon_action(side, pooled("cinder-notif-x-" + std::to_string(n.id)), "XLarge", "Remove", action(K_NOTIF_DEL, n.id));
+            add_label(side, pooled(notif_time(n.ts)), 12, 0, g_look.muted);
+            add_div(c, side);
+            add_div(b, c);
+        }
+    }, {{"cinder-notif-settings", "Notification Settings", BV_PRIMARY, nullptr, action(K_MODAL_CLOSE, 0, M_NOTIFS)},
+        {"cinder-notif-clear", "Clear Notification Log", 2 /* critical */, nullptr, action(K_NOTIF_CLEAR)}});
+}
+
+// Cinder Logs: the end of vpcore.log, oldest first, opened at the newest line.
+void logs_modal(DivBuf& root) {
+    std::vector<std::string> lines = logv_snapshot();
+    cinder_modal(root, kLogsModal, "Cinder Logs", action(K_MODAL_CLOSE, 0, M_LOGS), 900, true, [&](DivBuf& b) {
+        if (lines.empty()) { add_label(b, "The log is empty, or could not be read.", 14, 0, g_look.muted); return; }
+        DivBuf l;
+        stack(l, 2);
+        // Oldest first, scrolled to the end, needs Cinder's own scroll handle (Linux has it: field
+        // ui_scroll_handle). Without one the list starts at the top, so it is newest first instead.
+        bool at_end = kScrollHandle && g_scroll_new;
+        add_label(l, pooled("Last " + std::to_string(lines.size()) + " lines of " + path_text(log_path()) +
+                            (at_end ? "" : ", newest first") + " (tokens are hidden)"), 12, 0, g_look.muted);
+        if (at_end) for (const auto& s : lines) add_label(l, pooled(s), 12, 0, g_look.text);
+        else for (auto it = lines.rbegin(); it != lines.rend(); ++it) add_label(l, pooled(*it), 12, 0, g_look.text);
+        add_div(b, l);
+    }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
+        {"cinder-logs-copy", "Copy", BV_SECONDARY, "Copy", action(K_LOG_COPY)},
+        {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
+    // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
+    ScrollState& s = g_scrolls[kLogsModal];
+    int left;
+    {
+        std::lock_guard<std::mutex> lk(g_logv_mu);
+        left = g_logv_bottom;
+        if (left > 0) g_logv_bottom--;
+    }
+    float v[3];
+    if (left > 0 && kScrollHandle && scroll_read(s.h, v)) {
+        if (v[2] > 0) {
+            uint8_t* off = *(uint8_t**)(s.h + 0x40);
+            float y = -v[2];
+            memcpy(off + 0x1c, &y, 4);
+        }
+        native_page_request_redraw();
+    }
+}
+
+// A credit's card: who, their role, and their Discord profile, GitHub and website.
+void credit_modal(DivBuf& root, size_t i) {
+    const Credit& c = kCredits[i];
+    std::vector<FooterButton> buttons;
+    // No "View Profile": Phoenix's profile request grew on 2.0.101652 (user_profile_open copies
+    // 0x68 bytes, kinds renumbered; Cinder's 0x48-byte kind 2 faults there) and Cinder has no way
+    // to open a DM. nav_open_user_profile stays for when the new request layout is known.
+    if (c.github) buttons.push_back({pooled(std::string("cinder-credit-gh-") + c.name), "GitHub", BV_PRIMARY, "LinkExternalSmall", action(K_LINK, i, 0)});
+    if (c.website) buttons.push_back({pooled(std::string("cinder-credit-web-") + c.name), "Website", BV_SECONDARY, "GlobeEarth", action(K_LINK, i, 1)});
+    cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {
+        DivBuf row, who;
+        hrow(row, 16);
+        DivBuf disc;   // the initial in a flame-coloured disc
+        hrow(disc, 0);
+        st_no_shrink(disc);
+        st_width(disc, 56, false);
+        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
+        st_box(disc, 0xf6a874ff, 28, -1, -1);
+        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, 0x1b0d05ff);
+        add_div(row, disc);
+        stack(who, 2);
+        st_grow(who);
+        add_label(who, c.name, 18, 700, g_look.text);
+        add_label(who, pooled(std::string(c.role) + (c.github ? std::string(" \xc2\xb7 github.com/") + c.github : std::string())), 14, 0, g_look.muted);
+        add_div(row, who);
+        add_div(b, row);
+    }, buttons, false);
+}
+
+void cinder_banner(DivBuf& root) {
+    DivBuf box, main;
+    hrow(box, 16);
+    st_box(box, 0xf6a874ff, 8, 16, 24);
+    stack(main, 8);
+    st_grow(main);
+    add_label(main, "Thanks for using Cinder!", 17, 700, 0x1b0d05ff);
+    add_label(main, "Cinder brings Vencord's plugins to Discord's new desktop app. It's free and open source: if something breaks or you have an idea, the code and the issues are on GitHub (View Source Code below).",
+              14, 0, 0x2a1609ff);
+    space(main, 4);
+    credits_line(main, 0x2a1609ff);
+    add_div(box, main);
+    cinder_mark(box);
+    add_div(root, box);
+}
+
+// The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
+// a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
+// own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
+void build_cinder(DivBuf& root) {
+    cinder_banner(root);
+    space(root, 20);
     {
         DivBuf sec;
         section(sec, "Quick Actions");
-        quick_actions(sec, {{"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)},
-                            {"cinder-open-userplugins", "Open User Plugins Folder", "Folder", action(K_OPEN, 0, 1)}});
+        // Vencord's order (it has Edit QuickCSS too: Phoenix has no CSS). The log viewers are
+        // modals, so they need Phoenix's modal layer (not on macOS yet); Relaunch needs a way back
+        // with Cinder (relaunch_possible). Folders open through the shell (Windows), xdg-open
+        // (Linux) or Finder (macOS).
+        std::vector<QuickAction> qa;
+        if (modal_ready()) {
+            qa.push_back({"cinder-notif-log", "Notification Log", "Bell", action(K_MODAL, 0, M_NOTIFS)});
+            qa.push_back({"cinder-logs", "Cinder Logs", "ClipboardList", action(K_MODAL, 0, M_LOGS)});
+        }
+        if (relaunch_possible()) qa.push_back({"cinder-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)});
+        qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
+        qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
+        qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
+        quick_actions(sec, qa);
         add_div(root, sec);
     }
     divider(root);
-#endif
-    if (g_staff_visible) {
-        DivBuf sec;
-        section(sec, "Settings");
-        add_switch(sec, "cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
-                   "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
-                   action(K_KEEP_STAFF));
-        add_div(root, sec);
-    }
+    build_core_settings(root);
     divider(root);
-    {
-        DivBuf sec;
-        section(sec, "Notifications");
-        add_label(sec, "Settings for notifications sent by Cinder. This does NOT include Discord notifications (messages, etc).",
-                  14, 0, g_look.text);
-        select_box(sec, 0.5f, true, "cinder-notif-style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
-                   action(K_NOTIF_STYLE));
-        add_div(root, sec);
-    }
+    build_notifications(root);
     if (g_themes_inline) { divider(root); build_themes(root, false); }
     divider(root);
     build_backup(root);
@@ -1902,6 +2714,9 @@ bool native_page_init(uint8_t* exe) {
 #endif
     g_set_value_vtable = find_set_value_vtable(exe);
     if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
+#ifdef _WIN32
+    probe_button_styles();
+#endif
     g_token_off = g_fn[F_WNDPROC] ? find_token_offset((const uint8_t*)g_fn[F_WNDPROC]) : 0;
     vp_log("native page: ready (redraw token at +%#x)", g_token_off);
     g_ready = true;
@@ -2089,6 +2904,18 @@ bool native_page_build(int page, void* out, void* window, void* cx) {
 
 namespace {
 bool build_modal(const std::string& key, void* out) {
+    bool notifs = key == kNotifModal, logs = key == kLogsModal;
+    size_t credit = kCreditCount;
+    if (key.compare(0, sizeof kCreditPrefix - 1, kCreditPrefix) == 0) credit = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
+    if (notifs || logs || credit < kCreditCount) {
+        read_look(g_app);
+        DivBuf root;
+        if (notifs) notif_modal(root);
+        else if (logs) logs_modal(root);
+        else credit_modal(root, credit);
+        fn<DivIntoAny>(F_DIV_INTO_ANY)(out, root.b);
+        return true;
+    }
     if (key.compare(0, 7, "plugin:") != 0) return false;
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
@@ -2110,6 +2937,50 @@ bool build_modal_guarded(const std::string& key, void* out, DWORD* code) {
     return false;   // not reached; the Linux SEH_EXCEPT is an else-if
 }
 }  // namespace
+
+// JS (Settings' showNotification, @api/Notifications): a notification for the Notification Log,
+// {title, body, timestamp} as JSON; the log keeps the newest `limit`.
+void cinder_notif_log_add(const std::string& json, int limit) {
+    nlohmann::json e = nlohmann::json::parse(json, nullptr, false);
+    if (!e.is_object()) return;
+    NotifEntry n;
+    if (e.contains("title") && e["title"].is_string()) n.title = e["title"].get<std::string>();
+    if (e.contains("body") && e["body"].is_string()) n.body = e["body"].get<std::string>();
+    n.ts = e.contains("timestamp") && e["timestamp"].is_number() ? e["timestamp"].get<int64_t>() : (int64_t)time(nullptr) * 1000;
+    {
+        std::lock_guard<std::mutex> lk(g_notif_mu);
+        notif_load_locked();
+        n.id = g_notif_next++;
+        g_notifs.push_front(std::move(n));
+        size_t max = (size_t)(std::max)(0, limit);
+        while (g_notifs.size() > max) g_notifs.pop_back();
+        notif_save_locked();
+    }
+    native_page_request_redraw();
+}
+// The log as Vencord's getNotificationLog returns it (newest first).
+std::string cinder_notif_log_json() {
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_load_locked();
+    return notif_json_locked().dump();
+}
+
+// A press or hover on one of the settings pages' own text links (ui/ui_inject.cpp, macOS
+// platform/mac/ui_inject_mac.cpp, before JS sees it): true when the id was Cinder's.
+bool native_page_press(uint64_t id, int button) {
+    if ((id & kPressMask) != kPressTag) return false;
+    if (button == 0) open_credit((size_t)(id & 0xffff));
+    return true;
+}
+bool native_page_hover(uint64_t id, bool on) {
+    if ((id & kPressMask) != kPressTag) return false;
+    int i = (int)(id & 0xffff);
+    int cur = g_link_hover.load();
+    if (on) g_link_hover = i;
+    else if (cur == i) g_link_hover = -1;
+    if (g_link_hover.load() != cur) native_page_request_redraw();
+    return true;
+}
 
 // A native modal body for key (ui/modal.cpp's render): "plugin:<name>" is that plugin's settings.
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app) {
@@ -2147,6 +3018,14 @@ bool native_page_modal_scroll_stale() {
 
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
+    if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
+        if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
+            it->second.live = false;
+            uint8_t* off = *(uint8_t**)(it->second.h + 0x40);
+            if (*(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);
+        }
+        return;
+    }
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
         if (key != modal_key(ps[i])) continue;

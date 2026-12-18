@@ -187,7 +187,7 @@ constexpr uint8_t kButtonLeft = 2, kButtonRight = 3;
 void on_press(void* data, const uint8_t* ev, uint32_t phase, const void* hitbox, void* window, uint8_t* app) {
     if (phase & 1) return;   // Bubble = 0, as Phoenix's own listeners (`tbnz w2, #0, skip`)
     uint8_t button = 0;
-    if (!g_click || !mac_safe_read(&button, ev + kEvButton, 1)) return;
+    if (!mac_safe_read(&button, ev + kEvButton, 1)) return;
     if (button != kButtonLeft && button != kButtonRight) return;
     static thread_local bool armed = mac_guard_thread();
     (void)armed;
@@ -196,7 +196,11 @@ void on_press(void* data, const uint8_t* ev, uint32_t phase, const void* hitbox,
     uint64_t id = (uint64_t)(uintptr_t)data;
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 5) vp_log("ui: press on plugin element %llu (button %u)", (unsigned long long)id, button);
-    g_click(id, button == kButtonLeft ? 0 : 2);
+    // The settings pages' own links (ui/native_page.cpp) first, then JS.
+    if (!native_page_press(id, button == kButtonLeft ? 0 : 2)) {
+        if (!g_click) return;
+        g_click(id, button == kButtonLeft ? 0 : 2);
+    }
     app[g_propagate] = 0;   // cx.stop_propagation()
 }
 void noop_drop(void*) {}
@@ -211,7 +215,7 @@ const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (voi
 int64_t g_mouse_move = -1;
 std::unordered_map<uint64_t, bool> g_hover_state;
 void on_move(void* data, const uint8_t*, uint32_t phase, const void* hitbox, void* window, uint8_t*) {
-    if (phase & 1 || !g_click) return;
+    if (phase & 1) return;
     static thread_local bool armed = mac_guard_thread();
     (void)armed;
     bool hovered = false;
@@ -223,6 +227,7 @@ void on_move(void* data, const uint8_t*, uint32_t phase, const void* hitbox, voi
     g_hover_state[id] = hovered;
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 4) vp_log("ui: hover %s plugin element %llu", hovered ? "on" : "off", (unsigned long long)id);
+    if (native_page_hover(id, hovered) || !g_click) return;
     g_click(id, hovered ? 3 : 4);
 }
 const void* const kMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&on_move, (void*)&on_move, (void*)&on_move};

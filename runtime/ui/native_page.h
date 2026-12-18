@@ -1,6 +1,7 @@
 #pragma once
 // Cinder's settings pages built from Phoenix's own GPUI widgets (ui/native_page.cpp).
 #include <cstdint>
+#include <string>
 
 // Checks every Phoenix function the pages use against this build. False: native pages stay off.
 bool native_page_init(uint8_t* exe_base);
@@ -37,3 +38,12 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
 // horizontal: [node any] side by side (items centred) instead of stacked.
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
                       bool horizontal = false);
+
+// The settings pages' own text links (the credits): ui_inject's press and hover listeners offer
+// each event here first; true when the id was one of them (then JS does not see it).
+bool native_page_press(uint64_t id, int button);
+bool native_page_hover(uint64_t id, bool on);
+// The Notification Log (core/js.cpp for @api/Notifications): add one ({title, body, timestamp}
+// JSON), keeping the newest `limit`; the log as JSON, newest first.
+void cinder_notif_log_add(const std::string& json, int limit);
+std::string cinder_notif_log_json();
