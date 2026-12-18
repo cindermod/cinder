@@ -5,8 +5,11 @@ libcinder.so's constructor checks CINDER_TARGET against /proc/self/exe, so the
 helper processes Phoenix spawns stay unmodded, and removes itself from the
 environment they inherit.
 
-Cinder uses a Phoenix install the user already has; it never downloads Phoenix and never touches
-Discord's access gate.
+This script uses a Phoenix install the user already has; it never downloads Phoenix and never
+touches Discord's access gate. install/install.sh (the one-line installer) can download Phoenix
+from Discord into a folder of its own first, then runs this script with --phoenix and --runtime.
+What install.sh adds besides (a `discord` command, a Cinder menu entry) is listed in
+<data>/installer-undo, which --uninstall works through, so `cinder --uninstall` puts it back too.
 
 Install (from a checkout, after runtime/build.sh; ../install-linux.sh does both):
   python3 linux.py --install [--phoenix PATH] [--dev]
@@ -368,6 +371,17 @@ case "${{1:-}}" in
 esac
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so exec straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
+# A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
+# Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
+if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1
+   CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+fi
+# Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
+# without Cinder. The file names the build and the binary it was paused for.
+if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]; then
+   exec "$bin" "$@"
+fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >>"$data/launcher.log" 2>&1
    case $? in
@@ -414,7 +428,15 @@ def launcher_path(conf=None):
 
 
 def git_version(src):
-    """X.Y.Z+hash from the commit titles (tools/version.py), else git describe."""
+    """X.Y.Z+hash from the commit titles (tools/version.py), else git describe. A release bundle
+    (install.sh's cinder-linux-<arch>.tar.gz) carries it in VERSION instead."""
+    try:
+        with open(os.path.join(src, "VERSION")) as f:
+            v = f.read().strip()
+        if v and not os.path.isdir(os.path.join(src, ".git")):
+            return v
+    except OSError:
+        pass
     tool = os.path.join(src, "tools", "version.py")
     if os.path.isfile(tool):
         try:
@@ -578,10 +600,42 @@ def discord_running(phoenix):
     return False
 
 
+def undo_installer_extras(root):
+    """Works through <root>/installer-undo (written by install/install.sh), last line first:
+      remove<TAB>path<TAB>marker     delete path if it still contains marker (so it is still ours)
+      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now"""
+    path = os.path.join(root, "installer-undo")
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return
+    for line in reversed(lines):
+        parts = line.split("\t")
+        try:
+            if parts[0] == "remove" and len(parts) == 3:
+                target, marker = parts[1], parts[2]
+                if os.path.islink(target) and marker in os.readlink(target):
+                    os.remove(target)
+                    log(f"removed {target}")
+                elif os.path.isfile(target) and marker in open(target, errors="replace").read():
+                    os.remove(target)
+                    log(f"removed {target}")
+            elif parts[0] == "restore" and len(parts) == 3:
+                backup, target = parts[1], parts[2]
+                if os.path.lexists(backup) and not os.path.lexists(target):
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    shutil.move(backup, target)
+                    log(f"restored {target}")
+        except OSError as e:
+            log(f"could not undo {line!r}: {e}")
+    os.remove(path)
+
+
 def uninstall(root, purge, force):
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
+    undo_installer_extras(root)
     remove_desktop(root, desktop_files(conf))
     launcher = launcher_path(conf)
     if os.path.isfile(launcher) and "linux.py --install" in open(launcher).read():
@@ -593,7 +647,7 @@ def uninstall(root, purge, force):
     else:
         for d in ("app", "runtime", "venv", "backup"):
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)
-        for f in ("symbols-cache.json", "linux.json", "launcher.log"):
+        for f in ("symbols-cache.json", "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
             try:
                 os.remove(os.path.join(root, f))
             except OSError:
@@ -606,6 +660,9 @@ def uninstall(root, purge, force):
 def update(root):
     src = load_conf(root).get("source")
     script = os.path.join(src or "", "install-linux.sh")
+    one_line = os.path.join(root, "install.sh")   # saved by install/install.sh (release installs)
+    if not src and os.path.isfile(one_line):
+        os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):
         sys.exit("cinder: the checkout Cinder was installed from is gone; run install-linux.sh from a new one")
     if subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:

@@ -30,6 +30,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
           no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
 
+    app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
+    ported; elsewhere the build goes on and build.json says gate_open: false).
+
     progress(percent, text), if given, is told what the build is doing (for the installer and
     the launcher's window); it is called often, so it must be cheap."""
     step = progress or (lambda pct, text: None)
@@ -54,14 +57,17 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     targets = ["Discord.exe", "discord_media_core.dll"]
     for root, _, files in os.walk(os.path.join(src, "modules")):
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
-    images, all_edits, errors = {}, [], []
+    images, all_edits, errors, soft = {}, [], [], []
     for i, rel in enumerate(targets):
         step(2 + 8 * i // len(targets), f"Reading {os.path.basename(rel)} to find what to patch")
         img = phxpatch.Image(os.path.join(src, rel))
         edits, errs = phxpatch.plan(img, ("app-access",) if app_access else ())
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
-        errors += [(f"{rel}:{n}", e) for n, e in errs]
+        # app_access="auto" (the installer's "open the access gate where Cinder can"): a build the
+        # app-access patch is not ported to still builds, with the gate left as Discord has it.
+        errors += [(f"{rel}:{n}", e) for n, e in errs if not (app_access == "auto" and n == "app-access")]
+        soft += [(f"{rel}:{n}", e) for n, e in errs if app_access == "auto" and n == "app-access"]
     # Symbols depend only on Discord.exe and the patcher: a repair, a reinstall or a runtime-only
     # change reuses them instead of scanning the exe again.
     exe_sha = hashlib.sha256(images["Discord.exe"][0].data).hexdigest()
@@ -93,8 +99,12 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
-    warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
+    warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS] + soft
+    for n, e in soft:
+        print(f"[{n}] not applied, Discord's access gate stays as it is: {e}")
     for n, e in warnings:
+        if (n, e) in soft:
+            continue
         if n == "symbol:client_mods_false":
             print(f"WARNING: {e}")
             continue
@@ -105,6 +115,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         "version": name,
         "runtime": not no_runtime,
         "app_access": app_access,
+        "gate_open": bool(app_access) and not soft,
         "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in syms.items()},
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,

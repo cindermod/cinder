@@ -96,6 +96,37 @@ PRIVACY_URL = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.exte
 WAIT_TEXT = "Waiting for your OK in System Settings"
 WAIT_CANCEL_PATH = os.path.join(CINDER_HOME, "wait-cancel")   # the installer writes it to stop the wait
 WAIT_SECONDS = 600
+# install/install.sh: "paused" holds the Discord build (a.b.c) Cinder waits for a release to support
+# (stock Discord starts for it meanwhile); install.sh is its saved copy, run with --check-update when
+# a Discord build appears that Cinder has not built yet.
+PAUSED_PATH = os.path.join(CINDER_HOME, "paused")
+INSTALL_SH = os.path.join(CINDER_HOME, "install.sh")
+
+
+def is_paused(name, path=None):
+    try:
+        with open(path or PAUSED_PATH, encoding="utf-8") as f:
+            v = f.read().strip()
+    except OSError:
+        return False
+    return bool(v) and name is not None and buildinfo.folder_name(v) == name
+
+
+def check_update(script=None, runner=subprocess.run):
+    """install.sh --check-update --gui: when no Cinder release supports the new Discord build it asks
+    (a dialog) whether to pause Cinder, skip the update or uninstall. Best effort."""
+    script = script or INSTALL_SH
+    if not os.path.isfile(script) or os.environ.get("CINDERLAUNCH_CHECKED"):
+        return
+    log.info("new Discord build: %s --check-update --gui", script)
+    try:
+        r = runner(["/bin/sh", script, "--check-update", "--gui"], stdin=subprocess.DEVNULL,
+                   capture_output=True, text=True, timeout=3600,
+                   env=dict(os.environ, CINDERLAUNCH_CHECKED="1"))
+        for line in (r.stdout + r.stderr).splitlines()[-20:]:
+            log.info("check-update: %s", line)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.error("check-update failed: %s", e)
 BLOCKED_EXIT = 3
 
 
@@ -634,6 +665,14 @@ def launch_checked(a):
                 ask(msg, error=True)
         return 1
     dst = os.path.join(a.out, name)
+    if not os.path.isdir(dst) and not is_paused(name):
+        check_update()   # a Discord build Cinder has not seen: is there a Cinder release for it?
+    if is_paused(name):
+        log.info("Cinder is paused for %s until a release supports it: starting stock Discord", name)
+        report_result("paused", name)
+        if gui:
+            start_stock(a.urls)
+        return 0
     phash = map_hash()
     try:
         reason = "--force" if a.force else check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)

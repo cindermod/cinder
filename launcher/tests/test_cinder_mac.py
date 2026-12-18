@@ -236,6 +236,31 @@ def test_main_waits_only_once(monkeypatch, tmp_path):
     assert cm.main(["--build-only"]) == cm.BLOCKED_EXIT and len(waits) == 1
 
 
+
+def test_paused_names_one_discord_build(tmp_path):
+    p = tmp_path / "paused"
+    assert not cm.is_paused("phoenix-2.0.5", str(p))
+    p.write_text("2.0.5\n")
+    assert cm.is_paused("phoenix-2.0.5", str(p))
+    assert not cm.is_paused("phoenix-2.0.6", str(p))
+
+
+def test_check_update_runs_the_saved_installer_once(tmp_path):
+    script = tmp_path / "install.sh"
+    calls = []
+
+    class R:
+        stdout, stderr = "", ""
+
+    def runner(cmd, **kw):
+        calls.append((cmd, kw["env"].get("CINDERLAUNCH_CHECKED")))
+        return R()
+    cm.check_update(str(tmp_path / "missing.sh"), runner)
+    assert calls == []
+    script.write_text("#")
+    cm.check_update(str(script), runner)
+    assert calls == [(["/bin/sh", str(script), "--check-update", "--gui"], "1")]
+
 if __name__ == "__main__":   # without pytest
     import inspect, pathlib, tempfile
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")
