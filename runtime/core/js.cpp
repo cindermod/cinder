@@ -48,6 +48,7 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
+void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
@@ -715,7 +716,11 @@ JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 void register_plugins() {
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
     cinder_set_key_listener([](int vk, int mods, bool repeat) {
-        post([vk, mods, repeat] { call_cinder("keyDown", {std::to_string(vk), std::to_string(mods), repeat ? "1" : "0"}); });
+        post([vk, mods, repeat] {
+            // Reply / Edit started in onKeyDown come back as {"cmds": [...]}: native runs them.
+            std::string res = call_cinder("keyDown", {std::to_string(vk), std::to_string(mods), repeat ? "1" : "0"});
+            if (!res.empty()) click_actions_run_later(res);
+        });
     });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {

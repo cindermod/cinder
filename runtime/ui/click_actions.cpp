@@ -143,7 +143,9 @@ uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64
     }
 }
 
-void run_commands(const std::string& res, uint64_t id, void* window, void* app) {
+// `any_row`: the commands came from a plugin keybind (click_actions_run_later), not a click on row
+// `id`, so they may name any message of the open channel.
+void run_commands(const std::string& res, uint64_t id, void* window, void* app, bool any_row = false) {
     json r = json::parse(res, nullptr, false);
     if (!r.is_object()) return;
     uint8_t pane[0x20];
@@ -154,7 +156,7 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app) 
         std::string cmd = c.value("cmd", "");
         std::string cid = c.value("id", "");
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
-        if (mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
+        if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
         if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         uintptr_t rc;
         if (cmd == "edit") {
@@ -240,6 +242,27 @@ void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, vo
 }
 const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_move, (void*)&ui_move, (void*)&ui_move};
 
+// Commands from a plugin keybind (QuickReply's Ctrl+Up): onKeyDown runs in JS after the key, outside
+// any of Phoenix's listeners, but Reply and Edit need the window and App a listener gets. So they wait
+// here, a mouse move is posted to the window, and the first message row's mouse-move listener to see it
+// runs them (key_move). They are dropped if no listener runs within 2 s (no message rows on screen).
+std::mutex g_key_mu;
+std::string g_key_cmds;
+ULONGLONG g_key_cmds_at = 0;
+std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
+void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (phase != kPhaseBubble || g_failed) return;
+    std::string res;
+    {
+        std::lock_guard<std::mutex> lk(g_key_mu);
+        if (g_key_cmds.empty()) return;
+        res.swap(g_key_cmds);
+        if (GetTickCount64() - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
+    }
+    run_commands(res, 0, window, app, true);
+}
+const void* const kKeyMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&key_move, (void*)&key_move, (void*)&key_move};
+
 // Plugin elements with onClick (ui/ui_inject.cpp): the closure data is the click id.
 void (*g_ui_press)(uint64_t id, int button, uint64_t clicks) = nullptr;
 // Where the last press on a plugin element was (window coordinates): openContextMenu opens there.
@@ -274,6 +297,7 @@ struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
     g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
+    if (g_key_rows && g_hover_ok) g_push(inter + kMouseMoveList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kKeyMoveVtable);
 }
 bool wrap_guarded(void* sret, uint64_t id) {
     SEH_TRY {
@@ -288,7 +312,12 @@ bool wanted() {
     static ULONGLONG last = 0;
     static bool on = false;
     ULONGLONG now = GetTickCount64();
-    if (now - last > 1000) { last = now; on = cinder_plugin_enabled("MessageClickActions", false); }
+    if (now - last > 1000) {
+        last = now;
+        // QuickReply's Reply / Edit run from a message row's listener too (key_move).
+        g_key_rows = cinder_plugin_enabled("QuickReply", false);
+        on = g_key_rows || cinder_plugin_enabled("MessageClickActions", false);
+    }
     return on;
 }
 
@@ -395,6 +424,31 @@ bool click_actions_install() {
            (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;
     return g_on;
+}
+
+// Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor.
+void click_actions_run_later(const std::string& res) {
+    if (!g_on || g_failed) return;
+    {
+        std::lock_guard<std::mutex> lk(g_key_mu);
+        g_key_cmds = res;
+        g_key_cmds_at = GetTickCount64();
+    }
+#ifdef _WIN32
+    HWND w = GetForegroundWindow();
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
+    POINT pt{};
+    GetCursorPos(&pt);
+    ScreenToClient(w, &pt);
+    // Phoenix skips a move to where the mouse already is, so one pixel over and back.
+    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
+    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+#else
+    vp_log("clicks: keybind commands are not run on this platform yet");
+#endif
 }
 
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
