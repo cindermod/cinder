@@ -669,7 +669,7 @@ function Resolve-Source([string]$Url) {
 
 function Get-Text([string]$Url) {
     $src = Resolve-Source $Url
-    if ($src.file) { return [IO.File]::ReadAllText($src.file) }
+    if ($src.ContainsKey('file')) { return [IO.File]::ReadAllText($src.file) }
     Log "GET $Url"
     $wc = New-Object Net.WebClient
     $wc.Headers['User-Agent'] = 'cinder-install'
@@ -678,7 +678,7 @@ function Get-Text([string]$Url) {
 
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
-    if ($src.file) { return (Get-Item -LiteralPath $src.file).Length }
+    if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
     try {
         $r = [Net.HttpWebRequest]::Create($Url); $r.Method = 'HEAD'; $r.UserAgent = 'cinder-install'
         $resp = $r.GetResponse(); $n = $resp.ContentLength; $resp.Close(); return $n
@@ -691,7 +691,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
     Run-Step $I {
         $src = Resolve-Source $Url
         $in = $null; $resp = $null
-        if ($src.file) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
+        if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
         else {
             Log "GET $Url"
             $req = [Net.HttpWebRequest]::Create($Url); $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true
@@ -1053,11 +1053,11 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
 
-function New-Shortcut([string]$Lnk, [string]$Target, [string]$Args, [string]$WorkDir, [string]$Desc, [string]$Icon) {
-    Act "shortcut $Lnk -> $Target $Args" {
+function New-Shortcut([string]$Lnk, [string]$Target, [string]$LnkArgs, [string]$WorkDir, [string]$Desc, [string]$Icon) {
+    Act "shortcut $Lnk -> $Target $LnkArgs" {
         New-Item -ItemType Directory -Force -Path (Split-Path $Lnk) | Out-Null
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
-        $s.TargetPath = $Target; $s.Arguments = $Args; $s.WorkingDirectory = $WorkDir; $s.Description = $Desc
+        $s.TargetPath = $Target; $s.Arguments = $LnkArgs; $s.WorkingDirectory = $WorkDir; $s.Description = $Desc
         $s.IconLocation = $(if ($Icon) { $Icon } else { "$Target,0" })
         $s.Save()
     }
