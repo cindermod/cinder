@@ -27,16 +27,22 @@
 #include "ui/native_page.h"
 #include <windows.h>
 #include "core/seh.h"
+#ifdef __linux__
+#include "MinHook.h"
+#endif
 #ifdef _WIN32
 #include <wincodec.h>
 #endif
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
 
 extern void vp_log(const char* fmt, ...);
+void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
 
@@ -128,13 +134,26 @@ struct ImgSlot {
 ImgSlot* g_imgs[kSlots];
 std::atomic<int> g_img_count{0};
 
+// One line of laid-out text, as the paint hooks find it.
+struct LineView {
+    const uint8_t* t; size_t n;   // the text
+    uint8_t* ll;                  // LineLayout (in the Arc, past its counts)
+    size_t run_size;              // its shaped runs: 0x20 bytes on Windows, 0x28 on Linux
+    const uint64_t* wraps;        // wrap boundaries {run, glyph}
+    size_t nwraps;
+    uint8_t* druns;               // decoration runs (0x5c each: +0x48 byte length, +0x4c Hsla)
+    size_t ndruns;
+    // Where a row starts on screen: origin x, or the aligned x (Linux, see aligned_x).
+    float (*row_x)(const LineView& v, size_t row, float row_start, void* ctx);
+    void* ctx;
+};
+
 // Colour of the decoration run covering byte `at` of a line.
-bool run_color(uint8_t* line, size_t at, float out[4]) {
-    uint8_t* runs = *(uint8_t**)(line + 0x08);
-    size_t nr = *(size_t*)(line + 0x10), pos = 0;
-    if (!runs || nr > 4096) return false;
-    for (size_t k = 0; k < nr; k++) {
-        uint8_t* r = runs + k * 0x5c;
+bool run_color(const LineView& v, size_t at, float out[4]) {
+    size_t pos = 0;
+    if (!v.druns || v.ndruns > 4096) return false;
+    for (size_t k = 0; k < v.ndruns; k++) {
+        uint8_t* r = v.druns + k * 0x5c;
         pos += *(uint32_t*)(r + 0x48);
         if (at < pos) { memcpy(out, r + 0x4c, 16); return true; }
     }
@@ -142,23 +161,20 @@ bool run_color(uint8_t* line, size_t at, float out[4]) {
 }
 
 // Finds the markers of one line and where they are drawn. y = top of the line's first row.
-int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) {
-    const uint8_t* t; size_t n;
-    if (!smolstr(line + 0x18, &t, &n) || n < 7 || n > 100000) return 0;
+int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
+    const uint8_t* t = v.t;
+    size_t n = v.n;
+    if (!t || n < 7 || n > 100000) return 0;
     if (!memchr(t, 0xE2, n)) return 0;
-    uint8_t* wl = *(uint8_t**)(line + 0x30);
-    if (!wl) return 0;
-    uint8_t* ll = *(uint8_t**)(wl + 0x18);
+    uint8_t* ll = v.ll;
     if (!ll) return 0;
-    ll += 0x10;
     uint8_t* runs = *(uint8_t**)(ll + 0x08);
     size_t nruns = *(size_t*)(ll + 0x10);
     float width = *(float*)(ll + 0x24);
     if (!runs || nruns > 4096) return 0;
-    size_t wcap = *(size_t*)(wl + 0x30);
-    const uint64_t* wraps = wcap < 2 ? (const uint64_t*)(wl + 0x20) : *(const uint64_t**)(wl + 0x20);
-    size_t nwraps = wcap < 2 ? wcap : *(size_t*)(wl + 0x28);
-    if (nwraps > 4096) return 0;
+    const uint64_t* wraps = v.wraps;
+    size_t nwraps = v.nwraps;
+    if (nwraps > 4096 || (nwraps && !wraps)) return 0;
 
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < cap; i++) {
@@ -172,8 +188,8 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         float x0 = -1, x1 = -1, row_x = 0;
         size_t row = 0;
         for (size_t r = 0; r < nruns && x1 < 0; r++) {
-            uint8_t* g = *(uint8_t**)(runs + r * 0x20 + 0x08);
-            size_t ng = *(size_t*)(runs + r * 0x20 + 0x10);
+            uint8_t* g = *(uint8_t**)(runs + r * v.run_size + 0x08);
+            size_t ng = *(size_t*)(runs + r * v.run_size + 0x10);
             if (!g || ng > 100000) return got;
             for (size_t k = 0; k < ng; k++) {
                 const uint8_t* gl = g + k * 0x18;
@@ -192,6 +208,7 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         if (x0 < 0) { i += mlen - 1; continue; }
         if (x1 < 0 || x1 < x0) x1 = width;
         float adv = x1 - x0;
+        float x = v.row_x(v, row, row_x, v.ctx);
         if (img) {
             // Images draw from the marker's top-left at their own size; the element around the
             // marker reserves the room (see the <img> conversion in js/cinder/ui.js). In text
@@ -226,12 +243,14 @@ int collect_line(uint8_t* line, float x, float y, float lh, Draw* out, int cap) 
         d.slot = slot;
         d.img = false;
         memcpy(d.hsla, s->hsla, 16);
-        if (d.hsla[3] == 0 && !run_color(line, i, d.hsla)) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
+        if (d.hsla[3] == 0 && !run_color(v, i, d.hsla)) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         got++;
         i += mlen - 1;
     }
     return got;
 }
+
+float left_x(const LineView&, size_t, float, void* ctx) { return *(const float*)ctx; }
 
 int collect(uint8_t* st, Draw* out, int cap) {
     int got = 0;
@@ -246,8 +265,22 @@ int collect(uint8_t* st, Draw* out, int cap) {
         if (n > 100000) return 0;
         for (size_t i = 0; i < n && got < cap; i++) {
             uint8_t* line = lines + i * 0x38;
-            got += collect_line(line, x, y, lh, out + got, cap - got);
             uint8_t* wl = *(uint8_t**)(line + 0x30);
+            if (wl && *(uint8_t**)(wl + 0x18)) {
+                LineView v{};
+                if (smolstr(line + 0x18, &v.t, &v.n)) {
+                    v.ll = *(uint8_t**)(wl + 0x18) + 0x10;
+                    v.run_size = 0x20;
+                    size_t wcap = *(size_t*)(wl + 0x30);
+                    v.wraps = wcap < 2 ? (const uint64_t*)(wl + 0x20) : *(const uint64_t**)(wl + 0x20);
+                    v.nwraps = wcap < 2 ? wcap : *(size_t*)(wl + 0x28);
+                    v.druns = *(uint8_t**)(line + 0x08);
+                    v.ndruns = *(size_t*)(line + 0x10);
+                    v.row_x = left_x;
+                    v.ctx = &x;
+                    got += collect_line(v, y, lh, out + got, cap - got);
+                }
+            }
             size_t wraps = 0;
             if (wl) { size_t c = *(size_t*)(wl + 0x30); wraps = c < 2 ? c : *(size_t*)(wl + 0x28); }
             y += (float)(wraps + 1) * lh;
@@ -259,6 +292,10 @@ int collect(uint8_t* st, Draw* out, int cap) {
     return got;
 }
 
+#ifdef __linux__
+void paint_line_install();
+#endif
+
 }  // namespace
 
 bool inline_icons_init(uint8_t* exe) {
@@ -268,6 +305,9 @@ bool inline_icons_init(uint8_t* exe) {
     uint8_t* pi = cinder_symbol_opt("paint_image");
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
+#ifdef __linux__
+    paint_line_install();
+#endif
     return p != nullptr;
 }
 
@@ -307,11 +347,9 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
     return std::string(m, sizeof m);
 }
 
-void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
-    if (pass == 1 || !window || !app) return;
-    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
-    Draw draws[32];
-    int n = collect(state, draws, 32);
+namespace {
+
+void paint_draws(const Draw* draws, int n, void* window, void* app) {
     static const float kIdentity[6] = {1, 0, 0, 1, 0, 0};
     for (int i = 0; i < n; i++) {
         if (draws[i].img) {
@@ -345,6 +383,166 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
             vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
         }
     }
+}
+
+#ifdef __linux__
+// Linux: gpui inlines WrappedLine::paint and TextLayout's paint into their callers, so the icons are
+// drawn where every line of text reaches the screen, gpui's paint_line (Phoenix 2.0.101686):
+//   paint_line(rdi Window*, rsi &Args) -> anyhow::Error* (rax). Args:
+//     +0x00 &f32 line height        +0x08 &LineLayout (in the Arc)
+//     +0x10 decoration runs ptr     +0x18 their count (0x5c each, as on Windows)
+//     +0x20 wrap boundaries ptr     +0x28 their count ({run, glyph} usize pairs)
+//     +0x30 &{x, y} origin (top-left of the first row)
+//     +0x38 &Option<f32> align width ({u8 tag, f32}; None: the layout's width)
+//     +0x40 &u8 TextAlign           +0x48 text ptr, +0x50 its length (a plain &str)
+//   LineLayout: runs 0x28 bytes on Linux ({cap, glyphs ptr, len, ..., font id}), glyphs 0x18.
+// Rows of centred or right-aligned text start where gpui's aligned_origin_x puts them (symbol
+// text_align_x); without it, only left-aligned lines get their icons.
+struct LineArgs { float origin_x, align_width; uint8_t align; };
+// wrap: Option<&WrapBoundary>, passed by reference (null: the last row).
+using AlignX = float (*)(uint32_t align, uint8_t* ll, const uint8_t* text, size_t len, const uint64_t* const* wrap,
+                         float origin_x, float align_width, float row_start);
+AlignX g_align_x = nullptr;
+std::atomic<void*> g_app_hint{nullptr};
+
+float aligned_x(const LineView& v, size_t row, float row_start, void* ctx) {
+    const LineArgs* a = (const LineArgs*)ctx;
+    if (a->align == 0 || !g_align_x) return a->origin_x;   // TextAlign::Left: the origin, as gpui returns it
+    const uint64_t* wrap = row < v.nwraps ? v.wraps + row * 2 : nullptr;
+    return g_align_x(a->align, v.ll, v.t, v.n, wrap ? &wrap : nullptr, a->origin_x, a->align_width, row_start);
+}
+
+struct Ret2 { void* a; void* b; };
+using PaintLine = Ret2 (*)(void* window, const uint8_t* args);
+
+// mana rich_text's span painter (rich_text_glyph_runs: rdi = the span, Arc<LineLayout> at +0x20 and
+// its text, a SmolStr, at +0x28) paints through a runs paint that hands paint_line an empty text.
+// The span is kept while its painter runs (UI thread only), so paint_line can match its layout. The
+// detour passes every argument register on (xmm0-7 as doubles) and six stack slots, more than the
+// painter's four.
+using SpanPaint = Ret2 (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+SpanPaint g_span_orig = nullptr;
+const uint8_t* g_span = nullptr;
+
+Ret2 span_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t s1, uint64_t s2,
+               uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, double x0, double x1, double x2, double x3, double x4,
+               double x5, double x6, double x7) {
+    const uint8_t* prev = g_span;
+    g_span = (const uint8_t*)a1;
+    Ret2 r = g_span_orig(a1, a2, a3, a4, a5, a6, s1, s2, s3, s4, s5, s6, x0, x1, x2, x3, x4, x5, x6, x7);
+    g_span = prev;
+    return r;
+}
+PaintLine g_line_orig = nullptr;
+volatile LONG g_line_logged = 0;
+
+void paint_line_icons(void* window, const uint8_t* a) {
+    void* app = g_app_hint.load(std::memory_order_relaxed);
+    if (!app) {
+        app = modal_app();
+        if (!app) return;
+        g_app_hint.store(app, std::memory_order_relaxed);
+    }
+    // Cheap reject first, outside the fault guard: paint_line reads these fields itself.
+    const uint8_t* t0 = *(const uint8_t* const*)(a + 0x48);
+    size_t n0 = *(const size_t*)(a + 0x50);
+    if (n0 == 0 ? !g_span : n0 < 7 || n0 > 100000 || !memchr(t0, 0xE2, n0)) return;
+    Draw draws[16];
+    int n = 0;
+    SEH_TRY {
+        LineView v{};
+        v.t = t0;
+        v.n = n0;
+        v.ll = *(uint8_t* const*)(a + 0x08);
+        if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
+            const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
+            if (!arc || arc + 0x10 != v.ll || !smolstr(g_span + 0x28, &v.t, &v.n)) return;
+        }
+        if (!v.t || v.n < 7 || v.n > 100000 || !memchr(v.t, 0xE2, v.n)) return;
+        const float* lhp = *(const float* const*)(a + 0x00);
+        const float* org = *(const float* const*)(a + 0x30);
+        const uint8_t* aw = *(const uint8_t* const*)(a + 0x38);
+        const uint8_t* al = *(const uint8_t* const*)(a + 0x40);
+        if (!lhp || !org || !aw || !al || !v.ll) return;
+        float lh = *lhp;
+        if (!(lh > 1 && lh < 500)) return;
+        v.run_size = 0x28;
+        v.druns = *(uint8_t* const*)(a + 0x10);
+        v.ndruns = *(const size_t*)(a + 0x18);
+        v.wraps = *(const uint64_t* const*)(a + 0x20);
+        v.nwraps = *(const size_t*)(a + 0x28);
+        LineArgs la{org[0], aw[0] ? *(const float*)(aw + 4) : *(const float*)(v.ll + 0x24), *al};
+        if (la.align != 0 && !g_align_x) return;   // not left-aligned, and no way to place it
+        v.row_x = aligned_x;
+        v.ctx = &la;
+        n = collect_line(v, org[1], lh, draws, 16);
+        if (n && InterlockedIncrement(&g_line_logged) == 1)
+            vp_log("inline icons: line with icons: n=%zu lh=%.1f origin=(%.1f, %.1f) align=%u width=%.1f wraps=%zu, first at (%.1f, %.1f) %.1fpx",
+                   v.n, lh, org[0], org[1], la.align, la.align_width, v.nwraps, draws[0].b[0], draws[0].b[1], draws[0].b[2]);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a line (ignored)");
+        return;
+    }
+    if (n) paint_draws(draws, n, window, app);
+}
+
+// CINDER_DIAG: time the hook adds per paint_line call (UI thread), logged every 10 s.
+bool g_line_diag = false;
+uint64_t g_diag_calls = 0, g_diag_ns = 0, g_diag_next = 0;
+
+Ret2 paint_line_hook(void* window, const uint8_t* args) {
+    if (g_count.load(std::memory_order_relaxed) || g_img_count.load(std::memory_order_relaxed)) {
+        if (!g_line_diag) paint_line_icons(window, args);
+        else {
+            auto t0 = std::chrono::steady_clock::now();
+            paint_line_icons(window, args);
+            uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            g_diag_ns += now - (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count();
+            g_diag_calls++;
+            if (now >= g_diag_next) {
+                if (g_diag_next)
+                    vp_log("diag: paint_line hook: %llu calls, %.1f us total, %.0f ns per call",
+                           (unsigned long long)g_diag_calls, g_diag_ns / 1000.0, g_diag_calls ? (double)g_diag_ns / g_diag_calls : 0.0);
+                g_diag_calls = g_diag_ns = 0;
+                g_diag_next = now + 10000000000ull;
+            }
+        }
+    }
+    return g_line_orig(window, args);
+}
+
+void paint_line_install() {
+    uint8_t* at = cinder_symbol_opt("paint_line");
+    if (!at || !g_paint) {
+        vp_log("inline icons: %s, icons in text are left blank", at ? "no paint_svg" : "paint_line not found on this build");
+        return;
+    }
+    g_align_x = (AlignX)cinder_symbol_opt("text_align_x");
+    const char* diag = getenv("CINDER_DIAG");
+    g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
+    MH_STATUS st = MH_CreateHook(at, (void*)&paint_line_hook, (void**)&g_line_orig);
+    if (st == MH_OK) st = MH_EnableHook(at);
+    vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
+           g_align_x ? "" : " (text_align_x missing: icons in left-aligned text only)");
+    if (st != MH_OK) return;
+    uint8_t* span = cinder_symbol_opt("rich_text_glyph_runs");
+    MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+    if (ss == MH_OK) ss = MH_EnableHook(span);
+    vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
+           ss == MH_OK ? "" : " (icons in rich text spans are left blank)");
+}
+#endif
+
+}  // namespace
+
+void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
+    if (pass == 1 || !window || !app) return;
+    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
+    Draw draws[32];
+    int n = collect(state, draws, 32);
+    paint_draws(draws, n, window, app);
 }
 
 namespace {
