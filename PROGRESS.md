@@ -334,8 +334,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 
 | Issue | Status | Notes |
 |---|:-:|---|
-| Toasts on Windows 2.0.101652 | 🚧 | `showToast` draws nothing (the hook installs, nothing shows); being fixed in core |
-| Sorting by name | 🚧 | QuickJS's `localeCompare` sorts uppercase first, unlike Chromium; being fixed in core |
+| Toasts on Windows 2.0.101652 | 🚧 | `showToast` reaches Phoenix's toast function without an error, but nothing shows (Phoenix's own "Copy Message Link" shows none either); being looked into |
 | Sending our own presence | ⌛ | Cinder can't send a presence update yet; blocks MusicRichPresence and live CustomRPC changes |
 
 ## Keeping this up to date
