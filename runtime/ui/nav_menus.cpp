@@ -101,6 +101,7 @@ bool g_failed_a = false, g_failed_b = false;   // a layout surprise turns that k
 bool g_inline_a = false, g_inline_b = false;   // no push function: Cinder pushes (push_item)
 bool g_inner = false;                          // no wrapper: the constructor itself (new_item_a)
 bool g_check = false;                          // off the baseline: read back every item made
+bool g_ok_a = false;                           // user/channel items can be made and pushed (install)
 
 // ---- which menu is being built (per UI thread)
 struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
@@ -300,24 +301,37 @@ void append_a(void* vec, const Ctx& c) {
 
 // ---- menus opened by plugins (ContextMenuApi.openContextMenu)
 // Phoenix's hook table (the one modals use, ui/modal.cpp) has the context menu opener at +0x6c8:
-// open(&WeakEntity<Workspace>, SmolStr* key, f32 x, f32 y, Vec<item 0x210>* items, App*); the role
+// open(&WeakEntity<Workspace>, SmolStr* key, f32 x, f32 y, Vec<item>* items, App*); the role
 // menu (role_open) is one caller, with the key "pb-role-menu-<id>". Key and items are moved in.
-// The items are the user menu's 0x210-byte items, made by append_a from the plugin's menu (nav
-// "cinder-open:<n>", which the JS side serves); it runs on the UI thread between frames.
+// The items are the user menu's (0x210 bytes; 0x218 on 2.0.101652), made by append_a from the
+// plugin's menu (nav "cinder-open:<n>", which the JS side serves); it runs on the UI thread between
+// frames. The opener is the same code on 2.0.101321 and 2.0.101652 (items from the 5th argument,
+// App from the 6th); off the baseline it is taken from the symbol map only, and only if it starts so.
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenCtxSlot = 0x6c8, kOpenCtxRva = 0x649b810;
+// sub rsp, 0x68; mov rax, [rsp+0x98]; mov r9, [rsp+0x90]
+constexpr uint8_t kOpenCtxHead[] = {0x48, 0x83, 0xec, 0x68, 0x48, 0x8b, 0x84, 0x24, 0x98, 0x00, 0x00, 0x00,
+                                    0x4c, 0x8b, 0x8c, 0x24, 0x90, 0x00, 0x00, 0x00};
 using open_ctx_t = void(__fastcall*)(const void* ws, void* key, float x, float y, void* items, void* app);
 using smol_new_t = void(__fastcall*)(void* out, const char* p, size_t n);
 
 }  // namespace
 
 bool nav_menu_open(const std::string& nav, float x, float y) {
-    if (!g_fn[ITEM_NEW] || !g_fn[PUSH_A]) return false;
+    // The same items as the user menu's, so whatever makes and pushes those (the wrapper and push
+    // function on 2.0.101321; the constructor and Cinder's push on 2.0.101652, each item read back).
+    if (!g_ok_a || g_failed_a) return false;
     return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
         uint8_t* exe = cinder_exe_base();
         void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table
         static bool told = false;
         if (fn && !told) { told = true; vp_log("menus: context menu opener from the symbol map (+%#llx)", (unsigned long long)((uint8_t*)fn - exe)); }
+        uint8_t head[sizeof kOpenCtxHead];
+        if (fn && !cinder_is_baseline() && (!read_bytes(fn, head, sizeof head) || memcmp(head, kOpenCtxHead, sizeof head) != 0)) {
+            vp_log("menus: the context menu opener does not start as on the known builds, openContextMenu off");
+            return;
+        }
         if (!fn) {
+            if (!cinder_is_baseline()) { vp_log("menus: no context menu opener on this build, openContextMenu off"); return; }
             fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
             if (fn != exe + kOpenCtxRva) { vp_log("menus: the context menu opener is not as expected, openContextMenu off"); return; }
         }
@@ -712,6 +726,7 @@ bool nav_menus_install() {
     static const size_t kSizesA[2] = {0x210, 0x218}, kSizesB[2] = {0x488, 0x498};
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
+    g_ok_a = a;
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
              (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
