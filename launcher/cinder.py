@@ -28,6 +28,9 @@ launcher.json (%LOCALAPPDATA%\Cinder, written by install/install.ps1; every key 
   paused        "<ver>": Cinder waits for a release that supports this Discord build; until then
                 the launcher starts stock Discord for it
   check_update  install.ps1 to run (-CheckUpdate -Gui) when the watcher sees a new Discord build
+  url_handler   Replace mode: the discord:// command install.ps1 set (Cinder.exe); url_icon its icon.
+                Discord registers discord:// to its own exe each time it starts, which for Cinder is
+                the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
 import argparse, contextlib, io, json, logging, logging.handlers, os, re, shutil, subprocess, sys, threading, time, traceback
 
@@ -428,6 +431,7 @@ def watch(a):
     while True:
         try:
             cfg = load_config()
+            reassert_url_handler(cfg)
             name = pick_build(a.source, cfg)
             if name and name not in asked and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
@@ -460,6 +464,47 @@ def watch(a):
         except Exception:
             log.error("watch: %s", traceback.format_exc())
         time.sleep(a.interval)
+
+
+URL_KEY = r"Software\Classes\discord"
+
+
+def _url_read(sub):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, URL_KEY + "\\" + sub) as k:
+            return winreg.QueryValueEx(k, "")[0]
+    except OSError:
+        return None
+
+
+def _url_write(sub, value):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, URL_KEY + "\\" + sub, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, value)
+
+
+def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None):
+    """Replace mode (launcher.json url_handler): Discord registers discord:// (command and icon) to
+    its own exe whenever it starts, and Cinder's build is a Discord.exe under Cinder\\builds, so the
+    handler drifts to that copy (which goes away with the next Discord update or an uninstall). Put
+    Cinder's back, but only over a value that points into Cinder's folder: one written by Discord's
+    own install stays. Returns the subkeys it rewrote."""
+    home = (home or CINDER_HOME).lower()
+    done = []
+    for sub, want in (("shell\\open\\command", cfg.get("url_handler")), ("DefaultIcon", cfg.get("url_icon"))):
+        if not isinstance(want, str) or not want:
+            continue
+        try:
+            now = read(sub)
+            if now and now != want and home in now.lower():
+                write(sub, want)
+                done.append(sub)
+        except OSError as e:
+            log.warning("discord:// %s: %s", sub, e)
+    if done:
+        log.info("discord:// pointed at a Cinder build again: set back to %s", cfg.get("url_handler"))
+    return done
 
 
 def config_app_access(cfg):

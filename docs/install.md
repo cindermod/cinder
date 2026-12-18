@@ -92,7 +92,11 @@ function's address, every missing one with why).
   - Windows: every `Discord.lnk` in the Start Menu (also `Discord Inc\`), on the desktop and pinned to
     the taskbar that starts stock Discord is backed up to `%LOCALAPPDATA%\Cinder\takeover\` and
     pointed at `Cinder.exe` (keeping Discord's icon); `HKCU\Software\Classes\discord\shell\open\command`
-    becomes `"Cinder.exe" -- --url -- "%1"` (old value kept in `install.json`).
+    becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
+    Discord registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
+    Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
+    watcher (`Cinder.exe --watch`, every 2 minutes) puts Cinder's back (`launcher.json`
+    `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
     (an existing one is moved to `backup/bin/` and put back).
@@ -103,7 +107,11 @@ function's address, every missing one with why).
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
 mode switch, each item only while it still points at Cinder (if Discord rewrote it, Discord's version
-stays).
+stays). On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+handler from before the first install (command, icon, whether there was one), and on a switch, a
+repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
+the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no
+handler before Cinder the `discord` key is removed.
 
 ## Downloading Phoenix
 
@@ -263,6 +271,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    script's takeover. The script points Apps & Features at `install.ps1 -Uninstall`, but running the
    GUI installer afterwards rewrites that entry; `do_uninstall` should run `install.ps1 -Uninstall`
    when `%LOCALAPPDATA%\Cinder\install.json` exists.
-6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk` and the
-   `discord://` handler. `--repair` takes them over again; doing it automatically would belong in the
-   watcher.
+6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
+   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
+   watcher only takes discord:// back from a Cinder build (not from stock Discord, which is the user
+   starting Discord itself); whether Phoenix on Linux re-registers its xdg handler from Cinder's copy
+   is not checked yet.

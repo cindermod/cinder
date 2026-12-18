@@ -499,9 +499,10 @@ function Tick([string]$StatusText = $null) {
 
 # -Real: tests (CINDER_TEST_LNK=1) let a dry run carry it out, for changes inside -TestHome only.
 function Act([string]$What, [scriptblock]$Do, [string]$Real) {
-    $test = $DryRun -and $Real -and $TestHome -and $env:CINDER_TEST_LNK -eq '1' -and
+    # (names here are seen by $Do: callers' variables must not be called What, Do, Real or actReal)
+    $actReal = $DryRun -and $Real -and $TestHome -and $env:CINDER_TEST_LNK -eq '1' -and
         $Real.StartsWith($TestHome.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
-    if ($DryRun -and -not $test) { Log "would: $What"; return }
+    if ($DryRun -and -not $actReal) { Log "would: $What"; return }
     Log "+ $What"
     & $Do
 }
@@ -528,7 +529,9 @@ function Init-Paths {
     $script:LauncherCfg = Join-Path $script:CinderHome 'launcher.json'
     $script:UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder'
     $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $script:ProtoKey = 'HKCU:\Software\Classes\discord\shell\open\command'
+    $script:ProtoRoot = 'HKCU:\Software\Classes\discord'
+    $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"
+    $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
 }
 
 # Registry reads. A dry run with -TestHome reads <TestHome>\registry.json instead (path -> value).
@@ -1122,6 +1125,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
+    Save-ProtoBefore
     New-Shortcut (Join-Path $script:ProgramsDir 'Cinder.lnk') $exe '' $script:AppDir 'Discord with Cinder' $null
     $dl = Join-Path $script:DesktopDir 'Cinder.lnk'
     if ($Desk) { New-Shortcut $dl $exe '' $script:AppDir 'Discord with Cinder' $null }
@@ -1141,23 +1145,28 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
         New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
     }
-    $old = Get-RegValue $script:ProtoKey '(default)'
+    $before = Proto-Now
     $cmd = "`"$exe`" -- --url -- `"%1`""   # after the first --, Cinder.exe passes everything to Discord
-    $created = -not (Get-RegValue 'HKCU:\Software\Classes\discord' 'URL Protocol') -and $null -eq $old
-    Act "set $($script:ProtoKey) to $cmd (was: $old)" {
-        if ($created) { New-Item -Path 'HKCU:\Software\Classes\discord' -Force | Out-Null
-            Set-ItemProperty -LiteralPath 'HKCU:\Software\Classes\discord' -Name '(default)' -Value 'URL:discord'
-            Set-ItemProperty -LiteralPath 'HKCU:\Software\Classes\discord' -Name 'URL Protocol' -Value '' }
+    $icon = "`"$exe`",0"
+    $created = -not $before.existed
+    Act "set $($script:ProtoKey) to $cmd and its icon to $icon (was: $($before.command))" {
+        if ($created) { New-Item -Path $script:ProtoRoot -Force | Out-Null
+            Set-ItemProperty -LiteralPath $script:ProtoRoot -Name '(default)' -Value 'URL:discord'
+            Set-ItemProperty -LiteralPath $script:ProtoRoot -Name 'URL Protocol' -Value '' }
         New-Item -Path $script:ProtoKey -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:ProtoKey -Name '(default)' -Value $cmd
+        New-Item -Path $script:ProtoIcon -Force | Out-Null
+        Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
-    $script:Takeover += @{ kind = 'protocol'; key = $script:ProtoKey; old = $old; created = $created; value = $cmd }
+    # old/created: what install.ps1 before 0.13.3 read back
+    $script:Takeover += @{ kind = 'protocol'; key = $script:ProtoKey; old = $before.command; created = $created; value = $cmd; icon = $icon }
     "took over $n shortcut(s) and discord://"
 }
 
 # Puts back what install.json says was taken over, each only while it still points at Cinder
 # (Discord may have rewritten it since; then Discord's version stays).
 function Restore-EntryPoints {
+    Restore-Protocol
     $list = $script:Record['takeover']
     if (-not $list) { return }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
@@ -1166,14 +1175,64 @@ function Restore-EntryPoints {
             $now = Read-Shortcut $t.path
             if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
             if (Test-Path -LiteralPath $t.backup) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force } }
-        } elseif ($t.kind -eq 'protocol') {
-            $now = Get-RegValue $t.key '(default)'
-            if ($now -ne $t.value -and -not $DryRun) { "left discord://: it no longer points at Cinder"; continue }
-            if ($t.created) { Act 'remove the discord:// handler Cinder created' { Remove-Item -LiteralPath 'HKCU:\Software\Classes\discord' -Recurse -Force } }
-            elseif ($null -ne $t.old) { Act "restore discord:// to $($t.old)" { Set-ItemProperty -LiteralPath $t.key -Name '(default)' -Value $t.old } }
         }
     }
     $script:Record['takeover'] = @()
+}
+
+# discord:// as it is now: @{ command; icon; existed }.
+function Proto-Now {
+    $c = Get-RegValue $script:ProtoKey '(default)'
+    return @{ command = $c; icon = (Get-RegValue $script:ProtoIcon '(default)')
+        existed = ($null -ne $c -or $null -ne (Get-RegValue $script:ProtoRoot 'URL Protocol')) }
+}
+
+function Into-Cinder([string]$Value) {
+    return [bool]($Value -and $Value.IndexOf($script:CinderHome, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+}
+
+# discord:// as it was before Cinder, kept in install.json (protocol_before) from the first install
+# on, in either mode: Cinder's own build is a Discord.exe, and Discord registers discord:// (command
+# and icon) to whatever Discord.exe starts, so even an Alongside install leaves it pointing into
+# Cinder\builds. Not recorded while it already points into Cinder (then nothing is known).
+function Save-ProtoBefore {
+    if ($script:Record['protocol_before']) { return }
+    $n = Proto-Now
+    if ((Into-Cinder $n.command) -or (Into-Cinder $n.icon)) { return }
+    $script:Record['protocol_before'] = $n
+}
+
+function Proto-Before {
+    $b = $script:Record['protocol_before']
+    if ($b) { if ($b -is [hashtable]) { return $b }; return To-Hash $b }
+    # an install.json from before protocol_before: the takeover entry knew the command
+    foreach ($t in @($script:Record['takeover'])) {
+        if ($t -and $t.kind -eq 'protocol') { return @{ command = $t.old; icon = $null; existed = -not $t.created } }
+    }
+    return $null
+}
+
+# discord:// back to what it was before Cinder, wherever it points into Cinder's folder now: the
+# handler a Replace install set, or the one Discord's exe registered from Cinder\builds. A value
+# anything else wrote since (Discord's own install) stays.
+function Restore-Protocol {
+    $n = Proto-Now
+    $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
+    if (-not $cmdOurs -and -not $iconOurs) { return }
+    $b = Proto-Before
+    if (-not $b -or -not $b.existed) {
+        Act "remove the discord:// handler (it points into $(Short $script:CinderHome); there was none before Cinder)" {
+            Remove-Item -LiteralPath $script:ProtoRoot -Recurse -Force }
+        return
+    }
+    if ($cmdOurs) {
+        if ($null -ne $b.command) { Act "restore discord:// to $($b.command)" { Set-ItemProperty -LiteralPath $script:ProtoKey -Name '(default)' -Value $b.command } }
+        else { Act "remove the discord:// command (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath (Split-Path $script:ProtoKey) -Recurse -Force } }
+    }
+    if ($iconOurs) {
+        if ($null -ne $b.icon) { Act "restore the discord:// icon to $($b.icon)" { Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $b.icon } }
+        else { Act "remove the discord:// icon (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath $script:ProtoIcon -Recurse -Force } }
+    }
 }
 
 function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
@@ -1198,10 +1257,14 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     $cfg['app_access'] = ($Gate -eq 'Open')
     $cfg['check_update'] = $ps
     $cfg.Remove('paused'); $cfg.Remove('pin')
+    # Replace: the watcher puts discord:// back when Discord re-registers it to Cinder's build
+    $p = @($script:Takeover | Where-Object { $_.kind -eq 'protocol' }) | Select-Object -First 1
+    if ($p) { $cfg['url_handler'] = $p.value; $cfg['url_icon'] = $p.icon } else { $cfg.Remove('url_handler'); $cfg.Remove('url_icon') }
     Save-Json $script:LauncherCfg $cfg
     $rec = @{ version = $script:ReleaseBuild; mode = $Mode; gate = $Gate; desktop = $Desk; base_url = (Saved-Base)
         phoenix = $script:Phx; phoenix_owned = $script:PhxOwned; channel = $script:PhxChannel
-        discord_build = $script:PhxVersion; takeover = @($script:Takeover); installed = (Get-Date -Format s) }
+        discord_build = $script:PhxVersion; takeover = @($script:Takeover); protocol_before = $script:Record['protocol_before']
+        installed = (Get-Date -Format s) }
     Save-Json $script:RecordPath $rec
     Act "sign-in watcher: $($script:RunKey)\Cinder = `"$exe`" --watch" {
         Set-ItemProperty -LiteralPath $script:RunKey -Name Cinder -Value "`"$exe`" --watch"

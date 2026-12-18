@@ -489,6 +489,36 @@ def test_watch_skips_a_paused_build(tmp_path):
     assert calls == []
 
 
+# ---------------------------------------------------------------- discord:// (Replace mode)
+
+def _url(cfg, reg, home=r"C:\Users\u\AppData\Local\Cinder"):
+    writes = []
+    done = cinder.reassert_url_handler(cfg, read=reg.get, write=lambda k, v: (writes.append((k, v)), reg.__setitem__(k, v)),
+                                       home=home)
+    return done, writes
+
+
+CMD = r'"C:\Users\u\AppData\Local\Cinder\app\Cinder.exe" -- --url -- "%1"'
+ICON = r'"C:\Users\u\AppData\Local\Cinder\app\Cinder.exe",0'
+BUILD = r'C:\Users\u\AppData\Local\Cinder\builds\phoenix-2.0.7\Discord.exe'
+
+
+def test_url_handler_taken_back_from_a_cinder_build():
+    reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"', "DefaultIcon": f'"{BUILD}",-1'}
+    done, writes = _url({"url_handler": CMD, "url_icon": ICON}, reg)
+    assert done == ["shell\\open\\command", "DefaultIcon"]
+    assert reg == {"shell\\open\\command": CMD, "DefaultIcon": ICON}
+
+
+def test_url_handler_leaves_discords_own_install_and_alongside_alone():
+    stock = r'"C:\Users\u\AppData\Local\Discord\Discord.exe" --url -- "%1"'
+    reg = {"shell\\open\\command": stock}
+    assert _url({"url_handler": CMD}, reg) == ([], []) and reg["shell\\open\\command"] == stock
+    reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"'}
+    assert _url({}, reg) == ([], [])                       # Alongside: no url_handler in launcher.json
+    assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     import inspect, pathlib, tempfile, traceback
     failed = 0

@@ -70,6 +70,23 @@ foreach ($want in 'GET https://discord.com/api/updates/', 'GET https://stable.dl
     if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { "{0,-18} log has '{1}'" -f 'win-web', $want }
     else { "{0,-18} log LACKS '{1}'" -f 'win-web', $want; $fail++ }
 }
+# discord:// goes back to the handler from before Cinder wherever it points into Cinder's folder:
+# also after Cinder's own build (a Discord.exe) registered itself there. Replace keeps it in
+# launcher.json for the watcher to put back.
+$stock = '"C:\stock\Discord.exe" --url -- "%1"'
+$logWant = [ordered]@{
+    'win-uninstall'   = @("restore discord:// to $stock", 'remove the discord:// icon')
+    'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
+    'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')
+    'win-replace'     = @('"url_handler":', '"protocol_before":')
+}
+foreach ($name in $logWant.Keys) {
+    $log = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).log"
+    foreach ($want in $logWant[$name]) {
+        if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { "{0,-18} log has '{1}'" -f $name, $want }
+        else { "{0,-18} log LACKS '{1}'" -f $name, $want; $fail++ }
+    }
+}
 # The shortcuts a real run writes: Cinder's own, the gate-only one with its argument, and the
 # Discord shortcuts taken over (Cinder.exe, keeping Discord's icon).
 $exe = Join-Path $lnkHome 'AppData\Local\Cinder\app\Cinder.exe'
