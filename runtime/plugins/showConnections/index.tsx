@@ -45,41 +45,41 @@ const settings = definePluginSettings({
 
 interface ConnectedAccount { type: string; id: string; name: string; verified?: boolean; }
 
-// Discord's connection platforms: display name and profile URL (Vencord: Discord's platforms module).
+// Discord's connection platforms (its platforms module, which Vencord uses): name and
+// getPlatformUserUrl, as in Discord's web client of Dec 2026.
+const e = encodeURIComponent;
 const platforms: Record<string, { name: string; url?(c: ConnectedAccount): string | undefined; }> = {
-    amazonmusic: { name: "Amazon Music" },
+    twitch: { name: "Twitch", url: c => `https://www.twitch.tv/${e(c.name)}` },
+    youtube: { name: "YouTube", url: c => `https://www.youtube.com/channel/${e(c.id)}` },
     battlenet: { name: "Battle.net" },
-    bluesky: { name: "Bluesky", url: c => `https://bsky.app/profile/${c.name}` },
+    bluesky: { name: "Bluesky", url: c => `https://bsky.app/profile/${e(c.id).replaceAll("%3A", ":")}` },
     bungie: { name: "Bungie.net" },
-    crunchyroll: { name: "Crunchyroll" },
-    domain: { name: "Domain", url: c => `https://${c.name}` },
-    ebay: { name: "eBay", url: c => `https://www.ebay.com/usr/${encodeURIComponent(c.name)}` },
-    epicgames: { name: "Epic Games" },
-    facebook: { name: "Facebook" },
-    github: { name: "GitHub", url: c => `https://github.com/${encodeURIComponent(c.name)}` },
-    instagram: { name: "Instagram", url: c => `https://www.instagram.com/${encodeURIComponent(c.name)}` },
+    skype: { name: "Skype", url: c => `skype:${e(c.id)}?userinfo` },
     leagueoflegends: { name: "League of Legends" },
-    mastodon: {
-        name: "Mastodon", url: c => {
-            const [user, host] = c.name.replace(/^@/, "").split("@");
-            return host ? `https://${host}/@${user}` : undefined;
-        }
-    },
-    paypal: { name: "PayPal" },
-    playstation: { name: "PlayStation Network" },
-    "playstation-stg": { name: "PlayStation Network" },
-    reddit: { name: "Reddit", url: c => `https://www.reddit.com/u/${encodeURIComponent(c.name)}` },
-    riotgames: { name: "Riot Games" },
-    roblox: { name: "Roblox", url: c => `https://www.roblox.com/users/${c.id}/profile` },
-    skype: { name: "Skype" },
-    soundcloud: { name: "SoundCloud" },
-    spotify: { name: "Spotify", url: c => `https://open.spotify.com/user/${encodeURIComponent(c.id)}` },
-    steam: { name: "Steam", url: c => `https://steamcommunity.com/profiles/${c.id}` },
-    tiktok: { name: "TikTok", url: c => `https://www.tiktok.com/@${encodeURIComponent(c.name)}` },
-    twitch: { name: "Twitch", url: c => `https://www.twitch.tv/${encodeURIComponent(c.name)}` },
-    twitter: { name: "X", url: c => `https://x.com/${encodeURIComponent(c.name)}` },
+    steam: { name: "Steam", url: c => `https://steamcommunity.com/profiles/${e(c.id)}` },
+    reddit: { name: "Reddit", url: c => `https://www.reddit.com/u/${e(c.name)}` },
+    facebook: { name: "Facebook" },
+    twitter_legacy: { name: "Twitter", url: c => `https://twitter.com/${e(c.name)}` },
+    twitter: { name: "X", url: c => `https://x.com/${e(c.name)}` },
+    spotify: { name: "Spotify", url: c => `https://open.spotify.com/user/${e(c.id)}` },
     xbox: { name: "Xbox" },
-    youtube: { name: "YouTube", url: c => `https://www.youtube.com/channel/${c.id}` },
+    samsung: { name: "Samsung Galaxy" },
+    github: { name: "GitHub", url: c => `https://github.com/${e(c.name)}` },
+    playstation: { name: "PlayStation Network" },
+    "playstation-stg": { name: "PlayStation Network (Staging)" },
+    epicgames: { name: "Epic Games" },
+    riotgames: { name: "Riot Games" },
+    roblox: { name: "Roblox", url: c => `https://roblox.com/users/${e(c.id)}/profile` },
+    paypal: { name: "PayPal" },
+    ebay: { name: "eBay", url: c => `https://www.ebay.com/usr/${e(c.name)}` },
+    tiktok: { name: "TikTok", url: c => `https://www.tiktok.com/@${e(c.name)}` },
+    instagram: { name: "Instagram", url: c => `https://www.instagram.com/${e(c.name)}` },
+    letterboxd: { name: "Letterboxd", url: c => `https://letterboxd.com/${e(c.name)}/` },
+    mastodon: { name: "Mastodon", url: c => c.id },
+    crunchyroll: { name: "Crunchyroll" },
+    domain: { name: "Domain", url: c => `https://${c.id}/` },
+    "amazon-music": { name: "Amazon Music" },
+    meta_quest_or_horizon: { name: "Meta Quest" },
 };
 const platformOf = (type: string) => platforms[type] ?? { name: type.charAt(0).toUpperCase() + type.slice(1) };
 
