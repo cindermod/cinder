@@ -218,6 +218,7 @@ def test_prune_missing_dir(tmp_path):
 
 class Env:
     def __init__(self, tmp_path):
+        self.config = str(tmp_path / "launcher.json")
         self.source = str(tmp_path / "Discord")
         self.out = str(tmp_path / "builds")
         self.runtime = write(str(tmp_path / "vpcore.dll"), "runtime v1")
@@ -229,20 +230,27 @@ class Env:
         self.patch_result = (True, "")
 
     def args(self, *extra):
-        return cinder.parse_args(["--source", self.source, "--out", self.out, "--runtime", self.runtime, *extra])
+        with mock.patch.object(cinder, "CONFIG_PATH", self.config):
+            return cinder.parse_args(["--source", self.source, "--out", self.out, "--runtime", self.runtime, *extra])
 
-    def fake_patcher(self, source, out, name, runtime, app_access):
-        self.patcher_calls.append((name, app_access))
+    def configure(self, **cfg):
+        write(self.config, json.dumps(cfg))
+
+    def fake_patcher(self, source, out, name, runtime, app_access, no_runtime=False):
+        self.patcher_calls.append((name, app_access) if not no_runtime else (name, app_access, "gate-only"))
         ok, why = self.patch_result
         if ok:
-            make_build(self.build, self.src_dir, runtime, app_access=app_access, phash=buildinfo.patcher_hash())
+            build = os.path.join(out, name)
+            make_build(build, self.src_dir, runtime, app_access=app_access, phash=buildinfo.patcher_hash(),
+                       runtime=not no_runtime)
         return ok, why
 
     def run(self, *extra):
         with mock.patch.object(cinder, "run_patcher", self.fake_patcher), \
              mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
              mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
-             mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer):
+             mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
+             mock.patch.object(cinder, "CONFIG_PATH", self.config):
             return cinder.launch(self.args(*extra))
 
 
@@ -344,7 +352,7 @@ class _Stop(Exception):
     pass
 
 
-def _watch(tmp_path, rcs, rounds):
+def _watch(tmp_path, rcs, rounds, cfg=None):
     """Runs watch() for `rounds` looks at the folder; each child build exits with the next of rcs."""
     src_dir, runtime, build = _setup(tmp_path)
     calls, left = [], [rounds]
@@ -358,9 +366,14 @@ def _watch(tmp_path, rcs, rounds):
         if left[0] <= 0:
             raise _Stop
 
-    a = cinder.parse_args(["--watch", "--source", os.path.dirname(src_dir), "--out", os.path.dirname(build),
-                           "--runtime", runtime])
+    config = str(tmp_path / "launcher.json")
+    if cfg is not None:
+        write(config, json.dumps(cfg))
+    with mock.patch.object(cinder, "CONFIG_PATH", config):
+        a = cinder.parse_args(["--watch", "--source", os.path.dirname(src_dir), "--out", os.path.dirname(build),
+                               "--runtime", runtime])
     with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "CONFIG_PATH", config), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
             mock.patch.object(cinder.time, "sleep", fake_sleep):
         try:
@@ -378,6 +391,132 @@ def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
     calls = _watch(tmp_path, [1, 1, 1], 3)
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- launcher.json (install.ps1)
+
+def test_config_missing_means_old_behaviour(tmp_path):
+    e = Env(tmp_path)
+    a = e.args()
+    assert a.app_access is False and a.source == e.source
+
+
+def test_config_source_is_the_default_source(tmp_path):
+    e = Env(tmp_path)
+    e.configure(source=str(tmp_path / "Owned"))
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config):
+        a = cinder.parse_args(["--out", e.out])
+    assert a.source == str(tmp_path / "Owned")
+
+
+def test_config_app_access_is_soft(tmp_path):
+    e = Env(tmp_path)
+    e.configure(app_access=True)
+    assert e.run() == 0
+    assert e.patcher_calls == [("phoenix-2.0.7", "auto")]
+    assert e.run() == 0 and len(e.patcher_calls) == 1   # the auto build counts as current
+
+
+def test_config_app_access_change_rebuilds(tmp_path):
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, app_access=True, phash=buildinfo.patcher_hash())
+    e.configure(app_access=True)
+    e.run()
+    assert e.patcher_calls == [("phoenix-2.0.7", "auto")]
+
+
+def test_pin_keeps_the_older_build(tmp_path):
+    e = Env(tmp_path)
+    make_install(e.source, "2.0.8", state="2.0.8")
+    e.configure(pin="phoenix-2.0.7")
+    e.run()
+    assert e.patcher_calls == [("phoenix-2.0.7", False)]
+
+
+def test_pin_to_a_removed_build_is_ignored(tmp_path):
+    e = Env(tmp_path)
+    make_install(e.source, "2.0.8", state="2.0.8")
+    e.configure(pin="phoenix-2.0.6")
+    assert cinder.pick_build(e.source, cinder.load_config(e.config)) == "phoenix-2.0.8"
+
+
+def test_paused_build_starts_stock_without_patching(tmp_path):
+    e = Env(tmp_path)
+    e.configure(paused="2.0.7")
+    assert e.run() == 0
+    assert e.patcher_calls == [] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_pause_for_another_build_does_not_apply(tmp_path):
+    e = Env(tmp_path)
+    e.configure(paused="2.0.6")
+    e.run()
+    assert e.patcher_calls == [("phoenix-2.0.7", False)]
+
+
+def test_gate_only_builds_without_runtime_in_its_own_folder(tmp_path):
+    e = Env(tmp_path)
+    assert e.run("--gate-only") == 0
+    assert e.patcher_calls == [("phoenix-2.0.7", True, "gate-only")]
+    assert e.started == [os.path.join(e.out, "gate", "phoenix-2.0.7", "Discord.exe")]
+    assert not os.path.exists(os.path.join(e.build, "build.json"))   # the Cinder build is untouched
+
+
+def test_check_gate_only_build(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, app_access=True, runtime=False)
+    assert cinder.check_build(build, src_dir, runtime=runtime, app_access=True, patcher_hash=PHASH,
+                              with_runtime=False) is None
+    assert check(build, src_dir, runtime, app_access=True) == "built without the Cinder runtime"
+
+
+def test_stock_flag(tmp_path):
+    e = Env(tmp_path)
+    assert e.run("--stock") == 0
+    assert e.patcher_calls == [] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
+    script = write(str(tmp_path / "install.ps1"), "#")
+    calls = _watch(tmp_path, [0] * 9, 3, cfg={"check_update": script})
+    checks = [c for c in calls if "-CheckUpdate" in c]
+    assert len(checks) == 1 and checks[0][checks[0].index("-File") + 1] == script
+    assert any("--build-only" in c for c in calls)
+
+
+def test_watch_skips_a_paused_build(tmp_path):
+    calls = _watch(tmp_path, [0], 2, cfg={"paused": "2.0.7"})
+    assert calls == []
+
+
+# ---------------------------------------------------------------- discord:// (Replace mode)
+
+def _url(cfg, reg, home=r"C:\Users\u\AppData\Local\Cinder"):
+    writes = []
+    done = cinder.reassert_url_handler(cfg, read=reg.get, write=lambda k, v: (writes.append((k, v)), reg.__setitem__(k, v)),
+                                       home=home)
+    return done, writes
+
+
+CMD = r'"C:\Users\u\AppData\Local\Cinder\app\Cinder.exe" -- --url -- "%1"'
+ICON = r'"C:\Users\u\AppData\Local\Cinder\app\Cinder.exe",0'
+BUILD = r'C:\Users\u\AppData\Local\Cinder\builds\phoenix-2.0.7\Discord.exe'
+
+
+def test_url_handler_taken_back_from_a_cinder_build():
+    reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"', "DefaultIcon": f'"{BUILD}",-1'}
+    done, writes = _url({"url_handler": CMD, "url_icon": ICON}, reg)
+    assert done == ["shell\\open\\command", "DefaultIcon"]
+    assert reg == {"shell\\open\\command": CMD, "DefaultIcon": ICON}
+
+
+def test_url_handler_leaves_discords_own_install_and_alongside_alone():
+    stock = r'"C:\Users\u\AppData\Local\Discord\Discord.exe" --url -- "%1"'
+    reg = {"shell\\open\\command": stock}
+    assert _url({"url_handler": CMD}, reg) == ([], []) and reg["shell\\open\\command"] == stock
+    reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"'}
+    assert _url({}, reg) == ([], [])                       # Alongside: no url_handler in launcher.json
+    assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
 
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed

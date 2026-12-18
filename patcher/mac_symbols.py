@@ -379,9 +379,26 @@ def version_of(app):
         return "mac-unknown"
 
 
-def build_map(app, progress=None):
+CORE_NAMES = ("gateway_peek", "gateway_parse_a", "gateway_parse_b", "crash_reports_gate_branch",
+              "rest_future_poll", "rest_future_drop", "rest_request", "tokio_try_current", "tokio_enter",
+              "rust_dealloc", "bytes_static_clone")
+
+
+def symbol_names():
+    """The symbols build_map looks for (crash_reports_gate_branch_N past the first only when the
+    build has them), for the installers' headline and list."""
+    try:
+        import native_anchors
+        anchors = sorted(native_anchors.ANCHORS)
+    except ImportError:
+        anchors = []
+    return list(CORE_NAMES) + [n for n in anchors if n not in CORE_NAMES]
+
+
+def build_map(app, progress=None, on_found=None):
     """progress(done, total, name), if given, is called before each symbol (or group of symbols
-    found together, under its first name) is looked up."""
+    found together, under its first name) is looked up; on_found(name, rva) once for each symbol
+    found, soon after (the installers' live list)."""
     img = M.MachOImage(os.path.join(app, "Contents", "MacOS", "Discord"))
     found, problems = {}, []
     rest = [("rest_future_poll", lambda: rest_future(img)["poll"]),
@@ -397,8 +414,16 @@ def build_map(app, progress=None):
     except ImportError:
         native_anchors = anchors = None
     total, done = 2 + len(rest) + len(anchors or ()), [0]
+    told = set()
+
+    def tell():
+        for n in [n for n in found if n not in told]:
+            told.add(n)
+            on_found(n, int(found[n]))
 
     def step(name):
+        if on_found:
+            tell()
         if progress:
             progress(done[0], total, name)
         done[0] += 1
@@ -437,6 +462,8 @@ def build_map(app, progress=None):
                 problems.append(f"{name}: no unique match")
             else:
                 found[name] = rva
+    if on_found:
+        tell()
     symbols = {}
     for name, rva in sorted(found.items()):
         off = img.rva_to_off(rva)

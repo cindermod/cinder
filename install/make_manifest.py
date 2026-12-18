@@ -1,0 +1,260 @@
+"""Builds a Cinder release folder for the one-line installers (install.sh, install.ps1).
+
+  python install/make_manifest.py --collect DIST           gather this checkout's build outputs into DIST
+  python install/make_manifest.py --dist DIST --out OUT    write the release into OUT
+
+OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
+
+  OUT/install.sh, OUT/install.ps1        the installers (copied from this folder)
+  OUT/manifest.json                      read by install.ps1
+  OUT/manifest.txt                       the same, one record per line, read by install.sh
+  OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
+  OUT/<version>/<asset>                  the release's files
+
+Asset names say what they are and for which os-arch (os-arch as the installers name it):
+
+  cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder)
+  vpcore-windows-<arch>.dll              the Windows runtime
+  CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
+  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py) + VERSION
+  CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
+
+Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
+(installer/build.py), linux-x86_64 (runtime/build.sh) and macos-arm64 (installer/mac/build.sh);
+an os-arch without files is listed as missing and the installers say "not available yet".
+
+Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
+listed with its size and SHA-256; the installers refuse anything that does not match.
+"""
+import argparse, datetime, glob, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
+ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
+                      r"\.(?P<ext>zip|dll|exe|tar\.gz)")
+# (kind, os, ext) -> role the installers look for
+ROLES = {
+    ("cinder", "windows", "zip"): "app",
+    ("vpcore", "windows", "dll"): "runtime",
+    ("CinderInstaller", "windows", "exe"): "gui-installer",
+    ("cinder", "linux", "tar.gz"): "bundle",
+    ("CinderInstaller", "macos", "zip"): "installer",
+}
+SCRIPTS = ("install.sh", "install.ps1")
+DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
+VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cinder_version():
+    """(X.Y.Z, X.Y.Z+hash) from the commit titles (tools/version.py)."""
+    tool = os.path.join(REPO, "tools", "version.py")
+    short = subprocess.run([sys.executable, tool], capture_output=True, text=True, check=True).stdout.strip()
+    full = subprocess.run([sys.executable, tool, "--full"], capture_output=True, text=True, check=True).stdout.strip()
+    return short, full
+
+
+def classify(name):
+    """(os, arch, role) for an asset file name, or raise ValueError."""
+    m = ASSET_RE.fullmatch(name)
+    if not m:
+        raise ValueError(f"{name}: not a Cinder asset name (see make_manifest.py's docstring)")
+    os_, arch, ext = m["os"], m["arch"], m["ext"]
+    if f"{os_}-{arch}" not in OS_ARCHES:
+        raise ValueError(f"{name}: {os_}-{arch} is not an os-arch the installers know ({', '.join(OS_ARCHES)})")
+    role = ROLES.get((m["kind"], os_, ext))
+    if not role:
+        raise ValueError(f"{name}: no installer uses a {m['kind']} .{ext} on {os_}")
+    return os_, arch, role
+
+
+def check_compat(compat):
+    """compat.json minus _doc, checked. Raises ValueError on anything the installers would choke on."""
+    out = {}
+    for key, entry in compat.items():
+        if key.startswith("_"):
+            continue
+        if key not in OS_ARCHES:
+            raise ValueError(f"compat.json: unknown os-arch {key}")
+        builds = entry.get("builds") or {}
+        for v, b in builds.items():
+            if not VERSION_RE.fullmatch(v):
+                raise ValueError(f"compat.json {key}: {v} is not a Discord build number (a.b.c)")
+            if b.get("status") not in ("ok", "partial"):
+                raise ValueError(f"compat.json {key} {v}: status must be ok or partial")
+            if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
+                raise ValueError(f"compat.json {key} {v}: cinder must be the oldest Cinder version (X.Y.Z)")
+            if "url" in b and not DISCORD_URL_RE.fullmatch(b["url"]):
+                raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/...")
+            if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
+                raise ValueError(f"compat.json {key} {v}: a build with a url needs its sha256 and size")
+        pin = entry.get("pin")
+        if pin is not None and "url" not in builds.get(pin, {}):
+            raise ValueError(f"compat.json {key}: pin {pin} needs a build entry with url, sha256 and size")
+        if entry.get("unlisted", "pause") not in ("pause", "try"):
+            raise ValueError(f"compat.json {key}: unlisted must be pause or try")
+        out[key] = entry
+    return out
+
+
+def write_script(src, dst):
+    """install.sh with LF line ends (a Windows checkout has CRLF, which sh cannot run), install.ps1
+    with CRLF and ASCII only (Windows PowerShell 5.1 reads a BOM-less file as the ANSI code page)."""
+    data = open(src, "rb").read().replace(b"\r\n", b"\n")
+    if src.endswith(".ps1"):
+        try:
+            data.decode("ascii")
+        except UnicodeDecodeError as e:
+            raise ValueError(f"{src} must be ASCII for Windows PowerShell 5.1 ({e})")
+        data = data.replace(b"\n", b"\r\n")
+    with open(dst, "wb") as f:
+        f.write(data)
+
+
+def collect(dist):
+    """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
+    Only what was built is collected; nothing is built here."""
+    os.makedirs(dist, exist_ok=True)
+    done = []
+
+    def note(name):
+        done.append(name)
+        print(f"  {name}")
+
+    pyi = os.path.join(REPO, "installer", "out", "pyi", "dist", "Cinder")
+    if os.path.isfile(os.path.join(pyi, "Cinder.exe")):
+        with zipfile.ZipFile(os.path.join(dist, "cinder-windows-x86_64.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            for root, _, files in os.walk(pyi):
+                for f in sorted(files):
+                    if f.lower() == "vpcore.dll":
+                        continue   # shipped on its own
+                    full = os.path.join(root, f)
+                    z.write(full, os.path.relpath(full, pyi).replace("\\", "/"))
+        note("cinder-windows-x86_64.zip")
+    for src, name in ((os.path.join(REPO, "runtime", "out", "vpcore.dll"), "vpcore-windows-x86_64.dll"),
+                      (os.path.join(REPO, "installer", "out", "CinderInstaller.exe"), "CinderInstaller-windows-x86_64.exe"),
+                      (os.path.join(REPO, "installer", "out", "mac", "CinderInstaller.zip"), "CinderInstaller-macos-arm64.zip")):
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(dist, name))
+            note(name)
+    so = os.path.join(REPO, "runtime", "out", "libcinder.so")
+    if os.path.isfile(so):
+        _, full = cinder_version()
+        with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
+            t.add(so, "libcinder.so")
+            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
+                t.add(py, "patcher/" + os.path.basename(py))
+            data = (full + "\n").encode()
+            info = tarfile.TarInfo("VERSION")
+            info.size = len(data)
+            info.mode = 0o644
+            t.addfile(info, io.BytesIO(data))
+        note("cinder-linux-x86_64.tar.gz")
+    if not done:
+        print("nothing built yet: runtime/out, installer/out and installer/out/mac are empty")
+    return done
+
+
+def make(dist, out, compat_path, version=None, build=None, now=None):
+    """Writes the release into out. Returns the manifest dict."""
+    if version is None:
+        version, build = cinder_version()
+    build = build or version
+    compat = check_compat(json.load(open(compat_path, encoding="utf-8")))
+    names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)))
+    if os.path.isdir(out) and os.listdir(out):
+        raise SystemExit(f"{out} is not empty; give an empty or new folder")
+    os.makedirs(os.path.join(out, version), exist_ok=True)
+    files = []
+    for name in names:
+        os_, arch, role = classify(name)
+        dst = os.path.join(out, version, name)
+        shutil.copy2(os.path.join(dist, name), dst)
+        files.append({"name": name, "os": os_, "arch": arch, "role": role, "size": os.path.getsize(dst),
+                      "sha256": sha256_file(dst), "url": f"{version}/{name}"})
+    for name in SCRIPTS:
+        dst = os.path.join(out, name)
+        write_script(os.path.join(HERE, name), dst)
+        files.append({"name": name, "os": "any", "arch": "any", "role": "script", "size": os.path.getsize(dst),
+                      "sha256": sha256_file(dst), "url": name})
+    have = {f"{f['os']}-{f['arch']}" for f in files if f["os"] != "any"}
+    manifest = {
+        "schema": 1,
+        "name": "cinder",
+        "version": version,
+        "build": build,
+        "released": now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "files": files,
+        "missing": [k for k in OS_ARCHES if k not in have],
+        "discord": compat,
+    }
+    with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+    with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(manifest_text(manifest))
+    sums = []
+    for root, _, fs in os.walk(out):
+        for n in sorted(fs):
+            if n == "SHA256SUMS":
+                continue
+            full = os.path.join(root, n)
+            sums.append(f"{sha256_file(full)}  {os.path.relpath(full, out).replace(os.sep, '/')}")
+    with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(sorted(sums, key=lambda s: s[66:])) + "\n")
+    return manifest
+
+
+def manifest_text(m):
+    """manifest.json as tab-separated records, so a POSIX sh can read it with `read` alone."""
+    rows = [("cinder", m["schema"]), ("version", m["version"]), ("build", m["build"])]
+    for f in m["files"]:
+        rows.append(("file", f["os"], f["arch"], f["role"], f["name"], f["size"], f["sha256"], f["url"]))
+    for k in m["missing"]:
+        rows.append(("missing", k))
+    for key, entry in m["discord"].items():
+        rows.append(("unlisted", key, entry.get("unlisted", "pause")))
+        for v, b in entry.get("builds", {}).items():
+            rows.append(("compat", key, v, b["status"], b["cinder"], 1 if b.get("gate") else 0))
+            if "url" in b:
+                rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
+    for r in rows:
+        for v in r:
+            if "\t" in str(v) or "\n" in str(v):
+                raise ValueError(f"tab or newline in {r}")
+    return "".join("\t".join(str(v) for v in r) + "\n" for r in rows)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--collect", metavar="DIST", help="gather this checkout's build outputs into DIST and stop")
+    ap.add_argument("--dist", help="folder with the release's asset files")
+    ap.add_argument("--out", help="empty folder to write the release into")
+    ap.add_argument("--compat", default=os.path.join(HERE, "compat.json"), help="default: install/compat.json")
+    ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
+    ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
+    a = ap.parse_args(argv)
+    if a.collect:
+        collect(a.collect)
+        return 0
+    if not (a.dist and a.out):
+        ap.error("--dist and --out are needed (or --collect DIST)")
+    m = make(a.dist, a.out, a.compat, a.version, a.build)
+    print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
+    for f in m["files"]:
+        print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")
+    if m["missing"]:
+        print("  not available yet: " + ", ".join(m["missing"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

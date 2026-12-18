@@ -1,0 +1,53 @@
+{
+  "_doc": [
+    "Which Discord Phoenix builds this Cinder release works with, per os-arch. make_manifest.py copies",
+    "it into manifest.json (\"discord\") and manifest.txt. Edit it after testing a Discord build.",
+    "pin: the build the installers offer first when they download Phoenix (its url, sha256 and size",
+    "must be filled in; url must be https://*.dl2.discordapp.net/distro/phoenix/...).",
+    "builds.<version>.status: ok (tested, everything works), partial (tested, some features off).",
+    "builds.<version>.cinder: the oldest Cinder version that works with it.",
+    "builds.<version>.gate: true when Cinder's app-access patch opens Discord's access gate on it.",
+    "A Discord build missing here counts as not supported yet (install.sh --check-update pauses Cinder).",
+    "unlisted: what --check-update does with a Discord build missing here: pause (default) or try (start it with Cinder; the launcher scans it and falls back to stock Discord when the scan fails)."
+  ],
+  "windows-x86_64": {
+    "pin": "2.0.101652",
+    "builds": {
+      "2.0.101652": {
+        "status": "partial",
+        "cinder": "0.8.0",
+        "gate": false,
+        "note": "some plugins wait for checked struct offsets (docs/discord-updates.md); the app-access patch is not ported",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101652/full.distro",
+        "sha256": "37705f6d8f3443f8824a8a745a30a50ba896f7043ea3eb25be118a285b93f328",
+        "size": 219673938
+      },
+      "2.0.101321": {
+        "status": "ok",
+        "cinder": "0.1.0",
+        "gate": true,
+        "note": "the build the runtime was written against"
+      }
+    }
+  },
+  "macos-arm64": {
+    "pin": "2.0.101652",
+    "builds": {
+      "2.0.101652": {
+        "status": "ok",
+        "cinder": "0.8.0",
+        "gate": false,
+        "note": "macOS has no access-gate patch yet",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/osx/arm64/2.0.101652/full.distro",
+        "sha256": "d92a1b7876cbd16f6d8b67c143783d39511862d5490fb4c549039a0d363b8c97",
+        "size": 299143814
+      }
+    }
+  },
+  "linux-x86_64": {
+    "pin": null,
+    "unlisted": "try",
+    "note": "tested on DiscordPhoenixPatcher builds only; the launcher scans each build at its first start",
+    "builds": {}
+  }
+}

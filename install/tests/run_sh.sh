@@ -1,0 +1,66 @@
+#!/bin/sh
+# Dry runs of install.sh for Linux and macOS (also on Windows under Git Bash), each transcript saved.
+#   python install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT
+set -u
+out=${1:?usage: run_sh.sh FIXTURES_OUT}
+here=$(cd "$(dirname "$0")" && pwd)
+script=$here/../install.sh
+export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
+fail=0
+
+run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
+   name=$1 os=$2 arch=$3 home=$4 want=$5
+   shift 5
+   CINDER_TEST_OS=$os CINDER_TEST_ARCH=$arch CINDER_TEST_HOME="$out/$home" \
+      sh "$script" --dry-run "$@" >"$out/$name.sh.txt" 2>&1
+   rc=$?
+   if [ "$rc" = "$want" ]; then printf 'ok    %-26s exit %s\n' "$name" "$rc"
+   else printf 'FAIL  %-26s exit %s (want %s), see %s\n' "$name" "$rc" "$want" "$out/$name.sh.txt"; fail=$((fail + 1)); fi
+}
+
+run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
+run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside
+run linux-update          linux x86_64  home-linux-installed  0 --update
+run linux-repair-mode     linux x86_64  home-linux-installed  0 --repair --mode alongside
+run linux-check-update    linux x86_64  home-linux-installed  0 --check-update
+run linux-uninstall       linux x86_64  home-linux-installed  0 --uninstall --yes
+run linux-aarch64         linux aarch64 home-linux-empty      1 --yes
+run macos-no-phoenix      macos arm64   home-macos-empty      0 --yes
+run macos-alongside       macos arm64   home-macos-empty      0 --yes --mode alongside
+run macos-check-update    macos arm64   home-macos-installed  0 --check-update --gui
+run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
+run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
+run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
+
+# The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
+has() {   # NAME TEXT: the transcript of run NAME has TEXT
+   if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'ok    %-26s has "%s"\n' "$1" "$2"
+   else printf 'FAIL  %-26s lacks "%s"\n' "$1" "$2"; fail=$((fail + 1)); fi
+}
+lacks() {
+   if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
+   else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
+}
+has linux-no-phoenix "found 203 of 205 Discord functions"
+has linux-no-phoenix "optional missing: spotify_auto_pause_poll, rtc_status_label"
+lacks linux-no-phoenix "at 0x"
+has macos-no-phoenix "found 203 of 205 Discord functions"
+run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
+has linux-verbose "Looking for 205 Discord functions: widgets, chat, menus"
+has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
+has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
+CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
+has linux-required "required missing: settings_sidebar"
+lacks linux-required "optional missing"
+
+# Installed without this script; a base from the environment is not saved; macOS asking for the OK.
+run macos-gui             macos arm64   home-macos-gui        0 --yes
+has macos-gui "0.8.0 (not installed by this script)"
+run linux-gui             linux x86_64  home-linux-gui        0 --yes
+has linux-gui "0.8.0 (not installed by this script)"
+has linux-verbose "CINDER_BASE_URL, for this run only (not saved)"
+has linux-verbose "base_url  discord_build"
+CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
+has macos-wait "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to 10 minutes"
+has macos-wait "macOS permission given"
+exit $fail

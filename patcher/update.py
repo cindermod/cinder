@@ -27,11 +27,18 @@ def versions(source):
 
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
-          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None):
+          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
 
+    app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
+    ported; elsewhere the build goes on and build.json says gate_open: false).
+
     progress(percent, text), if given, is told what the build is doing (for the installer and
-    the launcher's window); it is called often, so it must be cheap."""
+    the launcher's window); it is called often, so it must be cheap.
+
+    detail: a path for the scan's per-function records (progress_text.ScanReport, read by the
+    one-line installers). Every function found or not is also printed (the launcher's log) and
+    summed up in build.json's "scan"."""
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
@@ -54,14 +61,17 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     targets = ["Discord.exe", "discord_media_core.dll"]
     for root, _, files in os.walk(os.path.join(src, "modules")):
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
-    images, all_edits, errors = {}, [], []
+    images, all_edits, errors, soft = {}, [], [], []
     for i, rel in enumerate(targets):
         step(2 + 8 * i // len(targets), f"Reading {os.path.basename(rel)} to find what to patch")
         img = phxpatch.Image(os.path.join(src, rel))
         edits, errs = phxpatch.plan(img, ("app-access",) if app_access else ())
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
-        errors += [(f"{rel}:{n}", e) for n, e in errs]
+        # app_access="auto" (the installer's "open the access gate where Cinder can"): a build the
+        # app-access patch is not ported to still builds, with the gate left as Discord has it.
+        errors += [(f"{rel}:{n}", e) for n, e in errs if not (app_access == "auto" and n == "app-access")]
+        soft += [(f"{rel}:{n}", e) for n, e in errs if app_access == "auto" and n == "app-access"]
     # Symbols depend only on Discord.exe and the patcher: a repair, a reinstall or a runtime-only
     # change reuses them instead of scanning the exe again.
     exe_sha = hashlib.sha256(images["Discord.exe"][0].data).hexdigest()
@@ -71,13 +81,21 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(exe_sha)
+    report = progress_text.ScanReport(detail, log=lambda line: print(f"[scan] {line}"))
+    names = phxpatch.symbol_names(images["Discord.exe"][0])
     if hit and hit.get("patcher") == buildinfo.patcher_hash():
-        step(80, "Reusing the functions an earlier build found")
+        step(80, report.start(names, reused=True))
         syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
+        for n in names:
+            if n in syms:
+                report.hit(n, syms[n]["rva"])
     else:
+        step(10, report.start(names))
         syms, sym_errors = phxpatch.symbols(
             images["Discord.exe"][0],
-            lambda i, n, sym: step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n)))
+            lambda i, n, sym: (report.look(i, n, sym),
+                               step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n))),
+            found=report.hit)
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])   # this build and the two before it
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
@@ -92,9 +110,19 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
+    for n, e in sym_errors:
+        report.miss(n, e, optional=n in phxpatch.OPTIONAL_SYMBOLS)
+    for n in names:
+        if n not in syms:
+            report.miss(n, "not found", optional=n in phxpatch.OPTIONAL_SYMBOLS)
+    scan = report.done()
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
-    warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS]
+    warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS] + soft
+    for n, e in soft:
+        print(f"[{n}] not applied, Discord's access gate stays as it is: {e}")
     for n, e in warnings:
+        if (n, e) in soft:
+            continue
         if n == "symbol:client_mods_false":
             print(f"WARNING: {e}")
             continue
@@ -105,7 +133,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         "version": name,
         "runtime": not no_runtime,
         "app_access": app_access,
+        "gate_open": bool(app_access) and not soft,
         "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in syms.items()},
+        "scan": scan,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,
         "sources": {rel: hashlib.sha256(img.data).hexdigest() for rel, (img, _) in images.items()},
