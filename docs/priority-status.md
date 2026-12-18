@@ -6,9 +6,9 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (9): done 4, partial 3, todo 2 (CopyUserURLs,
-CustomCommands, CustomRPC, EditUsers, FakeProfileThemes, NoProfileThemes, OverrideForumDefaults,
-UserMessagesPronouns, ViewIcons).
+Also in the table, ported from `vencord-triage.md` (10): done 5, partial 3, todo 2 (CopyUserURLs,
+CustomCommands, CustomRPC, EditUsers, FakeProfileThemes, HideMedia, NoProfileThemes,
+OverrideForumDefaults, UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -53,6 +53,7 @@ UserMessagesPronouns, ViewIcons).
 | FullSearchContext | partial | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Missing: Phoenix's stock message-menu items (Reply, Copy Text, reactions, ...), not attempted yet |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
+| HideMedia | done | `runtime/plugins/hideMedia`: "Hide Media" / "Show Media" in the message menu (Vencord's hover button) for messages with attachments, embeds, stickers or components (forwarded ones too). Phoenix gets the message without them (a MESSAGE_UPDATE, and new, edited and fetched copies while hidden), with Vencord's "Media Hidden" under it; the originals are kept so Show Media and turning the plugin off give them back, and turning it on again hides them again. Hidden ids in the DataStore under Vencord's key. New and edited messages are hooked only while something is hidden. Not checked live |
 | ImplicitRelationships | todo D | Vencord's route (fake relationships of type 5 in the store, shown in an "Implicit" Friends section) does not carry over: Phoenix's Friends page has All/Online/Pending/Suggestions only, and a local RELATIONSHIP_ADD with type 5 for a cached user showed no row in any tab (no crash; checked on Develini). Not yet shown: that a local RELATIONSHIP_ADD of a normal type (1) adds a row, so whether type 5 itself is the reason is unverified. Cinder has no affinities store either (`/users/@me/affinities/users` would go through Phoenix's REST client), and a throwaway account likely has no affinities to show. Would need a Cinder-drawn list (native page or a Friends-page slot). |
 | MemberCount | done | `runtime/plugins/memberCount` |
 | MemberListDecoratorsAPI | partial | text and `<svg>` icons after the name in server member list rows (`ui/member_row.cpp`, `@api/MemberListDecorators`, icons by `core/inline_icons.cpp`); no tooltips, text takes the name's colour. DM list (`ui/dm_row.cpp`, `props.type` "dm" with `channel`): every DM row (checked live on a styled name, a bot and Discord's system DM; group DMs untested) |
