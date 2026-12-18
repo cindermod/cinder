@@ -10,7 +10,8 @@
 #                       downloaded Phoenix) without questions
 #   --repair            reinstall the current release; with --mode, switch modes
 #   --uninstall         remove Cinder and put back everything it changed (--purge: also settings,
-#                       --keep-phoenix: keep a Phoenix this script downloaded)
+#                       --keep-phoenix: keep a Phoenix this script downloaded; also when an
+#                       install moves to another Phoenix)
 #   --check-update      is the Discord build installed (or about to be) supported by a Cinder release?
 #                       If not, ask: pause Cinder, skip the Discord update, or uninstall
 #   --mode replace|alongside   opening "Discord" opens Cinder (replace, default), or Cinder is a
@@ -973,7 +974,7 @@ phoenix_offers() {
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
 find_phoenix() {
-   phx='' phx_version='' phx_owned='' phx_how='' phx_channel=''
+   phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign=''
    if [ "$os" = linux ]; then
       for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$prev_phoenix" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
@@ -997,7 +998,7 @@ find_phoenix() {
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")
             phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
          else
-            phx_version=$(json_field version <"$root/discord-packaging.json" 2>/dev/null)
+            phx_version=$(linux_phoenix_build "$phx") phx_foreign=1
          fi
       fi
    else
@@ -1025,6 +1026,16 @@ find_phoenix() {
 plist_version() {
    if need plutil && [ -z "$dry_run" ]; then plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist" 2>/dev/null
    else tr -d '\n\t' <"$1/Contents/Info.plist" | sed -n 's/.*<key>CFBundleShortVersionString<\/key> *<string>\([^<]*\)<.*/\1/p'; fi
+}
+
+# linux_phoenix_build BINARY: the build of a Phoenix this script did not install, for the summary
+# and the update check (discord_build). discord-packaging.json's "version" is that file's format
+# (always 2), not Discord's. Builds carry their release id (discord-desktop-phoenix@2.0.<date>.<n>;
+# older ones say 0.1.0 there), else a short hash of the binary stands in.
+linux_phoenix_build() {
+   v=$(LC_ALL=C grep -a -o -E -m 1 'discord-desktop-phoenix@[0-9]+\.[0-9]+\.[0-9]{8,}[0-9.]*' "$1" 2>/dev/null | head -n 1)
+   if [ -n "$v" ]; then printf '%s' "${v#*@}"; return 0; fi
+   h=$(sha256 "$1" 2>/dev/null) && [ -n "$h" ] && printf 'sha256-%.12s' "$h"
 }
 
 linux_phoenix_root() {
@@ -1163,7 +1174,7 @@ show_facts() {
       [ "$os" = linux ] && ba=$(binary_arch "$phx")
       [ -f "$phx/Contents/MacOS/Discord" ] && ba=$(binary_arch "$phx/Contents/MacOS/Discord")
       [ "$ba" = unknown ] && ba=''
-      fact "Discord Phoenix" "${phx_version:-?}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
+      fact "Discord Phoenix" "${phx_version:-?}${phx_foreign:+ (build id; not installed by this script)}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
       fact "  where" "$(tilde "$phx") ($phx_how${phx_owned:+, installed by Cinder})"
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
@@ -1242,6 +1253,20 @@ do_install() {
 
    if [ "$os" = linux ]; then linux_preflight; fi
 
+   # A Phoenix this script downloaded earlier that this install stops using (--phoenix or --dir
+   # elsewhere): offer to remove it, as --uninstall does, rather than leave it with no record.
+   remove_owned=
+   if [ "$os" = linux ] && [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ] && [ -z "$keep_phoenix" ]; then
+      final_owned=$phx_owned
+      [ -n "$want_phoenix" ] && final_owned=$(phoenix_home)
+      if [ "$final_owned" != "$prev_owned" ]; then
+         ro=1
+         menu ro 1 "Phoenix at $(tilde "$prev_owned") was installed by Cinder and is no longer used" \
+            "Remove it (your Discord login and data stay)" "Keep it"
+         [ "$ro" = 1 ] && remove_owned=$prev_owned
+      fi
+   fi
+
    # ---- the plan
    steps=0
    [ -n "$want_phoenix" ] && { step "Download Phoenix $pick_version from Discord"; s_pdl=$steps; step "Unpack and install Phoenix"; s_pin=$steps; }
@@ -1256,6 +1281,7 @@ do_install() {
       step "Unpack Cinder Installer"; s_unpack=$steps
       step "Install Cinder.app and prepare Discord"; s_inst=$steps
    fi
+   [ -n "$remove_owned" ] && { step "Remove the Phoenix Cinder no longer uses"; s_px=$steps; }
    step "Save the install record"; s_rec=$steps
 
    if [ -z "$yes" ] && [ "$action" = install ]; then
@@ -1292,6 +1318,7 @@ do_install() {
       prog_begin
       run_step "$s_inst" mac_install
    fi
+   [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
    run_step "$s_rec" save_record
    end_plan
    summary_install
@@ -1529,7 +1556,7 @@ summary_install() {
    fi
    box "Cinder $release_build installed${dry_run:+ (dry run: nothing changed)}" \
       "Mode:      $mode" \
-      "Phoenix:   ${phx_version:-?} at $(tilde "$phx")" \
+      "Phoenix:   ${phx_version:-?}${phx_foreign:+ (build id)} at $(tilde "$phx")" \
       "Where:     $where" \
       "Start:     $start" \
       "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
