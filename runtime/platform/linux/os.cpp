@@ -142,7 +142,7 @@ std::string os_pick_file(const std::string& title, std::string& error) {
 
 bool os_app_focused() { return false; }
 
-bool os_decode_image(const std::string&, int&, int&, std::string&) { return false; }
+// os_decode_image: platform/linux/image.cpp.
 
 // ---------------------------------------------------------------- notify.h
 void cinder_notify(const std::string& title, const std::string& body, std::function<void()>) {
