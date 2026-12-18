@@ -558,6 +558,10 @@ bool request(bool open, const std::string& key) {
 
 }  // namespace
 
+// The App last seen by a render hook (null before the first): for paint-time calls that need it
+// (core/inline_icons.cpp on Linux, where paint_line is not passed one).
+void* modal_app() { return g_app.load(); }
+
 // From a render hook on the UI thread: the Window and App to open modals with, and (once) the
 // message window, made here so that it belongs to the UI thread.
 void modal_capture(void* window, void* app) {
