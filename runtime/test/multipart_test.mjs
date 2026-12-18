@@ -17,7 +17,7 @@ const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, [
     `export { RestAPI } from ${JSON.stringify(path.join(R, "js/cinder/rest.js"))};`,
     `export { uploadFiles } from ${JSON.stringify(path.join(R, "js/@api/Upload.js"))};`,
-    `export { cloneSticker } from ${JSON.stringify(path.join(R, "plugins/expressionManager/index.tsx"))};`,
+    `export { doClone } from ${JSON.stringify(path.join(R, "plugins/expressionManager/index.tsx"))};`,
 ].join("\n"));
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
@@ -53,7 +53,7 @@ globalThis.__native = new Proxy({
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { RestAPI, uploadFiles, cloneSticker } = await import(pathToFileURL(bundle).href);
+const { RestAPI, uploadFiles, doClone } = await import(pathToFileURL(bundle).href);
 C.sync?.();
 
 let n = 0, bad = 0;
@@ -212,16 +212,15 @@ function parts(bytes, contentType) {
 // ---- ExpressionManager: sticker clone as Vencord's doClone
 {
     rests.length = 0; fetches.length = 0; toasts.length = 0;
-    answer = (method, url) => url === "/stickers/42"
-        ? [200, `{"id":"42","name":"wave","tags":"wave","description":"hi","format_type":1}`, ""]
-        : [201, `{"id":"43","name":"wave"}`, ""];
+    answer = () => [201, `{"id":"43","name":"wave"}`, ""];
     // 4096 and 2048 are too large (one by header, one by size), 1024 fits.
     fetchAnswer = (method, url) => {
         if (url.includes("size=4096")) return [200, { "content-type": "image/png", "content-length": String(600 * 1024) }, new ArrayBuffer(0)];
         if (url.includes("size=2048")) return [200, { "content-type": "image/png" }, new ArrayBuffer(513 * 1024)];
         return [200, { "content-type": "image/png" }, new Uint8Array([1, 2, 3, 4]).buffer];
     };
-    await cloneSticker({ id: "42", name: "wave", format_type: 1 }, { id: "5", name: "Forge" });
+    // (the sticker as the clone dialog has it: fetched, with tags and description)
+    await doClone("5", { id: "42", name: "wave", tags: "wave", description: "hi", format_type: 1 });
     await settle();
     check("clone: sizes tried", fetches.map(f => f.url.match(/size=(\d+)/)[1]), ["4096", "2048", "1024"]);
     const post = rests.find(r => r.method === "POST");
@@ -235,7 +234,7 @@ function parts(bytes, contentType) {
     ]);
     check("clone: values", [p[0].body, [...Buffer.from(p[1].body, "latin1")], p[1].headers[1], p[2].body, p[3].body],
         ["wave", [1, 2, 3, 4], "Content-Type: image/png", "wave", "hi"]);
-    check("clone: success toast", toasts.length > 0 && String(toasts.at(-1)).includes("Successfully cloned wave to Forge"), true);
+    check("clone: success toast", toasts.length > 0 && String(toasts.at(-1)).includes("Successfully cloned wave to your server!"), true);
 }
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
