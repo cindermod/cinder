@@ -2413,6 +2413,8 @@ bool native_page_new_entity(void* out, void* app, void* window) {
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
+// A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
+void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled) {
     {
