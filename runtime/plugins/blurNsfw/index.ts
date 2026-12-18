@@ -103,8 +103,10 @@ function hook() {
     unhook = [addGatewayInterceptor("MESSAGE_CREATE", fn), addGatewayInterceptor("MESSAGE_UPDATE", fn)];
 }
 
+// Only a channel that says whether it is NSFW changes the set: an update without the field (seen
+// live, a CHANNEL_UPDATE nobody made) says nothing about it.
 function seeChannel(c: any) {
-    if (!c?.id) return;
+    if (!c?.id || typeof c.nsfw !== "boolean") return;
     if (c.nsfw) nsfwChannels.add(c.id); else nsfwChannels.delete(c.id);
 }
 
