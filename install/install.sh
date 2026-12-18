@@ -41,6 +41,7 @@ DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/late
 main() {
    set -u
    umask 022
+   run_args="$*"
 
    # ------------------------------------------------------------------ options
    action=install mode='' phoenix_arg='' channel='' dir_arg='' yes='' verbose='' dry_run='' purge='' keep_phoenix='' gui=''
@@ -76,7 +77,7 @@ main() {
    ui_setup
    work=$(mktemp -d "${TMPDIR:-/tmp}/cinder-install.XXXXXX") || die "could not make a temp folder"
    trap 'cleanup' EXIT
-   trap 'cleanup; exit 130' INT TERM
+   trap 'cleanup 130; exit 130' INT TERM
    log=$work/install.log
    : >"$log"
 
@@ -137,16 +138,33 @@ ui_setup() {
 }
 
 cleanup() {
+   cleanup_rc=${1:-$?}
    [ -n "${tty_saved:-}" ] && stty "$tty_saved" </dev/tty 2>/dev/null
    [ -n "${tty_out:-}" ] && printf '\033[?25h'
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
-      if [ -n "${keep_log:-}" ]; then
-         if [ -n "${dry_run:-}" ]; then cp "$log" "${TMPDIR:-/tmp}/cinder-install-dry-run.log" 2>/dev/null
-         elif [ -n "${state_dir:-}" ]; then mkdir -p "$state_dir" 2>/dev/null && cp "$log" "$state_dir/install.log" 2>/dev/null; fi
-      fi
+      keep_run_log "$cleanup_rc"
       rm -rf "$work"
    fi
    work=
+}
+
+# Every run's log goes on the end of install.log in the state folder, under a header line
+# (install.log.1 holds the older runs once it passes 1 MB). A finished uninstall took install.log
+# away with the rest and adds nothing. A dry run keeps only its own log, in the temp folder.
+keep_run_log() {
+   [ -n "${log:-}" ] && [ -s "$log" ] || return 0
+   if [ -n "${dry_run:-}" ]; then
+      cp "$log" "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
+      return 0
+   fi
+   [ -n "${state_dir:-}" ] || return 0
+   [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
+   mkdir -p "$state_dir" 2>/dev/null || return 0
+   kept=$state_dir/install.log
+   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
+   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } >>"$kept" 2>/dev/null
+   return 0
 }
 
 say() { printf '%s\n' "$*"; }
@@ -157,8 +175,7 @@ die() {
    fi
    printf '%s%s %s%s\n' "${c_bad:-}" "${g_bad:-x}" "$*" "${c_reset:-}" >&2
    if [ -n "${log:-}" ] && [ -s "$log" ]; then
-      keep_log=1
-      if [ -n "${dry_run:-}" ]; then printf '  log: %s\n' "${TMPDIR:-/tmp}/cinder-install-dry-run.log" >&2
+      if [ -n "${dry_run:-}" ]; then printf '  log: %s\n' "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" >&2
       else printf '  log: %s\n' "${state_dir:-?}/install.log" >&2; fi
    fi
    exit 1
