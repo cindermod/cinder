@@ -59,7 +59,7 @@ GROUPS = [
         ("wrapped_line_paint", "wm", "w"),
         ("shaped_line_paint", "wm", "w"),
         ("shaped_line_paint_runs", "wm", "w"),
-        ("rich_text_glyph_runs", "wm", "w"),
+        ("rich_text_glyph_runs", "wlm", "w"),         # Linux: core/inline_icons.cpp keeps the span text
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
@@ -185,7 +185,9 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
-        ("paint_svg", "wm", ""),
+        ("paint_svg", "wlm", ""),
+        ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
+        ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wm", ""),
     ]),
     ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
