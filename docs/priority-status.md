@@ -6,10 +6,10 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (16): done 7, partial 7, todo 2 (BlurNSFW,
+Also in the table, ported from `vencord-triage.md` (17): done 7, partial 8, todo 2 (BlurNSFW,
 CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow, EditUsers, FakeProfileThemes,
-HideMedia, MessageLinkEmbeds, NoProfileThemes, OverrideForumDefaults, QuickMention, ReviewDB,
-UserMessagesPronouns, ViewIcons).
+GifProviderSwitcher, HideMedia, MessageLinkEmbeds, NoProfileThemes, OverrideForumDefaults,
+QuickMention, ReviewDB, UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -57,6 +57,7 @@ UserMessagesPronouns, ViewIcons).
 | FullSearchContext | partial | `runtime/plugins/fullSearchContext` + `ui/nav_menus.cpp` (`menu_search_result_build`): a search result's menu keeps Phoenix's items (Copy Author ID, which Vencord adds, is already there) and gets every plugin item of the message menu; search responses are cached so the items get the whole message. Checked live: Search Text on a result searched its text. Missing: Phoenix's stock message-menu items (Reply, Copy Text, reactions, ...), not attempted yet |
 | FullUserInChatbox | stock | now a stock Discord feature (removed from Vencord 2026-11-10) |
 | GameActivityToggle | done | `runtime/plugins/gameActivityToggle` |
+| GifProviderSwitcher | partial | `runtime/plugins/gifProviderSwitcher`: Phoenix's own GIF picker requests (`/gifs/search`, `/gifs/suggest`, `/gifs/trending`, `/gifs/trending-gifs`) are answered from Tenor or Giphy (Vencord's API calls and keys) in Discord's shapes, with the media format and locale Phoenix asked for; the response waits for the provider up to 4 s, and Discord's Klipy results stay when it fails or is slower. A picked GIF is reported to Tenor (`registershare`); Discord's own `/gifs/select` still goes out (requests can't be dropped). Not ported: the provider selector inside the picker (only in the plugin's settings) and the `/tenor` command. Checked in node (`test/gifproviderswitcher_test.mjs`; the waiting itself only in Cinder), not live |
 | HideMedia | done | `runtime/plugins/hideMedia`: "Hide Media" / "Show Media" in the message menu (Vencord's hover button) for messages with attachments, embeds, stickers or components (forwarded ones too). Phoenix gets the message without them (a MESSAGE_UPDATE, and new, edited and fetched copies while hidden), with Vencord's "Media Hidden" under it; the originals are kept so Show Media and turning the plugin off give them back, and turning it on again hides them again. Hidden ids in the DataStore under Vencord's key. New and edited messages are hooked only while something is hidden. Not checked live |
 | ImplicitRelationships | todo D | Vencord's route (fake relationships of type 5 in the store, shown in an "Implicit" Friends section) does not carry over: Phoenix's Friends page has All/Online/Pending/Suggestions only, and a local RELATIONSHIP_ADD with type 5 for a cached user showed no row in any tab (no crash; checked on Develini). Not yet shown: that a local RELATIONSHIP_ADD of a normal type (1) adds a row, so whether type 5 itself is the reason is unverified. Cinder has no affinities store either (`/users/@me/affinities/users` would go through Phoenix's REST client), and a throwaway account likely has no affinities to show. Would need a Cinder-drawn list (native page or a Friends-page slot). |
 | MemberCount | done | `runtime/plugins/memberCount` |
