@@ -12,13 +12,15 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-vcnarrator-"));
 const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/vcNarrator/index.tsx"))};
-export { SelectedChannelStore, AuthenticationStore } from "@webpack/common";`);
+export { SelectedChannelStore, AuthenticationStore } from "@webpack/common";
+export { renderAll } from "cinder/ui";`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
 await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error", jsx: "transform", jsxFactory: "__cinder.h", jsxFragment: "__cinder.Fragment" });
 
 const stored = new Map();
+const uiSlots = new Map();
 let said = [];
 const VOICES = [
     { name: "Microsoft David Desktop", voiceURI: "HKLM\\...\\TTS_MS_EN-US_DAVID_11.0", lang: "en-US", default: false },
@@ -33,10 +35,11 @@ globalThis.__native = new Proxy({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "VcNarrator" ? JSON.stringify(Object.keys(helpers)) : "[]",
     nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args))),
+    uiSet: (slot, json) => uiSlots.set(slot, json),
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, SelectedChannelStore, AuthenticationStore } = await import(pathToFileURL(bundle).href);
+const { Plugin, SelectedChannelStore, AuthenticationStore, renderAll } = await import(pathToFileURL(bundle).href);
 
 let n = 0, bad = 0;
 const check = (name, got, want) => {
@@ -122,6 +125,20 @@ Plugin.settings.store.voice = "gone";
 check("a voice that's gone falls back to the default", (vs(BOB, null), [said.at(-1)?.voice, Plugin.settings.store.voice]), [VOICES[1].voiceURI, VOICES[1].voiceURI]);
 
 // A platform without the native side (macOS) gives an empty helper object: nothing is said, nothing throws.
+// The About setting (a COMPONENT) as the plugin's settings modal draws it: each explanation is one
+// run of text in a column, where it wraps to the modal's width (as a row of runs it ran past the
+// modal's right edge). The example buttons keep their own boxes.
+C.settingsExpanded("VcNarrator", true);
+renderAll();
+const about = JSON.parse(uiSlots.get("setting:VcNarrator:about") || "null");
+const blocks = (about?.c ?? []).filter(k => k.t === "div" && k.c?.length === 1 && k.c[0].t === "text");
+check("About: the two explanations are wrapping text blocks", blocks.slice(0, 2).map(b => [b.dir, b.c[0].s.slice(0, 24)]),
+    [["col", "You can customise the sp"], ["col", "The special placeholders"]]);
+check("About: the placeholders sentence is one run", blocks[1]?.c[0].s.startsWith("The special placeholders {{USER}}, {{DISPLAY_NAME}}, {{NICKNAME}} and {{CHANNEL}} will be replaced"), true);
+const texts_ = t => t.t === "text" ? [t.s] : (t.c ?? []).flatMap(texts_);
+check("About: the example sounds are still listed", ["Play Example Sounds", "Join", "Leave", "Move"].every(s => texts_(about ?? {}).includes(s)), true);
+C.settingsExpanded("VcNarrator", false);
+
 const realNative = globalThis.VencordNative;
 globalThis.VencordNative = { pluginHelpers: { VcNarrator: Object.freeze({}) } };
 let threw = null;
