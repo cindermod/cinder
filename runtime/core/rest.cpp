@@ -58,10 +58,19 @@ struct Job {
     std::string path, body;
     RestDone done;
 };
-std::mutex g_mu;
-std::condition_variable g_cv;
-std::deque<Job> g_jobs;
-bool g_worker = false;
+// Never freed: a detached thread still waits on the condition variable when the process exits,
+// and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
+// blocks forever on newer glibc (pthread_cond_destroy waits for its waiters).
+struct JobQueue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<Job> jobs;
+    bool worker = false;
+};
+JobQueue& jobq() {
+    static JobQueue* q = new JobQueue;
+    return *q;
+}
 HANDLE g_wake = nullptr;   // set by the waker
 
 // ---- Waker. Rust's RawWaker is {data, vtable} returned in rax:rdx by clone; using the vtable
@@ -276,10 +285,10 @@ DWORD WINAPI worker(LPVOID) {
     for (;;) {
         Job j;
         {
-            std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return !g_jobs.empty(); });
-            j = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            std::unique_lock<std::mutex> lk(jobq().mu);
+            jobq().cv.wait(lk, [] { return !jobq().jobs.empty(); });
+            j = std::move(jobq().jobs.front());
+            jobq().jobs.pop_front();
         }
         run(j);
     }
@@ -350,15 +359,15 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
         return;
     }
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_worker) {
-        g_worker = true;
+    std::lock_guard<std::mutex> lk(jobq().mu);
+    if (!jobq().worker) {
+        jobq().worker = true;
         if (HANDLE t = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) CloseHandle(t);
     }
-    if (g_jobs.size() >= 64) {
+    if (jobq().jobs.size() >= 64) {
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    g_jobs.push_back({method, path, body, std::move(done)});
-    g_cv.notify_one();
+    jobq().jobs.push_back({method, path, body, std::move(done)});
+    jobq().cv.notify_one();
 }
