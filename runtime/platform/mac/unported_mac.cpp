@@ -19,6 +19,9 @@ std::string inline_image_marker(const std::string&, float, float, float, bool) {
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }
+// Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
+void cinder_key_want(int, int, bool) {}
+void cinder_set_key_listener(void (*)(int, int, bool)) {}
 // ui/ui_inject.cpp (the slots and the settings footer: platform/mac/ui_inject_mac.cpp)
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_can_write_draft() { return false; }
