@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 70 · 🧩 9 · ⚠️ 28 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 9
+✅ 69 · 🧩 9 · ⚠️ 29 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 9
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -162,7 +162,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; no profile badges |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
 | QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box |
-| QuickReply | ✅ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live |
+| QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live. No jump to an off-screen message |
 | ReactErrorDecoder | 🚫 | ⭐ | Replaces "Minified React Error" with the actual error. | React only |
 | ReadAllNotificationsButton | ✅ | ⭐ | Read all server notifications with a single button click! | Ported |
 | RelationshipNotifier | ✅ | ⭐ | Notifies you when a friend, group chat, or server removes you. | Ported |

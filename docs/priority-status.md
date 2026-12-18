@@ -6,7 +6,7 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (18): done 8, partial 8, todo 2 (BlurNSFW,
+Also in the table, ported from `vencord-triage.md` (18): done 7, partial 9, todo 2 (BlurNSFW,
 CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow, EditUsers, FakeProfileThemes,
 GifProviderSwitcher, HideMedia, MessageLinkEmbeds, NoProfileThemes, OverrideForumDefaults,
 QuickMention, QuickReply, ReviewDB, UserMessagesPronouns, ViewIcons).
@@ -90,7 +90,7 @@ QuickMention, QuickReply, ReviewDB, UserMessagesPronouns, ViewIcons).
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages (the platform names, Vencord's tooltips, show under the date in the time's own tooltip; checked live on 2.0.101652), after the name in the server member list and in DM rows; tooltips there and profile badges not on Phoenix yet |
 | PreviewMessage | partial | `runtime/plugins/previewMessage`: Vencord's chat bar button (shown while the message box has text, reads it through `DraftStore`) shows the message as you, only to you (checked live); also /preview <message>. Missing: attachments are not previewed (Phoenix's pending uploads are not readable) |
 | QuickMention | done | `runtime/plugins/quickMention`: Vencord's hover bar button is a message menu item ("Quick Mention", Phoenix's "At" icon), shown where Vencord shows the button (not in a server channel you can't send in). It adds `<@id> ` at the end of the open message box, where Vencord inserts at the cursor; copied to the clipboard with a toast where the box can't be written. Checked in node (`test/quickmention_test.mjs`), not live |
-| QuickReply | done | `runtime/plugins/quickReply`: Ctrl+Up/Down and Ctrl+Shift+Up/Down are plugin keybinds; they walk the selected channel's messages as Vencord's getNextMessage does and start Phoenix's Reply or Edit through `CREATE_PENDING_REPLY` / `startEditMessage` (keyDown hands those to native, which runs them by message id). The place resets on a channel change, after you send a message there, and when the edited message changes (no `CHANNEL_SELECT` / `DELETE_PENDING_REPLY`); no jump to an off-screen message. Checked in node (`test/quickreply_test.mjs`) and live (James: reply, up, down, edit; Ctrl+Up/Down was free in Phoenix) |
+| QuickReply | partial | `runtime/plugins/quickReply`: Ctrl+Up/Down and Ctrl+Shift+Up/Down are plugin keybinds; they walk the selected channel's messages as Vencord's getNextMessage does and start Phoenix's Reply or Edit through `CREATE_PENDING_REPLY` / `startEditMessage` (keyDown hands those to native, which runs them by message id). The place resets on a channel change, after you send a message there, and when the edited message changes (no `CHANNEL_SELECT` / `DELETE_PENDING_REPLY`); no jump to an off-screen message. Checked in node (`test/quickreply_test.mjs`) and live (James: reply, up, down, edit; Ctrl+Up/Down was free in Phoenix) |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
