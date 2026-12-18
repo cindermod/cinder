@@ -66,6 +66,20 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
 
+## Testing
+
+Plugin logic is tested in node, without Discord: a test in `runtime/test/<name>_test.mjs` bundles
+the plugin with Cinder's own `js/` modules, runs the real `js/cinder.js` with the native side
+faked (`globalThis.__native`: settings, toasts, REST, storage, clock), and drives the plugin through
+the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and `__cinder.flux`
+(stores), REST bodies with `__cinder.http`, menus with `__cinder.navMenu` / `__cinder.menuAction`.
+`runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
+are what Vencord's plugin gives for the same input.
+
+Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
+Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
+exit code is 1 if any test fails.
+
 ## API
 
 Imports use Vencord's paths. What exists:
