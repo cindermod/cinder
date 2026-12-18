@@ -368,18 +368,37 @@ void discover(const uint8_t* out, uint8_t kind) {
     }
 }
 
-// Icon and danger variant: the u16 that holds the expected icon in both "reply" and "report", and
-// after it the byte that is 0 in reply and 2 in report (0x15 bytes after the icon on 2.0.101321).
+// Icon and danger variant: the u16 that holds the expected icon in both "reply" and a red item, and
+// after it the byte that is 0 in reply and 2 in the red one (0x15 bytes after the icon on 2.0.101321).
+// The red item is "report" (Flag), or "delete" (Trash) on your own messages, which have no report.
+const char* g_danger_sample = "";
+bool g_delete_failed = false;
+const char* danger_icon(const char* id) {
+    if (!strcmp(id, "report")) return "Flag";
+    if (!strcmp(id, "delete") && !g_delete_failed) return "Trash";
+    return nullptr;
+}
 void discover_style(const uint8_t* out, const char* id) {
     if (!strcmp(id, "reply") && !g_have_reply) g_have_reply = copy_item(out, g_reply_item);
-    if (!strcmp(id, "report") && !g_have_report) g_have_report = copy_item(out, g_report_item);
+    if (!g_have_report && danger_icon(id)) {
+        g_have_report = copy_item(out, g_report_item);
+        if (g_have_report) g_danger_sample = !strcmp(id, "report") ? "report" : "delete";
+    }
     if (!g_have_reply || !g_have_report || kIcon) return;
     std::call_once(g_icon_once, load_icon_names);
-    int ri = phoenix_icon("ArrowAngleLeftUp"), fi = phoenix_icon("Flag");
+    int ri = phoenix_icon("ArrowAngleLeftUp"), fi = phoenix_icon(danger_icon(g_danger_sample));
     std::vector<size_t> icons;
     for (size_t o = kId + 24; o + 2 <= kScan; o += 2)
         if (ri >= 0 && fi >= 0 && *(uint16_t*)(g_reply_item + o) == ri && *(uint16_t*)(g_report_item + o) == fi)
             icons.push_back(o);
+    if (icons.size() != 1 && !strcmp(g_danger_sample, "delete")) {
+        // Not as expected on this build: wait for a "report" (someone else's message) instead.
+        vp_log("menu: icon field not found from delete (%zu candidates), waiting for report", icons.size());
+        g_have_report = false;
+        g_delete_failed = true;
+        g_danger_sample = "";
+        return;
+    }
     if (icons.size() != 1) { g_icons = g_danger = -1; vp_log("menu: icon field not found (%zu candidates), custom icons and danger style off", icons.size()); return; }
     kIcon = icons[0];
     size_t best = 0;
@@ -420,9 +439,10 @@ void learn(uint8_t* out, uint8_t kind) {
     }
     if (!kIcon) { discover_style(out, id); if (!kIcon) return; }
     uint16_t icon = *(uint16_t*)(out + kIcon);
-    if (!strcmp(id, "reply") || !strcmp(id, "report")) {
+    // Checked against the item the field was learned from (delete is only a stand-in for report).
+    if (!strcmp(id, "reply") || (*g_danger_sample && !strcmp(id, g_danger_sample))) {
         std::call_once(g_icon_once, load_icon_names);
-        int want = phoenix_icon(!strcmp(id, "reply") ? "ArrowAngleLeftUp" : "Flag");
+        int want = phoenix_icon(!strcmp(id, "reply") ? "ArrowAngleLeftUp" : danger_icon(id));
         if (g_icons >= 0) {
             g_icons = (want >= 0 && icon == want) ? 1 : -1;
             if (g_icons < 0) vp_log("menu: %s icon %u != %d, custom icons off", id, icon, want);
@@ -431,7 +451,7 @@ void learn(uint8_t* out, uint8_t kind) {
         if (g_danger >= 0) {
             bool okv = !strcmp(id, "reply") ? variant == 0 : variant == 2;
             if (!okv) { g_danger = -1; vp_log("menu: %s variant byte %u unexpected, danger style off", id, variant); }
-            else if (!strcmp(id, "report")) g_danger = 1;
+            else if (strcmp(id, "reply")) g_danger = 1;
         }
     }
 }
