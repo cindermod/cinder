@@ -185,7 +185,8 @@ own check before they ship.
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
   `app_propagate`, read from the listeners as on Linux). The mouse-move Vec (onMouseEnter/Leave,
-  tooltips) and the Shift byte are not proven on this build and stay off there.
+  tooltips), the Shift byte and the message row hook with its Reply/Edit handlers are not proven
+  on this build, so message clicks, hover and Shift stay off there; plugin elements still take clicks.
 - paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
   8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
   ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field
