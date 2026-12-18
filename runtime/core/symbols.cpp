@@ -17,33 +17,39 @@ void vp_log(const char* fmt, ...);
 // "head": "hex"}}, "fields": {name: N}} (patcher/update.py, patcher/linux.py, mac_symbols.build_map).
 // Symbols and fields are separate namespaces: a field never answers a symbol lookup.
 struct Symbol { uintptr_t rva = 0; std::string head; };
-static std::map<std::string, Symbol, std::less<>> g_syms;
-static std::map<std::string, int64_t, std::less<>> g_fields;
-static std::string g_build;
+// Function-local, not globals: on macOS the map is loaded from main_mac.cpp's constructor, which
+// dyld runs before this file's dynamic initialisers (link order). Global std::maps would then be
+// constructed after the load and come up empty: every symbol "not in symbol map", every hook off.
+struct Tables {
+    std::map<std::string, Symbol, std::less<>> syms;
+    std::map<std::string, int64_t, std::less<>> fields;
+    std::string build;
+};
+static Tables& tables() { static Tables t; return t; }
 
 static bool find_symbol(const char* name, Symbol& out) {
-    auto it = g_syms.find(std::string_view(name));
-    if (it == g_syms.end()) return false;
+    auto it = tables().syms.find(std::string_view(name));
+    if (it == tables().syms.end()) return false;
     out = it->second;
     return true;
 }
 
 static void parse_map(const std::string& text) {
-    g_syms.clear(); g_fields.clear(); g_build.clear();
+    tables().syms.clear(); tables().fields.clear(); tables().build.clear();
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
-    if (auto v = j.find("version"); v != j.end() && v->is_string()) g_build = v->get<std::string>();
+    if (auto v = j.find("version"); v != j.end() && v->is_string()) tables().build = v->get<std::string>();
     if (auto s = j.find("symbols"); s != j.end() && s->is_object())
         for (auto& [name, e] : s->items()) {
             if (!e.is_object()) continue;
             auto r = e.find("rva"), h = e.find("head");
             if (r == e.end() || h == e.end() || !r->is_number_unsigned() || !h->is_string()) continue;
             Symbol sym{r->get<uintptr_t>(), h->get<std::string>()};
-            if (sym.rva && !sym.head.empty() && sym.head.size() % 2 == 0) g_syms.emplace(name, std::move(sym));
+            if (sym.rva && !sym.head.empty() && sym.head.size() % 2 == 0) tables().syms.emplace(name, std::move(sym));
         }
     if (auto f = j.find("fields"); f != j.end() && f->is_object())
         for (auto& [name, v] : f->items())
-            if (v.is_number_integer()) g_fields.emplace(name, v.get<int64_t>());
+            if (v.is_number_integer()) tables().fields.emplace(name, v.get<int64_t>());
 }
 
 static bool head_matches(const uint8_t* p, const std::string& hex) {
@@ -105,7 +111,7 @@ uint8_t* cinder_symbol_unchecked(const char* name) {
     return g_exe + s.rva;
 }
 
-const char* cinder_build() { return g_build.c_str(); }
+const char* cinder_build() { return tables().build.c_str(); }
 
 bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
 
@@ -117,7 +123,7 @@ bool cinder_offsets_checked(const char* what) {
 }
 
 int64_t cinder_field(const char* name, int64_t baseline) {
-    if (auto it = g_fields.find(std::string_view(name)); it != g_fields.end()) return it->second;
+    if (auto it = tables().fields.find(std::string_view(name)); it != tables().fields.end()) return it->second;
     if (cinder_is_baseline()) return baseline;
     vp_log("field %s: not found for %s", name, *cinder_build() ? cinder_build() : "this build");
     return kNoField;
