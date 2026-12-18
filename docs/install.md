@@ -1,0 +1,193 @@
+# One-line installers
+
+`install/install.sh` (Linux and macOS, POSIX sh) and `install/install.ps1` (Windows PowerShell 5.1 and
+PowerShell 7) install Cinder from a release on a web server. They show what they found, ask a few
+questions (or take the defaults), then run the install as a live step list.
+
+```
+curl -fsSL https://cinder.example/dl/install.sh | sh
+irm https://cinder.example/dl/install.ps1 | iex
+```
+
+`https://cinder.example/dl` is a placeholder. The base URL is one variable: `CINDER_BASE_URL` at the
+top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
+`manifest.json`, the release files and the scripts themselves.
+
+## What each system gets today
+
+| os-arch          | release files                                                     | how it installs |
+|------------------|-------------------------------------------------------------------|-----------------|
+| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
+| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, patcher/*.py, VERSION) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ with venv on the machine (the scanner) |
+| macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
+| windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
+
+On Linux without a prebuilt bundle the script points at the source build (`install-linux.sh` in a
+clone). The architecture comes from the Phoenix binary when there is one (ELF `e_machine`, Mach-O via
+`file`, PE machine field), else `uname -m` / `PROCESSOR_ARCHITECTURE` (`PROCESSOR_ARCHITEW6432` under
+WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
+
+## Options
+
+| install.sh | install.ps1 | |
+|---|---|---|
+| (none) | (none) | install; asks: Phoenix build (only when none is installed or `--channel`), mode, Windows: access gate |
+| `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build |
+| `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it) |
+| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
+| `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
+| `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
+| `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |
+| `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `~/Applications` on macOS, `%LOCALAPPDATA%\Cinder\phoenix`) |
+| | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
+| `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
+
+Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode alongside` and
+`& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`.
+
+Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
+Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
+`curl | sh`. A failed step prints the end of the log and keeps it (`install.log` in the Cinder folder).
+
+## Modes
+
+- **Replace Discord** (default): opening Discord opens Cinder.
+  - Windows: every `Discord.lnk` in the Start Menu (also `Discord Inc\`), on the desktop and pinned to
+    the taskbar that starts stock Discord is backed up to `%LOCALAPPDATA%\Cinder\takeover\` and
+    pointed at `Cinder.exe` (keeping Discord's icon); `HKCU\Software\Classes\discord\shell\open\command`
+    becomes `"Cinder.exe" -- --url -- "%1"` (old value kept in `install.json`).
+  - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
+    entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
+    (an existing one is moved to `backup/bin/` and put back).
+  - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
+- **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
+  `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
+
+Stock Discord files are never modified in either mode. Everything a mode changes is recorded
+(Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
+mode switch, each item only while it still points at Cinder (if Discord rewrote it, Discord's version
+stays).
+
+## Downloading Phoenix
+
+`DOWNLOAD_PHOENIX_ALLOWED=1` (top of each script). When no Phoenix is installed, with `--channel`, or
+when a Phoenix the script installed is older than the tested pin, the script offers:
+
+1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256), and
+2. Discord's latest build per channel from
+   `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
+   (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
+
+Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. The download is its own
+step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
+whose app is under `files/`: unpacked with `brotli` (or node's zlib) and `tar --strip-components=1
+files` on Linux/macOS, .NET BrotliStream (PowerShell 7; Windows PowerShell 5.1 uses pwsh, brotli or
+node) and `tar.exe` on Windows. It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
+(version, channel); the scripts replace or remove only folders with that marker and never touch
+Discord's own install. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
+
+## Discord's access gate
+
+Phoenix shows "No Access" to accounts Discord has not let in.
+
+- Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
+  write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
+  builds with `app_access="auto"`: where the patch is not ported the build still works and
+  `build.json` says `"gate_open": false`. The access-gate-only mode (Sunbird's "access gate only"):
+  `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
+  runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
+  ("read inline on this build"), so the TUI says the gate stays as it is.
+- Linux and macOS: Cinder has no gate code. The scripts say so. Linux builds from DiscordPhoenixPatcher
+  open it themselves; a build downloaded from Discord's servers does not.
+
+## Discord update gate (`--check-update`)
+
+Runs from the launchers when a new Discord build appears (Windows: the sign-in watcher runs
+`install.ps1 -CheckUpdate -Gui` once per new unbuilt build; Linux: the `cinder` launcher's slow path
+runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a new build), or by
+hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
+
+- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
+  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches.
+- Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
+  1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
+     `"paused": "<build>"`, Linux/macOS `paused` in the Cinder data folder. Entry points stay with
+     Cinder; the launchers start stock Discord for the paused build. The next check after a release
+     supports it clears the pause and patches.
+  2. **Skip this Discord update for now**: a Phoenix the script installed stays where it is. For
+     Discord-managed installs on Windows `launcher.json` `"pin"` keeps the last built folder while
+     Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
+  3. **Update Discord and uninstall Cinder**.
+
+State: `install.conf` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
+check again with the same state does nothing new.
+
+## The manifest
+
+`install/make_manifest.py`:
+
+```
+python install/make_manifest.py --collect dist/             # gather build outputs under honest names
+python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat.json] [--version X] [--build X+sha]
+```
+
+`out/` then holds `<version>/<files>`, `install.sh` (LF), `install.ps1` (CRLF, ASCII checked),
+`manifest.json`, `manifest.txt` (tab-separated, for sh) and `SHA256SUMS`. Names are
+`(cinder|vpcore|CinderInstaller)-(windows|linux|macos)-(x86_64|aarch64|arm64).(zip|dll|exe|tar.gz)`;
+an os-arch without files is listed under `missing`.
+
+`manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
+size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
+{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?}}}}}`. `discord` comes from
+`install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
+API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run.
+
+### Publishing a release
+
+1. Build the payloads (Windows: `runtime\build.cmd` then `python installer\build.py`; macOS: `installer/mac/build.sh`; Linux:
+   `runtime/build.sh`).
+2. `python install/make_manifest.py --collect dist/` on each build machine; copy the files into one
+   `dist/`.
+3. Update `install/compat.json` with the Discord builds tested against this release.
+4. `python install/make_manifest.py --dist dist/ --out out/ --compat install/compat.json`.
+5. Upload `out/` to the base URL as is (the scripts at the root, files under `<version>/`).
+   HTTPS only; files are unsigned and checked by SHA-256 only.
+
+## Tests (no system changes)
+
+```
+python install/tests/make_fixtures.py OUT          # fake release, fake Discord packages and API, fake homes
+CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 \
+  CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
+python install/tests/record.py OUT/run.cast -- sh install/install.sh --dry-run --yes   # asciicast + final screen
+pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+```
+
+`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
+logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
+`CINDER_TEST_TTY`, `CINDER_TEST_SLOW` and `CINDER_TEST_SCREEN` only work together with a dry run.
+
+## What still needs native work
+
+1. **Access gate on Linux**: hook the app-access experiment evaluators in `libcinder` at startup
+   (same experiments as `APP_ACCESS_EXPERIMENTS` in `patcher/phxpatch.py`; locate them in the ELF in
+   `patcher/linux.py`'s scan and write their addresses to the symbol map; a runtime hook under
+   `runtime/platform/linux/` returns true), plus a gate-only start (load only that hook) so install.sh
+   can add a "Cinder (access gate only)" entry.
+2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
+   mac runtime).
+3. **Access gate on Windows 2.0.101652**: `patch_app_access` raises "read inline on this build; not
+   ported". It needs a locator for the inlined evaluation in `patcher/phxpatch.py`.
+4. **Vetoing a Phoenix self-update** ("skip this update" for Discord-managed installs): Discord's
+   updater writes the new `phoenix-<ver>` folder and `install-state/phoenix.toml` (`next = ...`);
+   the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
+   updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
+   skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
+5. **CinderInstaller.exe uninstall** (`installer/installer.cpp do_uninstall`) knows nothing about the
+   script's takeover. The script points Apps & Features at `install.ps1 -Uninstall`, but running the
+   GUI installer afterwards rewrites that entry; `do_uninstall` should run `install.ps1 -Uninstall`
+   when `%LOCALAPPDATA%\Cinder\install.json` exists.
+6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk` and the
+   `discord://` handler. `--repair` takes them over again; doing it automatically would belong in the
+   watcher.
