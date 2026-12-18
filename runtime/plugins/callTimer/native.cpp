@@ -7,6 +7,10 @@
 // the label String is replaced with "label  00:42" (Phoenix frees it after copying it). The start is
 // when this account joined its channel (VOICE_STATE_UPDATE, through JS). The panel only redraws on
 // voice events, so a 1 s timer asks for a redraw while connected.
+//
+// No struct offsets: the label is the String status_label returns, the same function with the
+// same out String on 2.0.101652 (rtc_panel_text 0x8f0a58d there copies the label into a SmolStr,
+// then drops the String), so the hooks are portable.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -125,4 +129,4 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"CallTimer", start};
+static NativePatch reg{"CallTimer", start, true};
