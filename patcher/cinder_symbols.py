@@ -178,7 +178,7 @@ GROUPS = [
         ("ui_node_add_cached", "wm", ""),
         ("ui_node_keyed_element", "wm", ""),
     ]),
-    ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, core/inline_icons.cpp)", [
+    ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
         ("header_author_name", "wm", ""),
         ("member_row_a", "wm", ""),
@@ -189,6 +189,10 @@ GROUPS = [
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wm", ""),
+        ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
+        ("display_name_glyphs", "w", ""),
+        ("paint_glyph", "w", ""),                    # gpui's glyph paints, where styled names' effects end
+        ("paint_glyph_plain", "w", ""),
     ]),
     ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
         ("voice_user_row", "wm", ""),

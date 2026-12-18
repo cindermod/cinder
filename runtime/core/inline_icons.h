@@ -16,3 +16,11 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text = false);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
+// Discord's styled display names (ui/display_name.cpp) are painted glyph by glyph, not through
+// text_paint: draws the markers of `t` (n bytes) from where those glyphs are. g: the painted glyphs in
+// order, each with the byte it starts at and its origin (x, baseline y), in window pixels. Returns
+// how many were drawn; first (if given): the first one's bounds {x, y, w, h} and its baseline.
+// x_end: where the glyph's room ends (0: unknown).
+struct InlineGlyph { size_t idx; float x, y, x_end; };
+int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, size_t ng, float font_size,
+                              void* window, void* app, float first[5]);

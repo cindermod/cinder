@@ -79,6 +79,11 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - PinDMs: fields `dm_key_flag`, `dm_key_channel`, `dm_update_changed`. `dm_order_rebuild` is
   `dm_order_update`'s first call; `dm_sort_key` is the key builder its `dm_order.rs` helper calls.
 
+- Styled display names (`ui/display_name.cpp`): no fields. The icons of a styled name painted in
+  its canvas are drawn under the content mask the effect painter was entered with: gpui Window's
+  mask stack (`Vec<Bounds<Pixels>>`, ptr +0x2cd0, len +0x2cd8, read by `Window::content_mask`) is
+  lowered for the draw and restored. Those offsets are checked on 2.0.101652 and 2.0.101321 only;
+  elsewhere the masks are left alone and an icon outside the painter's bounds stays clipped.
 - BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
   into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
   "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
