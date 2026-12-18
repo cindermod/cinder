@@ -1,6 +1,7 @@
 // Node test: plugin keybinds. A plugin's `keybinds` are registered with core (__native.keyWant) while
 // it runs and dropped when it stops; core's keyDown reaches onKeyDown only for an exact combo match,
-// with a KeyboardEvent-like object. Run: node runtime/test/keybinds_test.mjs (needs npm install in runtime/tools).
+// with a KeyboardEvent-like object, and returns the reply/edit commands the handlers started.
+// Run: node runtime/test/keybinds_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,11 +13,16 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-keybinds-"));
 const src = path.join(tmp, "plugin.ts");
 fs.writeFileSync(src, `import definePlugin from "@utils/types";
+import { FluxDispatcher } from "@webpack/common";
 export const seen: any[] = [];
 export default definePlugin({
     name: "KeyTest", description: "test", authors: [], enabledByDefault: true,
     keybinds: [{ key: "ArrowUp", ctrl: true }, { key: "k", ctrl: true, shift: true }, { key: "F5" }, { key: "Nope" }],
-    onKeyDown(e) { seen.push(e); },
+    onKeyDown(e) {
+        seen.push(e);
+        // F5 starts a reply, as QuickReply does.
+        if (e.key === "F5") FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message: { id: "55" }, shouldMention: false });
+    },
 });`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
@@ -50,12 +56,15 @@ const pick = e => e && { key: e.key, code: e.code, keyCode: e.keyCode, ctrl: e.c
 check("start registers the known combos (Ctrl+Up, Ctrl+Shift+K, F5)", live(), ["116:0", "38:1", "75:3"]);
 check("an unknown key is reported", [...errs, ...logs].some(l => /unknown key "Nope"/.test(l)), true);
 
-C.keyDown("38", "1", "0");
+const upOut = C.keyDown("38", "1", "0");
 check("Ctrl+Up reaches onKeyDown", pick(seen.at(-1)), { key: "ArrowUp", code: "ArrowUp", keyCode: 38, ctrl: true, shift: false, alt: false, repeat: false });
 C.keyDown("75", "3", "1");
 check("Ctrl+Shift+K: upper-case key, KeyK, repeat", pick(seen.at(-1)), { key: "K", code: "KeyK", keyCode: 75, ctrl: true, shift: true, alt: false, repeat: true });
-C.keyDown("116", "0", "0");
+const f5Out = C.keyDown("116", "0", "0");
 check("F5 named F5", pick(seen.at(-1)), { key: "F5", code: "F5", keyCode: 116, ctrl: false, shift: false, alt: false, repeat: false });
+check("a reply started in onKeyDown is returned for Phoenix to run, as from a message click", JSON.parse(f5Out || "null"), { cmds: [{ cmd: "reply", id: "55", mention: false }] });
+check("a key that starts nothing returns \"\"", upOut, "");
+check("after the key, reply/edit are refused again (only inside a click or key)", C.queueUiCommand({ cmd: "edit", id: "1" }), false);
 const before = seen.length;
 C.keyDown("38", "3", "0");
 C.keyDown("75", "1", "0");
@@ -67,7 +76,7 @@ enabled = false;
 C.sync();
 check("stop unregisters every combo", live(), []);
 C.keyDown("38", "1", "0");
-check("a stopped plugin gets no keys", seen.length, before);
+check("a stopped plugin gets no keys", [seen.length, C.keyDown("116", "0", "0")], [before, ""]);
 enabled = true; console.error = () => { };
 C.sync();
 check("restart registers them again, once", [...wants.values()].filter(c => c > 0).length === 3 && [...wants.values()].every(c => c <= 1), true);
