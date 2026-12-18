@@ -80,7 +80,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-${folder}-"));
 const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, [
-    ...["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"].map(m => \`import "\${m}";\`),
+    ...["cinder/collate", "cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"].map(m => \`import "\${m}";\`),
     \`export { default as Plugin } from \${JSON.stringify(path.join(R, "plugins/${folder}/index.ts"))};\`,
 ].join("\\n"));
 const alias = { cinder: path.join(R, "js/cinder") };
