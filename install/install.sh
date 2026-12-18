@@ -574,24 +574,49 @@ scan_end() {
    fi
    if [ -n "$scan_req" ]; then se_1="$c_bad$g_bad found $scan_found of $scan_total Discord functions$c_reset"
    else se_1="$c_ok$g_ok$c_reset found $scan_found of $scan_total Discord functions"; fi
-   se_2='' se_3=''
-   [ -n "$scan_opt" ] && se_2="$c_warn$(scan_fit "optional missing: $(printf '%s' "$scan_opt" | sed 's/,/, /g')" 10)$c_reset"
-   [ -n "$scan_req" ] && se_3="$c_bad$(scan_fit "required missing: $(printf '%s' "$scan_req" | sed 's/,/, /g')" 10)$c_reset"
+   se_rest=$(
+      [ -n "$scan_opt" ] && scan_wrap 'optional missing' "$scan_opt" "      $c_warn" "$c_reset"
+      [ -n "$scan_req" ] && scan_wrap 'required missing' "$scan_req" "      $c_bad" "$c_reset"
+   )
    vlog "scan: found $scan_found of $scan_total${scan_opt:+; optional missing: $scan_opt}${scan_req:+; required missing: $scan_req}"
    if [ -n "$plan_drawn" ]; then
       se_n=1
-      plan_rows 3
+      [ -n "$se_rest" ] && se_n=$((1 + $(printf '%s\n' "$se_rest" | wc -l)))
+      plan_rows "$se_n"
       plan_row 1 "    $se_1"
-      [ -n "$se_2" ] && { se_n=$((se_n + 1)); plan_row $se_n "      $se_2"; }
-      [ -n "$se_3" ] && { se_n=$((se_n + 1)); plan_row $se_n "      $se_3"; }
-      plan_rows $se_n
+      se_i=1
+      while IFS= read -r se_l; do
+         [ -n "$se_l" ] || continue
+         se_i=$((se_i + 1))
+         plan_row "$se_i" "$se_l"
+      done <<EOF
+$se_rest
+EOF
       status_line ''
    else
       printf '    %s\n' "$se_1"
-      [ -n "$se_2" ] && printf '      %s\n' "$se_2"
-      [ -n "$se_3" ] && printf '      %s\n' "$se_3"
+      [ -n "$se_rest" ] && printf '%s\n' "$se_rest"
    fi
    return 0
+}
+
+# scan_wrap LABEL CSV PREFIX SUFFIX: "LABEL: a, b, c" in lines that fit the terminal, at most 4;
+# past that the last one says how many more there are (all of them are in install.log).
+scan_wrap() {
+   printf '%s\n' "$2" | awk -v label="$1" -v w="$(($(cols) - 8))" -v pre="$3" -v suf="$4" -v max=4 '
+      { n = split($0, a, ","); k = 0; for (i = 1; i <= n; i++) if (a[i] != "") b[++k] = a[i]
+        if (w < 30) w = 30
+        cur = label ":"; c = 0; m = 0
+        for (i = 1; i <= k; i++) {
+           p = b[i] (i < k ? "," : "")
+           if (c > 0 && length(cur) + 1 + length(p) > w) { line[++m] = cur; cnt[m] = c; cur = " " p; c = 1 }
+           else { cur = cur " " p; c++ }
+        }
+        line[++m] = cur; cnt[m] = c
+        if (m <= max) { for (i = 1; i <= m; i++) print pre line[i] suf; exit }
+        shown = 0
+        for (i = 1; i < max; i++) { print pre line[i] suf; shown += cnt[i] }
+        print pre "  ... and " (k - shown) " more (all in install.log)" suf }'
 }
 
 human() {
