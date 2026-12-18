@@ -733,8 +733,50 @@ def status(root):
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
+    print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
     return 0
+
+
+# vpcore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
+_OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
+
+
+def print_health(root):
+    """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp)
+    for hooks and failed lookups, and the lines of the last start's log that turn a part off."""
+    when = ""
+    try:
+        h = json.load(open(os.path.join(root, "health.json")))
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.join(root, "health.json"))))
+    except (OSError, ValueError):
+        h = None
+    if h:
+        hooks = [e for e in h.get("entries", []) if e.get("kind") == "hook"]
+        bad = [e for e in h.get("entries", []) if not e.get("ok")]
+        print(f"  health     last start {when} on {h.get('build') or '?'}: "
+              f"{sum(1 for e in hooks if e.get('ok'))} of {len(hooks)} hooks on, {len(bad)} lookups or hooks failed")
+        for e in bad[:30]:
+            print(f"             off: {e.get('kind')} {e.get('name')}: {e.get('why', '')}")
+        if len(bad) > 30:
+            print(f"             ... {len(bad) - 30} more in {os.path.join(root, 'health.json')}")
+    else:
+        print("  health     no report yet (written when Discord starts with Cinder)")
+    lines = []
+    try:
+        with open(os.path.join(root, "vpcore.log"), errors="replace") as f:
+            for line in f:
+                if "vpcore loaded:" in line:
+                    lines = []
+                elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
+                      and not line[13:].startswith(("symbol ", "field ", "hook "))):
+                    lines.append(line[13:].rstrip())
+    except OSError:
+        return
+    if lines:
+        print(f"  off        {len(lines)} parts off at the last start (vpcore.log):")
+        for line in dict.fromkeys(lines):
+            print(f"             {line[:140]}")
 
 
 def doctor(root):

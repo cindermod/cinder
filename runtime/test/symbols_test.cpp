@@ -3,6 +3,8 @@
 // Each map given (e.g. an installed vp-symbols.json) is also read with the parser symbols.cpp used
 // before (substring search, kept below as old_*), and every symbol and field must read the same.
 #include "core/symbols.h"
+#include "core/health.h"
+#include "core/platform.h"
 #include <MinHook.h>
 #include <cstdarg>
 #include <cstdio>
@@ -16,6 +18,9 @@
 // What symbols.cpp links against, stubbed.
 void vp_log(const char* fmt, ...) { (void)fmt; }
 uint8_t* cinder_exe_hi() { return nullptr; }
+// health.cpp's writer: no data folder, so nothing is written.
+plat::fs::path plat::data_dir() { return {}; }
+bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*) { return false; }
 #ifdef __APPLE__   // platform/mac/include/MinHook.h: plain void*, no calling convention
 MH_STATUS MH_CreateHook(void*, void*, void**) { return MH_OK; }
 MH_STATUS MH_EnableHook(void*) { return MH_OK; }
@@ -125,6 +130,24 @@ int main(int argc, char** argv) {
     CHECK(cinder_field("ui_div", 1) == 136);
     CHECK(cinder_field("neg", 1) == -8);
     CHECK(cinder_field("absent", 1) == kNoField);           // not the baseline build
+    // Health: failed lookups are recorded with their reason, hooks with their result.
+    CHECK(cinder_hook("ui_div", nullptr, nullptr));
+    CHECK(!cinder_hook("gone", nullptr, nullptr));
+    {
+        nlohmann::json h = nlohmann::json::parse(cinder_health_json());
+        auto find = [&](const char* kind, const char* name) {
+            for (const auto& e : h["entries"]) if (e["kind"] == kind && e["name"] == name) return e;
+            return nlohmann::json();
+        };
+        CHECK(h["build"] == "phoenix-2.0.999");
+        CHECK(find("symbol", "moved")["ok"] == false);
+        CHECK(find("symbol", "moved")["why"] == "its first bytes do not match this build");
+        CHECK(find("symbol", "absent").is_null());              // cinder_symbol_opt: optional, not recorded
+        CHECK(find("field", "absent")["ok"] == false);
+        CHECK(find("hook", "ui_div")["ok"] == true && !find("hook", "ui_div").contains("why"));
+        CHECK(find("hook", "gone")["ok"] == false);
+        CHECK(h["off"].get<int>() >= 4);
+    }
     CHECK(!cinder_is_baseline());
     // A name that is only a field, written before the symbols: the old parser found the field's
     // name, then took the next symbol's "rva" and "head" as its own.
