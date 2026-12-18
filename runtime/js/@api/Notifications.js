@@ -16,12 +16,23 @@ C.notificationClick = id => {
     try { fn?.(); } catch (e) { C.report("notification click", e); }
 };
 
+// The Notification Log (Vencord's): kept natively, in Cinder's folder, so the settings tab can
+// show it and it survives restarts. The in-memory copy covers a runtime without it.
 const log = [];
 function persistNotification(data) {
     if (data.noPersist) return;
-    log.unshift({ title: data.title, body: data.body, icon: data.icon, image: data.image, color: data.color, timestamp: Date.now(), id: String(Date.now()) });
     const limit = Settings.notifications.logLimit;
+    const timestamp = Date.now();
+    if (N.notifLogAdd) {
+        N.notifLogAdd(JSON.stringify({ title: String(data.title ?? ""), body: String(data.body ?? ""), timestamp }), Number(limit) || 0);
+        return;
+    }
+    log.unshift({ title: data.title, body: data.body, icon: data.icon, image: data.image, color: data.color, timestamp, id: String(timestamp) });
     if (log.length > limit) log.length = Math.max(0, limit);
+}
+function readLog() {
+    if (!N.notifLogGet) return log.slice();
+    try { return JSON.parse(N.notifLogGet()); } catch { return []; }
 }
 
 function shouldBeNative(data) {
@@ -51,5 +62,5 @@ export function showNotification(data = {}) {
 }
 
 export async function requestPermission() { return true; }
-export function getNotificationLog() { return log.slice(); }
-export function useLogs() { return [log.slice(), false]; }
+export function getNotificationLog() { return readLog(); }
+export function useLogs() { return [readLog(), false]; }

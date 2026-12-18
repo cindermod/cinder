@@ -24,6 +24,7 @@
 #include "core/inline_icons.h"
 #include "core/notice.h"
 #include "ui/ui_inject.h"
+#include "ui/native_page.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
@@ -381,6 +382,19 @@ JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     notice_clear((uint64_t)id);
     return JS_UNDEFINED;
 }
+// notifLogAdd(json, limit) / notifLogGet(): the Notification Log on Cinder's settings tab
+// (ui/native_page.cpp keeps it, in notification-log.json).
+JSValue n_notif_log_add(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    int limit = 50;
+    if (argc > 1) JS_ToInt32(ctx, &limit, argv[1]);
+    cinder_notif_log_add(arg_str(ctx, argv[0]), limit);
+    return JS_UNDEFINED;
+}
+JSValue n_notif_log_get(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    std::string s = cinder_notif_log_json();
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
 JSValue n_app_focused(JSContext*, JSValueConst, int, JSValueConst*) {
     return plat::app_focused() ? JS_TRUE : JS_FALSE;
 }
@@ -583,7 +597,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));

@@ -790,3 +790,19 @@ bool nav_menus_install() {
     vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
+
+// Phoenix's full profile of a user, as the user menu's "Profile" item opens it, from a click
+// handler of Cinder's own (a settings page button: its event, window and app, the same three
+// arguments a menu item's click gets). ui/native_page.cpp's credits use it.
+bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr; }
+bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
+    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app) return false;
+    ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
+    SEH_TRY {
+        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(event, &req, window, app);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        vp_log("menus: opening the profile of %llu faulted", (unsigned long long)user);
+        return false;
+    }
+    return true;
+}
