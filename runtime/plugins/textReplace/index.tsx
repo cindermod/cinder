@@ -1,0 +1,362 @@
+/*
+ * Cinder port of Vencord's TextReplace (Devs.AutumnVN, Devs.TheKodeToad).
+ * Rules are stored as Vencord stores them (stringRules / regexRules: arrays of
+ * { name, find, replace, onlyIfIncludes, id }), so a Vencord settings import keeps them, and
+ * applyRules is Vencord's. The editor is Vencord's, with what Phoenix can't do changed:
+ * - a rule's fields are saved as you type (Phoenix's text fields have no blur event), so a rule
+ *   is only removed with Delete Rule, not when all its fields are emptied
+ * - rules are moved with Move Up / Move Down instead of dragging
+ * Earlier Cinder versions kept the rules as text ("find => replace [if: text]" per line): that
+ * text is turned into rules once and kept, unused, as stringRulesText / regexRulesText.
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
+import { Paragraph } from "@components/Paragraph";
+import { Span } from "@components/Span";
+import { TooltipContainer } from "@components/TooltipContainer";
+import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
+import definePlugin, { OptionType } from "@utils/types";
+import { TextInput, useState } from "@webpack/common";
+
+interface Rule {
+    name?: string;
+    find: string;
+    replace: string;
+    onlyIfIncludes: string;
+    id: string;
+}
+
+type RuleKey = "stringRules" | "regexRules";
+
+function randomId() {
+    const c = (globalThis as any).crypto;
+    if (c?.randomUUID) return c.randomUUID();
+    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${"89ab"[Math.floor(Math.random() * 4)]}${hex.slice(17, 20)}-${hex.slice(20)}`;
+}
+
+const makeEmptyRule: () => Rule = () => ({
+    name: "",
+    find: "",
+    replace: "",
+    onlyIfIncludes: "",
+    id: randomId()
+});
+
+const makeEmptyRuleArray = () => [makeEmptyRule()];
+
+const settings = definePluginSettings({
+    replace: {
+        type: OptionType.COMPONENT,
+        component: () => (
+            <>
+                <TextReplaceTesting />
+                <TextReplace
+                    title="Simple Replacements"
+                    description="Simple find and replace rules. For example, find 'brb' and replace it with 'be right back'"
+                    ruleKey="stringRules"
+                />
+                <TextReplace
+                    title="Regex Replacements"
+                    description="More powerful replacements using Regular Expressions. This section is for advanced users. If you don't understand it, just ignore it"
+                    ruleKey="regexRules"
+                    isRegex
+                />
+            </>
+        )
+    },
+    stringRules: {
+        type: OptionType.CUSTOM,
+        default: makeEmptyRuleArray(),
+        description: "Rules for replacing text using string matching."
+    },
+    regexRules: {
+        type: OptionType.CUSTOM,
+        default: makeEmptyRuleArray(),
+        description: "Rules for replacing text using regular expressions."
+    }
+});
+
+// The old text format: one rule per line (or " ;; "), "find => replace", optionally " if: text".
+export function parseRuleText(text: string): Rule[] {
+    const out: Rule[] = [];
+    for (const raw of text.split(/\n| ;; /)) {
+        const line = raw.trim();
+        const arrow = line.indexOf(" => ");
+        if (!line || arrow < 0) continue;
+        let replace = line.slice(arrow + 4), onlyIfIncludes = "";
+        const cond = replace.lastIndexOf(" if: ");
+        if (cond >= 0) { onlyIfIncludes = replace.slice(cond + 5); replace = replace.slice(0, cond); }
+        out.push({ name: "", find: line.slice(0, arrow), replace, onlyIfIncludes, id: randomId() });
+    }
+    return out;
+}
+
+// Turns old text rules into Vencord's arrays. Only a string value is migrated, and the value is an
+// array afterwards, so running it again changes nothing.
+export function migrateRules() {
+    const store = settings.store as any;
+    for (const key of ["stringRules", "regexRules"] as RuleKey[]) {
+        const value = store[key];
+        if (typeof value !== "string") continue;
+        if (value.trim()) store[`${key}Text`] = value;
+        const rules = parseRuleText(value);
+        store[key] = rules.length ? rules : makeEmptyRuleArray();
+    }
+}
+
+function getRules(key: RuleKey): Rule[] {
+    let rules = settings.store[key] as any;
+    if (typeof rules === "string") { migrateRules(); rules = settings.store[key]; }
+    return Array.isArray(rules) ? rules : [];
+}
+
+function stringToRegex(str: string) {
+    const match = str.match(/^(\/)?(.+?)(?:\/([gimsuyv]*))?$/); // Regex to match regex
+    return match
+        ? new RegExp(
+            match[2], // Pattern
+            match[3]
+                ?.split("") // Remove duplicate flags
+                .filter((char, pos, flagArr) => flagArr.indexOf(char) === pos)
+                .join("")
+            ?? "g"
+        )
+        : new RegExp(str); // Not a regex, return string
+}
+
+function renderFindError(find: string) {
+    try {
+        stringToRegex(find);
+        return null;
+    } catch (e) {
+        return (
+            <span style={{ color: "var(--text-feedback-critical, #f23f43)" }}>
+                {String(e)}
+            </span>
+        );
+    }
+}
+
+function TextRow({ id, label, description, value, onChange }: { id: string; label: string; description: string; value: string; onChange(value: string): void; }) {
+    return (
+        <Flex alignItems="center" gap={16}>
+            <div style={{ width: 120 }}>
+                <TooltipContainer text={description}>
+                    <Span weight="medium" size="md">{label}</Span>
+                </TooltipContainer>
+            </div>
+            <TextInput id={id} placeholder={description} defaultValue={value} onChange={onChange} style={{ width: "100%" }} />
+        </Flex>
+    );
+}
+
+const isEmptyRule = (rule: Rule) => !rule.find;
+
+function matchesRuleSearch(rule: Rule, query: string) {
+    if (!query) return true;
+
+    const normalizedQuery = query.trim().toLowerCase();
+    return [rule.name ?? "", rule.find, rule.replace, rule.onlyIfIncludes]
+        .some(value => value.toLowerCase().includes(normalizedQuery));
+}
+
+function ruleTitle(rule: Rule, index: number) {
+    return rule.name
+        ? rule.name
+        : isEmptyRule(rule)
+            ? `Empty Rule ${index + 1}`
+            : `Rule ${index + 1} - ${rule.find}`;
+}
+
+const openRules = new Set<string>();
+
+// Vencord's ExpandableSection: a header that opens the rule's fields.
+function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rule: Rule; index: number; count: number; isRegex: boolean; rulesArray: Rule[]; canMove: boolean; }) {
+    // Open sections by rule id, as Vencord keys them: the open one stays open when rules move.
+    const [, redraw] = useState(0);
+    const open = openRules.has(rule.id);
+    const setOpen = (value: boolean) => {
+        if (value) openRules.add(rule.id); else openRules.delete(rule.id);
+        redraw(n => n + 1);
+    };
+
+    function onChange(value: string, key: keyof Rule) {
+        rulesArray[index][key] = value;
+    }
+
+    function move(by: number) {
+        const [moved] = rulesArray.splice(index, 1);
+        rulesArray.splice(index + by, 0, moved);
+    }
+
+    return (
+        <div style={{ background: "var(--background-secondary, #2b2d31)", borderRadius: 8 }}>
+            <Flex alignItems="center" justifyContent="space-between" style={{ padding: 12 }} onClick={() => setOpen(!open)}>
+                <Paragraph weight="medium" size="md">{ruleTitle(rule, index)}</Paragraph>
+                <Span>{open ? "▴" : "▾"}</Span>
+            </Flex>
+            {open && (
+                <Flex flexDirection="column" gap={4} style={{ padding: "0 12px 12px 12px" }}>
+                    <TextRow
+                        id={`tr-${rule.id}-name`}
+                        label="Name"
+                        description="An optional name to help you identify this rule."
+                        value={rule.name ?? ""}
+                        onChange={e => onChange(e, "name")}
+                    />
+                    <TextRow
+                        id={`tr-${rule.id}-find`}
+                        label="Find"
+                        description={isRegex ? "The regex pattern" : "The text to replace"}
+                        value={rule.find}
+                        onChange={e => onChange(e, "find")}
+                    />
+                    <TextRow
+                        id={`tr-${rule.id}-replace`}
+                        label="Replace"
+                        description="The text to replace the found text with"
+                        value={rule.replace}
+                        onChange={e => onChange(e, "replace")}
+                    />
+                    <TextRow
+                        id={`tr-${rule.id}-only`}
+                        label="Only if includes"
+                        description="Optionally, only apply this rule if the message includes this text."
+                        value={rule.onlyIfIncludes}
+                        onChange={e => onChange(e, "onlyIfIncludes")}
+                    />
+                    {isRegex && renderFindError(rule.find)}
+                    {canMove && (
+                        <Flex gap={8}>
+                            <Button variant="secondary" size="small" disabled={index === 0} onClick={() => move(-1)}>Move Up</Button>
+                            <Button variant="secondary" size="small" disabled={index === count - 1} onClick={() => move(1)}>Move Down</Button>
+                        </Flex>
+                    )}
+                    <Button
+                        variant="dangerPrimary"
+                        style={{ width: "100%", textAlign: "center", marginTop: 12, marginBottom: 8 }}
+                        onClick={() => rulesArray.splice(index, 1)}
+                    >
+                        Delete Rule
+                    </Button>
+                </Flex>
+            )}
+        </div>
+    );
+}
+
+function TextReplace({ title, description, ruleKey, isRegex = false }: { title: string; description: string; ruleKey: RuleKey; isRegex?: boolean; }) {
+    const [searchQuery, setSearchQuery] = useState("");
+    const store = getRules(ruleKey);   // the stored array: changes made in place are saved
+
+    const filteredRules = store.reduce((acc: { rule: Rule; index: number; }[], rule, index) => {
+        if (matchesRuleSearch(rule, searchQuery)) acc.push({ rule, index });
+        return acc;
+    }, []);
+
+    return (
+        <>
+            <div>
+                <Heading className={Margins.bottom8}>{title}</Heading>
+                <Paragraph>{description}</Paragraph>
+                <div style={{ marginTop: 8 }}>
+                    <TextInput
+                        id={`tr-search-${ruleKey}`}
+                        placeholder="Search for a rule..."
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                    />
+                </div>
+            </div>
+            <Flex flexDirection="column" gap={8} style={{ paddingBottom: 20 }}>
+                {!filteredRules.length && searchQuery && (
+                    <Paragraph>No rules match your search criteria.</Paragraph>
+                )}
+                {filteredRules.map(({ rule, index }) =>
+                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} rulesArray={store} canMove={!searchQuery} />
+                )}
+                <Button
+                    onClick={() => {
+                        setSearchQuery("");
+                        store.push(makeEmptyRule());
+                    }}
+                    disabled={store.length > 0 && isEmptyRule(store[store.length - 1])}
+                    style={{ textAlign: "center" }}
+                >
+                    Add Rule
+                </Button>
+            </Flex>
+        </>
+    );
+}
+
+function TextReplaceTesting() {
+    const [value, setValue] = useState("");
+
+    return (
+        <div>
+            <Heading className={Margins.bottom8}>Rule Tester</Heading>
+            <Flex flexDirection="column" gap={6}>
+                <TextInput id="tr-test-input" placeholder="Type a message to test rules on" onChange={setValue} />
+                {/* Vencord's read-only TextInput: Phoenix's fields are always editable, so a box */}
+                <div style={{ padding: "8px 10px", borderRadius: 4, background: "var(--input-background, #1e1f22)", color: value ? undefined : "var(--text-muted, #949ba4)" }}>
+                    {applyRules(value) || "Message with rules applied"}
+                </div>
+            </Flex>
+        </div>
+    );
+}
+
+export function applyRules(content: string): string {
+    if (content.length === 0) {
+        return content;
+    }
+
+    for (const rule of getRules("stringRules")) {
+        if (!rule.find) continue;
+        if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
+
+        content = ` ${content} `.replaceAll(rule.find, rule.replace.replaceAll("\\n", "\n")).replace(/^\s|\s$/g, "");
+    }
+
+    for (const rule of getRules("regexRules")) {
+        if (!rule.find) continue;
+        if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
+
+        try {
+            const regex = stringToRegex(rule.find);
+            content = content.replace(regex, rule.replace.replaceAll("\\n", "\n"));
+        } catch (e) {
+            new Logger("TextReplace").error(`Invalid regex: ${rule.find}`);
+        }
+    }
+
+    content = content.trim();
+    return content;
+}
+
+const TEXT_REPLACE_RULES_CHANNEL_ID = "1102784112584040479";
+
+export default definePlugin({
+    name: "TextReplace",
+    description: "Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server",
+    tags: ["Chat", "Customisation"],
+    authors: [Devs.AutumnVN, Devs.TheKodeToad],
+    settings,
+
+    start() {
+        migrateRules();
+    },
+
+    onBeforeMessageSend(channelId, msg) {
+        // Channel used for sharing rules, applying rules here would be messy
+        if (channelId === TEXT_REPLACE_RULES_CHANNEL_ID) return;
+        msg.content = applyRules(msg.content);
+    }
+});
