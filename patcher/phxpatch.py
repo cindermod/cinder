@@ -920,11 +920,17 @@ def _ws_buffer_frames(img):
 def sym_bytes_static_clone(img):
     """bytes::Bytes STATIC_VTABLE.clone (static_clone). The runtime reads STATIC_VTABLE from its
     `lea rcx, [rip+STATIC_VTABLE]` (a data symbol would not survive relocation checks). The zeroing of
-    the fourth field is `and qword [rcx+0x18], 0` on 2.0.101321, `mov qword [rcx+0x18], 0` on 2.0.101652."""
-    head = bytes.fromhex("4889c84c8941084c894910")
+    the fourth field is `and qword [rcx+0x18], 0` on 2.0.101321, `mov qword [rcx+0x18], 0` on 2.0.101652.
+    Linux (SysV: out in rdi, ptr in rdx, len in rcx) has the same shape and lengths, so the lea is at
+    the same offset: `mov rax, rdi; mov [rdi+8], rdx; mov [rdi+0x10], rcx; mov qword [rdi+0x18], 0`
+    on 2.0.101686."""
+    if img.is_elf:
+        head, zeros = bytes.fromhex("4889f84889570848894f10"), ("4883671800", "48c7471800000000")
+    else:
+        head, zeros = bytes.fromhex("4889c84c8941084c894910"), ("4883611800", "48c7411800000000")
     t = bytes(img.text)
     hits = []
-    for zero in (bytes.fromhex("4883611800"), bytes.fromhex("48c7411800000000")):
+    for zero in map(bytes.fromhex, zeros):
         pat, i = head + zero + bytes.fromhex("488d0d"), -1
         while (i := t.find(pat, i + 1)) >= 0:
             hits.append(img.text_rva + i)
@@ -4922,7 +4928,18 @@ LINUX_SYMBOLS = [
     ("paint_line", lambda img: _lx_paint_line(img)),
     ("text_align_x", lambda img: _lx_text_align_x(img)),
     ("rich_text_glyph_runs", lambda img: _lx_rich_text_glyph_runs(img)),
-    ("paint_svg", lambda img: _lx_paint_svg(img))]
+    ("paint_svg", lambda img: _lx_paint_svg(img))] + [
+    # Outgoing gateway frames and the REST hooks (core/gateway_out.cpp, core/http.cpp): the Windows
+    # finders hold on Linux (strings and call structure; checked on 2.0.101686). The functions take
+    # the Windows argument order in SysV registers: buffer_frame(out, &mut self, stream, &Frame),
+    # poll(out, self, cx), drop(self), encode_body(out, json, opts). rest_request itself is inlined
+    # into each route on Linux, so the future's size comes as the field rest_future_size instead.
+    ("bytes_static_clone", sym_bytes_static_clone),
+    ("ws_buffer_frame_a", lambda img: _ws_buffer_frames(img)[0]),
+    ("ws_buffer_frame_b", lambda img: _ws_buffer_frames(img)[1]),
+    ("rest_encode_body", sym_rest_encode_body),
+    ("rest_future_poll", lambda img: _rest_future(img)["poll"]),
+    ("rest_future_drop", lambda img: _rest_future(img)["drop"])]
 
 
 _LX_GPUI = _DESKTOP + "vendor/gpui/src/"
@@ -5203,7 +5220,8 @@ def linux_fields(img):
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
                lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
-               lambda: _lx_request_frame_force(img)):
+               lambda: _lx_request_frame_force(img),
+               lambda: {"rest_future_size": _rest_future(img)["size"]}):
         try:
             out.update(fn())
         except PatchError as e:
