@@ -502,6 +502,7 @@ const handlers = {
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
+    GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },

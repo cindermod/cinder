@@ -13,8 +13,13 @@
  *   named as Vencord's resolveEmojiName names them; same upload as the picker's item.
  * - "Upload <file> as Emoji" for each image attachment, to the server you have open (Vencord opens
  *   Discord's emoji studio, which also crops; an image over Discord's 256 KiB limit is refused here).
- * - "Clone Sticker <name> to <server>" for each sticker but Lottie ones, to the server you have open:
- *   Vencord's doClone (the largest size under Discord's 512 KiB limit, sent as a multipart form).
+ * - "Clone Sticker" for each sticker but Lottie ones ("Clone Sticker (<name>)" when there are
+ *   several) opens Vencord's clone dialog: a custom name (2 to 30 characters) and the servers you
+ *   can add it to (yours, or with Create Expressions, and a free sticker slot), as icon and name
+ *   rows (Phoenix has no tooltips). A click clones it there with Vencord's doClone (the largest size
+ *   under Discord's 512 KiB limit, sent as a multipart form). Vencord's local Flux dispatches are
+ *   left out: on Phoenix they would be injected as gateway events, and Discord sends
+ *   GUILD_STICKERS_UPDATE itself, which keeps the slot counts current.
  * - "Copy Sticker Link" / "Open Sticker Link" for each sticker but Lottie ones (stickerCopyAndOpen).
  * Not ported: sticker items in the picker (its menu reaches Cinder for emojis only), Edit
  * (Discord's emoji and sticker studios), "Remove From Recents" (a write to your synced settings),
@@ -23,10 +28,11 @@
 
 import { migratePluginSettings, definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { copyWithToast } from "@utils/discord";
+import { copyWithToast, getGuildAcronym } from "@utils/discord";
+import { ModalContent, ModalHeader, ModalRoot, ModalSize, openModalLazy } from "@utils/modal";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { EmojiStore, GuildStore, Menu, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { EmojiStore, GuildStore, Menu, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useState } from "@webpack/common";
 
 const logger = new Logger("ExpressionManager");
 
@@ -149,7 +155,15 @@ const formatStickerURL = (sticker: any, size: number) =>
 // Vencord: fetchSticker, fetchBlob and doClone (stickers.tsx).
 const MAX_STICKER_BYTES = 512 * 1024;
 
+// Vencord's StickersStore.getStickerById: a server's stickers come with it (READY, GUILD_CREATE).
+function cachedSticker(id: string) {
+    for (const g of Object.values(GuildStore.getGuilds()) as any[])
+        for (const s of g.stickers ?? []) if (s.id === id) return s;
+}
+
 async function fetchSticker(id: string) {
+    const cached = cachedSticker(id);
+    if (cached) return cached;
     const { body } = await RestAPI.get({ url: `/stickers/${id}` });
     return body;
 }
@@ -166,20 +180,113 @@ async function fetchStickerBlob(sticker: any) {
     throw new Error(`Failed to fetch sticker within size limit of ${MAX_STICKER_BYTES / 1024}KiB`);
 }
 
-export async function cloneSticker(item: any, guild) {
+export async function doClone(guildId: string, sticker: any) {
     try {
-        const sticker = { ...item, ...await fetchSticker(item.id) };
         const data = new FormData();
         data.append("name", sticker.name);
         data.append("file", await fetchStickerBlob(sticker));
         data.append("tags", sticker.tags ?? "\u{1F47B}"); // cannot be empty
         data.append("description", sticker.description ?? "");
-        const { body } = await RestAPI.post({ url: `/guilds/${guild.id}/stickers`, body: data });
-        showToast(`Successfully cloned ${body?.name ?? sticker.name} to ${guild.name}!`, Toasts.Type.SUCCESS);
+        await RestAPI.post({ url: `/guilds/${guildId}/stickers`, body: data });
+        showToast(`Successfully cloned ${sticker.name} to ${GuildStore.getGuild(guildId)?.name ?? "your server"}!`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to clone sticker", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
-        showToast(`Failed to clone sticker: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
+        let message = "Something went wrong (check console!)";
+        try {
+            message = JSON.parse(e.text).message;
+        } catch { }
+        logger.error(`Failed to clone ${sticker.name} to guild ${guildId}`, e?.status ?? "", e?.message ?? e);
+        showToast(`Failed to clone: ${message}`, Toasts.Type.FAILURE);
     }
+}
+
+// Vencord's PremiumTierStickerLimitMap and getGuildMaxStickerSlots.
+const PremiumTierStickerLimitMap = { 0: 5, 1: 15, 2: 30, 3: 60 };
+export function getGuildMaxStickerSlots(guild: any): number {
+    const tier = guild.premiumTier ?? guild.premium_tier ?? 0;
+    const features = guild.features instanceof Set ? guild.features : new Set(guild.features ?? []);
+    if (features.has("MORE_STICKERS") && tier === 3)
+        return 120;
+    return PremiumTierStickerLimitMap[tier] ?? PremiumTierStickerLimitMap[0];
+}
+
+// Vencord's getGuildCandidates: servers you own or may create expressions in, with a free slot.
+export function getGuildCandidates() {
+    const meId = UserStore.getCurrentUser()?.id;
+    return (Object.values(GuildStore.getGuilds()) as any[]).filter(g => {
+        const canCreate = (g.ownerId ?? g.owner_id) === meId ||
+            (PermissionStore.getGuildPermissions({ id: g.id }) & PermissionsBits.CREATE_GUILD_EXPRESSIONS) === PermissionsBits.CREATE_GUILD_EXPRESSIONS;
+        if (!canCreate) return false;
+        const stickers = g.stickers;
+        return !stickers || stickers.length < getGuildMaxStickerSlots(g);
+    }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const validateName = (v: string) => (v.length >= 2 && v.length <= 30) || "Name must be between 2 and 30 characters and only contain alphanumeric characters";
+
+// Vencord's CloneModal: the name field keeps the last valid name (CheckedTextInput), and the
+// servers are drawn again after each clone (the slot counts come from the stores).
+function CloneModal({ sticker }: { sticker: any; }) {
+    const [isCloning, setIsCloning] = useState(false);
+    const [name, setName] = useState(sticker.name);
+    const [error, setError] = useState<string | undefined>();
+    const guilds = getGuildCandidates();
+
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontWeight: 600 }}>Custom Name</span>
+            <TextInput id="vc-em-sticker-name" value={name} onChange={(v: string) => {
+                setName(v);
+                const res = validateName(v);
+                if (res === true) {
+                    setError(undefined);
+                    sticker.name = v;
+                } else {
+                    setError(res);
+                }
+            }} />
+            {error && <span style={{ color: "var(--text-danger, #f23f43)", fontSize: 12 }}>{error}</span>}
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+                {guilds.map(g => (
+                    <div
+                        key={g.id}
+                        style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: 8, ...(isCloning ? { opacity: 0.5 } : {}) }}
+                        onClick={() => {
+                            if (isCloning) return;
+                            setIsCloning(true);
+                            doClone(g.id, sticker).finally(() => setIsCloning(false));
+                        }}
+                    >
+                        {g.icon
+                            ? <img src={`https://cdn.discordapp.com/icons/${g.id}/${g.icon}.webp?size=64`} width={40} height={40} style={{ borderRadius: 20 }} />
+                            : <div style={{ width: 40, height: 40, borderRadius: 20, background: "var(--background-secondary, #2b2d31)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                                <span>{getGuildAcronym(g)}</span>
+                            </div>}
+                        <span>{g.name}</span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+export function openCloneStickerModal(stickerData: any) {
+    return openModalLazy(async () => {
+        const sticker = await fetchSticker(stickerData.id)
+            .catch(() => stickerData)
+            .then(sticker => ({ ...sticker })); // Clone so we can safely mutate it
+
+        return modalProps => (
+            <ModalRoot {...modalProps} size={ModalSize.SMALL}>
+                <ModalHeader>
+                    <img src={formatStickerURL(sticker, 128)} width={24} height={24} />
+                    <span style={{ fontWeight: 600, fontSize: 16 }}>{`Clone ${sticker.name}`}</span>
+                </ModalHeader>
+                <ModalContent>
+                    <CloneModal sticker={sticker} />
+                </ModalContent>
+            </ModalRoot>
+        );
+    });
 }
 
 const MAX_EMOJI_BYTES = 256 * 1024;
@@ -230,16 +337,6 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                 />
             );
         }
-        for (const sticker of (message.sticker_items ?? []).filter(s => s.format_type !== LOTTIE).slice(0, MAX_ITEMS)) {
-            items.push(
-                <Menu.MenuItem
-                    id={`vc-em-clone-sticker-${items.length}`}
-                    label={`Clone Sticker ${sticker.name} to ${selected.name}`}
-                    icon="PlusLarge"
-                    action={() => cloneSticker(sticker, selected)}
-                />
-            );
-        }
         for (const a of (message.attachments ?? []).filter(isImage).slice(0, MAX_ITEMS)) {
             items.push(
                 <Menu.MenuItem
@@ -250,6 +347,19 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                 />
             );
         }
+    }
+
+    // Vencord's "Clone Sticker": shown whatever server is open, the dialog lists where it can go.
+    const cloneable = (message.sticker_items ?? []).filter(s => s.format_type !== LOTTIE).slice(0, MAX_ITEMS);
+    for (const sticker of cloneable) {
+        items.push(
+            <Menu.MenuItem
+                id={`vc-em-clone-sticker-${items.length}`}
+                label={cloneable.length > 1 ? `Clone Sticker (${sticker.name})` : "Clone Sticker"}
+                icon="PlusLarge"
+                action={() => openCloneStickerModal(sticker)}
+            />
+        );
     }
 
     if (settings.store.stickerCopyAndOpen) {
