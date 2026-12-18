@@ -1877,6 +1877,65 @@ def sym_dm_row_render(img):
     return hits[0]
 
 
+# Styled display names (runtime/ui/display_name.cpp). DisplayName (discord-desktop-base
+# features_ui/display_name.rs) paints a name whose style effect animates (a hovered DM row) in a
+# canvas, glyph by glyph: the canvas's paint closure calls its effect painter three times (once per
+# line, from three branches); the painter hands each layer of the effect to a glyph loop that walks
+# 0x38-byte glyphs and calls Window::paint_glyph. Line numbers differ between builds (1601 on
+# 2.0.101652, 1592 on 2.0.101321), so these go by shape. Checked on both builds.
+_DISPLAY_NAME_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+                    "discord-desktop-base/src\\features_ui\\display_name.rs")
+
+
+def _display_name_paint(img):
+    """{canvas, painter, glyphs}: the display_name.rs function that calls one large function (the
+    painter, >= 0x1000 bytes) exactly three times and reads the canvas state's text at +0x70; and
+    the painter's glyph loop: a small callee that reads run+0x14/+0x18 (origin) and walks the run's
+    glyphs in 0x38-byte steps (imul [rcx + 8], 0x38)."""
+    cache = img.__dict__.setdefault("_display_name_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    hits = []
+    for b in _location_funcs_any(img, _DISPLAY_NAME_RS):
+        e = img.func_of(b)[1]
+        body = img.disasm(b, e)
+        if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
+            continue
+        calls = {}
+        for x in body:
+            if x.mnemonic == "call" and x.op_str.startswith("0x"):
+                t = int(x.op_str, 16)
+                calls[t] = calls.get(t, 0) + 1
+        for t, n in calls.items():
+            try:
+                fb, fe = img.func_of(t)
+            except PatchError:
+                continue
+            if n == 3 and fb == t and fe - fb >= 0x1000:
+                hits.append((b, t))
+    canvas, painter = _one(hits, "display name canvas paint and effect painter")
+    loops = set()
+    for x in img.disasm(*img.func_of(painter)):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        t = int(x.op_str, 16)
+        try:
+            fb, fe = img.func_of(t)
+        except PatchError:
+            continue
+        if fb != t or fe - fb > 0x200:
+            continue
+        ops = [f"{y.mnemonic} {y.op_str}" for y in img.disasm(fb, fe)]
+        if any(o.startswith("imul") and o.endswith("qword ptr [rcx + 8], 0x38") for o in ops) and \
+           any(o.endswith("dword ptr [rcx + 0x14]") for o in ops) and \
+           any(o.endswith("dword ptr [rcx + 0x18]") for o in ops) and \
+           any(o.endswith("dword ptr [rcx + 0x10]") for o in ops):
+            loops.add(t)
+    glyphs = _one(loops, "display name glyph loop")
+    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs}
+    return cache["v"]
+
+
 # Elements above a message's text (runtime/ui/message_top.cpp). Phoenix builds a message's content
 # with its node API (a tree of Rc node handles, see docs/ui-inject-research.md), not by returning
 # GPUI elements, so the slot is a node child: a keyed element whose closure builds Cinder's tree.
@@ -3476,6 +3535,9 @@ SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
+# styled display names: no patterns, the scan is quick (one source file's functions)
+SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
+SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 
 
 def _workspace_hooks(img):

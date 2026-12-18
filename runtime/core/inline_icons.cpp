@@ -548,6 +548,66 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
     paint_draws(draws, n, window, app);
 }
 
+int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, size_t ng, float font_size,
+                              void* window, void* app, float first[5]) {
+    if (!t || n < 7 || !g || !ng || !window || !app || !(font_size > 0) || font_size > 500) return 0;
+    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return 0;
+    // The marker's room on a line of this font (no line layout here): gpui's default line height.
+    const float lh = font_size * 1.25f;
+    Draw draws[32];
+    int got = 0;
+    for (size_t i = 0; i + 7 <= n && got < 32; i++) {
+        size_t mlen;
+        bool img = false, fit = false;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit);
+        if (slot < 0) continue;
+        if (img ? !fit || slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
+                : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
+        // The marker's first glyph (the EM SPACE; the variation selector may share its cluster), and
+        // the next glyph after the marker on the same line for its advance.
+        size_t k0 = ng;
+        for (size_t k = 0; k < ng; k++)
+            if (g[k].idx >= i && g[k].idx < i + mlen) { k0 = k; break; }
+        if (k0 == ng) { i += mlen - 1; continue; }
+        float x0 = g[k0].x, base = g[k0].y, x1 = -1;
+        for (size_t k = k0 + 1; k < ng; k++)
+            if (g[k].idx >= i + mlen && g[k].x > x0 && g[k].y == base) { x1 = g[k].x; break; }
+        float adv = x1 > x0 ? x1 - x0 : font_size * (mlen == 10 ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
+        // Centred where text_paint centres it: on the line box, whose middle sits about 0.35em above
+        // the baseline for Discord's fonts (gg sans: ascent ~0.93em, descent ~0.24em).
+        float mid = base - font_size * 0.35f;
+        Draw& d = draws[got];
+        if (img) {
+            ImgSlot* m = g_imgs[slot];
+            float s = min(min(adv * 0.85f, lh * 0.95f), min(m->w, m->h));
+            if (s < 4) { i += mlen - 1; continue; }
+            d.b[0] = x0 + (adv - s) / 2;
+            d.b[1] = mid - s / 2;
+            d.b[2] = d.b[3] = s;
+            d.img = true;
+        } else {
+            Slot* sl = g_slots[slot];
+            float size = min(adv * kIconOverAdv, lh * kIconOverLine);
+            if (sl->size > 0) size = min(size, sl->size);
+            if (size < 4) { i += mlen - 1; continue; }
+            d.b[0] = x0 + (adv - size) / 2;
+            d.b[1] = mid - size / 2;
+            d.b[2] = d.b[3] = size;
+            d.img = false;
+            memcpy(d.hsla, sl->hsla, 16);
+            // The name's own colour is not known here (its effect paints it): light grey, as text_paint
+            // uses when a run has no colour.
+            if (d.hsla[3] == 0) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
+        }
+        d.slot = slot;
+        if (got == 0 && first) { memcpy(first, d.b, 16); first[4] = base; }
+        got++;
+        i += mlen - 1;
+    }
+    paint_draws(draws, got, window, app);
+    return got;
+}
+
 namespace {
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
