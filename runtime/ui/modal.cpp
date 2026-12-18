@@ -96,7 +96,9 @@ std::atomic<bool> g_ws_ok{false};
 // then the Box<dyn Any> (data, vtable); App+0x68 is the entity ref-count map that handles point to. The
 // Workspace's TypeId is the constant Phoenix's lookup compares handles with (its pcmpeqb operand).
 // Found by matching a captured handle against App; checked live (a menu on the Friends page right
-// after start, before any navigation). Liveness comes from the ref-count slot, not the entity slot. The handle made here is borrowed
+// after start, before any navigation). The same on Linux 2.0.101686 (the scan gave the handle
+// Phoenix's lookup later resolved); should a build differ, lookup_hook logs it and takes Phoenix's.
+// Liveness comes from the ref-count slot, not the entity slot. The handle made here is borrowed
 // like a captured one: it is never dropped, so it takes no weak count.
 constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x68, kSlot = 24;
 uint8_t g_ws_type[16];
@@ -118,11 +120,6 @@ void find_ws_type(const uint8_t* lookup) {
 }
 
 bool find_workspace(uint8_t (&out)[0x20]) {
-#ifndef _WIN32
-    // App's entity offsets are only checked on Windows: Linux waits for Phoenix's own lookup.
-    (void)out;
-    return false;
-#else
     uint8_t* app = (uint8_t*)g_app.load();
     uint8_t* exe = cinder_exe_base();
     if (!app || !exe || !g_ws_type_ok) return false;
@@ -162,7 +159,6 @@ bool find_workspace(uint8_t (&out)[0x20]) {
         return false;
     }
     return false;
-#endif
 }
 
 // Makes sure g_ws is set (UI thread only).
@@ -450,6 +446,8 @@ constexpr int kForceFrames = 3;   // the first runs the drains; the next ones sh
 std::atomic<int> g_force{0};
 std::atomic<bool> g_redraw_wanted{false};
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
+std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
+std::atomic<bool> g_pane_wanted{false};
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
@@ -532,6 +530,11 @@ void frame_hook(void* self, void* opts) {
             if (g_frame_diag) g_forced++;
         }
         if (g_redraw_wanted.exchange(false)) notify_drawer(g_app.load());
+        if (g_pane_wanted.exchange(false) && g_notify) {
+            uint64_t p = g_pane.load(std::memory_order_relaxed);
+            void* app = g_app.load();
+            if (p && app) g_notify(app, (uint32_t)p, (uint32_t)(p >> 32));
+        }
     }
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
         uint64_t now = GetTickCount64();
@@ -697,6 +700,20 @@ void modal_redraw_note_view(void* cx) {
     uint64_t id;
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_view.store(id, std::memory_order_relaxed);
+}
+// The chat bar's plugin elements changed with no input Phoenix sees (a button a plugin adds once the
+// open channel is known): rebuilds the chat pane (any thread).
+void modal_redraw_pane() {
+    if (!g_frame_hooked || !g_pane.load(std::memory_order_relaxed)) return;
+    g_pane_wanted = true;
+    g_force.store(kForceFrames, std::memory_order_relaxed);
+}
+// From the chat bar's build (UI thread): cx is the chat pane's Context.
+void modal_redraw_note_pane(void* cx) {
+    if (!cx) return;
+    uint64_t id;
+    memcpy(&id, (const uint8_t*)cx + 8, 8);
+    g_pane.store(id, std::memory_order_relaxed);
 }
 // A text field Cinder made (UI thread): typing in it redraws the view that draws it.
 void modal_redraw_watch_field(const void* entity) {
