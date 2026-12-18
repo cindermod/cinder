@@ -1,6 +1,6 @@
 // Runs every node test in this folder (*_test.mjs), each in its own process, a few at a time, and
 // prints one line per test and a summary. A failing test's output is printed after the summary.
-// Exits 1 if any test fails.
+// Exits 1 if any test fails. Each test runs with quickjs_env.mjs loaded first (no Intl, as in Cinder).
 //   node runtime/test/run_all.mjs               all tests
 //   node runtime/test/run_all.mjs url menus     only tests whose name contains "url" or "menus"
 //   node runtime/test/run_all.mjs -v            print every test's output
@@ -29,7 +29,7 @@ if (!tests.length) {
 function run(file) {
     return new Promise(resolve => {
         const started = Date.now();
-        const child = spawn(process.execPath, [path.join(dir, file)], { cwd: path.join(dir, ".."), stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(process.execPath, ["--import", "./test/quickjs_env.mjs", path.join(dir, file)], { cwd: path.join(dir, ".."), stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         child.stdout.on("data", d => { out += d; });
         child.stderr.on("data", d => { out += d; });

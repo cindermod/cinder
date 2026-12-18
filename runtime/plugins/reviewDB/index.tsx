@@ -124,7 +124,6 @@ export function arrange(reviews: Review[]) {
     return [...shown.filter(r => r.type === ReviewType.System), ...shown.filter(r => r.type !== ReviewType.System)];
 }
 
-const dateFormat = new Intl.DateTimeFormat();
 
 function ReviewComponent({ review }: { review: Review; }) {
     const [showAll, setShowAll] = useState(false);
@@ -140,7 +139,7 @@ function ReviewComponent({ review }: { review: Review; }) {
                     )}
                     {(review.sender.badges ?? []).map((badge, i) => <img key={i} src={badge.icon} width={18} height={18} />)}
                     {!settings.store.hideTimestamps && review.type !== ReviewType.System && (
-                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{dateFormat.format(review.timestamp * 1000)}</span>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{new Date(review.timestamp * 1000).toLocaleDateString()}</span>
                     )}
                 </div>
                 <span style={{ fontSize: 14 }}>{long ? review.comment.substring(0, 200) + "..." : review.comment}</span>
