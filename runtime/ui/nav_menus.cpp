@@ -742,6 +742,13 @@ bool nav_menus_install() {
     int found = 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
+        // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
+        // menu calls (2.0.101652 inlines it): both are (align, size) -> pointer, aborting when out of
+        // memory. Resolved here so a build that inlines rc_alloc does not log it as missing.
+        if (!g_fn[f] && f == RC_ALLOC && !cinder_is_baseline()) {
+            g_fn[f] = cinder_symbol_opt("ui_alloc_or_oom");
+            if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
+        }
         if (g_fn[f]) found++;
         else vp_log("menus: %s not found on this build", kDef[f]);
     }
@@ -756,9 +763,6 @@ bool nav_menus_install() {
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
              (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
-    // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
-    // menu calls (2.0.101652 inlines it): both are (align, size) -> pointer, aborting when out of memory.
-    if (!g_fn[RC_ALLOC] && !cinder_is_baseline()) g_fn[RC_ALLOC] = cinder_symbol_opt("ui_alloc_or_oom");
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&
