@@ -47,9 +47,11 @@ PluginOption plugin_bool(const char* key, const char* description, bool def);
 // install() runs once at load, before JS starts; the hooks must check the plugin's enabled flag
 // (cinder_plugin_enabled) and settings (cinder_setting) themselves. The plugin's definition and
 // settings stay in its index.tsx.
-// portable: the hooks use only symbols from the map and the hooked functions' arguments (no struct
-// offsets of one build), and were compared on every build Cinder supports, so install() also runs
-// on builds whose struct offsets are not checked; the others wait for the checked build.
+// portable: the hooks use only symbols from the map, the hooked functions' arguments and struct
+// offsets from cinder_field (turning themselves off on kNoField), and were compared on every build
+// Cinder supports, so install() also runs on builds whose struct offsets are not checked; the
+// others wait for the checked build. It runs on every platform whose build compiles the plugin:
+// a symbol the platform's patcher does not find (cinder_symbol_opt null) must turn it off.
 struct NativePatch {
     const char* plugin;
     void (*install)();

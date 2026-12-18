@@ -4,7 +4,11 @@
 // out is the preview's props, written in full in one block before it is drawn (lazily, later).
 // Checked live: out+0x00 1 when the author is known (0 for a deleted original), out+0x08 author
 // id, out+0x18 the replied-to message id, out+0x110 the author name as Arc<str> {ptr, len};
-// props+0x1e8 the replying message's id. After the original returns, the name Arc is swapped for
+// props is the replying Message, its id at +0x1e8. The two out fields come from fields.py
+// (reply_ref_id, reply_author_name_len; the same on 2.0.101652). The message id has no anchor in
+// reply_quote (its callers read it as `mov r8, [msg + 0x1e8]; mov rdx, [msg + 0x1f0]` on both
+// builds), so it is only trusted when it fits: a snowflake newer than the replied-to message and
+// not in the future; otherwise the time is formatted against now. After the original returns, the name Arc is swapped for
 // "Name [time]" (Phoenix's allocator; the old reference released). Vencord puts the time in its own
 // element after the name; here it sits inside the name, so it takes the name's colour.
 //
@@ -39,7 +43,8 @@ using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 
 
-constexpr size_t kRefId = 0x18, kName = 0x110, kBaseId = 0x1e8;
+int64_t g_ref_id = -1, g_name = -1;   // fields: reply_ref_id, reply_author_name_len - 8
+constexpr size_t kBaseId = 0x1e8;
 constexpr u64 kEpoch = 1420070400000ull;
 
 bool snowflake(u64 v) { return v > (1ull << 40) && v < 4000000000000000000ull; }
@@ -49,13 +54,14 @@ struct Name { u64 arc, len; };
 bool read_ids(u64 out, u64 props, u64* ref, u64* base, Name* name) {
     SEH_TRY {
         if (*(const u64*)out != 1) return false;   // author None: deleted / not loaded (checked live)
-        *ref = *(const u64*)(out + kRefId);
+        *ref = *(const u64*)(out + g_ref_id);
         *base = props ? *(const u64*)(props + kBaseId) : 0;
-        name->arc = *(const u64*)(out + kName);
-        name->len = *(const u64*)(out + kName + 8);
+        name->arc = *(const u64*)(out + g_name);
+        name->len = *(const u64*)(out + g_name + 8);
         if (!snowflake(*ref) || name->arc < 0x10000 || name->len == 0 || name->len > 200) return false;
-        u64 strong = *(const u64*)name->arc;
-        if (strong == 0 || strong > (1ull << 32)) return false;
+        // An Arc<str> nobody else holds a weak reference to (the swap below frees it by that size)
+        u64 strong = *(const u64*)name->arc, weak = *(const u64*)(name->arc + 8);
+        if (strong == 0 || strong > (1ull << 32) || weak != 1) return false;
         const uint8_t* b = (const uint8_t*)(name->arc + 16);
         for (u64 i = 0; i < name->len; i++) if (b[i] == 0) return false;
         return true;
@@ -110,7 +116,10 @@ u64 __fastcall hook(ARGS12) {
     Name name;
     if (!read_ids(a1, a2, &ref, &base, &name)) return r;   // not loaded / deleted / other layout
     u64 ref_ms = (ref >> 22) + kEpoch;
-    u64 base_ms = snowflake(base) ? (base >> 22) + kEpoch : ref_ms;
+    FILETIME nf; GetSystemTimeAsFileTime(&nf);
+    u64 now_ms = ((((u64)nf.dwHighDateTime << 32) | nf.dwLowDateTime) / 10000ull) - 11644473600000ull;
+    u64 base_ms = snowflake(base) ? (base >> 22) + kEpoch : 0;
+    if (base <= ref || base_ms > now_ms + 60000) base_ms = now_ms;   // not the replying message's id
     std::string text((const char*)(name.arc + 16), (size_t)name.len);
     text += " [" + format_time(ref_ms, base_ms) + "]";
     size_t size = (16 + text.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
@@ -119,8 +128,8 @@ u64 __fastcall hook(ARGS12) {
     ((u64*)arc)[0] = 1;
     ((u64*)arc)[1] = 1;
     memcpy(arc + 16, text.data(), text.size());
-    *(u64*)(a1 + kName) = (u64)arc;
-    *(u64*)(a1 + kName + 8) = text.size();
+    *(u64*)(a1 + g_name) = (u64)arc;
+    *(u64*)(a1 + g_name + 8) = text.size();
     if (InterlockedDecrement64((volatile LONG64*)name.arc) == 0 && InterlockedDecrement64((volatile LONG64*)(name.arc + 8)) == 0)
         g_dealloc((void*)name.arc, (16 + name.len + 7) & ~7ull, 8);
     if (g_logged.fetch_add(1) < 3) vp_log("ReplyTimestamp: reply to %llu shows \"%s\"", (unsigned long long)ref, text.c_str());
@@ -133,6 +142,10 @@ void start() {
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     uint8_t* p = cinder_symbol_opt("reply_quote");
     if (!p || !g_dealloc) { vp_log("ReplyTimestamp: reply preview not found on this build"); return; }
+    int64_t ref = cinder_field("reply_ref_id", 0x18), len = cinder_field("reply_author_name_len", 0x118);
+    if (ref == kNoField || len == kNoField || len < 8) { vp_log("ReplyTimestamp: reply preview fields not found on this build"); return; }
+    g_ref_id = ref;
+    g_name = len - 8;
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
@@ -141,4 +154,5 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"ReplyTimestamp", start};
+// Portable: every offset of out comes from fields (off without them), the message id is checked.
+static NativePatch reg{"ReplyTimestamp", start, true};

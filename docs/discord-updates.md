@@ -59,6 +59,14 @@ off and says so in the log (`... off: its struct offsets are checked on phoenix-
 ...`); the Cinder settings window still opens. A subsystem comes back on a new build once its
 offsets come from `cinder_field(name, baseline)` instead of constants.
 
+Plugins' native sides (`plugins/<name>/native.cpp`) do the same through `NativePatch`'s `portable`
+flag: a portable patch takes its offsets from `cinder_field` (off on `kNoField`) and starts on
+every build; the rest wait for the checked build, and the log names them (`native plugin hooks
+waiting for a checked build: ...`). On 2.0.101652 ReplyTimestamp (fields `reply_ref_id`,
+`reply_author_name_len`) and TypingTweaks (no offsets) start this way; most of the others wait
+for their functions (`hover_bar_render`, `char_counter_*`, `rtc_panel_text`, `dm_sort_key`, ...),
+not for offsets.
+
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,
 displacements and immediates dropped, grown until it is unique in that function. On another build

@@ -65,4 +65,6 @@ void start() {
 
 }  // namespace
 
-static NativePatch reg{"TypingTweaks", start};
+// Portable: only Phoenix's own strings through SmolStr::new (identical on 2.0.101321 and 2.0.101652)
+// and ui_inject's site name; no struct offsets.
+static NativePatch reg{"TypingTweaks", start, true};

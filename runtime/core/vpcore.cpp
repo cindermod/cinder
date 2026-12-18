@@ -541,7 +541,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
-    if (!cinder_offsets_checked("rendering and native UI hooks")) goto checked_only;
+    // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
+    // part by part on any build; below wait the plugins' native sides that are not portable yet
+    // (cinder_install_native_patches(true) names them) and the debug probes.
+    if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
 #ifndef _WIN32
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
