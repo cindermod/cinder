@@ -563,15 +563,18 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         if (slot < 0) continue;
         if (img ? !fit || slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
-        // The marker's first glyph (the EM SPACE; the variation selector may share its cluster), and
-        // the next glyph after the marker on the same line for its advance.
+        // The marker's first glyph (the EM SPACE; the variation selector may share its cluster). Its
+        // room ends where the marker's last glyph ends, else at the next glyph on the same line.
         size_t k0 = ng;
         for (size_t k = 0; k < ng; k++)
             if (g[k].idx >= i && g[k].idx < i + mlen) { k0 = k; break; }
         if (k0 == ng) { i += mlen - 1; continue; }
         float x0 = g[k0].x, base = g[k0].y, x1 = -1;
-        for (size_t k = k0 + 1; k < ng; k++)
-            if (g[k].idx >= i + mlen && g[k].x > x0 && g[k].y == base) { x1 = g[k].x; break; }
+        for (size_t k = k0; k < ng; k++)
+            if (g[k].idx >= i && g[k].idx < i + mlen && g[k].y == base && g[k].x_end > x1) x1 = g[k].x_end;
+        if (!(x1 > x0))
+            for (size_t k = k0 + 1; k < ng; k++)
+                if (g[k].idx >= i + mlen && g[k].x > x0 && g[k].y == base) { x1 = g[k].x; break; }
         float adv = x1 > x0 ? x1 - x0 : font_size * (mlen == 10 ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
         // Centred where text_paint centres it: on the line box, whose middle sits about 0.35em above
         // the baseline for Discord's fonts (gg sans: ascent ~0.93em, descent ~0.24em).

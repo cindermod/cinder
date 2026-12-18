@@ -13,10 +13,12 @@
 //     State: [+0] == 2: the name is the SmolStr at +0x70; else an Arc at [+0x10] whose text layout
 //     (at Arc+0x10) holds the name as a SmolStr at +0x50. +0xa4: the font size.
 //     Before it branches on the effect, the painter builds a run in its frame: +0 glyphs ptr, +8
-//     count, +0x10 font size, +0x14 origin x (= bounds.x), +0x18 origin y. Glyph (0x38 bytes): +0 a
-//     byte, non-zero when it maps to the text (Option tag: the bytes after it are not zeroed, the
-//     painter tests only the byte), +8 the index it starts at (in the whole name), +0x20/+0x24 x/y
-//     from the origin (y: the baseline), +0x34 which pass paints it.
+//     count, +0x10 font size, +0x14 origin x (= bounds.x), +0x18 origin y. Glyph (0x38 bytes, seen
+//     live): +0 a byte tag and +8 an index in the whole name (Option, Some only for a multi-line
+//     name, whose builder 0xd5e9800 adds the line's start; the painter tests only the byte), +0x10
+//     font id, +0x18 the byte it starts at in its line, +0x20/+0x24 x/y from the origin (y: the
+//     baseline), +0x28 where its room ends (the next glyph's x), +0x2c glyph id, +0x34 which pass
+//     paints it.
 //   The effects then paint through different paths: display_name_glyphs (0xd5e9144; 0xd146b64), a
 //     loop over the run (rcx = &run, rdx = Window*, xmm2 = y offset) calling paint_glyph_plain; a
 //     single-glyph helper (0xd5e95ab) calling paint_glyph; and a per-glyph transformed paint
@@ -78,7 +80,7 @@ struct Limiter {
         return true;
     }
 };
-Limiter g_hit_log, g_draw_log, g_path_log, g_miss_log;
+Limiter g_hit_log, g_draw_log, g_path_log, g_miss_log, g_dump_log;
 std::atomic<int> g_faults{0};
 
 uint32_t fnv(const void* data, size_t n, uint32_t h = 2166136261u) {
@@ -148,6 +150,26 @@ void __cdecl on_paint(uintptr_t, uintptr_t state, uintptr_t glyphs, uintptr_t co
     }
 }
 
+// One line with every glyph of the run: tag byte, +8, +0x18 (index), x, room end.
+void log_glyphs(const uint8_t* run) {
+    char line[1600];
+    size_t o = 0;
+    SEH_TRY {
+        const uint8_t* e = *(const uint8_t* const*)run;
+        size_t count = *(const size_t*)(run + 8);
+        o += snprintf(line, sizeof line, "display name: %zu glyphs (painter %zu, text %zu bytes) [tag,+8,idx,x,end]:",
+                      count, tl.count, tl.len);
+        for (size_t k = 0; k < count && k < 32 && o < sizeof line - 64; k++, e += 0x38)
+            o += snprintf(line + o, sizeof line - o, " %u,%llu,%llu,%.1f,%.1f", (unsigned)e[0],
+                          (unsigned long long)(*(const size_t*)(e + 8) & 0xffff), (unsigned long long)*(const size_t*)(e + 0x18),
+                          *(const float*)(e + 0x20), *(const float*)(e + 0x28));
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        vp_log("display name: fault dumping the run");
+        return;
+    }
+    vp_log("%s", line);
+}
+
 // Draws the name's icons from the run's glyphs. `how` names the path for the log.
 void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigned long long from) {
     InlineGlyph g[512];
@@ -161,10 +183,10 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
         oy = *(const float*)(run + 0x18);
         if (!e || e != tl.glyphs || count > 4096) return;
         for (size_t k = 0; k < count && ng < 512; k++, e += 0x38) {
-            if (*e == 0) continue;   // None (a byte tag, see above)
-            size_t idx = *(const size_t*)(e + 8);
+            size_t idx = *(const size_t*)(e + (*e ? 8 : 0x18));   // index in the name, else in the line
             if (idx >= tl.len) continue;
-            g[ng++] = {idx, *(const float*)(e + 0x20) + ox, *(const float*)(e + 0x24) + oy + yoff};
+            float x = *(const float*)(e + 0x20) + ox, x_end = *(const float*)(e + 0x28);
+            g[ng++] = {idx, x, *(const float*)(e + 0x24) + oy + yoff, x_end > 0 ? x_end + ox : 0};
         }
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (g_faults.fetch_add(1) < 3) vp_log("display name: fault reading the name's glyphs (ignored)");
@@ -184,6 +206,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
             vp_log("display name: icon drawn at %.1f,%.1f (bounds %.1f %.1f %.1f %.1f, baseline %.1f, font %.1f, "
                    "origin %.1f,%.1f, %d icon(s), %zu glyphs, via %s from +%#llx)",
                    b[0], b[1], b[0], b[1], b[2], b[3], b[4], font, ox, oy + yoff, n, ng, how, from);
+        if (g_draw_log.count.load() <= 3 && g_dump_log.ok(1)) log_glyphs(run);
         return;
     }
     // Why not: the markers, and how many start on one of the glyphs.
@@ -199,24 +222,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     vp_log("display name: no icon drawn (%d marker(s), %d on a glyph, %zu glyphs mapped, font %.1f, via %s from "
            "+%#llx; icon slots not ready if all are on a glyph)",
            markers, mapped, ng, font, how, from);
-    if (mapped) return;
-    // The raw layout, to see what is read wrong.
-    char hex[3 * 0x38 * 2 + 8];
-    SEH_TRY {
-        const uint8_t* e = *(const uint8_t* const*)run;
-        size_t count = *(const size_t*)(run + 8);
-        vp_log("display name: run %p {glyphs %p, count %zu, font %.1f, origin %.1f,%.1f}; painter glyphs %p, count %zu, "
-               "text %zu bytes",
-               run, e, count, font, ox, oy, tl.glyphs, tl.count, tl.len);
-        for (size_t k = 0; k < count && k < 3; k++) {
-            const uint8_t* p = e + k * 0x38;
-            size_t o = 0;
-            for (size_t j = 0; j < 0x38; j++) o += snprintf(hex + o, sizeof hex - o, "%02x%s", p[j], (j % 8 == 7) ? " " : "");
-            vp_log("display name: glyph %zu: %s", k, hex);
-        }
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        vp_log("display name: fault dumping the run");
-    }
+    log_glyphs(run);
 }
 
 // The painter's glyph loop: draws before its first glyph when it is this painter call's run.
