@@ -13,6 +13,36 @@ irm https://cinder.example/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## No terminal: cinder-setup.deb (Debian, Ubuntu)
+
+A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
+can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
+Center), and Install there asks for the password the usual way. `make_manifest.py --out` writes
+`cinder-setup_<version>_all.deb` into every release with a Linux build (`install/linux-pkg/make_deb.py`,
+pure Python, the same bytes for the same inputs).
+
+The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
+`/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
+(`python3`, `python3-venv`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+
+- **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
+  as the one-line installer:
+  - one question window: "Install Cinder <release>?", what Cinder will do, the access-gate note, and
+    which Cinder Setup installs which release;
+  - a progress window with each step, the download progress and the scan's live "Locating <function>
+    (n of N)";
+  - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
+  - Any error shows a window with the message and the log's path.
+- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
+- In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
+- Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
+  the entry goes back to installing it.
+
+zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
+under `C.UTF-8`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
+exists yet.
+
 ## What each system gets today
 
 | os-arch          | release files                                                     | how it installs |
@@ -36,6 +66,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it) |
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
+| `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |

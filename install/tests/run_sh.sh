@@ -114,4 +114,51 @@ PATH=$nd_path
 has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
+
+# --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
+# would say into the transcript (after the run's own output), and answers like a user.
+#   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
+mkdir -p "$out/zbin"
+cat >"$out/zbin/zenity" <<'ZEOF'
+#!/bin/sh
+printf 'ZENITY %s\n' "$*" >>"$ZENITY_LOG"
+case "$*" in
+   *--progress*) while IFS= read -r l; do printf 'PROGRESS %s\n' "$l" >>"$ZENITY_LOG"; done; exit 0 ;;
+   *"is ready"*) exit 1 ;;
+   *--question*) [ "${ZENITY_ANSWER:-}" = cancel ] && exit 1; exit 0 ;;
+esac
+exit 0
+ZEOF
+chmod +x "$out/zbin/zenity"
+zpath=$(cd "$out/zbin" && pwd):$PATH
+wrun() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: run with the stand-in zenity and a display
+   ZENITY_LOG="$out/$1.zenity.txt"; export ZENITY_LOG; : >"$ZENITY_LOG"
+   PATH=$zpath DISPLAY=:9 run "$@" --window
+   cat "$ZENITY_LOG" >>"$out/$1.sh.txt"
+}
+wrun linux-window         linux x86_64  home-linux-empty      0
+has linux-window "ZENITY --question --title=Cinder"
+has linux-window "Install Cinder 0."
+has linux-window "Cinder will:"
+has linux-window "Good to know: Cinder runs on Discord's new desktop app"
+has linux-window "--ok-label=Install"
+has linux-window "PROGRESS # Download Discord's new app from Discord"
+has linux-window "PROGRESS # Locating"
+has linux-window "PROGRESS # Get Cinder ready for your Discord"
+has linux-window "PROGRESS 100"
+has linux-window "is ready (dry run: nothing changed)"
+has linux-window "Cinder works with this version of Discord (found"
+has linux-window "--ok-label=Open Discord"
+lacks linux-window "ZENITY --error"
+ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
+has linux-window-cancel " cancelled"
+lacks linux-window-cancel "ZENITY --error"
+lacks linux-window-cancel "ZENITY --progress"
+wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
+has linux-window-aarch64 "ZENITY --error"
+has linux-window-aarch64 "has no build for linux-aarch64 yet"
+ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
+PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
+[ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
+has linux-window-nodisplay "--window needs zenity and a desktop session"
 exit $fail
