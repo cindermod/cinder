@@ -157,7 +157,8 @@ own check before they ship.
 - The gateway stream's item enum grew: its dispatch is `tag - 0x18` over 8 kinds (was `- 0x17`
   over 7), so Ready(Message) is 27 (was 26). The patcher reads it from the case that reaches
   gateway_decode_text (field `ws_message_tag`) and the runtime writes that tag when it injects.
-  The Message case itself (Pending -2, the inner `tag - 2` switch, Binary 3) is unchanged.
+  The Message case itself is the same code: Pending -2, then a 3-entry `tag - 2` jump table whose
+  cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
   rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
@@ -178,7 +179,10 @@ own check before they ship.
   build yet.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
   reset_composer builds (it starts with the pane's Option<ChannelId> check). pane_composer is
-  +0x1aa8, so DraftStore and the chat pane's channel read work.
+  +0x1aa8. The closure, Entity::read, the handle clone (TypeId at +0x10) and the weak drop are
+  the same instructions as on 2.0.101652, and set_text still reads the text String at +0x30, so
+  DraftStore, the chat pane's channel read and insertTextIntoChatInputBox can start (not
+  live-tested yet).
 - Unchanged and checked by code comparison: text paint (line 0x38, run 0x5c, ShapedLine +0xba0),
   ThemeDef (0xc28, table +0x60), toast_show, the notice functions and MessageNotice,
   submit_classify, header_time_build's arguments, the DM row's name Arc at row+0x48, the hover
