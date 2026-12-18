@@ -33,6 +33,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
+#include <cstdlib>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -89,6 +90,23 @@ const EmbeddedJs* embedded(const std::string& path) {
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
         if (path == e->path) return e;
     return nullptr;
+}
+
+// Development: with CINDER_JS_DIR set to a checkout's runtime/ folder, the embedded JS is read from
+// it instead (js/... from js/, plugins/... from out/gen/plugins/, as tools/build_plugins.mjs writes
+// them), so a JS change needs a Discord restart rather than a runtime build, and a plugin rebuilt
+// with `node tools/build_plugins.mjs --only <folder>` is reloaded in place (dev_reload). Unset (the
+// default) nothing here runs.
+std::filesystem::path g_dev_dir;
+int64_t g_dev_reload_mtime = 0;
+
+bool source_of(const std::string& path, std::string& out) {
+    if (!g_dev_dir.empty() && (read_file(g_dev_dir / upath(path), out) || read_file(g_dev_dir / "out" / "gen" / upath(path), out)))
+        return true;
+    const EmbeddedJs* e = embedded(path);
+    if (!e) return false;
+    out.assign(e->data, e->size);
+    return true;
 }
 
 void post(std::function<void()> fn) {
@@ -651,9 +669,7 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
     if (n.rfind("user:", 0) == 0) {
         if (!read_file(upath(n.substr(5)), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
-    } else if (const EmbeddedJs* e = embedded(n)) {
-        src.assign(e->data, e->size);
-    } else {
+    } else if (!source_of(n, src)) {
         JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
         return nullptr;
     }
@@ -789,6 +805,68 @@ void sync_plugins() {
     }
 }
 
+// CINDER_JS_DIR only: plugins rebuilt by `node tools/build_plugins.mjs --only <folder>...`, which
+// lists their folders in out/gen/.reload once they are written. Each is evaluated again as a new
+// module; its definePlugin() replaces the running plugin (stopped first, cinder.js), which then
+// starts again if it is enabled. A module that fails to load leaves the old plugin running. What
+// only a restart changes: its settings page (options are registered at start), new plugins, and
+// core modules (js/...), which other modules hold on to.
+void dev_reload() {
+    int64_t m = 0;
+    if (!plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", m) || m == g_dev_reload_mtime) return;
+    g_dev_reload_mtime = m;
+    std::string list;
+    if (!read_file(g_dev_dir / "out" / "gen" / ".reload", list)) return;
+    static int gen = 0;
+    size_t i = 0;
+    while (i < list.size()) {
+        size_t j = list.find('\n', i);
+        if (j == std::string::npos) j = list.size();
+        std::string folder = list.substr(i, j - i);
+        i = j + 1;
+        while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) folder.pop_back();
+        if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder == "..") continue;
+        std::string path = "plugins/" + folder + "/index.js", src;
+        if (!source_of(path, src)) { vp_log("js: reload %s: %s not found", folder.c_str(), path.c_str()); continue; }
+        call_cinder("beginReload", {});
+        bool ok;
+        {
+            JsScope one(3000);
+            ok = eval_entry(path + "?reload=" + std::to_string(++gen), src);
+        }
+        json names = json::parse(call_cinder("endReload", {}), nullptr, false);
+        if (!ok || !names.is_array() || names.empty()) {
+            vp_log("js: reload %s failed, the plugin that was running keeps running", folder.c_str());
+            continue;
+        }
+        // Its flux / gateway / menu declarations may have changed: native asks for those types.
+        json described = json::parse(call_cinder("describe", {}), nullptr, false);
+        for (const json& n : names) {
+            std::string name = n.is_string() ? n.get<std::string>() : std::string();
+            bool known = false;
+            if (described.is_array())
+                for (const json& p : described) {
+                    if (p.value("name", "") != name) continue;
+                    std::lock_guard<std::mutex> lk(g_flux_mu);
+                    for (JsPlugin& jp : g_js_plugins) {
+                        if (jp.name != name) continue;
+                        known = true;
+                        jp.menus.clear(); jp.flux.clear(); jp.gateway.clear();
+                        for (const json& x : p["menus"]) jp.menus.push_back(x.get<std::string>());
+                        for (const json& x : p["flux"]) jp.flux.push_back(x.get<std::string>());
+                        for (const json& x : p["gateway"]) jp.gateway.push_back(x.get<std::string>());
+                        if (!jp.flux.empty()) g_flux_any = true;
+                        if (!jp.gateway.empty()) g_icpt_any = true;
+                    }
+                }
+            if (!known) { vp_log("js: reload %s: %s is a new plugin, restart Discord to add it", folder.c_str(), name.c_str()); continue; }
+            JsScope one(3000);
+            call_cinder("syncOne", {name});
+            vp_log("js: reloaded %s", name.c_str());
+        }
+    }
+}
+
 // ---- the JS thread ---------------------------------------------------------------------------------
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
@@ -807,6 +885,7 @@ void js_thread() {
         for (auto& fn : work) fn();
         unsigned gen = cinder_settings_generation();
         if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
+        if (!g_dev_dir.empty()) dev_reload();
         std::string next = call_cinder("tick", {});
         double ms = next.empty() ? -1 : atof(next.c_str());
         wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
@@ -832,11 +911,16 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     g_ctx = JS_NewContext(g_rt);
     if (!g_ctx) return false;
 
+    if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
+        g_dev_dir = upath(dev);
+        plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
+        vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
+    }
     JsScope js(10000);
     install_native();
-    const EmbeddedJs* core = embedded("js/cinder.js");
-    if (!core) { vp_log("js: cinder.js missing from the bundle"); return false; }
-    JSValue r = JS_Eval(g_ctx, core->data, core->size, "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+    std::string core;
+    if (!source_of("js/cinder.js", core)) { vp_log("js: cinder.js missing from the bundle"); return false; }
+    JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(r)) { log_exception("js/cinder.js"); return false; }
     JS_FreeValue(g_ctx, r);
 
@@ -851,7 +935,9 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         if (p.rfind("plugins/", 0) != 0 || p.size() < 9 || p.compare(p.size() - 9, 9, "/index.js") != 0) continue;
         if (p.find('/', 8) != p.size() - 9) continue;
         JsScope one(3000);   // a budget per plugin: a looping module must not use up the others'
-        (eval_entry(p, std::string(e->data, e->size)) ? loaded : failed)++;
+        std::string src;
+        if (!source_of(p, src)) src.assign(e->data, e->size);
+        (eval_entry(p, src) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
     std::error_code ec;
