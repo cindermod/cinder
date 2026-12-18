@@ -81,6 +81,8 @@ r = await replacement("GET /gifs/search", "/gifs/search?q=cat", []);
 check("search: none asked (Phoenix): played as video like Discord's, mp4 in src and preview, its size, the GIF to send",
     { src: r[0].src, preview: r[0].preview, gif_src: r[0].gif_src, width: r[0].width, height: r[0].height },
     { src: "https://media.tenor.com/1/a.mp4", preview: "https://media.tenor.com/1/a.mp4", gif_src: "https://media.tenor.com/1/a.gif", width: 320, height: 180 });
+requests.length = 0;
+check("search: no search text in the path: Discord's results stay, Tenor not asked", [await replacement("GET /gifs/search", "/gifs/search", []), await replacement("GET /gifs/search", "/gifs/search?q=&limit=50", []), requests.length], [undefined, undefined, 0]);
 check("search: a format asked for keeps Tenor's still preview", (await replacement("GET /gifs/search", "/gifs/search?q=cat&media_format=mp4", []))[0].preview, "https://media.tenor.com/1/pm.png");
 answer = () => ({ status: 200, json: { results: [{ ...tenorItem("3"), media: [{ gif: tenorItem("3").media[0].gif, webp: tenorItem("3").media[0].webp }] }] } });
 check("search: a GIF missing the asked format falls back to its GIF", await srcFor("mp4"), "https://media.tenor.com/3/a.gif");

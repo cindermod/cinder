@@ -96,8 +96,11 @@ export async function replacement(route: string, path: string, body: any): Promi
         logger.info(`Phoenix asks for GIFs as "${q.mediaFormat || "(no media_format)"}"`);
     }
     switch (route) {
-        case "GET /gifs/search":
-            return p.search(q.get("q"), q.limit, q.mediaFormat, q.locale);
+        case "GET /gifs/search": {
+            // No search text seen (it is not in the path Cinder gets): Discord's results stay.
+            const query = q.get("q");
+            return query ? p.search(query, q.limit, q.mediaFormat, q.locale) : undefined;
+        }
         case "GET /gifs/suggest": {
             const query = q.get("q");
             return query ? p.searchSuggestions(query, q.locale) : undefined;
@@ -153,6 +156,7 @@ function handle(body: any, req: { route: string, path: string, method: string; }
     const out = wait(replacement(route, req.path, body));
     if (!described.has(route)) {
         described.add(route);
+        logger.info(`${route} path: ${req.path}`);
         logger.info(`${route} Discord's: ${describe(body)}`);
         if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
     }
