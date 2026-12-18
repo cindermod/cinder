@@ -303,11 +303,32 @@ void http_install() {
             }
         }
     }
+#ifdef __linux__
+    // Linux inlines rest_request into every route: the patcher gives the future's size, and the
+    // state byte (its last field) must be what drop and poll switch on first:
+    // drop `movzx eax, byte [rdi+off]` (0F B6 87 off32), poll `movzx eax, byte [rsi+off]` (0F B6 86).
+    if (g_static_vtable && *(void* const*)g_static_vtable != (const void*)cinder_symbol("bytes_static_clone"))
+        g_static_vtable = nullptr;   // slot 0 of STATIC_VTABLE is static_clone
+    int64_t size = cinder_field("rest_future_size", 0);
+    uint8_t* drop = cinder_symbol("rest_future_drop");
+    uint8_t* poll = cinder_symbol("rest_future_poll");
+    if (size > 8 && size < 0x10000 && drop && poll) {
+        uint32_t want = (uint32_t)size - 8;
+        auto reads = [want](const uint8_t* f, uint8_t modrm, int within) {
+            for (int i = 0; i + 7 <= within; i++)
+                if (f[i] == 0x0F && f[i + 1] == 0xB6 && (f[i + 2] & 0xC7) == modrm && !memcmp(f + i + 3, &want, 4))
+                    return true;
+            return false;
+        };
+        if (reads(drop, 0x87, 16) && reads(poll, 0x86, 0x40)) g_state_off = want;
+    }
+#else
     // The future's state offset: rest_request sets it to 0 with `mov byte [rax+off], 0` (C6 80 off32 00).
     if (uint8_t* req = cinder_symbol("rest_request")) {
         for (int i = 0; i < 0x70 && !g_state_off; i++)
             if (req[i] == 0xC6 && req[i + 1] == 0x80 && req[i + 6] == 0x00) memcpy(&g_state_off, req + i + 2, 4);
     }
+#endif
     if (!g_static_vtable || !g_state_off) {
         vp_log("http: %s not found, REST hooks off", g_static_vtable ? "request future state" : "bytes STATIC_VTABLE");
         return;
