@@ -834,6 +834,7 @@ void cinder_js_start() {
                 item.label = it.value("label", "");
                 item.icon = it.value("icon", "");
                 item.danger = it.value("danger", false);
+                item.disabled = it.value("disabled", false);
                 std::string id = item.id;
                 item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
                 m.add.push_back(std::move(item));
@@ -845,7 +846,7 @@ void cinder_js_start() {
 }
 
 // The items plugins add to a menu Phoenix builds natively (ui/nav_menus.cpp), by Vencord navId:
-// JSON [{plugin, id, label, icon, danger}]. a/b are the menu's target ids (user + guild, channel, guild).
+// JSON [{plugin, id, label, icon, danger, disabled}]. a/b are the menu's target ids (user + guild, channel, guild).
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b) {
     if (!g_ctx) return "";
     JsScope js(250);

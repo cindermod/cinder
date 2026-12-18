@@ -10,6 +10,8 @@
 //     +0x0b0 SmolStr label (tag byte 24 = &'static str at +0xb8/+0xc0)
 //     +0x0c8 SmolStr id    (inline: tag byte = length, bytes follow), e.g. "reply"
 //     +0x1e8 u16 icon (index into the icon enum, see phoenix_icon)
+//     +0x1f2 u8  disabled (1 = greyed out, no click; Phoenix sets it on "Mark As Read" with nothing
+//                unread: setter 0x135e2e8 stores !enabled at content +0x1d2, content = item +0x20)
 //     +0x1fd u8  variant (2 = danger, as on "Report Message")
 //   ctx + 0x38 points at the message, whose first field is its id.
 //
@@ -21,7 +23,9 @@
 // 2.0.101652 has no message_menu_next: the loop is inlined into message_menu_collect(out_vec, iter),
 // which gathers one group into a Vec. There the hook gives the iterator a longer list of pairs, with
 // reserved kinds (kExtraKind + n) at the end that the builder hook answers with our items; Phoenix
-// grows its own Vec. The builder takes &ctx there (one more pointer), and an item is 0x218 bytes.
+// grows its own Vec. The builder takes &ctx there (one more pointer), and an item is 0x218 bytes;
+// its disabled flag is at +0x1fb (the user menu's "Mark As Read", inlined at 0x179d610), variant at
+// +0x206: on both builds disabled = variant - 0xb.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
 // stock reply and report items; anything that does not match turns that part off.
 #include "core/context_menu.h"
@@ -105,6 +109,23 @@ bool g_kind_seen[kKinds];
 std::atomic<bool> g_layout_ok{false};   // set once kLabel and kId are known
 int g_icons = 0;     // 0 unchecked, 1 ok, -1 off
 int g_danger = 0;    // same
+bool g_style_fixed = false;   // the baseline's checked offsets (kVariant trusted before learning)
+
+// Phoenix's disabled flag: by the item size nav_menus.cpp learned (checked on 2.0.101321 and
+// 2.0.101652, where it is also the variant offset - 0xb; a variant that disagrees turns it off).
+// 0 = not known (no size, e.g. on macOS): a disabled item then only loses its click.
+std::atomic<size_t> g_disabled_by_size{0};
+size_t disabled_offset() {
+    constexpr size_t kFromVariant = 0xb;
+    size_t by_size = g_disabled_by_size.load();
+    size_t by_variant = kVariant && (g_danger == 1 || g_style_fixed) ? kVariant - kFromVariant : 0;
+    if (by_size && by_variant && by_size != by_variant) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) vp_log("menu: disabled flag at +%#zx by size but +%#zx by variant, disabled style off", by_size, by_variant);
+        return 0;
+    }
+    return by_size;
+}
 
 // ---- icons
 std::vector<std::string> g_icon_names;   // index = enum value
@@ -485,13 +506,17 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
         if (icon >= 0) *(uint16_t*)(out + kIcon) = (uint16_t)icon;
     }
     if (kVariant && (g_danger == 1 || layout_known)) out[kVariant] = item.danger ? 2 : 0;
+    // Always written where known: a donor item may have been disabled itself.
+    if (size_t kd = disabled_offset()) out[kd] = item.disabled ? 1 : 0;
 
     const uint64_t* donor_vt = *(const uint64_t**)(out + kVtable);
     uint8_t* data = *(uint8_t**)(out + kData);
     *(uint64_t**)(out + kVtable) = vtable_for(donor_vt);
     std::lock_guard<std::mutex> lk(g_clicks_mu);
     Click& c = g_clicks[g_click_next++ % 256];
-    c = Click{data, donor_vt, std::make_shared<std::function<void(uint64_t)>>(item.action), message, item.id};
+    // A disabled item's action never runs, flag or not.
+    auto fn = item.disabled ? std::function<void(uint64_t)>() : item.action;
+    c = Click{data, donor_vt, std::make_shared<std::function<void(uint64_t)>>(std::move(fn)), message, item.id};
 }
 
 bool build_donor(uint8_t* out, uint8_t* arg) {
@@ -656,6 +681,12 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 
 bool context_menu_layout_known() { return kLabel && kId; }
 
+void context_menu_note_item_size(size_t size) {
+    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : 0;
+    g_disabled_by_size = off;
+    if (!off) vp_log("menu: item size %#zx unknown, disabled items keep the normal style", size);
+}
+
 // ui/nav_menus.cpp proved where a fresh item of its own keeps its label and id (on a build where it
 // calls the item constructor without the baseline's wrapper): use that if the message menu has not
 // learned the layout yet; false if what it learned differs.
@@ -741,6 +772,7 @@ bool context_menu_install() {
     if (cinder_is_baseline()) {
         // checked on this build; learning would find the same (and logs if it does not)
         kLabel = 0xb0; kId = 0xc8; kIcon = 0x1e8; kVariant = 0x1fd;
+        g_style_fixed = true;
         g_layout_ok = true;
         g_table_ok = true;
     }
