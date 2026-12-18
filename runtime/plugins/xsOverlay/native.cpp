@@ -8,6 +8,8 @@
 // Network work runs on a thread of its own, in order, so the JS thread never waits on a socket.
 // Only 127.0.0.1. The WebSocket client is minimal: client frames masked as RFC 6455 wants, pings
 // answered, anything else XSOverlay sends read and dropped. No Phoenix offsets: portable.
+// Windows and Linux; elsewhere (macOS) nothing is registered and index.tsx sees no transport.
+#if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -20,7 +22,7 @@ const int kSendFlags = 0;
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -49,10 +51,18 @@ namespace {
 using json = nlohmann::json;
 
 // ---- the network thread ---------------------------------------------------------------------
-std::mutex g_mu;
-std::condition_variable g_cv;
-std::deque<std::function<void()>> g_jobs;
-bool g_started = false;
+// The queue is never freed: the detached thread still waits on its condition variable at exit,
+// and destroying it then hangs on Linux (see core/deferred.cpp).
+struct Queue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> jobs;
+    bool started = false;
+};
+Queue& q() {
+    static Queue* s = new Queue;
+    return *s;
+}
 
 void worker() {
 #ifdef _WIN32
@@ -62,23 +72,27 @@ void worker() {
     for (;;) {
         std::function<void()> job;
         {
-            std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return !g_jobs.empty(); });
-            job = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            std::unique_lock<std::mutex> lk(q().mu);
+            q().cv.wait(lk, [] { return !q().jobs.empty(); });
+            job = std::move(q().jobs.front());
+            q().jobs.pop_front();
         }
-        job();
+        try {
+            job();
+        } catch (const std::exception& e) {
+            vp_log("XSOverlay: %s", e.what());
+        }
     }
 }
 
 void post(std::function<void()> job) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_started) {
-        g_started = true;
+    std::lock_guard<std::mutex> lk(q().mu);
+    if (!q().started) {
+        q().started = true;
         std::thread(worker).detach();
     }
-    if (g_jobs.size() < 64) g_jobs.push_back(std::move(job));
-    g_cv.notify_one();
+    if (q().jobs.size() < 64) q().jobs.push_back(std::move(job));
+    q().cv.notify_one();
 }
 
 sockaddr_in localhost(int port) {
@@ -218,11 +232,16 @@ bool ws_open(int port) {
 bool ws_drain() {
     char buf[4096];
     for (;;) {
+#ifdef _WIN32
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(g_ws, &rd);
         timeval zero{0, 0};
-        int r = select((int)g_ws + 1, &rd, nullptr, nullptr, &zero);
+        int r = select(0, &rd, nullptr, nullptr, &zero);
+#else
+        pollfd pfd{g_ws, POLLIN, 0};   // poll, not select: the socket's fd may be past FD_SETSIZE
+        int r = poll(&pfd, 1, 0);
+#endif
         if (r < 0) return false;
         if (r == 0) break;
         int n = (int)recv(g_ws, buf, sizeof buf, 0);
@@ -312,3 +331,5 @@ static NativeHelper h_send{"XSOverlay", "wsSend", ws_send_helper, true};
 static NativeHelper h_close{"XSOverlay", "closeSocket", close_socket, true};
 
 }   // namespace
+
+#endif   // _WIN32 || __linux__
