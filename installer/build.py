@@ -52,6 +52,7 @@ def freeze(icon):
                     "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "build"), "--specpath", work,
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
+                    "--hidden-import", "progress_text",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'native_patterns.py')};patcher",

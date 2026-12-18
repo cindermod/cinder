@@ -304,3 +304,35 @@ def test_stock_start_lets_the_watcher_pass_it(monkeypatch, tmp_path):
     monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
     cm.start_stock(["discord://a"])
     assert allowed and ran == [["/usr/bin/open", "-a", host, "discord://a"]]
+
+
+def test_symbol_map_progress_counts_over_both_finders(monkeypatch):
+    import types
+    core = types.ModuleType("mac_symbols")
+    ui = types.ModuleType("mac_ui_symbols")
+    ui.SYMBOLS = ["settings_sidebar", "ui_div", "paint_svg"]
+
+    def core_map(app, progress=None):
+        for i, name in enumerate(["gateway_peek", "rest_request"]):
+            if progress:
+                progress(i, 2, name)
+        return {"symbols": {"gateway_peek": {"rva": 1, "head": "00"}}, "fields": {}}, []
+
+    def ui_map(app, progress=None):
+        for i, name in enumerate(ui.SYMBOLS):
+            if progress:
+                progress(i, len(ui.SYMBOLS), name)
+        return {"symbols": {"ui_div": {"rva": 2, "head": "00"}}, "fields": {}}, []
+    core.build_map, ui.build_map = core_map, ui_map
+    monkeypatch.setitem(sys.modules, "mac_symbols", core)
+    monkeypatch.setitem(sys.modules, "mac_ui_symbols", ui)
+    seen = []
+    m, problems = cm.build_symbol_map("Discord.app", lambda i, n, name: seen.append((i, n, name)))
+    assert seen == [(0, 5, "gateway_peek"), (1, 5, "rest_request"), (2, 5, "settings_sidebar"),
+                    (3, 5, "ui_div"), (4, 5, "paint_svg")]
+    assert set(m["symbols"]) == {"gateway_peek", "ui_div"} and not problems
+    i, n, name = seen[2]
+    assert cm.progress_text.locating(name, i, n) == "Locating the settings sidebar (3 of 5)"
+    # without a callback the finders are called as before
+    m, _ = cm.build_symbol_map("Discord.app")
+    assert set(m["symbols"]) == {"gateway_peek", "ui_div"}
