@@ -100,7 +100,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | FullUserInChatbox | 🏠 | ⭐ | Shows the full user mention (name, colour) in the message box instead of plain text | Stock Discord feature now (removed from Vencord) |
 | GameActivityToggle | ✅ | ⭐ | Adds a button next to the mic and deafen button to toggle game activity. Right click it to toggle Spotify activity. | Ported |
 | GifPaste | ➖ |  | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Not started; needs a GIF picker hook, then insertTextIntoChatInputBox |
-| GifProviderSwitcher | ⚠️ |  | Allows you to use Tenor or Giphy GIF search instead of Klipy | Phoenix's /gifs responses answered from Tenor or Giphy (waits up to 4 s, else Klipy's stay). No in-picker provider selector or /tenor command |
+| GifProviderSwitcher | ⚠️ |  | Allows you to use Tenor or Giphy GIF search instead of Klipy | Phoenix's /gifs responses answered from Tenor or Giphy (waits up to 4 s, else Klipy's stay). No in-picker provider selector or /tenor command. Checked live |
 | GreetStickerPicker | ❌ |  | Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button | Triage: picker UI only |
 | HideMedia | ✅ |  | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ |  | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
@@ -121,7 +121,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MessageDecorationsAPI | ✅ | ⭐ | API to add decorations to messages | Text after the header time; tooltips go in the time's tooltip |
 | MessageEventsAPI | 🧩 | ⭐ | Api required by anything using message events. | `onBeforeMessageSend`; async listeners awaited for up to 5 s |
 | MessageLatency | ✅ | ⭐ | Displays an indicator for messages that took ≥n seconds to send | Delay as text after the header time; no icon |
-| MessageLinkEmbeds | ⚠️ |  | Adds a preview to messages that link another message | A card under the message (message accessory) with the linked message's place, author, time, text and images; fetched when not loaded. No Discord embed or AutoMod style |
+| MessageLinkEmbeds | ⚠️ |  | Adds a preview to messages that link another message | A card under the message (message accessory) with the linked message's place, author, time, text and images; fetched when not loaded. No Discord embed or AutoMod style. Checked live |
 | MessageLogger | ⚠️ | ⭐ | Temporarily logs deleted and edited messages. | Deletes and edit history kept; no overlay style or deleted attachments |
 | MessagePopoverAPI | 🧩 | ⭐ | API to add buttons to message popovers. | Covered by the message context menu (no hover bar buttons) |
 | MessageUpdaterAPI | 🧩 | ⭐ | API for updating and re-rendering messages. | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
@@ -161,7 +161,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; no profile badges |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
-| QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box |
+| QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
 | QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live. No jump to an off-screen message |
 | ReactErrorDecoder | 🚫 | ⭐ | Replaces "Minified React Error" with the actual error. | React only |
 | ReadAllNotificationsButton | ✅ | ⭐ | Read all server notifications with a single button click! | Ported |
