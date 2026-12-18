@@ -37,9 +37,7 @@ feat(core)!: drop the old symbol map format
   ```
   git config core.hooksPath .githooks
   ```
-- **On GitHub:** the "Commit titles" workflow checks:
-  - every PR's title and each of its commits
-  - commits pushed to `main`
+- **On GitHub:** the "Commit titles" workflow checks every PR's title and each of its commits. Direct pushes to `main` are not checked there, so turn the hook on.
 
 To check by hand:
 
