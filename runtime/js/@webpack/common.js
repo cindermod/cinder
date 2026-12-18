@@ -70,6 +70,17 @@ export function showToast(message, type) {
 
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
+// Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
+// (__native.navigate, core/js.cpp: only /channels/... paths with numeric ids). No history here,
+// so back and forward do nothing.
+export const NavigationRouter = {
+    transitionTo: path => N.navigate(String(path)),
+    transitionToGuild: (guildId, channelId, messageId) =>
+        N.navigate(`/channels/${guildId ?? "@me"}${channelId ? `/${channelId}` : ""}${messageId ? `/${messageId}` : ""}`),
+    back() { },
+    forward() { },
+    getHistory: () => ({ location: { pathname: "" } }),
+};
 
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,

@@ -2388,6 +2388,31 @@ def sym_workspace_lookup(img):
     return ranked[0][1]
 
 
+def sym_deep_link_open(img):
+    """Phoenix's handler for a discord:// link the OS hands it (runtime/ui/navigate.cpp):
+    open(const u8* url, usize len, App*). It resolves the active window from App and passes the link
+    to the dispatcher, the one function logging "deep link: nothing in the app". The launch handler
+    (the function with "a background launch: the app stays") and the open-URLs callback call it once
+    per URL. Found as the dispatcher's caller that the launch handler calls (one on 2.0.101989)."""
+    disp = _string_funcs(img, "deep link: nothing in the app")
+    if len(disp) != 1:
+        raise PatchError(f"deep link dispatcher: {len(disp)} functions")
+    disp = next(iter(disp))
+    launch = _string_funcs(img, "a background launch: the app stays")
+    if not launch:
+        raise PatchError("deep link: no launch handler")
+    called = set()
+    for b in launch:
+        called.update(_calls_in(img, b, img.func_of(b)[1]))
+    hits = sorted(c for c in _callers(img, disp) if c in called)
+    if len(hits) != 1:
+        raise PatchError(f"deep link open: {[hex(h) for h in hits]}")
+    b, e = img.func_of(hits[0])
+    if e - b > 0x200 or disp not in _calls_in(img, b, e):
+        raise PatchError(f"deep link open: {b:#x} ({e - b:#x} bytes) is not the dispatcher's wrapper")
+    return b
+
+
 def sym_ui_field_state_new(img):
     """App::new::<FieldState> with FieldState::new(window, cx) as its closure: (out, app, window),
     returns Entity<FieldState> (native text fields, modal backing entities). Every App::new::<FieldState>
@@ -3949,6 +3974,8 @@ SYMBOLS.append(("click_msg_edit_handler", lambda img: _click_handlers(img)["edit
 SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["reply"], "discord.exe"))
 # Only a field anchor (fields.py pane_composer): the function that clears the message box.
 SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
+# Opening a channel or message through Phoenix's discord:// handler (NavigationRouter, ui/navigate.cpp).
+SYMBOLS.append(("deep_link_open", sym_deep_link_open, "discord.exe"))
 # Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
 # under the message (MessageAccessories).
 SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))
