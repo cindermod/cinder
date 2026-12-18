@@ -6,8 +6,8 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (10): done 5, partial 3, todo 2 (CopyUserURLs,
-CustomCommands, CustomRPC, EditUsers, FakeProfileThemes, HideMedia, NoProfileThemes,
+Also in the table, ported from `vencord-triage.md` (11): done 5, partial 4, todo 2 (BlurNSFW,
+CopyUserURLs, CustomCommands, CustomRPC, EditUsers, FakeProfileThemes, HideMedia, NoProfileThemes,
 OverrideForumDefaults, UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
@@ -22,6 +22,7 @@ OverrideForumDefaults, UserMessagesPronouns, ViewIcons).
 | BetterSubstitutions | n/a | not in Vencord, Equicord (current or history) or BetterDiscord; skipped (Inimi) |
 | BetterUploadButton | done | `runtime/plugins/betterUploadButton` (native: a click passes Phoenix's own double-click-to-upload, a right press on the "+" opens the menu) |
 | BiggerStreamPreview | done | `runtime/plugins/biggerStreamPreview`: "View Stream Preview" in the user menu of someone who is live; the preview (`GET /streams/<key>/preview`) opens in the browser (plugins cannot open Phoenix's image viewer). Checked live with Develini's own Go Live in the forge. Phoenix has no stream context menu. New stores: `ApplicationStreamingStore` (from voice states) and `ApplicationStreamPreviewStore` |
+| BlurNSFW | partial | `runtime/plugins/blurNsfw`: Vencord blurs images in NSFW channels with CSS until hovered; Phoenix has no CSS, so attachments there reach it marked as spoilers (the `IS_SPOILER` flag, names unchanged), which Phoenix blurs. Covers new, edited and forwarded messages, history, pins and search; threads count when their channel is NSFW; "ignored channels" as in Vencord; turning it on or off, or changing the settings, updates loaded messages. Differences: click to reveal instead of hover, embeds (link previews) are not blurred, Blur Amount only turns it off at 0, and Discord's "show spoilers always" shows them. No message hook unless an NSFW channel is visible (5.5 to 15 µs per message in QuickJS while hooked). Checked in node (`test/blurnsfw_test.mjs`), not live |
 | CallTimer | partial | native: "Voice Connected 00:42" in the voice panel, both of Vencord's formats, ticks every second; the voice member hover-card timer is not ported |
 | CharacterCounter | done | native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
 | ChatInputButtonAPI | done | `@api/ChatButtons` (`addChatBarButton`, `chatBarButton` in definePlugin, `ChatBarButton`): buttons left of Phoenix's gift button, as Vencord unshifts them. Phoenix builds the chat bar from six builders registered per kind (gift, GIF, sticker, emoji, apps, send; `ui/ui_inject.cpp`); the slot goes before the first one that draws. Main message box only (not the edit box), none where you can't send. Checked live: click, redraw after a click, placement, tooltip on hover (above the button). Icons are one colour. macOS: drawn too (SilentMessageToggle checked live), since the IDENTIFY rewrite runs there; left and right click work there too (Translate's button checked live: right click toggles Auto Translate). Hover on macOS too, on by default now that the patcher maps the whole StyleRefinement layout (docs/mac-ui-abi.md): SilentMessageToggle's tooltip checked live above the button, which no longer moves |

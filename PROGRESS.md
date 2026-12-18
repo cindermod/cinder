@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 67 · 🧩 9 · ⚠️ 23 · 🚧 4 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 14
+✅ 67 · 🧩 9 · ⚠️ 24 · 🚧 3 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 14
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -54,7 +54,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BetterUploadButton | ✅ | ⭐ | Upload with a single click, open menu with right click | Click uploads, right press opens the menu |
 | BetterYouTubeEmbeds | 🚫 |  | Block ads & bypass UMG blocks | Electron webview script injection |
 | BiggerStreamPreview | ✅ | ⭐ | This plugin allows you to enlarge stream previews | User menu item; the preview opens in the browser |
-| BlurNSFW | 🚧 |  | Blur attachments in NSFW channels until hovered | #52 in review: NSFW attachments become spoilers (no embeds) |
+| BlurNSFW | ⚠️ |  | Blur attachments in NSFW channels until hovered | Attachments in NSFW channels become spoilers, so Phoenix blurs them until clicked (no hover). Embeds are not blurred |
 | CallTimer | ⚠️ | ⭐ | Adds a timer to vcs | Voice panel timer; voice member hover-card timer not ported |
 | CharacterCounter | ✅ | ⭐ | Adds a character counter to the chat input | Phoenix's composer counter shown as count/max |
 | ChatInputButtonAPI | ✅ | ⭐ | API to add buttons to the chat input | `@api/ChatButtons`: buttons left of the gift button, Windows and macOS |
