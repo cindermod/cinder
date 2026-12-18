@@ -1,0 +1,75 @@
+# Live checks still to do
+
+Plugins whose rows in `PROGRESS.md` or `docs/priority-status.md` still say they were not checked
+live. Each list is what to do in Phoenix with Cinder (Windows) and what should happen. Once a
+plugin passes, drop it here and change its rows to "checked live". Plugins with an open PR keep
+their live check in the PR.
+
+Most need a second account: "the alt" below.
+
+## CopyUserURLs
+1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
+   menu ends with "Copy User URL" with the link icon.
+2. Click it and paste somewhere: `<https://discord.com/users/ID>`, with the angle brackets, and
+   that user's ID.
+
+## FriendInvites
+Phoenix's command picker does not list these: type them in full and send.
+1. `/create friend invite`: a message only you see: `discord.gg/<code> · Expires: <when> ·
+   Max uses: ...`. Open the link from the alt: it offers to add you as a friend.
+2. `/view friend invites`: lists the invite from step 1 (link, expiry, "Times used: 1/..." after
+   the alt opened it).
+3. `/revoke friend invites`: "All friend invites have been revoked." `/view friend invites` then
+   says "You have no active friend invites!", and the link from step 1 no longer works.
+
+## NoProfileThemes
+1. Find a Nitro user with a profile theme (colours behind the profile) and open their profile with
+   the plugin off: the theme shows.
+2. Turn the plugin on and open it again: no theme colours, and it is not themed from the avatar's
+   colours either. Their server profile in a server where they set one: the same.
+3. Your own profile, if you have a theme: unchanged.
+
+## FakeProfileThemes
+1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
+   bio ending in the invisible text it makes).
+2. Open the alt's profile from the main account: the profile shows those colours, even though
+   the alt has no Nitro.
+3. "Nitro colors first" on, with a Nitro user who has both a real theme and 3y3 text: the real
+   theme shows. Off: the 3y3 colours show.
+4. Your own profile: left alone (Cinder does not touch the profile editor).
+
+## UserMessagesPronouns
+1. Set pronouns on the alt's user profile and send a message from it. Open its profile once (so
+   Discord has fetched it). Its messages' header reads "2:41 PM  ·  they/them".
+2. Set different pronouns on the alt's server profile in one server. In that server the header
+   shows the server ones; in other servers and DMs, the user ones.
+3. A user without pronouns: no separator, just the time.
+
+## ViewIcons
+Clicking avatars and banners is not ported; these are menu items.
+1. User menu: "View Avatar" opens the avatar at the size in settings (default 1024), in the format
+   in settings (default webp). "Open in Browser" opens the 4096 one. An animated avatar opens as
+   animated WebP whatever the format setting.
+2. In a server where the user has a server avatar: "View Server Avatar" too.
+3. A user with an avatar decoration: "View Avatar Decoration".
+4. Server menu: "View Icon", and "View Banner" for a server with a banner.
+5. Group DM menu: "View Icon" for a group with an icon.
+6. A user with the default avatar: "View Avatar" opens the PNG from `embed/avatars`.
+
+## Translate
+1. Message menu > "Translate" on a message in another language: the translation shows under the
+   message with "Dismiss". Dismiss hides it.
+2. The chat bar button opens the Translate modal with the four languages and Auto Translate.
+3. Right-click the chat bar button: Auto Translate toggles. The first time, Vencord's notice
+   explains it. With it on, a message you send goes out translated.
+
+## ExpressionCloner (stickers; the plugin is `expressionManager`)
+Cloning and deleting a static emoji were checked live; the sticker parts were not.
+1. Message menu on a message with a custom sticker: "Clone Sticker" opens Vencord's clone dialog:
+   a name field (2 to 30 characters) and the servers you own or may create expressions in that
+   have a free sticker slot, as icon and name rows.
+2. Click a server: the sticker is added there under the name given (the largest size under
+   512 KiB). Try a name of 1 character: refused.
+3. "Copy Sticker Link" copies the sticker's link; "Open Sticker Link" opens it. A Lottie sticker
+   (Discord's built-in animated ones) has neither.
+4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
