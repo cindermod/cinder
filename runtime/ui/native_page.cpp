@@ -49,6 +49,7 @@ typedef unsigned long DWORD;
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
+#include "core/inline_icons.h"
 
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
@@ -1484,17 +1485,114 @@ void build_notifications(DivBuf& root) {
     add_div(root, sec);
 }
 
+// The Cinder mark (installer/build.py draw_icon: an ember flame in three layers), as SVG paths in
+// its 256-unit square; drawn with the inline icon painter, one tinted layer at a time.
+const char* const kFlamePaths[3] = {
+    // outer
+    "M128 36 132 41 136 45 140 50 144 55 148 59 151 64 155 69 158 73 161 78 165 82 168 87 170 92 173 "
+    "96 176 101 178 106 181 110 183 115 185 120 187 124 189 129 190 134 192 138 193 143 194 148 195 "
+    "152 196 157 196 162 197 166 196 171 196 176 195 180 194 185 193 189 190 194 188 199 184 203 179 "
+    "208 173 213 165 217 153 222 103 222 91 217 83 213 77 208 72 203 68 199 66 194 63 189 62 185 61 "
+    "180 60 176 60 171 59 166 60 162 60 157 61 152 62 148 63 143 64 138 66 134 67 129 69 124 71 120 "
+    "73 115 75 110 78 106 80 101 83 96 86 92 88 87 91 82 95 78 98 73 101 69 105 64 108 59 112 55 116 "
+    "50 120 45 124 41Z",
+    // middle
+    "M128 100 130 103 133 106 135 109 137 111 139 114 141 117 143 120 145 123 147 126 149 128 150 131 "
+    "152 134 153 137 155 140 156 143 158 146 159 148 160 151 161 154 162 157 163 160 164 163 165 166 "
+    "165 168 166 171 166 174 167 177 167 180 167 183 166 186 166 188 165 191 164 194 163 197 162 200 "
+    "160 203 157 205 154 208 149 211 142 214 114 214 107 211 102 208 99 205 96 203 94 200 93 197 92 "
+    "194 91 191 90 188 90 186 89 183 89 180 89 177 90 174 90 171 91 168 91 166 92 163 93 160 94 157 "
+    "95 154 96 151 97 148 98 146 100 143 101 140 103 137 104 134 106 131 107 128 109 126 111 123 113 "
+    "120 115 117 117 114 119 111 121 109 123 106 126 103Z",
+    // core
+    "M128 150 129 151 130 153 131 154 132 156 133 157 134 159 135 160 136 162 137 163 137 164 138 166 "
+    "139 167 140 169 140 170 141 172 141 173 142 175 143 176 143 178 144 179 144 180 144 182 145 183 "
+    "145 185 145 186 145 188 146 189 146 191 146 192 145 194 145 195 145 196 145 198 144 199 143 201 "
+    "142 202 141 204 140 205 138 207 134 208 122 208 118 207 116 205 115 204 114 202 113 201 112 199 "
+    "111 198 111 196 111 195 111 194 110 192 110 191 110 189 111 188 111 186 111 185 111 183 112 182 "
+    "112 180 112 179 113 178 113 176 114 175 115 173 115 172 116 170 116 169 117 167 118 166 119 164 "
+    "119 163 120 162 121 160 122 159 123 157 124 156 125 154 126 153 127 151Z",
+};
+
+const uint32_t kFlameColours[3] = {0xf26b2aff, 0xffbe5aff, 0xffecb4ff};   // as the installer's icon
+
+// The flame in a dark disc (Vencord's card image sits in a 100px circle). Each layer is an inline
+// icon marker (core/inline_icons.h) in a label of its own; the three labels are laid over each
+// other, centred in the disc, so their markers (and the icons painted there) line up. Without
+// the full element style (macOS before its layout is checked) only the outer flame is drawn;
+// without the icon painter there is no image at all.
+void cinder_mark(DivBuf& parent) {
+    std::string marks[3];
+    for (int i = 0; i < 3; i++) {
+        std::string svg = std::string("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"30 30 196 196\"><path d=\"") +
+                          kFlamePaths[i] + "\"/></svg>";
+        marks[i] = inline_icon_marker("", svg, kFlameColours[i], 60);
+        if (marks[i].empty()) return;
+    }
+#ifdef __APPLE__
+    if (!native_tree_style_ok()) {   // a plain label with the outer flame
+        add_label(parent, pooled(marks[0]), 48, 0, kFlameColours[0]);
+        return;
+    }
+#endif
+    DivBuf disc;
+    hrow(disc, 0);
+    st_no_shrink(disc);
+    uint8_t* S = style_of(disc);
+    if (!S) return;   // not reached: Div::new always gives a style
+    st_width(disc, 96, false);
+    put_len(S + kHeight, 0, 96.0f);
+    st_box(disc, 0x1e1f22ff, 48, -1, -1);
+    S[kPosition] = 0;   // relative: the layers are placed against it
+    for (int i = 0; i < 3; i++) {
+        DivBuf layer;
+        hrow(layer, 0);
+        if (uint8_t* L = style_of(layer)) {
+            L[kPosition] = 1;
+            for (int e = 0; e < 4; e++) put_len(L + kInset + e * 8, 0, 0.0f);
+            L[kJustify] = 4;      // centre
+            L[kAlignItems] = 4;
+        }
+        add_label(layer, pooled(marks[i]), 48, 0, kFlameColours[i]);
+        add_div(disc, layer);
+    }
+    add_div(parent, disc);
+}
+
+// Vencord's "Support the Project" card at the top of its tab (SpecialCard: a coloured card, title
+// and text on the left, a round image on the right, a button), as a Cinder card: no donations,
+// the button opens Cinder's repository.
+void cinder_banner(DivBuf& root) {
+    DivBuf box, main, buttons;
+    hrow(box, 16);
+    st_box(box, 0xf6a874ff, 8, 16, 24);
+    stack(main, 8);
+    st_grow(main);
+    add_label(main, "Thanks for using Cinder!", 17, 700, 0x1b0d05ff);
+    add_label(main, "Cinder brings Vencord's plugins to Discord's new desktop app. It's free and open source: if something breaks or you have an idea, the code and the issues are on GitHub.",
+              14, 0, 0x2a1609ff);
+    space(main, 4);
+    hrow(buttons, 8);   // a row, so the button keeps its own width
+    add_button(buttons, "cinder-banner-github", "View on GitHub", action(K_SOURCE), {BV_SECONDARY, BS_SMALL, phoenix_icon("LinkExternalSmall")});
+    add_div(main, buttons);
+    add_div(box, main);
+    cinder_mark(box);
+    add_div(root, box);
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
-// Quick Actions, Settings, Notifications, then what Vencord has on tabs of its own (Themes when
-// there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
+// a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
+// own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
+    cinder_banner(root);
+    space(root, 20);
     {
         DivBuf sec;
         section(sec, "Quick Actions");
-        // Folders open through the shell (Windows), xdg-open (Linux) or Finder (macOS).
+        // Folders open through the shell (Windows), xdg-open (Linux) or Finder (macOS); the
+        // repository is the banner's button.
         quick_actions(sec, {{"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)},
-                            {"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)},
-                            {"cinder-view-source", "View Source Code", "LinkExternalMedium", action(K_SOURCE)}});
+                            {"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)}});
         add_div(root, sec);
     }
     divider(root);
