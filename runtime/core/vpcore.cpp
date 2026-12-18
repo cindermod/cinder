@@ -472,9 +472,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                int64_t tag = cinder_field("ws_message_tag", 26);
+                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
                 if (tag != kNoField) g_ws_message = tag;
-                if (!g_gw_poll || tag == kNoField ||
+                if (tag == kNoField ||
                     !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
                     vp_log("inject: no instant delivery, injected events wait for the next gateway message");
             }
