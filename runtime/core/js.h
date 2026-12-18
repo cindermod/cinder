@@ -17,6 +17,10 @@ bool cinder_js_wants(const std::string& key);
 void cinder_open_url_direct(const std::string& url);   // UTF-8
 // True if the key is held, or was pressed in Phoenix's window within the last `ms` (core/links.cpp).
 bool cinder_key_pressed_within(int vk, unsigned ms);
+// Plugin keybinds (core/links.cpp): a wanted combo (mods 1 ctrl, 2 shift, 4 alt) pressed in
+// Phoenix's window is swallowed and passed to the listener. Wants are counted: on/off pairs.
+void cinder_key_want(int vk, int mods, bool on);
+void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 // A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.
 std::string cinder_js_open_link(const std::string& url);
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.

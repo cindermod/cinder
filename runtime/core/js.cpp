@@ -548,6 +548,14 @@ JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, cinder_key_pressed_within(vk, (unsigned)ms));
 }
 
+// __native.keyWant(vk, mods, on): count a plugin keybind in or out (core/links.cpp swallows it).
+JSValue n_key_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t vk = 0, mods = 0;
+    if (argc < 3 || JS_ToInt32(ctx, &vk, argv[0]) || JS_ToInt32(ctx, &mods, argv[1])) return JS_FALSE;
+    cinder_key_want(vk, mods, JS_ToBool(ctx, argv[2]) > 0);
+    return JS_TRUE;
+}
+
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
@@ -572,7 +580,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
     };
@@ -705,6 +713,10 @@ JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 }
 
 void register_plugins() {
+    // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
+    cinder_set_key_listener([](int vk, int mods, bool repeat) {
+        post([vk, mods, repeat] { call_cinder("keyDown", {std::to_string(vk), std::to_string(mods), repeat ? "1" : "0"}); });
+    });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });

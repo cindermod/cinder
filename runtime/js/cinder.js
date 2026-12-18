@@ -445,6 +445,56 @@
         console.info(`plugin ${p.name} stopped`);
     }
 
+    // ---- keybinds --------------------------------------------------------------------------------
+    // definePlugin({ keybinds: [{ key: "ArrowUp", ctrl: true }], onKeyDown(e) {...} }): Cinder's stand-in
+    // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
+    // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
+    // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
+    const VK_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 27: "Escape", 32: " ", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
+        37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 45: "Insert", 46: "Delete" };
+    const NAME_VK = { space: 32, esc: 27 };
+    for (const [vk, n] of Object.entries(VK_NAMES)) NAME_VK[n.toLowerCase()] = +vk;
+    function keyVk(key) {
+        if (typeof key !== "string" || !key) return -1;
+        const k = key.toLowerCase();
+        if (k in NAME_VK) return NAME_VK[k];
+        if (/^f([1-9]|1\d|2[0-4])$/.test(k)) return 111 + +k.slice(1);
+        if (/^[a-z0-9]$/.test(k)) return k.toUpperCase().charCodeAt(0);
+        return -1;
+    }
+    function keybindCombos(p) {
+        const out = [];
+        for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
+            const vk = keyVk(b?.key);
+            if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
+            out.push([vk, (b.ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0)]);
+        }
+        return out;
+    }
+    pluginHooks.add({
+        start(p) { if (p.keybinds) for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true); },
+        stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
+    });
+    // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
+    function keyDown(vk, mods, repeat) {
+        vk = +vk; mods = +mods;
+        const named = VK_NAMES[vk] ?? (vk >= 112 && vk <= 135 ? `F${vk - 111}` : String.fromCharCode(vk));
+        const key = /^[A-Z]$/.test(named) && !(mods & 2) ? named.toLowerCase() : named;
+        const code = /^[A-Z]$/.test(named) ? `Key${named}` : /^[0-9]$/.test(named) ? `Digit${named}` : named === " " ? "Space" : named;
+        for (const p of plugins) {
+            if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+            const e = {
+                type: "keydown", key, code, keyCode: vk, which: vk,
+                ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
+                repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
+            };
+            try {
+                const r = p.onKeyDown?.(e);
+                if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
+            } catch (err) { report(`${p.name} onKeyDown`, err); }
+        }
+    }
+
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
     const camel = d => {
         if (!d || typeof d !== "object" || Array.isArray(d)) return d;
@@ -1214,6 +1264,7 @@
         messageMenu, menuAction, navMenu, openContextMenu,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
+        keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
 
         // Runs due timers; returns ms until the next one (-1: none).
