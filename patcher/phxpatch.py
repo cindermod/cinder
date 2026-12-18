@@ -5322,8 +5322,18 @@ LINUX_OPTIONAL_SYMBOLS = {name for name, _ in LINUX_SYMBOLS
                           if cinder_symbols.is_declared(name) and name not in cinder_symbols.required("l")}
 
 
-def symbols(img, progress=None):
-    """progress(done, total, name), if given, is called before each symbol is looked up."""
+def symbol_names(img):
+    """The symbols symbols(img) looks for, in order."""
+    import os
+    if img.is_elf:
+        return [name for name, _ in LINUX_SYMBOLS]
+    here = os.path.basename(img.path).lower()
+    return [name for name, _, file in SYMBOLS if file == here]
+
+
+def symbols(img, progress=None, found=None):
+    """progress(done, total, name), if given, is called before each symbol is looked up;
+    found(name, rva) after each one that is found (also those found late, through callers)."""
     import os
     if img.is_elf:
         out, errors = {}, []
@@ -5333,6 +5343,8 @@ def symbols(img, progress=None):
             try:
                 rva = fn(img)
                 out[name] = {"rva": rva, "head": bytes(img.data[rva:rva + 16]).hex()}
+                if found:
+                    found(name, rva)
             except Absent:
                 pass
             except PatchError as err:
@@ -5356,6 +5368,8 @@ def symbols(img, progress=None):
                 continue
         off = img.rva_to_off(rva)
         out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
+        if found:
+            found(name, rva)
     # Helpers with no strings of their own: through the call windows of callers found above (or
     # found by their own reference rules), until nothing more turns up.
     todo = {n for n, _ in errors if n in VIA}
@@ -5369,6 +5383,8 @@ def symbols(img, progress=None):
             if rva is not None:
                 off = img.rva_to_off(rva)
                 out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
+                if found:
+                    found(name, rva)
                 known[name] = rva
                 todo.discard(name)
                 progress = True

@@ -57,6 +57,7 @@ DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
 REDIRECT_LOG = os.path.join(CINDER_HOME, "redirect.log")   # the redirect watcher (LaunchAgent)
 PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")   # "<percent>\t<text>", read by the installer
+DETAIL_PATH = os.path.join(CINDER_HOME, progress_text.DETAIL_FILE)   # per-function records, for install.sh
 RESULT_PATH = os.path.join(CINDER_HOME, "build-result.txt")  # "<ok|failed|blocked|nodiscord>\t<text>", same
 SAVED_STATE = os.path.join(HOME, "Library", "Saved Application State", "com.hnc.Discord.savedState")
 if FROZEN:   # Cinder.app/Contents/MacOS/Cinder; the runtime and the UI helper ship in the bundle
@@ -96,6 +97,37 @@ PRIVACY_URL = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.exte
 WAIT_TEXT = "Waiting for your OK in System Settings"
 WAIT_CANCEL_PATH = os.path.join(CINDER_HOME, "wait-cancel")   # the installer writes it to stop the wait
 WAIT_SECONDS = 600
+# install/install.sh: "paused" holds the Discord build (a.b.c) Cinder waits for a release to support
+# (stock Discord starts for it meanwhile); install.sh is its saved copy, run with --check-update when
+# a Discord build appears that Cinder has not built yet.
+PAUSED_PATH = os.path.join(CINDER_HOME, "paused")
+INSTALL_SH = os.path.join(CINDER_HOME, "install.sh")
+
+
+def is_paused(name, path=None):
+    try:
+        with open(path or PAUSED_PATH, encoding="utf-8") as f:
+            v = f.read().strip()
+    except OSError:
+        return False
+    return bool(v) and name is not None and buildinfo.folder_name(v) == name
+
+
+def check_update(script=None, runner=subprocess.run):
+    """install.sh --check-update --gui: when no Cinder release supports the new Discord build it asks
+    (a dialog) whether to pause Cinder, skip the update or uninstall. Best effort."""
+    script = script or INSTALL_SH
+    if not os.path.isfile(script) or os.environ.get("CINDERLAUNCH_CHECKED"):
+        return
+    log.info("new Discord build: %s --check-update --gui", script)
+    try:
+        r = runner(["/bin/sh", script, "--check-update", "--gui"], stdin=subprocess.DEVNULL,
+                   capture_output=True, text=True, timeout=3600,
+                   env=dict(os.environ, CINDERLAUNCH_CHECKED="1"))
+        for line in (r.stdout + r.stderr).splitlines()[-20:]:
+            log.info("check-update: %s", line)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.error("check-update failed: %s", e)
 BLOCKED_EXIT = 3
 
 
@@ -236,6 +268,40 @@ def builds_to_prune(out, keep=KEEP, protect=()):
 
 def missing_required(symbols):
     return [n for n in REQUIRED if n not in symbols]
+
+
+def expected_symbol_names():
+    """What the scan looks for: mac_symbols' finders and mac_ui_symbols' (when present)."""
+    import mac_symbols
+    names = mac_symbols.symbol_names()
+    try:
+        import mac_ui_symbols
+        names += [n for n in mac_ui_symbols.SYMBOLS if n not in names]
+    except ImportError:
+        pass
+    return names
+
+
+def report_scan(report, symbols, problems):
+    """The mac finders return the whole map at once: each function found or not goes to the
+    report (install.sh's list, the log) afterwards. Returns build.json's "scan"."""
+    for name in expected_symbol_names() + sorted(symbols):
+        v = symbols.get(name)
+        if isinstance(v, dict) and "rva" in v:
+            report.hit(name, int(v["rva"]))
+    why = {}
+    for p in problems:
+        n, _, rest = str(p).partition(": ")
+        why.setdefault(n, rest)
+    for name in expected_symbol_names():
+        if name not in symbols and not name.startswith("crash_reports_gate_branch_"):
+            report.miss(name, why.get(name, "not found"), optional=name not in REQUIRED)
+    for name in REQUIRED:
+        if name not in symbols:
+            report.miss(name, why.get(name, "not found"), optional=False)
+    # the count is what was found or missed: crash_reports_gate_branch_N exist in some builds only
+    report.total = len(report.found) + len(report.missing)
+    return report.done()
 
 
 def can_read(path, runner=subprocess.run):
@@ -391,7 +457,7 @@ def clone_tree(src, dst):
     return "copy"
 
 
-def build_symbol_map(app, progress=None):
+def build_symbol_map(app, progress=None, on_found=None):
     """(map dict, problems). mac_ui_symbols (UI finders, optional) is merged when present.
     progress(done, total, name), if given, is called before each symbol is looked up, counting
     over both finders."""
@@ -409,7 +475,8 @@ def build_symbol_map(app, progress=None):
 
     def ui(i, n, name):
         progress(n_core[0] + i, n_core[0] + n, name)
-    m, problems = mac_symbols.build_map(app, progress=core) if progress else mac_symbols.build_map(app)
+    kw = {"on_found": on_found} if on_found else {}
+    m, problems = mac_symbols.build_map(app, progress=core, **kw) if progress else mac_symbols.build_map(app, **kw)
     if mac_ui_symbols is None:
         return m, problems
     try:
@@ -470,11 +537,15 @@ def build(name, src_app, out, runtime, phash):
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
-        report_progress(45, "Looking for Discord's functions")
+        report = progress_text.ScanReport(DETAIL_PATH, log=lambda line: log.info("scan: %s", line))
+        report_progress(45, report.start(expected_symbol_names()))
         m, problems = build_symbol_map(
-            app, lambda i, n, sym: report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n)))
+            app, lambda i, n, sym: (report.look(i, n, sym),
+                                    report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n))),
+            on_found=report.hit)
         for p in problems:
             log.info("map: %s", p)
+        scan = report_scan(report, m["symbols"], problems)
         miss = missing_required(m["symbols"])
         if miss:
             return False, ("this Discord version is not supported yet: could not find "
@@ -488,7 +559,7 @@ def build(name, src_app, out, runtime, phash):
                 "source_version": plist_version(src_app),
                 "source_sha256": buildinfo.sha256_file(os.path.join(src_app, BINARY)),
                 "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": phash,
-                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems,
+                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems, "scan": scan,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
         report_progress(92, "Saving the build details")
         with open(os.path.join(partial, "build.json"), "w") as f:
@@ -634,6 +705,14 @@ def launch_checked(a):
                 ask(msg, error=True)
         return 1
     dst = os.path.join(a.out, name)
+    if not os.path.isdir(dst) and not is_paused(name):
+        check_update()   # a Discord build Cinder has not seen: is there a Cinder release for it?
+    if is_paused(name):
+        log.info("Cinder is paused for %s until a release supports it: starting stock Discord", name)
+        report_result("paused", name)
+        if gui:
+            start_stock(a.urls)
+        return 0
     phash = map_hash()
     try:
         reason = "--force" if a.force else check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)

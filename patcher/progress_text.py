@@ -11,7 +11,12 @@ one and that every line fits.
 
 A name with no entry still shows: the generated pattern helpers (cinder_symbols.is_pattern_helper)
 get a generic text, anything else its id with spaces for underscores.
+
+The scan also has a second channel for the installers' live list (ScanReport below): one record per
+line in progress-detail.txt next to progress.txt, which keeps its one "<percent>\t<text>" line for
+the narrow windows. GROUPS sorts the symbols into the parts of Discord a headline names.
 """
+import os
 
 MAX_LINE = 56
 
@@ -285,3 +290,169 @@ def patching(name, file=None):
     if file and len(text) + len(file) + 3 <= MAX_LINE:
         text += f" ({file})"
     return text
+
+
+# ---------------------------------------------------------------- the scan's detail channel
+
+# The parts of Discord a headline names, first match wins (prefixes of the symbol id).
+GROUPS = [
+    ("startup", ("crash_reports_", "client_mods")),
+    ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
+    ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
+    ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
+              "reset_composer", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
+              "chat_pane_", "emoji_", "relative_time_")),
+    ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names")),
+    ("widgets", ("ui_", "scroll_handle_", "slider_", "smol_str_")),
+    ("live events", ("gateway_", "ws_", "bytes_static_")),
+    ("server requests", ("rest_", "tokio_")),
+    ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
+    ("themes", ("theme_",)),
+    ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
+    ("lists", ("member_row_", "dm_", "channel_list_")),
+    ("profiles", ("profile_", "user_profile_", "role_")),
+    ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
+]
+OTHER = "helpers"
+
+DETAIL_FILE = "progress-detail.txt"
+
+
+def group(name):
+    """The part of Discord a symbol belongs to (GROUPS), or OTHER."""
+    name = str(name or "")
+    if name.endswith("_fn"):
+        name = name[:-3]
+    for label, prefixes in GROUPS:
+        if name.startswith(prefixes):
+            return label
+    return OTHER
+
+
+def groups(names):
+    """The groups of these symbols, the biggest first (OTHER last)."""
+    count = {}
+    for n in names:
+        g = group(n)
+        count[g] = count.get(g, 0) + 1
+    order = [g for g, _ in GROUPS] + [OTHER]
+    return sorted(count, key=lambda g: (g == OTHER, -count[g], order.index(g)))
+
+
+def scan_headline(names, width=MAX_LINE, reused=False):
+    """"Looking for 215 Discord functions (settings, menus, ...)", as many groups as fit width."""
+    names = list(names)
+    head = (f"Reusing {len(names)} Discord functions found before" if reused
+            else f"Looking for {len(names)} Discord functions")
+    shown = []
+    for g in groups(names):
+        more = len(shown) + 1 < len(groups(names))
+        text = head + " (" + ", ".join(shown + [g]) + (", ..." if more else "") + ")"
+        if len(text) > width:
+            break
+        shown.append(g)
+    if not shown:
+        return head[:width]
+    rest = len(shown) < len(groups(names))
+    return head + " (" + ", ".join(shown) + (", ..." if rest else "") + ")"
+
+
+def _field(value):
+    """One record field: no tab or newline, and never empty (a POSIX sh `read` with a tab IFS
+    merges empty fields, which would shift the ones after it): an empty value is "-"."""
+    text = " ".join(("" if value is None else str(value)).replace("\t", " ").split())
+    return text or "-"
+
+
+def parse_record(line):
+    """A record line back into its fields ("-" read as empty), for tests and tools."""
+    return ["" if f == "-" else f for f in line.rstrip("\r\n").split("\t")]
+
+
+class ScanReport:
+    """Writes the scan's records to path (progress-detail.txt) for the installers, and keeps the
+    result for build.json and the log. Never raises on a write; path None only keeps the result.
+
+    Records, one per line, tab-separated, no field ever empty ("-" stands for none):
+      scan     <total>  <groups, comma-separated>  <reused 0|1>
+      look     <i>      <total>  <id>  <description>          (before each lookup, i from 1)
+      found    <id>     <0xrva>  <description>
+      missing  <id>     optional|required  <description>  <why>
+      done     <found>  <total>  <optional ids, comma-separated>  <required ids, comma-separated>
+    A missing record comes at the end of the scan: a function a finder misses can still turn up
+    later, through the functions that call it.
+    """
+
+    def __init__(self, path=None, log=None):
+        self.path, self.log = path, log or (lambda line: None)
+        self.total, self.reused = 0, False
+        self.found, self.missing = {}, []
+        if path:
+            try:
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                open(path, "w", encoding="utf-8").close()
+            except OSError:
+                self.path = None
+
+    def _write(self, *fields):
+        if not self.path:
+            return
+        try:
+            with open(self.path, "a", encoding="utf-8", newline="\n") as f:
+                f.write("\t".join(_field(x) for x in fields) + "\n")
+        except OSError:
+            pass
+
+    def start(self, names, reused=False):
+        """Returns the headline for the narrow progress windows."""
+        names = list(names)
+        self.total, self.reused = len(names), reused
+        self._write("scan", len(names), ", ".join(groups(names)), int(bool(reused)))
+        self.log(scan_headline(names, width=400, reused=reused))
+        return scan_headline(names, reused=reused)
+
+    def look(self, done, total, name):
+        """The progress callback's record (done counts from 0, as phxpatch.symbols reports it)."""
+        self.total = max(self.total, total)
+        self._write("look", done + 1, max(total, done + 1), name, describe(name))
+
+    def hit(self, name, rva):
+        if name in self.found:
+            return
+        self.found[name] = int(rva)
+        self._write("found", name, hex(int(rva)), describe(name))
+        self.log(f"found {name} ({describe(name)}) at {hex(int(rva))}")
+
+    def miss(self, name, why="", optional=True):
+        if name in self.found or any(m["id"] == name for m in self.missing):
+            return
+        why = " ".join(str(why or "").split())[:300]
+        self.missing.append({"id": name, "what": describe(name), "optional": bool(optional), "why": why})
+        self._write("missing", name, "optional" if optional else "required", describe(name), why)
+        self.log(f"{'missing (optional)' if optional else 'MISSING (required)'} {name} ({describe(name)})"
+                 + (f": {why[:200]}" if why else ""))
+
+    def done(self):
+        """Writes the done record and returns build.json's "scan"."""
+        r = self.result()
+        self._write("done", r["found"], r["total"], ",".join(self._ids(True)), ",".join(self._ids(False)))
+        self.log(self.summary())
+        return r
+
+    def _ids(self, optional):
+        return [m["id"] for m in self.missing if m["optional"] == optional]
+
+    def result(self):
+        """For build.json: the counts, where each function was found, and every one that was not."""
+        return {"total": max(self.total, len(self.found) + len(self.missing)), "found": len(self.found),
+                "reused": self.reused, "missing": list(self.missing),
+                "at": {k: hex(v) for k, v in self.found.items()}}
+
+    def summary(self):
+        r = self.result()
+        text = f"found {r['found']} of {r['total']} Discord functions"
+        if self._ids(False):
+            text += "; required missing: " + ", ".join(self._ids(False))
+        if self._ids(True):
+            text += "; optional missing: " + ", ".join(self._ids(True))
+        return text

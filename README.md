@@ -18,6 +18,22 @@ Private, work in progress. Where every plugin and part stands: [PROGRESS.md](PRO
 ## Not in git
 Discord binaries, patched builds, string dumps, sandbox outputs and reference repos (`_ref/`, `analysis/`, `build/`, `sandbox-out*/`).
 
+## Install
+One line, no checkout needed (the URL is a placeholder until the release host exists):
+```
+curl -fsSL https://cinder.example/dl/install.sh | sh                    # Linux (x86-64), macOS (Apple silicon)
+irm https://cinder.example/dl/install.ps1 | iex                         # Windows (x64), PowerShell 5.1 or 7
+```
+They show what they found (system, Phoenix install and version, Cinder), ask how Cinder should sit next
+to Discord (**Replace Discord**, the default: opening Discord opens Cinder; or **Install alongside**),
+download the release and check every file's SHA-256, and install it the way Cinder installs on that
+system. With no Phoenix installed they offer Discord's own build (the tested one, or the latest per
+channel) from Discord's servers. Options: `--update`, `--repair`, `--uninstall`, `--check-update`,
+`--mode replace|alongside`, `--phoenix PATH`, `--channel stable|ptb|canary`, `--yes`, `--verbose`,
+`--dry-run` (`-Update`, `-Mode Alongside`, ... on Windows; pass them with
+`curl ... | sh -s -- --mode alongside` or `& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`).
+Details, the release manifest and how to publish one: [docs/install.md](docs/install.md).
+
 ## Quick start
 One-time setup (needs Python 3.9+ with `numpy pefile capstone`, and MSVC for the runtime):
 ```
@@ -42,7 +58,7 @@ python -m pytest launcher\tests      (or: python launcher\tests\test_launcher.py
 ```
 
 ## Linux (early)
-Cinder runs on the Linux Phoenix build too (x86-64), loaded with `LD_PRELOAD` instead of a patched binary; the Phoenix install is never modified. It expects a Phoenix build from Vendicated's DiscordPhoenixPatcher (https://discord-phoenix-patcher.vendicated.workers.dev/), which already opens the access gate; Cinder does not patch it on Linux, and it only uses a Phoenix install you already have (it never downloads one). Phoenix builds expire after a few weeks ("This build has expired" in `~/.local/state/discord-phoenix/logs/discord-desktop.log`; `cinder --status` and `--doctor` point it out): get a new one from the patcher and unpack it over the old folder; the next start rescans it.
+Cinder runs on the Linux Phoenix build too (x86-64), loaded with `LD_PRELOAD` instead of a patched binary; the Phoenix install is never modified. It expects a Phoenix build from Vendicated's DiscordPhoenixPatcher (https://discord-phoenix-patcher.vendicated.workers.dev/), which already opens the access gate; Cinder does not patch it on Linux. `install-linux.sh` only uses a Phoenix install you already have; the one-line installer above can also download Discord's own build (which keeps the gate as Discord has it). Phoenix builds expire after a few weeks ("This build has expired" in `~/.local/state/discord-phoenix/logs/discord-desktop.log`; `cinder --status` and `--doctor` point it out): get a new one from the patcher and unpack it over the old folder; the next start rescans it.
 
 Install (needs gcc/g++, node/npm 18+, Python 3.9+ with `venv`, and git; the script says what is missing and how to install it on apt, pacman, dnf and zypper systems):
 ```
