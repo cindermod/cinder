@@ -57,9 +57,9 @@ has macos-no-phoenix "Cinder works with this version of Discord"
 run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
 has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
 has linux-stock-discord "Open Cinder from your app menu."
-# Discord's new app already installed by the user: no gate note, Discord opens with Cinder.
+# Discord's new app already installed by the user: the gate note still shows, Discord opens with Cinder.
 run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
-lacks linux-has-phoenix "No Access"
+has linux-has-phoenix "Discord shows \"No Access\" after you log in"
 has linux-has-phoenix "open whenever you open Discord"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
 has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"

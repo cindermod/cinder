@@ -165,7 +165,8 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   ("read inline on this build"), so the TUI says the gate stays as it is.
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
-  regular Discord keeps working), unless the user already runs a Phoenix the script did not download.
+  regular Discord keeps working). It shows for every install, also with a Phoenix the user already
+  has or names with `--phoenix`: an official build that was never logged in to is just as gated.
 
 ## Discord update gate (`--check-update`)
 
