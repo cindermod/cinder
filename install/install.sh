@@ -187,7 +187,7 @@ cols() {
    [ -n "${cols_cache:-}" ] && { printf '%s' "$cols_cache"; return; }
    # /dev/tty, else the terminal on stderr: a sandbox (bwrap --new-session, setsid) has no
    # controlling terminal, and an 80 guessed wider than the terminal breaks the in-place redraws
-   c=$({ stty size </dev/tty 2>/dev/null || { [ -t 2 ] && stty size <&2 2>/dev/null; }; } | cut -d' ' -f2)
+   c=$({ { stty size </dev/tty; } 2>/dev/null || { [ -t 2 ] && stty size <&2 2>/dev/null; }; } | cut -d' ' -f2)
    # 0: a terminal with no size set (script(1), some ssh and CI ptys); below 20 the lines cut to
    # the width (scan_fit) would have no room left.
    case $c in '' | 0 | *[!0-9]*) c=80 ;; esac
