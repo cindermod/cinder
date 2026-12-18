@@ -180,6 +180,13 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
 State: `install.conf` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
 
+On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on
+`libcinder.so`). A runtime built for a newer glibc or libstdc++ than the system has (release builds
+target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) would stop Phoenix from
+starting at all. Instead the scan fails, the launcher shows "Cinder could not start" and starts
+Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
+start checks again and a fixed runtime (`cinder --update`) is picked up.
+
 ## The manifest
 
 `install/make_manifest.py`:
