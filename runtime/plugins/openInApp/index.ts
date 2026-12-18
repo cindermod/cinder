@@ -1,13 +1,17 @@
 /*
  * Cinder port of Vencord's OpenInApp (Devs.Ven, Devs.surgedevs).
  * Vencord patches Discord's link handler; Cinder sees every link Phoenix opens (onOpenLink) and
- * hands matching ones to the app instead of the browser. Short links (spotify.link, s.team) still
- * open in the browser, which forwards them to the app.
+ * hands matching ones to the app instead of the browser. Short links (spotify.link, s.team) are
+ * resolved first, as Vencord's native resolveRedirect does: HEAD requests that don't follow
+ * redirects, only to those two hosts, at most 5 hops and 3 s in all, https only. Then the app link
+ * opens, or the link it led to in the browser; on any failure (macOS has no manual redirects) the
+ * original link opens, so a click is never lost.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType, SettingsDefinition } from "@utils/types";
+import { Logger } from "@utils/Logger";
 import { showToast } from "@webpack/common";
 
 interface URLReplacementRule {
@@ -52,6 +56,58 @@ const UrlReplacementRules: Record<string, URLReplacementRule> = {
     },
 };
 
+const logger = new Logger("OpenInApp");
+
+// Vencord's native.ts: only these short links are resolved.
+const validRedirectUrls = /^https:\/\/(spotify\.link|s\.team)\/.+$/;
+const MAX_HOPS = 5, RESOLVE_MS = 3000;
+
+// Where a short link leads, by HEAD requests that don't follow redirects. Stops at the first URL that
+// is not a short link. Throws on a non-https hop, too many hops, an error or the time limit.
+export async function resolveRedirect(url: string): Promise<string> {
+    let timer: any;
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timed out")), RESOLVE_MS); });
+    const follow = async () => {
+        let cur = url;
+        for (let hop = 0; validRedirectUrls.test(cur); hop++) {
+            if (hop === MAX_HOPS) throw new Error("too many redirects");
+            const res = await fetch(cur, { method: "HEAD", redirect: "manual" });
+            const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+            if (!location) return cur;
+            const next = new URL(location, cur).href;
+            if (!next.startsWith("https://")) throw new Error("redirect to a non-https link");
+            cur = next;
+        }
+        return cur;
+    };
+    try {
+        return await Promise.race([follow(), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// The app link for url by the enabled rules (Vencord's handleLink), or undefined.
+function appLink(url: string) {
+    for (const [key, rule] of Object.entries(UrlReplacementRules)) {
+        if (!pluginSettings.store[key] || !rule.match.test(url)) continue;
+        return url.replace(rule.match, rule.replace as any);
+    }
+}
+
+async function openShortLink(url: string) {
+    let target = url;
+    try {
+        const resolved = await resolveRedirect(url);
+        const app = appLink(resolved);
+        if (app) showToast("Opened link in native app");
+        target = app ?? resolved;
+    } catch (e: any) {
+        logger.warn(`could not resolve ${url}: ${e?.message ?? e}`);
+    }
+    open(target);
+}
+
 const pluginSettings = definePluginSettings(
     Object.entries(UrlReplacementRules).reduce((acc, [key, rule]) => {
         acc[key] = {
@@ -73,7 +129,13 @@ export default definePlugin({
 
     onOpenLink(url: string) {
         for (const [key, rule] of Object.entries(UrlReplacementRules)) {
-            if (!pluginSettings.store[key] || !rule.match.test(url)) continue;
+            if (!pluginSettings.store[key]) continue;
+            // A short link: resolved, then opened by openShortLink; Phoenix opens nothing now.
+            if (rule.shortlinkMatch?.test(url) && validRedirectUrls.test(url)) {
+                openShortLink(url);
+                return false;
+            }
+            if (!rule.match.test(url)) continue;
             showToast("Opened link in native app");
             return url.replace(rule.match, rule.replace as any);
         }
