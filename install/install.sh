@@ -17,7 +17,8 @@
 #                       separate app next to stock Discord (alongside)
 #   --phoenix PATH      use this Phoenix install
 #   --channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
-#   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix)
+#   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix;
+#                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
 #   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
@@ -175,6 +176,10 @@ banner() {
    printf '   %s  \\(_)/%s   %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
    printf '\n'
 }
+
+# A path for a command line a person can paste: ~/"rest" (the ~ outside the quotes expands).
+# shellcheck disable=SC2088  # printed for a person to paste, not expanded here
+tilde_cmd() { case $1 in "$home"/*) printf '~/"%s"' "${1#"$home"/}" ;; *) printf '"%s"' "$1" ;; esac; }
 
 # A path with the home folder shown as ~ (summaries stay narrow).
 tilde() { case $1 in "$home"/*) printf '~%s' "${1#"$home"}" ;; *) printf '%s' "$1" ;; esac; }
@@ -518,7 +523,7 @@ fetch() {
       return
    fi
    vlog "GET $f_url"
-   if need curl; then curl -fsSL --proto '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget -q --https-only -O "$f_dest" "$f_url"; fi
 }
 
@@ -691,7 +696,7 @@ phoenix_offers() {
 find_phoenix() {
    phx='' phx_version='' phx_owned='' phx_how='' phx_channel=''
    if [ "$os" = linux ]; then
-      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$prev_phoenix" "${dir_arg:-$owned_default}"; do
+      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$prev_phoenix" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
          b=$(linux_phoenix_binary "$cand") || continue
          phx=$b
@@ -765,6 +770,9 @@ linux_phoenix_binary() {
    return 1
 }
 
+# Linux: the folder for a Phoenix this script installs: --dir, else the one it installed before.
+phoenix_home() { printf '%s' "${dir_arg:-${phx_owned:-${prev_owned:-$owned_default}}}"; }
+
 unbrotli_cmd() {
    if need brotli; then echo "brotli -dc"
    elif need node; then echo node
@@ -791,7 +799,7 @@ install_phoenix() {
    un=$work/phoenix-unpacked
    unpack_phoenix "$1" "$un" || return 1
    if [ "$os" = linux ]; then
-      target=${dir_arg:-$owned_default}
+      target=$(phoenix_home)
       [ -x "$un/bin/discord-phoenix" ] || [ -x "$un/Discord" ] || { echo "no Phoenix binary in the package"; fail_step; return 1; }
       printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
       if [ -e "$target" ] && [ ! -f "$target/.cinder-phoenix" ] && [ -n "$(ls -A "$target" 2>/dev/null)" ]; then
@@ -936,7 +944,9 @@ do_install() {
    if [ -n "$want_phoenix" ]; then
       download "$s_pdl" "$pick_url" "$work/phoenix.distro" "$pick_size" "$pick_sha"
       run_step "$s_pin" install_phoenix "$work/phoenix.distro"
-      if [ "$os" = linux ]; then phx=$(linux_phoenix_binary "${dir_arg:-$owned_default}" 2>/dev/null || echo "${dir_arg:-$owned_default}/bin/discord-phoenix"); phx_owned=${dir_arg:-$owned_default}
+      if [ "$os" = linux ]; then
+         ph=$(phoenix_home)
+         phx=$(linux_phoenix_binary "$ph" 2>/dev/null || echo "$ph/bin/discord-phoenix") phx_owned=$ph
       else phx=$owned_default/Discord.app phx_owned=$phx; fi
       phx_version=$pick_version phx_channel=${pick_channel:-pinned}
    fi
@@ -1016,7 +1026,7 @@ choose_phoenix() {
 head_size() {
    [ -n "$dry_run" ] && [ -n "${CINDER_FIXTURES:-}" ] && { wc -c <"$(fixture_path "$1")" | tr -d ' '; return; }
    need curl || return 0
-   curl -fsSIL --proto '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
+   curl -fsSIL --proto '=https' --proto-redir '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
 }
 
 gate_note() {
@@ -1184,8 +1194,8 @@ summary_install() {
       "Phoenix:   ${phx_version:-?} at $(tilde "$phx")" \
       "Where:     $where" \
       "Start:     $start" \
-      "Update:    sh \"$(tilde "$state_dir")/install.sh\" --update" \
-      "Uninstall: sh \"$(tilde "$state_dir")/install.sh\" --uninstall"
+      "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
+      "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
 }
 
 # The Discord build that is installed now (best effort, for the update check).
@@ -1390,7 +1400,7 @@ repatch() {
    # From a launcher (CINDERLAUNCH_CHECKED): it goes on to scan or build by itself.
    [ -n "${CINDERLAUNCH_CHECKED:-}" ] && return 0
    if [ "$os" = linux ]; then act "$bindir/cinder" --rescan </dev/null
-   else act "$home/Applications/Cinder.app/Contents/MacOS/Cinder" --build-only; fi
+   else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
 }
 
 # A three-button question without a terminal (the launchers run --check-update --gui).
