@@ -34,6 +34,8 @@
 #include <wincodec.h>
 #endif
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -396,17 +398,18 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
 //   LineLayout: runs 0x28 bytes on Linux ({cap, glyphs ptr, len, ..., font id}), glyphs 0x18.
 // Rows of centred or right-aligned text start where gpui's aligned_origin_x puts them (symbol
 // text_align_x); without it, only left-aligned lines get their icons.
-struct LineArgs { const uint8_t* args; float origin_x, align_width; uint8_t align; };
-using AlignX = float (*)(uint32_t align, uint8_t* ll, const uint8_t* text, size_t len, const uint64_t* wrap,
+struct LineArgs { float origin_x, align_width; uint8_t align; };
+// wrap: Option<&WrapBoundary>, passed by reference (null: the last row).
+using AlignX = float (*)(uint32_t align, uint8_t* ll, const uint8_t* text, size_t len, const uint64_t* const* wrap,
                          float origin_x, float align_width, float row_start);
 AlignX g_align_x = nullptr;
 std::atomic<void*> g_app_hint{nullptr};
 
 float aligned_x(const LineView& v, size_t row, float row_start, void* ctx) {
     const LineArgs* a = (const LineArgs*)ctx;
-    if (!g_align_x) return a->origin_x;
+    if (a->align == 0 || !g_align_x) return a->origin_x;   // TextAlign::Left: the origin, as gpui returns it
     const uint64_t* wrap = row < v.nwraps ? v.wraps + row * 2 : nullptr;
-    return g_align_x(a->align, v.ll, v.t, v.n, wrap, a->origin_x, a->align_width, row_start);
+    return g_align_x(a->align, v.ll, v.t, v.n, wrap ? &wrap : nullptr, a->origin_x, a->align_width, row_start);
 }
 
 struct Ret2 { void* a; void* b; };
@@ -441,12 +444,16 @@ void paint_line_icons(void* window, const uint8_t* a) {
         if (!app) return;
         g_app_hint.store(app, std::memory_order_relaxed);
     }
+    // Cheap reject first, outside the fault guard: paint_line reads these fields itself.
+    const uint8_t* t0 = *(const uint8_t* const*)(a + 0x48);
+    size_t n0 = *(const size_t*)(a + 0x50);
+    if (n0 == 0 ? !g_span : n0 < 7 || n0 > 100000 || !memchr(t0, 0xE2, n0)) return;
     Draw draws[16];
     int n = 0;
     SEH_TRY {
         LineView v{};
-        v.t = *(const uint8_t* const*)(a + 0x48);
-        v.n = *(const size_t*)(a + 0x50);
+        v.t = t0;
+        v.n = n0;
         v.ll = *(uint8_t* const*)(a + 0x08);
         if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
             const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
@@ -465,7 +472,7 @@ void paint_line_icons(void* window, const uint8_t* a) {
         v.ndruns = *(const size_t*)(a + 0x18);
         v.wraps = *(const uint64_t* const*)(a + 0x20);
         v.nwraps = *(const size_t*)(a + 0x28);
-        LineArgs la{a, org[0], aw[0] ? *(const float*)(aw + 4) : *(const float*)(v.ll + 0x24), *al};
+        LineArgs la{org[0], aw[0] ? *(const float*)(aw + 4) : *(const float*)(v.ll + 0x24), *al};
         if (la.align != 0 && !g_align_x) return;   // not left-aligned, and no way to place it
         v.row_x = aligned_x;
         v.ctx = &la;
@@ -480,9 +487,29 @@ void paint_line_icons(void* window, const uint8_t* a) {
     if (n) paint_draws(draws, n, window, app);
 }
 
+// CINDER_DIAG: time the hook adds per paint_line call (UI thread), logged every 10 s.
+bool g_line_diag = false;
+uint64_t g_diag_calls = 0, g_diag_ns = 0, g_diag_next = 0;
+
 Ret2 paint_line_hook(void* window, const uint8_t* args) {
-    if (g_count.load(std::memory_order_relaxed) || g_img_count.load(std::memory_order_relaxed))
-        paint_line_icons(window, args);
+    if (g_count.load(std::memory_order_relaxed) || g_img_count.load(std::memory_order_relaxed)) {
+        if (!g_line_diag) paint_line_icons(window, args);
+        else {
+            auto t0 = std::chrono::steady_clock::now();
+            paint_line_icons(window, args);
+            uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            g_diag_ns += now - (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count();
+            g_diag_calls++;
+            if (now >= g_diag_next) {
+                if (g_diag_next)
+                    vp_log("diag: paint_line hook: %llu calls, %.1f us total, %.0f ns per call",
+                           (unsigned long long)g_diag_calls, g_diag_ns / 1000.0, g_diag_calls ? (double)g_diag_ns / g_diag_calls : 0.0);
+                g_diag_calls = g_diag_ns = 0;
+                g_diag_next = now + 10000000000ull;
+            }
+        }
+    }
     return g_line_orig(window, args);
 }
 
@@ -493,6 +520,8 @@ void paint_line_install() {
         return;
     }
     g_align_x = (AlignX)cinder_symbol_opt("text_align_x");
+    const char* diag = getenv("CINDER_DIAG");
+    g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
     MH_STATUS st = MH_CreateHook(at, (void*)&paint_line_hook, (void**)&g_line_orig);
     if (st == MH_OK) st = MH_EnableHook(at);
     vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
