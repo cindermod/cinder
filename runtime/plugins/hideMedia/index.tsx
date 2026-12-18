@@ -78,17 +78,21 @@ export function strip(msg: any) {
     return true;
 }
 
+// Hands Phoenix a hidden message without its media (its media kept in `originals`).
+function hideNow(channelId: string, messageId: string) {
+    const raw = MessageStore.getRawMessage(channelId, messageId);
+    if (!raw) return;
+    remember(raw);
+    const shown = { ...raw };
+    strip(shown);
+    updateMessage(channelId, messageId, { ...emptied(raw), ...(shown.message_snapshots ? { message_snapshots: shown.message_snapshots } : {}) });
+}
+
 async function toggleHide(channelId: string, messageId: string) {
     const ids = await getHiddenMessages();
-    const raw = MessageStore.getRawMessage(channelId, messageId);
     if (!ids.delete(messageId)) {
         ids.add(messageId);
-        if (raw) {
-            remember(raw);
-            const shown = { ...raw };
-            strip(shown);
-            updateMessage(channelId, messageId, { ...emptied(raw), ...(shown.message_snapshots ? { message_snapshots: shown.message_snapshots } : {}) });
-        }
+        hideNow(channelId, messageId);
     } else {
         const kept = originals.get(messageId);
         if (kept) updateMessage(channelId, messageId, kept.media);
@@ -137,14 +141,18 @@ export default definePlugin({
         );
     },
 
+    // Turned back on: the hidden messages it handed back on stop are hidden again, as Vencord's
+    // patch hides them again.
     async start() {
         await getHiddenMessages();
+        for (const [id, { channelId }] of originals) if (hiddenMessages.has(id)) hideNow(channelId, id);
     },
 
     // Vencord's patch goes with the plugin, so hidden media shows again: here Phoenix gets it back.
+    // `originals` stays: the message menu's copy of a message may have no media (see above), so it
+    // is how Hide Media is still offered once the plugin is on again.
     stop() {
         for (const [id, { channelId, media }] of originals) if (hiddenMessages.has(id)) updateMessage(channelId, id, media);
-        originals.clear();
         hiddenMessages.clear();
         hook();
     },

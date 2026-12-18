@@ -129,6 +129,22 @@ injected.length = 0;
 Plugin.stop();
 check("stop: shown messages are not sent again", injected.map(f => f.d.id), []);
 
+// ---- off and on again in the same session, the menu's copy without media
+await Plugin.start();
+const nm = gw("MESSAGE_CREATE", msg("7", media));
+await click(nm);
+injected.length = 0;
+Plugin.stop();
+check("off: hidden media handed back", injected.map(f => [f.d.id, mediaFields(f.d)]), [["7", media]]);
+injected.length = 0;
+await Plugin.start();
+await settle();
+check("on again: hidden again, as Vencord's patch does", injected.map(f => [f.d.id, mediaFields(f.d)]), [["7", NONE]]);
+check("on again: menu offers Show Media (menu copy without media)", label(msg("7", { ...NONE })), ["Show Media"]);
+await click(msg("7", { ...NONE }));
+check("on again: Show Media gives the media back", mediaFields(injected.at(-1).d), media);
+check("on again: then Hide Media", label(msg("7", { ...NONE })), ["Hide Media"]);
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
