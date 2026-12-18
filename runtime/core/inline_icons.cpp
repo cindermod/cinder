@@ -134,12 +134,15 @@ struct ImgSlot {
 };
 ImgSlot* g_imgs[kSlots];
 std::atomic<int> g_img_count{0};
+// sizeof(ShapedRun) in a LineLayout on Windows (field text_run_size; 0x20 on 2.0.101321 and
+// 2.0.101652, 0x40 on 2.0.101989): only its glyphs {ptr +8, len +0x10} are read.
+size_t g_run_size = 0x20;
 
 // One line of laid-out text, as the paint hooks find it.
 struct LineView {
     const uint8_t* t; size_t n;   // the text
     uint8_t* ll;                  // LineLayout (in the Arc, past its counts)
-    size_t run_size;              // its shaped runs: 0x20 bytes on Windows, 0x28 on Linux
+    size_t run_size;              // its shaped runs: Windows g_run_size (0x20, 2.0.101989: 0x40), Linux 0x28
     const uint64_t* wraps;        // wrap boundaries {run, glyph}
     size_t nwraps;
     uint8_t* druns;               // decoration runs (0x5c each: +0x48 byte length, +0x4c Hsla)
@@ -273,7 +276,7 @@ int collect(uint8_t* st, Draw* out, int cap) {
                 LineView v{};
                 if (smolstr(line + 0x18, &v.t, &v.n)) {
                     v.ll = *(uint8_t**)(wl + 0x18) + 0x10;
-                    v.run_size = 0x20;
+                    v.run_size = g_run_size;
                     size_t wcap = *(size_t*)(wl + 0x30);
                     v.wraps = wcap < 2 ? (const uint64_t*)(wl + 0x20) : *(const uint64_t**)(wl + 0x20);
                     v.nwraps = wcap < 2 ? wcap : *(size_t*)(wl + 0x28);
@@ -303,6 +306,14 @@ void paint_line_install();
 
 bool inline_icons_init(uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt("paint_svg");
+#ifdef _WIN32
+    int64_t rs = cinder_field("text_run_size", 0x20);
+    if (rs < 0x20 || rs > 0x80 || rs % 8) {
+        vp_log("inline icons: the text runs' size is unknown on this build, icons and images in text off");
+        return false;
+    }
+    g_run_size = (size_t)rs;
+#endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
     uint8_t* pi = cinder_symbol_opt("paint_image");

@@ -92,6 +92,12 @@ void __fastcall own_push(void* vec, void* data, const void* vtable) {
     v[2]++;
 }
 push_t g_push = nullptr;
+#ifdef _WIN32
+// alloc_or_oom(align, size) where that wrapper is gone: __rust_alloc(size, align).
+using rust_alloc_t = void*(__fastcall*)(size_t size, size_t align);
+rust_alloc_t g_rust_alloc = nullptr;
+void* __fastcall alloc_from_rust(size_t align, size_t size) { return g_rust_alloc(size, align); }
+#endif
 std::atomic<bool> g_on{false};             // hooks installed and every check passed
 std::atomic<bool> g_failed{false};         // a fault happened: off for the session
 std::atomic<int> g_logs{0};
@@ -393,6 +399,22 @@ bool click_actions_install() {
         }
     }
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
+#ifdef _WIN32
+    // The listener Vec and App's propagate byte from the map (fields listeners_mouse_down and
+    // app_propagate: 0x198 and 0x5f0 on 2.0.101321 and 2.0.101652, 0x5f8 on 2.0.101989). The
+    // mouse-move Vec (0x1e0) and the Shift byte are only known for that older layout.
+    {
+        int64_t down = cinder_field("listeners_mouse_down", kMouseDownList), prop = cinder_field("app_propagate", kAppPropagate);
+        if (down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
+            vp_log("clicks: the listener offsets are unknown on this build, message clicks off");
+            return false;
+        }
+        g_mouse_down_list = (size_t)down;
+        g_app_propagate = (size_t)prop;
+        g_hover_ok = down == (int64_t)kMouseDownList && prop == (int64_t)kAppPropagate;
+        if (!g_hover_ok) vp_log("clicks: gpui's layout moved on this build: no onMouseEnter/Leave, no Shift for Reply");
+    }
+#endif
     for (int i = 0; i < S_COUNT; i++) {
         char sym[64];
         snprintf(sym, sizeof sym, "click_%s", kSpecs[i]);
@@ -407,6 +429,9 @@ bool click_actions_install() {
         // Linux: already Cinder's push with malloc/free (plugin_clicks_linux)
     } else {
         g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
+#ifdef _WIN32
+        if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;   // 2.0.101989
+#endif
         g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
         if (!g_alloc || !g_dealloc) { vp_log("clicks: listeners_push and the allocator not found, message clicks off"); return false; }
         g_push = &own_push;
@@ -414,7 +439,11 @@ bool click_actions_install() {
     }
     // msg_command_mods starts with `mov eax, [r9 + disp32]` (the modifier block); Shift is 2 bytes in.
     // 2.0.101652 inlines it (the block is still at window+0x413e there).
+#ifdef _WIN32
+    g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : g_hover_ok ? kShiftBaseline : 0;
+#else
     g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : kShiftBaseline;
+#endif
     int64_t row_id = cinder_field("row_message_id", kRowIdBaseline);
     if (row_id < 0) { vp_log("clicks: the row's message id offset is unknown on this build, message clicks off"); return false; }
     g_row_id = (size_t)row_id;
