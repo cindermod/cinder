@@ -83,6 +83,9 @@ to `progress.txt` (whose single `<percent>\t<text>` line the installer windows r
 
 An empty field is `-` (a shell `read` would merge empty tab-separated fields). Missing functions
 are reported at the end of the scan: a finder's miss can still turn up later through its callers.
+After the scan the list gives way to "found N of M Discord functions" and the optional and required
+ones missing, wrapped to the terminal's width over at most 4 lines (then "... and K more"; the full
+list is in `install.log`). The same line twice in a row shows once.
 The same list goes to the launcher's log, and `build.json` gets a `scan` entry (counts, each
 function's address, every missing one with why).
 

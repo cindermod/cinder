@@ -426,8 +426,9 @@ function Scan-End {
     $head = "found $($sc.found) of $($sc.total) Discord functions"
     if ($sc.req) { $rows += , @('    ', '', ($G.bad + ' ' + $head), 'Red') }
     else { $rows += , @('    ', '', ($G.ok + ' '), 'Green', $head, '') }
-    if ($sc.opt) { $rows += , @('      ', '', ('optional missing: ' + ($sc.opt -replace ',', ', ')), 'DarkYellow') }
-    if ($sc.req) { $rows += , @('      ', '', ('required missing: ' + ($sc.req -replace ',', ', ')), 'Red') }
+    foreach ($m in @(@('optional', $sc.opt, 'DarkYellow'), @('required', $sc.req, 'Red'))) {
+        if ($m[1]) { foreach ($line in (Wrap-Names "$($m[0]) missing" $m[1] ((Get-Width) - 7))) { $rows += , @('      ', '', $line, $m[2]) } }
+    }
     Log ("scan: $head" + $(if ($sc.opt) { "; optional missing: $($sc.opt)" }) + $(if ($sc.req) { "; required missing: $($sc.req)" }))
     if ($script:Fancy -and $script:PlanTop -ge 0) {
         Plan-Rows $rows.Count
@@ -439,6 +440,24 @@ function Scan-End {
             W ''
         }
     }
+}
+
+# Wrap-Names LABEL CSV WIDTH [MAX]: "LABEL: a, b, c" in lines of at most WIDTH, at most MAX lines;
+# past that the last one says how many more there are (all of them are in install.log).
+function Wrap-Names([string]$Label, [string]$Csv, [int]$Width, [int]$Max = 4) {
+    $names = @($Csv -split ',' | Where-Object { $_ })
+    if ($Width -lt 30) { $Width = 30 }
+    $lines = New-Object System.Collections.ArrayList; $counts = New-Object System.Collections.ArrayList
+    $cur = "${Label}:"; $n = 0
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $piece = $names[$i] + $(if ($i + 1 -lt $names.Count) { ',' } else { '' })
+        if ($n -gt 0 -and ($cur.Length + 1 + $piece.Length) -gt $Width) { [void]$lines.Add($cur); [void]$counts.Add($n); $cur = ' ' + $piece; $n = 1 }
+        else { $cur += ' ' + $piece; $n++ }
+    }
+    [void]$lines.Add($cur); [void]$counts.Add($n)
+    if ($lines.Count -le $Max) { return $lines }
+    $shown = 0; for ($i = 0; $i -lt $Max - 1; $i++) { $shown += $counts[$i] }
+    return @($lines[0..($Max - 2)]) + @("  ... and $($names.Count - $shown) more (all in install.log)")
 }
 
 function Human([double]$B) {
