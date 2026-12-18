@@ -608,7 +608,14 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
 C.paneChannel = id => { paneKnown = true; if (id !== selectedChannelId) { C.setSelected(id); C.uiSchedule?.(); } };
-const selectFromTraffic = (channelId, guildId) => { if (!paneKnown) C.setSelected(channelId, guildId); };
+// Once the pane has said which channel is open, traffic no longer moves the selection, but it can
+// still name the guild: the pane reports its cached channel before READY, when the channel's guild
+// isn't known yet.
+const selectFromTraffic = (channelId, guildId) => {
+    if (!paneKnown) C.setSelected(channelId, guildId);
+    else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) selectedGuildId = guildId;
+};
+const currentGuildId = () => selectedGuildId ?? channels.get(selectedChannelId)?.guild_id;
 C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
@@ -962,7 +969,7 @@ function myVoiceChannelId() {
 }
 export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
 export const getSessionId = () => mySessionId ?? undefined;
-export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGuildId, getLastSelectedGuildId: () => selectedGuildId };
+export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
 // The server a channel belongs to (messages loaded over REST carry no guild_id).
 C.channelGuild = id => channels.get(id)?.guild_id;
