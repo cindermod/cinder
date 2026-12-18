@@ -375,7 +375,8 @@ want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/d
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
    CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1
-   CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+   [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+   exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
 # Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
 # without Cinder. The file names the build and the binary it was paused for.

@@ -381,6 +381,9 @@ func runFirstBuild(direct: Bool, since start: Date, _ r: Reporter) -> String? {
 func firstBuildOutcome(dock: Bool) -> String {
     switch readResult() {
     case ("ok", _)?: break
+    case ("paused", _)?:
+        // install.sh --check-update paused Cinder for this Discord build (no release supports it yet).
+        return "+Cinder is installed. It waits for a Cinder release that supports this Discord version; until then Discord starts without it."
     case ("blocked", _)?:
         return "!Cinder is installed, but macOS has not allowed it to read Discord yet. Start Cinder: it asks again."
     case ("nodiscord", _)?:

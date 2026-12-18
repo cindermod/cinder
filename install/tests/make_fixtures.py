@@ -1,0 +1,215 @@
+"""Fake release, fake Discord packages and a fake Discord API for the installers' --dry-run tests.
+
+  python install/tests/make_fixtures.py OUT
+
+OUT/release        a release made by make_manifest.py from fake assets (CINDER_BASE_URL for the test)
+OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
+                   api/<query>.json for the latest-build API
+OUT/home-*         fake home folders (CINDER_TEST_HOME / -TestHome)
+
+The fake Phoenix packages are real .distro files (a brotli-compressed tar with files/...), so the
+installers' download, SHA-256 check and unpacking run for real; only the install steps are dry.
+Needs the brotli command (Git Bash has it) or PowerShell 7 to compress them.
+"""
+import io, json, os, shutil, subprocess, sys, tarfile, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INSTALL = os.path.dirname(HERE)
+sys.path.insert(0, INSTALL)
+import make_manifest  # noqa: E402
+
+PINNED = "2.0.101652"
+LATEST = "2.0.101700"   # newer than anything the fake release supports
+PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
+
+
+def brotli(raw):
+    for cmd in (["brotli", "-c", "-q", "5"],):
+        if shutil.which(cmd[0]):
+            return subprocess.run(cmd, input=raw, capture_output=True, check=True).stdout
+    ps = shutil.which("pwsh")
+    if ps:
+        script = ("$i=[Console]::OpenStandardInput();$m=New-Object IO.MemoryStream;$i.CopyTo($m);$o=[Console]::OpenStandardOutput();"
+                  "$b=New-Object IO.Compression.BrotliStream($o,[IO.Compression.CompressionLevel]::Fastest);"
+                  "$b.Write($m.ToArray(),0,$m.Length);$b.Dispose()")
+        return subprocess.run([ps, "-NoProfile", "-Command", script], input=raw, capture_output=True, check=True).stdout
+    sys.exit("needs the brotli command or pwsh to make the fake Discord packages")
+
+
+def tar_bytes(files):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
+        man = json.dumps({"fake": True}).encode()
+        info = tarfile.TarInfo("delta_manifest.json")
+        info.size = len(man)
+        t.addfile(info, io.BytesIO(man))
+        for name, (data, mode) in files.items():
+            info = tarfile.TarInfo("files/" + name)
+            info.size = len(data)
+            info.mode = mode
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+ELF_X64 = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + b"\x02\x00\x3e\x00" + b"\0" * 200
+PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.hnc.Discord</string>
+<key>CFBundleShortVersionString</key><string>{v}</string></dict></plist>
+"""
+
+
+def phoenix_files(osarch, version):
+    if osarch.startswith("linux"):
+        return {"Discord": (b"#!/bin/sh\nexec \"$(dirname \"$0\")/bin/discord-phoenix\" \"$@\"\n", 0o755),
+                "bin/discord-phoenix": (ELF_X64 + b"fake phoenix " + version.encode(), 0o755),
+                "discord-packaging.json": (json.dumps({"version": version}).encode(), 0o644)}
+    if osarch.startswith("macos"):
+        return {"Discord.app/Contents/Info.plist": (PLIST.format(v=version).encode(), 0o644),
+                "Discord.app/Contents/MacOS/Discord": (b"\xcf\xfa\xed\xfe fake arm64 phoenix", 0o755)}
+    return {"Discord.exe": (b"MZ fake phoenix " + version.encode(), 0o644)}
+
+
+def write(path, data, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
+    if mode:
+        os.chmod(path, mode)
+    return path
+
+
+def main(out):
+    out = os.path.abspath(out)
+    shutil.rmtree(out, ignore_errors=True)
+    fix, dist = os.path.join(out, "fixtures"), os.path.join(out, "dist")
+    compat = {"_doc": ["fake compat for the dry-run tests"]}
+    for osarch, (plat, cdn) in PLATFORMS.items():
+        pins = {}
+        for v in (PINNED, LATEST):
+            files = phoenix_files(osarch, v)
+            # 2 MB that does not compress, so a slowed-down download shows its progress bar
+            files["resources/padding.bin"] = (os.urandom(2_000_000), 0o644)
+            pkg = brotli(tar_bytes(files))
+            url = f"https://stable.dl2.discordapp.net/distro/phoenix/stable/{plat}/{cdn}/{v}/full.distro"
+            write(os.path.join(fix, url[len("https://"):]), pkg)
+            sha = make_manifest.sha256_file(os.path.join(fix, url[len("https://"):]))
+            pins[v] = (url, sha, len(pkg))
+        url, sha, size = pins[PINNED]
+        compat[osarch] = {"pin": PINNED, "builds": {
+            PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
+                     "gate": False, "url": url, "sha256": sha, "size": size}}}
+        if osarch.startswith("windows"):
+            compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
+        for ch in ("stable", "ptb", "canary"):
+            lurl, lsha, _ = pins[LATEST]
+            v = [int(x) for x in LATEST.split(".")]
+            api = {"modules": {}, "full": {"host_version": v, "package_sha256": lsha, "url": lurl}, "deltas": []}
+            q = f"channel={ch}&platform={plat}&arch={cdn}"
+            write(os.path.join(fix, "api", "".join(c if c.isalnum() else "-" for c in q) + ".json"), json.dumps(api))
+    compat_path = write(os.path.join(out, "compat.json"), json.dumps(compat, indent=2))
+
+    # fake release assets, as make_manifest.py --collect would name them
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Cinder.exe", b"MZ fake Cinder launcher")
+        zf.writestr("_internal/base_library.zip", b"fake")
+    write(os.path.join(dist, "cinder-windows-x86_64.zip"), z.getvalue())
+    write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
+    t = io.BytesIO()
+    with tarfile.open(fileobj=t, mode="w:gz") as tf:
+        for name, data in (("libcinder.so", ELF_X64), ("patcher/linux.py", b"# fake linux.py\n"),
+                           ("VERSION", b"0.9.0+fake\n")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    write(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), t.getvalue())
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
+        zf.writestr("Cinder Installer.app/Contents/Info.plist", PLIST.format(v="0.9.0"))
+    write(os.path.join(dist, "CinderInstaller-macos-arm64.zip"), z.getvalue())
+    make_manifest.make(dist, os.path.join(out, "release"), compat_path, version="0.9.0", build="0.9.0+fake",
+                       now="2026-12-18T00:00:00Z")
+
+    # homes: Linux with no Phoenix, Linux with Phoenix (not Cinder's), macOS with nothing, Windows
+    os.makedirs(os.path.join(out, "home-linux-empty"), exist_ok=True)
+    p = os.path.join(out, "home-linux-phoenix", "Applications", "discord-phoenix")
+    for name, (data, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
+        write(os.path.join(p, name), data, mode)
+    os.makedirs(os.path.join(out, "home-macos-empty"), exist_ok=True)
+    installed_homes(out)
+    print(f"fixtures in {out}")
+
+
+def installed_homes(out):
+    """Homes where Cinder 0.8.1 is installed with a Phoenix this script downloaded (2.0.101652,
+    stable): for --update, --check-update (Discord offers 2.0.101700, which no release supports)
+    and --uninstall. Plus a Windows home with stock Discord and its shortcuts, Cinder not installed."""
+    # Linux (forward slashes: these paths are read by sh)
+    h = os.path.join(out, "home-linux-installed").replace("\\", "/")
+    px = h + "/.local/opt/cinder-phoenix"
+    for name, (data, mode) in phoenix_files("linux-x86_64", PINNED).items():
+        write(os.path.join(px, name), data, mode)
+    write(os.path.join(px, ".cinder-phoenix"), f"{PINNED}\nstable\n")
+    data = os.path.join(h, ".local", "share", "cinder")
+    write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+        ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", px + "/bin/discord-phoenix"),
+        ("phoenix_owned", px), ("channel", "stable"), ("discord_build", PINNED))))
+    write(os.path.join(data, "app", "patcher", "linux.py"), "# installed linux.py\n")
+    write(os.path.join(data, "installer-undo"), f"remove\t{h}/.local/bin/discord\tcinder-install\n")
+    write(os.path.join(h, ".local", "bin", "cinder"), "#!/bin/sh\n", 0o755)
+    write(os.path.join(h, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+    # macOS
+    h = os.path.join(out, "home-macos-installed").replace("\\", "/")
+    apps = h + "/Applications"
+    for name, (data_, mode) in phoenix_files("macos-arm64", PINNED).items():
+        write(os.path.join(apps, name), data_, mode)
+    write(os.path.join(apps, ".cinder-phoenix"), f"{PINNED}\nstable\nDiscord.app\n")
+    write(os.path.join(apps, "Cinder.app", "Contents", "MacOS", "CinderUI"), b"fake", 0o755)
+    write(os.path.join(h, "Library", "Application Support", "Cinder", "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+        ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", apps + "/Discord.app"),
+        ("phoenix_owned", apps + "/Discord.app"), ("channel", "stable"), ("discord_build", PINNED))))
+    # Windows: stock Discord with its entry points; Cinder not installed
+    h = os.path.join(out, "home-windows")
+    local = os.path.join(h, "AppData", "Local")
+    write(os.path.join(local, "Discord", f"phoenix-{PINNED}", "Discord.exe"), b"MZ stock")
+    write(os.path.join(local, "Discord", "install-state", "phoenix.toml"), f'next = "{PINNED}"\n')
+    progs = os.path.join(h, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")
+    os.makedirs(os.path.join(progs, "Discord Inc"), exist_ok=True)
+    os.makedirs(os.path.join(h, "Desktop"), exist_ok=True)
+    exe = os.path.join(local, "Discord", "Discord.exe")
+    write(exe, b"MZ stock host")
+    lnks = [os.path.join(progs, "Discord.lnk"), os.path.join(progs, "Discord Inc", "Discord.lnk"), os.path.join(h, "Desktop", "Discord.lnk")]
+    ps = shutil.which("pwsh") or shutil.which("powershell")
+    if ps and os.name == "nt":
+        script = "$w=New-Object -ComObject WScript.Shell;" + "".join(
+            f"$s=$w.CreateShortcut('{l}');$s.TargetPath='{exe}';$s.Save();" for l in lnks)
+        subprocess.run([ps, "-NoProfile", "-Command", script], check=True)
+    write(os.path.join(h, "registry.json"), json.dumps({
+        "HKCU:\\Software\\Classes\\discord\\shell\\open\\command|(default)": f'"{exe}" --url -- "%1"',
+        "HKCU:\\Software\\Classes\\discord|URL Protocol": ""}, indent=2))
+    # Windows: Cinder 0.8.1 installed in Replace mode with a Phoenix it downloaded
+    h = os.path.join(out, "home-windows-installed")
+    local = os.path.join(h, "AppData", "Local")
+    home = os.path.join(local, "Cinder")
+    px = os.path.join(home, "phoenix")
+    write(os.path.join(px, f"phoenix-{PINNED}", "Discord.exe"), b"MZ phoenix")
+    write(os.path.join(px, ".cinder-phoenix"), f"{PINNED}\nstable\n")
+    write(os.path.join(home, "app", "version.txt"), "0.8.1+old")
+    write(os.path.join(home, "app", "Cinder.exe"), b"MZ old launcher")
+    write(os.path.join(home, "launcher.json"), json.dumps({"source": px, "app_access": True}))
+    progs = os.path.join(h, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")
+    write(os.path.join(home, "install.json"), json.dumps({
+        "version": "0.8.1+old", "mode": "Replace", "gate": "Open", "desktop": False, "phoenix": px,
+        "phoenix_owned": px, "channel": "stable", "discord_build": PINNED,
+        "takeover": [{"kind": "shortcut", "path": os.path.join(progs, "Discord.lnk"),
+                      "backup": os.path.join(home, "takeover", "shortcut-1.lnk")},
+                     {"kind": "protocol", "key": "HKCU:\\Software\\Classes\\discord\\shell\\open\\command",
+                      "old": '"C:\\stock\\Discord.exe" --url -- "%1"', "created": False,
+                      "value": f'"{home}\\app\\Cinder.exe" -- "%1"'}]}, indent=2))
+    write(os.path.join(home, "takeover", "shortcut-1.lnk"), b"backup")
+    os.makedirs(os.path.join(h, "AppData", "Roaming"), exist_ok=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("TMPDIR", "/tmp"), "cinder-fixtures"))
