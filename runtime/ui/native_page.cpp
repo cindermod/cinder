@@ -1493,7 +1493,7 @@ void build_cinder(DivBuf& root) {
         section(sec, "Quick Actions");
         // Folders open through the shell (Windows), xdg-open (Linux) or Finder (macOS).
         quick_actions(sec, {{"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)},
-                            {"cinder-open-userplugins", "Open User Plugins Folder", "Folder", action(K_OPEN, 0, 1)},
+                            {"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)},
                             {"cinder-view-source", "View Source Code", "LinkExternalMedium", action(K_SOURCE)}});
         add_div(root, sec);
     }
