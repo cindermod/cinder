@@ -8,6 +8,7 @@
 #include <cstring>
 #include "MinHook.h"
 #include "core/js.h"
+#include "core/link_schemes.h"
 extern void vp_log(const char* fmt, ...);
 
 namespace {
@@ -35,18 +36,9 @@ bool is_link(LPCWSTR verb, LPCWSTR file) {
     return _wcsnicmp(file, L"https://", 8) == 0 || _wcsnicmp(file, L"http://", 7) == 0;
 }
 
-// A plugin's replacement goes to ShellExecute, which would also run programs, open local files or
-// start dangerous protocol handlers (ms-msdt:, search-ms:, file:). Only these schemes are allowed,
-// as in Vencord's openExternal (ALLOWED_PROTOCOLS); anything else is refused and the original
-// link opens instead.
-bool allowed_replacement(const std::string& u) {
-    static const char* kSchemes[] = {
-        "https://", "http://", "spotify:", "steam://", "com.epicgames.launcher://", "tidal://", "itunes://",
-    };
-    for (unsigned char c : u) if (c < 0x20 || c == '"') return false;   // no control chars or quote tricks
-    for (const char* sch : kSchemes) if (_strnicmp(u.c_str(), sch, strlen(sch)) == 0) return u.size() > strlen(sch);
-    return false;
-}
+// A plugin's replacement goes to ShellExecute: only the schemes in core/link_schemes.h; anything
+// else is refused and the original link opens instead.
+bool allowed_replacement(const std::string& u) { return cinder_allowed_link(u); }
 
 // "" keeps the link, "CANCEL" drops it, anything else replaces it.
 std::string ask(LPCWSTR file) {

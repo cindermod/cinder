@@ -224,7 +224,7 @@ size_t on_header(char* p, size_t sz, size_t n, void* ud) {
 }
 
 FetchResult run(const std::string& method, const std::string& url,
-                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
     if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) { r.error = "only http(s)"; return r; }
     Curl& c = curl();
@@ -238,7 +238,7 @@ FetchResult run(const std::string& method, const std::string& url,
     c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 10L);
     c.easy_setopt(h, CURLOPT_TIMEOUT, 60L);
-    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow ? 1L : 0L);
     c.easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     c.easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
@@ -268,21 +268,33 @@ FetchResult run(const std::string& method, const std::string& url,
 }
 }  // namespace
 
-void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
-                  std::string body, std::function<void(FetchResult)> done) {
+namespace {
+void start(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+           std::string body, std::function<void(FetchResult)> done, bool follow) {
     struct Job {
         std::string method, url, body;
         std::vector<std::pair<std::string, std::string>> headers;
         std::function<void(FetchResult)> done;
+        bool follow;
     };
-    auto j = std::make_shared<Job>(Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done)});
+    auto j = std::make_shared<Job>(Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow});
     try {
-        std::thread([j] { j->done(run(j->method, j->url, j->headers, j->body)); }).detach();
+        std::thread([j] { j->done(run(j->method, j->url, j->headers, j->body, j->follow)); }).detach();
     } catch (...) {
         FetchResult r;
         r.error = "no thread";
         j->done(r);
     }
+}
+}  // namespace
+
+void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+                  std::string body, std::function<void(FetchResult)> done) {
+    start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), true);
+}
+void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+                              std::string body, std::function<void(FetchResult)> done) {
+    start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), false);
 }
 
 // ---------------------------------------------------------------- research probes / pre-hooks
