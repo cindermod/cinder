@@ -68,9 +68,12 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - CallTimer: no offsets. Its `rtc_panel_text` pattern spells out a frame size that grew; the
   finder takes the function in `voice\rtc_panel_text.rs` that calls `rtc_status_label` and is
   called from the voice panel (`voice\panel.rs`; the overlay has a copy).
+- ShowAllMessageButtons: fields `hover_bar_extra_kinds`, `hover_bar_delete_only`. The finder takes
+  the "msg-bar-" render that tests the delete-only flag first (the "rule" string its pattern
+  referenced is merged into another literal on 2.0.101652).
 
-ShowAllMessageButtons, CharacterCounter, PinDMs, BetterUploadButton and VolumeBooster still wait
-for their functions (`hover_bar_render`, `char_counter_*`, `dm_sort_key`, ...), not for offsets.
+CharacterCounter, PinDMs, BetterUploadButton and VolumeBooster still wait for their functions
+(`char_counter_*`, `dm_sort_key`, ...), not for offsets.
 
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,

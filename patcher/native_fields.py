@@ -12,4 +12,6 @@ FIELDS = {
     'content_props_message_id': {'pattern': ['add r, i', 'mov r, qword ptr m', 'mov r, qword ptr m'], 'at': 1, 'what': 'disp', 'value': 504, 'func': 'msg_text_build'},
     'reply_ref_id': {'pattern': ['mov byte ptr m, r', 'mov qword ptr m, r', 'mov qword ptr m, r', 'mov r, qword ptr m', 'mov qword ptr m, r'], 'at': 2, 'what': 'disp', 'value': 24, 'func': 'reply_quote'},
     'reply_author_name_len': {'pattern': ['mov qword ptr m, r', 'mov r, qword ptr m', 'mov qword ptr m, r', 'mov r, byte ptr m', 'mov byte ptr m, r', 'mov byte ptr m, r'], 'at': 2, 'what': 'disp', 'value': 280, 'func': 'reply_quote'},
+    'hover_bar_extra_kinds': {'pattern': ['mov qword ptr m, r', 'mov r, qword ptr m', 'mov r, qword ptr m'], 'at': 1, 'what': 'disp', 'value': 32, 'func': 'hover_bar_render'},
+    'hover_bar_delete_only': {'pattern': ['mov byte ptr m, r', 'cmp byte ptr m, i', 'je i'], 'at': 1, 'what': 'disp', 'value': 76, 'func': 'hover_bar_render'},
 }

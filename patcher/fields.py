@@ -46,6 +46,10 @@ ANCHORS = {
     # between builds, the length's is not
     "reply_ref_id": ("reply_quote", 0xad401b8, "disp"),               # mov [rbx + 0x18], r11
     "reply_author_name_len": ("reply_quote", 0xad4019a, "disp"),      # mov [rbx + 0x118], rcx
+    # ShowAllMessageButtons: the hover bar props' extra button kinds (Vec<u8>: this is its pointer,
+    # cap before, len after) and the delete-only flag
+    "hover_bar_extra_kinds": ("hover_bar_render", 0xa11fdbd, "disp"),   # mov rax, [rsi + 0x20]
+    "hover_bar_delete_only": ("hover_bar_render", 0xa11fd74, "disp"),   # cmp byte ptr [rcx + 0x4c], 0
 }
 
 MAX_WINDOW = 12
