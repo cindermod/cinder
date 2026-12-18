@@ -130,7 +130,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MutedServersActivityBadge | ❌ |  | Keeps the servers activity badge visible even when server is muted. | Triage: server list render condition |
 | MutualGroupDMs | ✅ | ⭐ | Shows mutual group dms in profiles | Ported |
 | NewGuildSettings | ✅ | ⭐ | Automatically mute new servers and change various other settings upon joining | Ported |
-| NoBlockedMessages | ⚠️ |  | Hides all blocked/ignored messages from chat completely | Drops live messages; history loaded over HTTP not filtered yet |
+| NoBlockedMessages | ⚠️ |  | Hides all blocked/ignored messages from chat completely | Drops live messages and filters history pages; whether a shortened full page stops scrolling up is not checked live yet |
 | NoDevtoolsWarning | 🚫 | ⭐ | Disables the 'HOLD UP' banner in the console. As a side effect, also prevents Discord from hiding your token, which prevents random logouts. | JS devtools only |
 | NoF1 | ✅ | ⭐ | Disables F1 help bind. | Ported |
 | NoMaskedUrlPaste | ❌ |  | Pasting a link while having text selected will not paste as masked URL | Triage: composer paste behaviour |
