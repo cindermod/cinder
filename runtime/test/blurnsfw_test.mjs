@@ -142,6 +142,20 @@ gw("READY", { user: { id: "8", username: "u" }, guilds: [{ id: "1", name: "g", c
 check("channel no longer NSFW: hook gone", hooked(), 0);
 gw("CHANNEL_UPDATE", { ...channels[1], guild_id: "1" });
 check("CHANNEL_UPDATE marks it NSFW: hooked", hooked(), 2);
+gw("CHANNEL_UPDATE", { id: "200", guild_id: "1", type: 0, name: "after-dark", position: 3 });   // no nsfw field
+check("CHANNEL_UPDATE without the nsfw field: still hooked", hooked(), 2);
+injected.length = 0;
+Plugin.settings.store.ignoredChannels = "200";
+await settle();
+Plugin.settings.store.ignoredChannels = "";
+await settle();
+gw("CHANNEL_UPDATE", { id: "200", guild_id: "1", type: 0, name: "after-dark" });
+injected.length = 0;
+Plugin.settings.store.ignoredChannels = "200";
+await settle();
+Plugin.settings.store.ignoredChannels = "";
+await settle();
+check("…and unignoring after it still blurs loaded messages again", injected.filter(f => f.d.channel_id === "200" && f.d.attachments?.[0]?.flags === 8).length > 0, true);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
