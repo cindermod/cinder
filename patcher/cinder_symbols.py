@@ -164,6 +164,9 @@ GROUPS = [
         ("entity_weak_drop", "w", ""),
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
+    ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
+        ("deep_link_open", "w", ""),
+    ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wm", ""),
         ("click_hitbox_is_hovered", "wlm", ""),
