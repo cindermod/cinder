@@ -21,13 +21,15 @@ await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle
 
 const stored = new Map();
 let now = 1000;
-const patches = [];
+const patches = [], logs = [];
+let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
 globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+    now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
-        setImmediate(() => globalThis.__cinderRestDone(id, "200", "{}", ""));
+        const res = method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
+        setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(res), ""));
         return true;
     },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
@@ -59,7 +61,7 @@ const after = async ms => {
     patches.length = 0;
     now += ms; C.tick(); await flush(); await flush();
     // (Cinder's own stores GET settings-proto/2 now and then: not the plugin's.)
-    return patches.filter(p => p.startsWith("PATCH ")).map(p => { const m = /^PATCH \/users\/@me\/settings-proto\/1 (.*)$/.exec(p); return m ? statusOf(JSON.parse(m[1]).settings) : p; });
+    return patches.filter(p => p.startsWith("PATCH ") || p.startsWith("GET /users/@me/settings-proto/1")).map(p => p.startsWith("GET ") ? "GET" : p).map(p => { const m = /^PATCH \/users\/@me\/settings-proto\/1 (.*)$/.exec(p); return m ? statusOf(JSON.parse(m[1]).settings) : p; });
 };
 const setting = (status, partial = false) => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE",
     d: { settings: { type: 1, proto: status === null ? "" : proto(status) }, partial } }));
@@ -117,6 +119,37 @@ setting("idle");
 Plugin.settings.store.statusToSet = "invisible";
 check("IDENTIFY counts too (reconnect while playing); status to set: invisible",
     [C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status: "idle", since: 0, activities: [GAME], afk: false } } })) || "same", await after(3000)], ["same", ["invisible"]]);
+
+// Phoenix identifies with its cached settings version, so READY often has no settings proto.
+const restart = () => { enabled = false; C.syncOne("AutoDNDWhilePlaying"); enabled = true; C.syncOne("AutoDNDWhilePlaying"); };
+Plugin.settings.store.statusToSet = "dnd";
+restart();
+logs.length = 0;
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, guilds: [] } }));
+check("READY without the proto: logged, nothing fetched yet", [logs.some(l => l.includes("READY has no userSettingsProto")), await after(0)], [true, []]);
+remote = "idle";
+await presence("idle", [GAME]);
+check("a game: the setting is fetched, then set (idle -> dnd)", await after(3000), ["GET", "dnd"]);
+check("logged: first presence, playing, fetched, the change and its result",
+    ["first presence (op 3): activity types 0", "playing (op 3, activity types 0)", "status setting fetched: idle", "playing: idle -> dnd", "status set to dnd (HTTP 200)"]
+        .map(w => logs.some(l => l.includes(w))), [true, true, true, true, true]);
+await presence("dnd", []);
+check("and idle put back after, with no second fetch", await after(3000), ["idle"]);
+
+restart();
+remote = null;
+await presence("online", [GAME]);
+check("settings-proto/1 without a status in it: nothing set, logged", [await after(3000), logs.some(l => l.includes("status setting still not known"))], [["GET"], true]);
+remote = "online";
+await presence("online", []);
+check("fetched again on the next change (the game stopped: nothing to put back)", await after(3000), ["GET"]);
+await presence("online", [GAME]);
+check("then known: the next game sets dnd without fetching", await after(3000), ["dnd"]);
+
+restart();
+setting("invisible");
+await presence("invisible", [GAME]);
+check("an update before the game: no fetch needed", await after(3000), []);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
