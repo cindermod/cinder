@@ -13,6 +13,15 @@
   "windows-x86_64": {
     "pin": "2.0.101652",
     "builds": {
+      "2.0.101989": {
+        "status": "partial",
+        "cinder": "0.16.3",
+        "gate": false,
+        "note": "not live-tested yet; off on this build: Cinder's settings category and native pages, themes, plugin context menu items, message clicks, images and icons in text (docs/discord-updates.md)",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101989/full.distro",
+        "sha256": "4872f0c8317f39320c6374387dd04417b77ea5ba38b9755d575bc2268393d9cb",
+        "size": 231400509
+      },
       "2.0.101652": {
         "status": "partial",
         "cinder": "0.8.0",
