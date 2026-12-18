@@ -156,6 +156,20 @@ function putGuild(g) {
     }
 }
 
+// A presence changed: tell PresenceStore's listeners and have decorators drawn again (Vencord
+// re-renders through useStateFromStores; Phoenix rows only ask again when drawn, so PlatformIndicators
+// would otherwise wait for a hover or click). At most once per 300 ms.
+let presenceTimer = 0;
+function presencesChanged() {
+    if (presenceTimer) return;
+    presenceTimer = setTimeout(() => {
+        presenceTimer = 0;
+        PresenceStore.emitChange();
+        SessionsStore.emitChange();
+        N.decorationsChanged?.();
+    }, 300);
+}
+
 function putPresence(p) {
     const uid = p?.user?.id ?? p?.user_id;
     if (!uid) return;
@@ -534,8 +548,8 @@ const handlers = {
     },
     GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
-    PRESENCE_UPDATE: putPresence,
-    SESSIONS_REPLACE(d) { putSessions(d); },
+    PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
+    SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
@@ -589,7 +603,10 @@ setTimeout(function preloadFavorites() {
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
 const listeners = () => {
     const set = new Set();
-    return { addChangeListener: fn => set.add(fn), removeChangeListener: fn => set.delete(fn) };
+    return {
+        addChangeListener: fn => set.add(fn), removeChangeListener: fn => set.delete(fn),
+        emitChange() { for (const fn of [...set]) try { fn(); } catch (e) { console.error(e); } },
+    };
 };
 
 export const UserStore = {

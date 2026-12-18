@@ -38,6 +38,7 @@
 #include <vector>
 
 void vp_log(const char* fmt, ...);
+uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);
@@ -127,7 +128,7 @@ using Alloc = void* (*)(size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 Alloc g_alloc = nullptr;
 
-struct Entry { std::string text; uint64_t at = 0; };
+struct Entry { std::string text; uint64_t at = 0; uint32_t gen = 0; };
 constexpr uint64_t kTtlMs = 3000;
 constexpr size_t kMaxCache = 4000;
 
@@ -141,19 +142,19 @@ std::string message_decoration(uint64_t id) {
     {
         std::lock_guard<std::mutex> lk(g_hdr_mu);
         auto it = g_hdr.find(id);
-        if (it != g_hdr.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_hdr.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_decoration(id, text);
     std::lock_guard<std::mutex> lk(g_hdr_mu);
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
-    if (size_t sep = text.find('\x1e'); sep != std::string::npos) text.resize(sep);   // tooltips: not on macOS yet
     if (!asked) {
         auto it = g_hdr.find(id);
         return it != g_hdr.end() ? it->second.text : std::string();
     }
     if (g_hdr.size() >= kMaxCache) g_hdr.clear();
-    g_hdr[id] = {text, now};
+    g_hdr[id] = {text, now, gen};
     return text;
 }
 
@@ -165,6 +166,81 @@ bool snowflake_like(uint64_t id) {
     return ms > 0 && ms < now + 86400000ull;
 }
 
+// Plugins' tooltips (Vencord's Tooltip around a decoration) go under the full date in the time's
+// own tooltip, as in ui/message_header.cpp: argument 17, a SmolStr the builder takes over (its
+// pointer in a stack slot). Apple's arm64 ABI packs small stack arguments, so the slot is found once:
+// the Windows numbering's slot 8 first, then the others, taking the one whose SmolStr holds the
+// visible time's "h:mm" and is longer (the full date). It is replaced by one from Phoenix's
+// SmolStr::new and the old one released. Anything else turns plugin tooltips in headers off (logged).
+std::atomic<int> g_tip_slot{-1};
+std::atomic<bool> g_tip_failed{false};
+
+// "h:mm" (or "hh:mm") in a time text, empty if none.
+std::string clock_of(const char* text, size_t len) {
+    auto dig = [&](size_t i) { return text[i] >= '0' && text[i] <= '9'; };
+    for (size_t i = 1; i + 2 < len; i++) {
+        if (text[i] != ':' || !dig(i - 1) || !dig(i + 1) || !dig(i + 2)) continue;
+        size_t start = i - 1;
+        if (start > 0 && dig(start - 1)) start--;
+        return std::string(text + start, i + 3 - start);
+    }
+    return std::string();
+}
+
+// A SmolStr's text through mac_safe_read: tag 0..23 inline, 24 static {ptr, len}, 25 Arc<str>.
+bool read_smol_safe(uint64_t p, std::string& out) {
+    uint8_t b[24];
+    if (p < 0x10000 || (p & 7) || !mac_safe_read(b, (void*)p, sizeof b)) return false;
+    if (b[0] < 24) { out.assign((const char*)b + 1, b[0]); return true; }
+    if (b[0] != 24 && b[0] != 25) return false;
+    uint64_t ptr = *(const uint64_t*)(b + 8), len = *(const uint64_t*)(b + 16);
+    if (ptr < 0x10000 || len > 512) return false;
+    if (b[0] == 25) {
+        uint64_t strong = 0;
+        if (!mac_safe_read(&strong, (void*)ptr, 8) || strong == 0 || strong > (1ull << 40)) return false;
+        ptr += 16;
+    }
+    out.resize(len);
+    return len == 0 || mac_safe_read(&out[0], (void*)ptr, len);
+}
+
+void add_tooltip(uint64_t* stack, const std::string& clock, const std::string& tips) {
+    if (g_tip_failed.load(std::memory_order_relaxed) || clock.empty()) return;
+    std::string tip;
+    auto holds_date = [&](int slot) {
+        std::string t;
+        if (!read_smol_safe(stack[slot], t) || t.size() <= clock.size() + 4 || t.find(clock) == std::string::npos) return false;
+        tip = t;
+        return true;
+    };
+    int slot = g_tip_slot.load(std::memory_order_relaxed);
+    if (slot < 0) {
+        static const int order[] = {8, 7, 9, 6, 10, 5, 4, 3, 2};
+        for (int s : order) if (holds_date(s)) { slot = s; break; }
+        if (slot < 0) {
+            g_tip_failed = true;
+            vp_log("header: no argument holds the time's full date, plugin tooltips in message headers off");
+            return;
+        }
+        g_tip_slot = slot;
+        vp_log("header: the time's tooltip is stack slot %d", slot);
+    } else if (!holds_date(slot)) {
+        g_tip_failed = true;
+        vp_log("header: the time's tooltip is not in stack slot %d any more, plugin tooltips in message headers off", slot);
+        return;
+    }
+    std::string full = tip + "\n" + tips.substr(0, 1000);
+    alignas(8) uint8_t ours[24] = {};
+    if (!cinder_smolstr_make(ours, full.data(), full.size())) return;
+    uint8_t* live = (uint8_t*)stack[slot];
+    alignas(8) uint8_t old[24];
+    memcpy(old, live, 24);
+    memcpy(live, ours, 24);
+    cinder_smolstr_drop(old);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("header: plugin tooltip line(s) added to the time's tooltip");
+}
+
 // The visible time, argument 10 (stack[1]): a String the builder takes over and frees. Replaced by
 // "time  ·  decoration" from Phoenix's allocator; the old buffer is freed with Phoenix's dealloc.
 void time_pre(uint64_t* regs, uint64_t* stack) {
@@ -173,6 +249,8 @@ void time_pre(uint64_t* regs, uint64_t* stack) {
     if (!snowflake_like(id)) return;
     std::string extra = message_decoration(id);
     if (extra.empty()) return;
+    std::string tips;
+    if (size_t sep = extra.find('\x1e'); sep != std::string::npos) { tips = extra.substr(sep + 1); extra.resize(sep); }
     uint64_t p = stack[1];
     RString old;
     char time_text[65];
@@ -189,6 +267,8 @@ void time_pre(uint64_t* regs, uint64_t* stack) {
         vp_log("header: argument 10 is not a time (%u bytes), message decorations off", (unsigned)old.len);
         return;
     }
+    if (!tips.empty()) add_tooltip(stack, clock_of(time_text, old.len), tips);
+    if (extra.empty()) return;
     std::string full = std::string(time_text, old.len) + "  \xc2\xb7  " + extra;   // U+00B7 middle dot
     char* buf = (char*)g_alloc(full.size(), 1);
     if (!buf) return;
@@ -215,9 +295,10 @@ std::string author_name_for(uint64_t id, const std::string& name) {
     {
         std::lock_guard<std::mutex> lk(g_name_mu);
         auto it = g_names.find(key);
-        if (it != g_names.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_names.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_author_name(id, name, text);
     std::lock_guard<std::mutex> lk(g_name_mu);
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
@@ -226,7 +307,7 @@ std::string author_name_for(uint64_t id, const std::string& name) {
         return it != g_names.end() ? it->second.text : std::string();
     }
     if (g_names.size() >= kMaxCache) g_names.clear();
-    g_names[key] = {text, now};
+    g_names[key] = {text, now, gen};
     return text;
 }
 
@@ -288,9 +369,10 @@ std::string member_decoration(uint64_t guild, uint64_t user, bool owner) {
     {
         std::lock_guard<std::mutex> lk(g_deco_mu);
         auto it = g_decos.find(k);
-        if (it != g_decos.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_member_decoration(guild, user, owner, text);
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
@@ -300,7 +382,7 @@ std::string member_decoration(uint64_t guild, uint64_t user, bool owner) {
         while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
         text.resize(cut);
     }
-    g_decos[k] = {text, now};
+    g_decos[k] = {text, now, gen};
     return text;
 }
 
@@ -374,9 +456,10 @@ std::string dm_decoration(uint64_t channel) {
     {
         std::lock_guard<std::mutex> lk(g_dm_mu);
         auto it = g_dm.find(channel);
-        if (it != g_dm.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_dm.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_dm_decoration(channel, 0, text);
     std::lock_guard<std::mutex> lk(g_dm_mu);
     if (!asked) { auto it = g_dm.find(channel); return it != g_dm.end() ? it->second.text : std::string(); }
@@ -386,7 +469,7 @@ std::string dm_decoration(uint64_t channel) {
         while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
         text.resize(cut);
     }
-    g_dm[channel] = {text, now};
+    g_dm[channel] = {text, now, gen};
     return text;
 }
 
