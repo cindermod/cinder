@@ -39,12 +39,14 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |
-| `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `~/Applications` on macOS, `%LOCALAPPDATA%\Cinder\phoenix`) |
+| `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
 
 Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode alongside` and
-`& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`.
+`& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`. install.ps1 runs in its own module
+scope, so `irm | iex` leaves no functions, variables, strict mode or error preference behind and never
+closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
 Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
@@ -161,12 +163,17 @@ python install/tests/make_fixtures.py OUT          # fake release, fake Discord 
 CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 \
   CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
 python install/tests/record.py OUT/run.cast -- sh install/install.sh --dry-run --yes   # asciicast + final screen
+sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
 ```
+
+`irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 
 `--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
 logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW` and `CINDER_TEST_SCREEN` only work together with a dry run.
+Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
+real installs on Linux and macOS.
 
 ## What still needs native work
 

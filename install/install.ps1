@@ -27,15 +27,26 @@
 # This file is ASCII on purpose: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
 param(
     [switch]$Update, [switch]$Uninstall, [switch]$Repair, [switch]$CheckUpdate,
-    [ValidateSet('Replace', 'Alongside')][string]$Mode,
+    [string]$Mode,
     [string]$Phoenix,
-    [ValidateSet('stable', 'ptb', 'canary')][string]$Channel,
+    [string]$Channel,
     [string]$Dir,
-    [ValidateSet('Open', 'Leave')][string]$Gate,
+    [string]$Gate,
     [switch]$Desktop, [switch]$Yes, [switch]$Verbose, [switch]$DryRun, [switch]$Purge, [switch]$KeepPhoenix,
     [switch]$Gui, [switch]$NoColor,
     [string]$TestHome
 )
+
+# The installer runs in its own module scope: under `irm | iex` it leaves no functions, variables,
+# strict mode or error preference behind in the caller's session, and it never closes that session
+# (no `exit` inside). Run with -File, the script's exit code is the installer's.
+$CinderInstallArgs = [hashtable]::new([Collections.IDictionary]$PSBoundParameters)
+$CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $CinderInstallArgs -ScriptBlock {
+param($Bound)
+foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor') {
+    Set-Variable -Name $n -Value ([switch][bool]$Bound[$n])
+}
+foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { 'https://cinder.example/dl' }
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with -Channel).
@@ -44,8 +55,20 @@ $DiscordApi = 'https://discord.com/api/updates/distributions/phoenix/manifests/l
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-if ($env:CINDER_DRY_RUN -eq '1') { $DryRun = [switch]$true }   # for `irm | iex` tests, which take no flags
+# for `irm | iex` tests, which take no flags
+if ($env:CINDER_DRY_RUN -eq '1') { $DryRun = [switch]$true }
+if ($DryRun -and -not $TestHome -and $env:CINDER_TEST_HOME) { $TestHome = $env:CINDER_TEST_HOME }
 if ($Gui) { $Yes = [switch]$true }
+# Checked here, not with ValidateSet: under `irm | iex` a ValidateSet on an empty parameter fails.
+foreach ($check in @(@('Mode', $Mode, 'Replace', 'Alongside'), @('Channel', $Channel, 'stable', 'ptb', 'canary'), @('Gate', $Gate, 'Open', 'Leave'))) {
+    if ($check[1] -and ($check[2..9] -notcontains $check[1])) {
+        Write-Host ("-{0} is {1}, not '{2}'" -f $check[0], ($check[2..9] -join ' or '), $check[1]) -ForegroundColor Red
+        return 2
+    }
+}
+if ($Mode) { $Mode = @('Replace', 'Alongside') | Where-Object { $_ -eq $Mode } }
+if ($Gate) { $Gate = @('Open', 'Leave') | Where-Object { $_ -eq $Gate } }
+if ($Channel) { $Channel = $Channel.ToLower() }
 
 # ===================================================================== terminal UI
 
@@ -662,7 +685,7 @@ function Install-Phoenix([string]$Package) {
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
     Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
     if (-not (Test-Path -LiteralPath (Join-Path $un 'Discord.exe'))) { throw "no Discord.exe in Discord's package" }
-    $target = $script:OwnedDefault
+    $target = if ($Dir) { $Dir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
     if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $target '.cinder-phoenix')) -and
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
         throw "$target has files Cinder did not put there; not touching it (use -Dir)"
@@ -711,7 +734,7 @@ function Do-Install {
         Section 'Not available yet'
         Say "  Cinder $($script:Release) has no build for $($script:OsArch) yet."
         if ($script:Arch -eq 'aarch64') { Say '  (The runtime and the patcher are x64-only today.)' }
-        exit 1
+        throw [System.OperationCanceledException]::new('not available')
     }
     $app = Asset 'app'; $rt = Asset 'runtime'
     if (-not $app -or -not $rt) { Fail "the manifest lists no Cinder.exe/vpcore.dll for $($script:OsArch)" }
@@ -807,7 +830,7 @@ function Do-Install {
         "Gate:       $gateText",
         "Where:      $(Short $script:AppDir)",
         "Start:      $start",
-        "Update:     powershell -File `"$(Short $script:CinderHome)\install.ps1`" -Update",
+        'Update:     powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder\install.ps1" -Update',
         "Uninstall:  Apps & Features > Cinder, or the same with -Uninstall")
 }
 
@@ -961,7 +984,8 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
         New-ItemProperty -LiteralPath $k -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
     }
     $cfg = $script:LCfg
-    if ($script:PhxOwned) { $cfg['source'] = $script:PhxOwned } else { $cfg.Remove('source') }
+    # the launcher's Phoenix: Discord's own folder is its default; anything else is written down
+    if ($script:Phx -and $script:Phx -ine $script:DiscordDir) { $cfg['source'] = $script:Phx } else { $cfg.Remove('source') }
     $cfg['app_access'] = ($Gate -eq 'Open')
     $cfg['check_update'] = $ps
     $cfg.Remove('paused'); $cfg.Remove('pin')
@@ -986,6 +1010,7 @@ function First-Build {
     }
     Remove-Item -LiteralPath $prog -Force -ErrorAction SilentlyContinue
     $p = Start-Process $exe -ArgumentList '--build-only' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru
+    $null = $p.Handle   # Windows PowerShell only reports ExitCode for a process whose handle was opened
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not $p.HasExited -and $sw.Elapsed.TotalMinutes -lt 15) {
         $t = $null
@@ -1166,14 +1191,14 @@ function Gui-Choice([string]$Text) {
         $l = New-Object Windows.Forms.Label
         $l.Text = "$Text`n`nPause: Discord updates and runs without Cinder until Cinder supports it.`nSkip: keep this Discord with Cinder for now.`nUninstall: remove Cinder."
         $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
-        $i = 0; $script:GuiPick = 1
+        $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {
             $i++; $btn = New-Object Windows.Forms.Button; $btn.Text = $t; $btn.SetBounds(14 + ($i - 1) * 162, 120, 150, 32)
-            $n = $i; $btn.Add_Click({ $script:GuiPick = $n; $f.Close() }.GetNewClosure()); $f.Controls.Add($btn)
+            $n = $i; $btn.Add_Click({ $picked.n = $n; $f.Close() }.GetNewClosure()); $f.Controls.Add($btn)
             if ($i -eq 1) { $f.AcceptButton = $btn }
         }
         [void]$f.ShowDialog()
-        return $script:GuiPick
+        return $picked.n
     } catch { return 1 }
 }
 
@@ -1218,10 +1243,21 @@ function Main {
     }
 }
 
+Export-ModuleMember -Function @() -Variable @()
+$rc = 0
 try { Main }
-catch [System.OperationCanceledException] { exit 1 }
+catch [System.OperationCanceledException] { $rc = 1 }
 catch {
     W ("$($G.bad) " + $_.Exception.Message) 'Red'
     if ($Verbose) { W $_.ScriptStackTrace 'DarkGray' }
-    exit 1
+    $rc = 1
 }
+$rc
+}
+$CinderInstallRc = @($CinderInstallRc)[-1]
+Remove-Variable CinderInstallArgs -ErrorAction SilentlyContinue
+if ($PSCommandPath) { exit $CinderInstallRc }
+$global:LASTEXITCODE = $CinderInstallRc
+# under `irm | iex` the parameters above are the caller's variables now; take them away again
+Remove-Variable CinderInstallRc, Update, Uninstall, Repair, CheckUpdate, Mode, Phoenix, Channel, Dir, Gate, Desktop, Yes,
+    Verbose, DryRun, Purge, KeepPhoenix, Gui, NoColor, TestHome -ErrorAction SilentlyContinue
