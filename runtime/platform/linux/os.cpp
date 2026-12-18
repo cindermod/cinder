@@ -158,6 +158,9 @@ void cinder_open_url_direct(const std::string& u) {
 }
 // Key history comes from Phoenix's window messages on Windows; not tracked on Linux.
 bool cinder_key_pressed_within(int, unsigned) { return false; }
+// Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
+void cinder_key_want(int, int, bool) {}
+void cinder_set_key_listener(void (*)(int, int, bool)) {}
 
 // ---------------------------------------------------------------- crash log / settings window
 void crashlog_install() {}   // faults outside guarded blocks go to Phoenix's own crash handler
