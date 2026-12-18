@@ -170,13 +170,31 @@ own check before they ship.
 - The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
   page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`) instead of
   `88 91 disp32`. The sidebar, page list, icons, visibility, header and title resolve, but
-  settings_set_page does not, so the Cinder settings category stays off. Native pages are off in
-  any case: most `ui_*` builders (Switch, Select, Button, flex) changed with gpui and were not
-  ported.
+  settings_set_page does not, so the Cinder settings category stays off. The Switch, Select and
+  Button builders changed with gpui and were not ported, so settings pages and plugin modals stay
+  off too (native_page.cpp `g_widgets`).
+- Plugin elements (chat bar buttons, the other ui_inject slots) need only the Div builders. Before
+  2.0.101989 they started with the settings entry; now vpcore starts them on their own. gpui moved
+  Interactivity's boxed style from +0x410 to +0x448 (field `ui_style_box`, from Div's style()); the
+  StyleRefinement inside is unchanged (every style() caller writes the same set of offsets on
+  2.0.101652 and 2.0.101989). Div::flex is found by its store (display +0x277 = 1); Div::flex_col and
+  alloc_or_oom were inlined everywhere, so Cinder writes flex_direction (+0x278 = 1) itself and
+  wraps `rust_alloc` (Div::new's allocation). The element id offset (0x390, for scrolling) is only
+  used where the style box is at 0x410.
+- Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
+  its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
+  +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
+  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec (onMouseEnter/Leave,
+  tooltips) and the Shift byte are not proven on this build and stay off there.
+- paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
+  8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
+  ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field
+  `text_run_size`. Linux's runs grew too (0x28 to 0x30, seen on Linux 2.0.101989): inline_icons.cpp
+  still uses 0x28 there.
 - paint_image reads RenderImage 8 bytes later than Cinder builds it; a `LAYOUT_CHECKS` pass drops
-  it (images in text off). paint_svg, the display-name canvas paint, member rows, theme
-  rebuild_derived (so themes), click hitbox and several plugin helpers have no finder on this
-  build yet.
+  it (images in text off). The display-name canvas paint, member rows, theme rebuild_derived (so
+  themes) and several plugin helpers have no finder on this build yet. The window's redraw token
+  is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
   reset_composer builds (it starts with the pane's Option<ChannelId> check). pane_composer is
   +0x1aa8. The closure, Entity::read, the handle clone (TypeId at +0x10) and the weak drop are

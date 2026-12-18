@@ -550,6 +550,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Plugin element sites (chat bar, server list, account panel, typing row) and DraftStore: every
     // function comes from the symbol map and every struct offset from its fields (or the baseline),
     // each part turning itself off when one is missing.
+#ifdef _WIN32
+    // Plugin elements need only the Div builders: start them where the settings entry did not
+    // (2.0.101989 has no settings_set_page; native_page_init does nothing the second time).
+    { extern bool native_page_init(uint8_t*); native_page_init(exe); }
+#endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
 #ifdef _WIN32
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
