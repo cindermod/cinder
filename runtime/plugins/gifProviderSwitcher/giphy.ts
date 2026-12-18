@@ -63,12 +63,19 @@ async function fetchGiphyResults(path: string, locale: string, limit: number, ex
     return [...unique.values()].slice(0, limit);
 }
 
+// The Giphy rendition for the format Phoenix asked Discord for (media_format). Giphy has webp and
+// mp4 but no webm (mp4 then, as Vencord); without one, the GIF itself ("url").
+export function giphyFormat(mediaFormat: string): "webp" | "mp4" | "url" {
+    const f = mediaFormat.toLowerCase();
+    if (f.includes("webp")) return "webp";
+    if (f.includes("mp4") || f.includes("webm")) return "mp4";
+    return "url";
+}
+
 function toDiscordGif(item: GiphyResult, mediaFormat: string): DiscordGif | null {
-    // Discord uses tinywebp on Linux, webm on rest (including web Linux). Giphy has webp and mp4, but no webm
-    const format = mediaFormat.includes("webp") ? "webp" : "mp4";
     const { id, title, url, images } = item;
     const { original, fixed_height, fixed_height_still } = images ?? {};
-    const src = fixed_height?.[format];
+    const src = fixed_height?.[giphyFormat(mediaFormat)] ?? fixed_height?.url;
     if (!original?.url || !src) return null;
     return {
         id,

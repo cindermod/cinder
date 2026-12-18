@@ -59,6 +59,8 @@ const tenorItem = id => ({ id, title: "", h1_title: `gif ${id}`, itemurl: `https
     gif: { url: `https://media.tenor.com/${id}/a.gif`, preview: "", dims: [498, 280] },
     webp: { url: `https://media.tenor.com/${id}/a.webp`, preview: `https://media.tenor.com/${id}/p.png`, dims: [498, 280] },
     tinywebm: { url: `https://media.tenor.com/${id}/a.webm`, preview: `https://media.tenor.com/${id}/pw.png`, dims: [220, 124] },
+    tinymp4: { url: `https://media.tenor.com/${id}/a.mp4`, preview: `https://media.tenor.com/${id}/pm.png`, dims: [220, 124] },
+    tinygif: { url: `https://media.tenor.com/${id}/t.gif`, preview: `https://media.tenor.com/${id}/pg.png`, dims: [220, 124] },
 }] });
 
 // ---- Tenor (the default) ----
@@ -72,6 +74,11 @@ check("search: the Tenor request (query, Phoenix's locale, limit)", [new URL(req
     ["https://api.tenor.com/v1/search", { key: "3Z0688EVWYKH", locale: "en_gb", q: "cat", limit: "50" }]);
 r = await replacement("GET /gifs/search", "/gifs/search?q=cat&media_format=webm", []);
 check("search: webm asked for, Tenor's tinywebm", r[0].src, "https://media.tenor.com/1/a.webm");
+const srcFor = async mf => (await replacement("GET /gifs/search", `/gifs/search?q=cat${mf === null ? "" : `&media_format=${mf}`}`, []))[0].src;
+check("search: each format as Phoenix asks (mp4, tinymp4, gif, tinygif, none)", [await srcFor("mp4"), await srcFor("tinymp4"), await srcFor("gif"), await srcFor("tinygif"), await srcFor(null)],
+    ["https://media.tenor.com/1/a.mp4", "https://media.tenor.com/1/a.mp4", "https://media.tenor.com/1/t.gif", "https://media.tenor.com/1/t.gif", "https://media.tenor.com/1/t.gif"]);
+answer = () => ({ status: 200, json: { results: [{ ...tenorItem("3"), media: [{ gif: tenorItem("3").media[0].gif, webp: tenorItem("3").media[0].webp }] }] } });
+check("search: a GIF missing the asked format falls back to its GIF", await srcFor("mp4"), "https://media.tenor.com/3/a.gif");
 
 reset();
 answer = () => ({ status: 200, json: { results: ["cat dance", "cat meme"] } });
@@ -123,7 +130,9 @@ check("giphy: deduped, Discord's shape, webp", [r.length, r[0]], [2, { id: "a", 
     src: "https://media.giphy.com/a/200.webp", width: 356, height: 200, preview: "https://media.giphy.com/a/200_s.gif" }]);
 check("giphy: the request (lang from Phoenix's locale)", [new URL(requests[0]).pathname, q(requests[0])], ["/v1/gifs/search",
     { api_key: "Gc7131jiJuvI7IdN0HZ1D7nh0ow5BU6g", lang: "zh-TW", q: "cat", limit: "10", offset: "0" }]);
-check("giphy: mp4 when webp isn't asked for", (await replacement("GET /gifs/search", "/gifs/search?q=cat&media_format=mp4", []))[0].src, "https://media.giphy.com/a/200.mp4");
+const giphySrc = async mf => (await replacement("GET /gifs/search", `/gifs/search?q=cat${mf === null ? "" : `&media_format=${mf}`}`, []))[0].src;
+check("giphy: mp4 for mp4 and webm (no webm on Giphy), the GIF for gif or none", [await giphySrc("mp4"), await giphySrc("webm"), await giphySrc("tinygif"), await giphySrc(null)],
+    ["https://media.giphy.com/a/200.mp4", "https://media.giphy.com/a/200.mp4", "https://media.giphy.com/a/200.gif", "https://media.giphy.com/a/200.gif"]);
 
 // ---- Klipy: Discord's own ----
 s.provider = "klipy";
