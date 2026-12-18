@@ -27,14 +27,18 @@ def versions(source):
 
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
-          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None):
+          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
 
     app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
     ported; elsewhere the build goes on and build.json says gate_open: false).
 
     progress(percent, text), if given, is told what the build is doing (for the installer and
-    the launcher's window); it is called often, so it must be cheap."""
+    the launcher's window); it is called often, so it must be cheap.
+
+    detail: a path for the scan's per-function records (progress_text.ScanReport, read by the
+    one-line installers). Every function found or not is also printed (the launcher's log) and
+    summed up in build.json's "scan"."""
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
@@ -77,13 +81,21 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(exe_sha)
+    report = progress_text.ScanReport(detail, log=lambda line: print(f"[scan] {line}"))
+    names = phxpatch.symbol_names(images["Discord.exe"][0])
     if hit and hit.get("patcher") == buildinfo.patcher_hash():
-        step(80, "Reusing the functions an earlier build found")
+        step(80, report.start(names, reused=True))
         syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
+        for n in names:
+            if n in syms:
+                report.hit(n, syms[n]["rva"])
     else:
+        step(10, report.start(names))
         syms, sym_errors = phxpatch.symbols(
             images["Discord.exe"][0],
-            lambda i, n, sym: step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n)))
+            lambda i, n, sym: (report.look(i, n, sym),
+                               step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n))),
+            found=report.hit)
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])   # this build and the two before it
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
@@ -98,6 +110,12 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
+    for n, e in sym_errors:
+        report.miss(n, e, optional=n in phxpatch.OPTIONAL_SYMBOLS)
+    for n in names:
+        if n not in syms:
+            report.miss(n, "not found", optional=n in phxpatch.OPTIONAL_SYMBOLS)
+    scan = report.done()
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS] + soft
     for n, e in soft:
@@ -117,6 +135,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         "app_access": app_access,
         "gate_open": bool(app_access) and not soft,
         "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in syms.items()},
+        "scan": scan,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,
         "sources": {rel: hashlib.sha256(img.data).hexdigest() for rel, (img, _) in images.items()},

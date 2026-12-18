@@ -128,7 +128,7 @@ ui_setup() {
       g_spin='| / - \'
       b_tl='+' b_tr='+' b_bl='+' b_br='+' b_h='-' b_v='|'
    fi
-   steps=0 plan_drawn=
+   steps=0 plan_drawn='' plan_extra=0 scan_on=''
 }
 
 cleanup() {
@@ -147,7 +147,9 @@ cleanup() {
 say() { printf '%s\n' "$*"; }
 warn() { printf '%s%s %s%s\n' "$c_warn" "!" "$*" "$c_reset" >&2; }
 die() {
-   [ -n "${plan_drawn:-}" ] && printf '\r\033[K'
+   if [ -n "${plan_drawn:-}" ]; then
+      if [ "${plan_extra:-0}" -gt 0 ]; then printf '\n'; else printf '\r\033[K'; fi
+   fi
    printf '%s%s %s%s\n' "${c_bad:-}" "${g_bad:-x}" "$*" "${c_reset:-}" >&2
    if [ -n "${log:-}" ] && [ -s "$log" ]; then
       keep_log=1
@@ -278,7 +280,7 @@ draw_plan() {
       i=1
       while [ $i -le $steps ]; do step_line $i; printf '\033[K\n'; i=$((i + 1)); done
       printf '\033[K'   # the status line under the list
-      plan_drawn=1
+      plan_drawn=1 plan_extra=0
       printf '\033[?25l'
    fi
 }
@@ -286,7 +288,7 @@ draw_plan() {
 # Redraws step $1 in place (spinner frame $2), when the list is drawn.
 redraw() {
    if [ -n "$plan_drawn" ]; then
-      up=$((steps + 1 - $1))
+      up=$((steps + 1 - $1 + plan_extra))
       printf '\033[%dA\r' "$up"
       step_line "$1" "${2:-}"
       printf '\033[K\033[%dB\r' "$up"
@@ -299,7 +301,36 @@ redraw() {
    fi
 }
 
-status_line() { [ -n "$plan_drawn" ] && printf '\r    %s%s%s\033[K' "$c_dim" "$1" "$c_reset"; return 0; }
+# The line under the step list. The cursor stays on the last line drawn: the status line, or the
+# last of the plan_extra lines under it (the scan's list).
+status_line() {
+   [ -n "$plan_drawn" ] || return 0
+   [ "$plan_extra" -gt 0 ] && printf '\033[%dA' "$plan_extra"
+   printf '\r    %s%s%s\033[K' "$c_dim" "$1" "$c_reset"
+   [ "$plan_extra" -gt 0 ] && printf '\033[%dB\r' "$plan_extra"
+   return 0
+}
+
+# plan_row K TEXT: line K (from 1) of the lines under the status line.
+plan_row() {
+   pr_up=$((plan_extra - $1))
+   [ "$pr_up" -gt 0 ] && printf '\033[%dA' "$pr_up"
+   printf '\r%s\033[K' "$2"
+   [ "$pr_up" -gt 0 ] && printf '\033[%dB' "$pr_up"
+   printf '\r'
+}
+
+# plan_rows N: makes the lines under the status line N (new ones blank, dropped ones cleared).
+plan_rows() {
+   while [ "$plan_extra" -lt "$1" ]; do printf '\n\033[K'; plan_extra=$((plan_extra + 1)); done
+   if [ "$plan_extra" -gt "$1" ]; then
+      pr_d=$((plan_extra - $1 - 1))
+      [ "$pr_d" -gt 0 ] && printf '\033[%dA' "$pr_d"
+      printf '\r\033[J\033[A\r'
+      plan_extra=$1
+   fi
+   return 0
+}
 
 # Seconds since the epoch with tenths where `date` can (GNU), else whole seconds.
 now10() {
@@ -316,14 +347,17 @@ run_step() {
    shift
    eval "st_state_$rs_n=run"
    start=$(now10)
-   if [ -n "$plan_drawn" ]; then
+   if [ -n "$plan_drawn" ] || { [ -n "$scan_on" ] && [ -n "$verbose" ]; }; then
+      # --verbose with the scan's list: the list is what the terminal shows, the output goes to the log
+      [ -z "$plan_drawn" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
       ("$@") >>"$log" 2>&1 &
       pid=$!
       frames=$g_spin
       while kill -0 "$pid" 2>/dev/null; do
          for f in $frames; do
             kill -0 "$pid" 2>/dev/null || break
-            redraw "$rs_n" "$f"
+            [ -n "$plan_drawn" ] && redraw "$rs_n" "$f"
+            [ -n "$scan_on" ] && scan_poll
             sleep 0.1 2>/dev/null || sleep 1
          done
       done
@@ -343,10 +377,10 @@ run_step() {
    eval "st_time_$rs_n=\$(elapsed \$start)"
    if [ "$rc" = 0 ]; then eval "st_state_$rs_n=ok"; else eval "st_state_$rs_n=fail"; fi
    redraw "$rs_n"
+   [ -n "$scan_on" ] && scan_end
    if [ "$rc" != 0 ]; then
       status_line ''
-      [ -n "$plan_drawn" ] && printf '\r\033[K\033[?25h'
-      plan_drawn=
+      end_plan
       printf '\n'
       tail -n 15 "$log" | sed 's/^/    /' >&2
       die "$(eval "printf %s \"\$st_title_$rs_n\"") failed"
@@ -360,8 +394,147 @@ fail_step() { return 1; }
 skip_step() { eval "st_state_$1=skip st_time_$1=\"\${2:+(\$2)}\""; redraw "$1"; }
 
 end_plan() {
-   if [ -n "$plan_drawn" ]; then printf '\r\033[K\033[?25h'; fi
-   plan_drawn=
+   if [ -n "$plan_drawn" ]; then
+      if [ "$plan_extra" -gt 0 ]; then status_line ''; printf '\n\033[?25h'; else printf '\r\033[K\033[?25h'; fi
+   fi
+   plan_drawn='' plan_extra=0
+}
+
+# ---- the scan's live list: which of Discord's functions the patcher looks for and finds. The
+# patcher (patcher/progress_text.py, ScanReport) writes one tab-separated record per line to
+# progress-detail.txt: scan, look, found, missing, done ("-" for an empty field).
+SCAN_ROWS=8
+
+# scan_begin: the next step runs a scan (Linux: linux.py --install; macOS: the installer's build).
+scan_begin() {
+   scan_on=1 scan_seen=0 scan_total='' scan_groups='' scan_reused='' scan_look='' scan_done=''
+   scan_found=0 scan_opt='' scan_req='' scan_list=0
+   sb_i=1
+   while [ $sb_i -le $SCAN_ROWS ]; do eval "scan_l$sb_i=''"; sb_i=$((sb_i + 1)); done
+   if [ -n "$dry_run" ]; then scan_file=$work/progress-detail.txt
+   else scan_file=$state_dir/progress-detail.txt; fi
+   rm -f "$scan_file"
+}
+
+# Dry run: the records of a scan (CINDER_TEST_SCAN, from install/tests/make_fixtures.py) appear
+# as the patcher would write them.
+scan_replay() {
+   [ -n "$dry_run" ] && [ -n "${CINDER_TEST_SCAN:-}" ] && [ -f "$CINDER_TEST_SCAN" ] || return 0
+   if [ -z "${CINDER_TEST_SLOW:-}" ]; then cat "$CINDER_TEST_SCAN" >>"$scan_file"; return 0; fi
+   while IFS= read -r sr_l; do
+      printf '%s\n' "$sr_l" >>"$scan_file"
+      sleep 0.03 2>/dev/null || :
+   done <"$CINDER_TEST_SCAN"
+}
+
+# A line cut to the terminal (records are plain ASCII, so cut -c is safe).
+scan_fit() { printf '%s' "$1" | cut -c "1-$(($(cols) - ${2:-8}))"; }
+
+scan_headline() {
+   if [ "$scan_reused" = 1 ]; then printf 'Reusing %s Discord functions found before' "$scan_total"; return; fi
+   printf '%s\t%s\t%s\n' "$scan_total" "$scan_groups" "$(($(cols) - 6))" | awk -F'\t' '{
+      out = "Looking for " $1 " Discord functions"; n = split($2, g, ", "); w = $3; cut = 0
+      for (i = 1; i <= n; i++) {
+         try = out (i == 1 ? ": " : ", ") g[i]
+         if (length(try (i < n ? ", ..." : "")) > w) { cut = 1; break }
+         out = try
+      }
+      if (cut && i > 1) out = out ", ..."
+      print out }'
+}
+
+# Reads the records written since the last call; draws the list (or, with --verbose, prints them).
+scan_poll() {
+   [ -n "$scan_on" ] && [ -f "$scan_file" ] || return 0
+   sp_n=$(wc -l <"$scan_file" 2>/dev/null | tr -d ' ')
+   case $sp_n in '' | *[!0-9]*) return 0 ;; esac
+   [ "$sp_n" -gt "$scan_seen" ] || return 0
+   sed -n "$((scan_seen + 1)),${sp_n}p" "$scan_file" >"$work/scan.new"
+   scan_seen=$sp_n
+   while IFS='	' read -r sp_k sp_1 sp_2 sp_3 sp_4; do
+      scan_record "$sp_k" "$sp_1" "$sp_2" "$sp_3" "$sp_4"
+   done <"$work/scan.new"
+   scan_draw
+}
+
+# scan_record KIND FIELDS...: one record.
+scan_record() {
+   case $1 in
+      scan)
+         scan_total=$2 scan_groups=$3 scan_reused=$4 scan_list=1
+         [ -n "$verbose" ] && [ -z "$plan_drawn" ] && printf '    %s\n' "$(scan_headline)"
+         ;;
+      look) scan_look="Locating $5 ($2 of $3)" ;;
+      found)
+         scan_found=$((scan_found + 1))
+         scan_push "$c_ok" "$g_ok" "$4 ($2) at $3" '' ;;
+      missing)
+         if [ "$3" = required ]; then scan_push "$c_bad" "$g_bad" "$4 ($2) not found (required)" "$c_bad"
+         else scan_push "$c_warn" "$g_bad" "$4 ($2) not found (optional)" "$c_warn"; fi ;;
+      done)
+         scan_done=1 scan_found=$2 scan_total=$3 scan_opt=$4 scan_req=$5
+         [ "$scan_opt" = - ] && scan_opt=''
+         [ "$scan_req" = - ] && scan_req='' ;;
+   esac
+   return 0
+}
+
+# scan_push COLOR GLYPH TEXT TEXT_COLOR: the newest line of the list.
+scan_push() {
+   if [ -n "$verbose" ] && [ -z "$plan_drawn" ]; then
+      printf '    %s%s%s %s%s%s\n' "$1" "$2" "$c_reset" "$4" "$3" "$c_reset"
+      return 0
+   fi
+   [ -n "$plan_drawn" ] || return 0
+   sp_i=1
+   while [ $sp_i -lt $SCAN_ROWS ]; do eval "scan_l$sp_i=\$scan_l$((sp_i + 1))"; sp_i=$((sp_i + 1)); done
+   # shellcheck disable=SC2034  # read through eval
+   sp_line="$1$2$c_reset $4$(scan_fit "$3")$c_reset"
+   eval "scan_l$SCAN_ROWS=\$sp_line"
+}
+
+scan_draw() {
+   [ -n "$plan_drawn" ] && [ -n "$scan_list" ] || return 0
+   plan_rows $((SCAN_ROWS + 1))
+   plan_row 1 "    $c_bold$(scan_headline)$c_reset"
+   sd_i=1
+   while [ $sd_i -le $SCAN_ROWS ]; do
+      eval "sd_l=\$scan_l$sd_i"
+      plan_row $((sd_i + 1)) "${sd_l:+      $sd_l}"
+      sd_i=$((sd_i + 1))
+   done
+   [ -n "$scan_look" ] && status_line "$scan_look"
+   return 0
+}
+
+# After the step: the list gives way to how many were found and which are missing.
+scan_end() {
+   scan_poll
+   scan_on=''
+   if [ -z "$scan_done" ]; then
+      [ -n "$plan_drawn" ] && plan_rows 0
+      return 0
+   fi
+   if [ -n "$scan_req" ]; then se_1="$c_bad$g_bad found $scan_found of $scan_total Discord functions$c_reset"
+   else se_1="$c_ok$g_ok$c_reset found $scan_found of $scan_total Discord functions"; fi
+   se_2='' se_3=''
+   [ -n "$scan_opt" ] && se_2="$c_warn$(scan_fit "optional missing: $(printf '%s' "$scan_opt" | sed 's/,/, /g')" 10)$c_reset"
+   [ -n "$scan_req" ] && se_3="$c_bad$(scan_fit "required missing: $(printf '%s' "$scan_req" | sed 's/,/, /g')" 10)$c_reset"
+   vlog "scan: found $scan_found of $scan_total${scan_opt:+; optional missing: $scan_opt}${scan_req:+; required missing: $scan_req}"
+   if [ -n "$plan_drawn" ]; then
+      se_n=1
+      plan_rows 3
+      plan_row 1 "    $se_1"
+      [ -n "$se_2" ] && { se_n=$((se_n + 1)); plan_row $se_n "      $se_2"; }
+      [ -n "$se_3" ] && { se_n=$((se_n + 1)); plan_row $se_n "      $se_3"; }
+      plan_rows $se_n
+      status_line ''
+   else
+      printf '    %s\n' "$se_1"
+      [ -n "$se_2" ] && printf '      %s\n' "$se_2"
+      [ -n "$se_3" ] && printf '      %s\n' "$se_3"
+   fi
+   return 0
 }
 
 human() {
@@ -957,10 +1130,12 @@ do_install() {
    download "$s_self" "$a_url" "$work/install.sh.new" "$a_size" "$a_sha"
    if [ "$os" = linux ]; then
       run_step "$s_unpack" linux_unpack
+      scan_begin
       run_step "$s_inst" linux_install
       run_step "$s_mode" linux_mode
    else
       run_step "$s_unpack" mac_unpack
+      scan_begin
       run_step "$s_inst" mac_install
    fi
    run_step "$s_rec" save_record
@@ -1085,6 +1260,7 @@ linux_install() {
    [ "$mode" = alongside ] && set -- "$@" --desktop-id none
    [ "$mode" = replace ] && [ "$prev_mode" = alongside ] && set -- "$@" --desktop-id com.discord.libdiscord
    act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
+   scan_replay
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
@@ -1163,6 +1339,7 @@ mac_install() {
    set -- --install --yes
    if [ "$mode" = replace ]; then set -- "$@" --takeover; else set -- "$@" --no-takeover --dock; fi
    act "$inst" "$@" || { fail_step; return 1; }
+   scan_replay
 }
 
 save_record() {

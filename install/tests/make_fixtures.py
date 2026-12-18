@@ -6,6 +6,9 @@ OUT/release        a release made by make_manifest.py from fake assets (CINDER_B
 OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
                    api/<query>.json for the latest-build API
 OUT/home-*         fake home folders (CINDER_TEST_HOME / -TestHome)
+OUT/scan-detail*.txt  a scan's records (CINDER_TEST_SCAN), written by the patcher's own ScanReport:
+                   every declared function, two optional ones missing; -required.txt: one
+                   required function missing and no optional one
 
 The fake Phoenix packages are real .distro files (a brotli-compressed tar with files/...), so the
 installers' download, SHA-256 check and unpacking run for real; only the install steps are dry.
@@ -138,7 +141,27 @@ def main(out):
         write(os.path.join(p, name), data, mode)
     os.makedirs(os.path.join(out, "home-macos-empty"), exist_ok=True)
     installed_homes(out)
+    scan_records(out)
     print(f"fixtures in {out}")
+
+
+def scan_records(out):
+    """What the patcher writes to progress-detail.txt during a scan (patcher/progress_text.py),
+    so the installers' live list reads the real format."""
+    sys.path.insert(0, os.path.join(os.path.dirname(INSTALL), "patcher"))
+    import cinder_symbols, progress_text
+    names = [n for n, _, _ in cinder_symbols.DECLS]
+    for path, missing in (("scan-detail.txt", {"spotify_auto_pause_poll": True, "rtc_status_label": True}),
+                          ("scan-detail-required.txt", {"settings_sidebar": False})):
+        r = progress_text.ScanReport(os.path.join(out, path))
+        r.start(names)
+        for i, n in enumerate(names):
+            r.look(i, len(names), n)
+            if n not in missing:
+                r.hit(n, 0x140001000 + 0x1a37 * i * 7)
+        for n, optional in missing.items():
+            r.miss(n, "no unique match", optional=optional)
+        r.done()
 
 
 def installed_homes(out):

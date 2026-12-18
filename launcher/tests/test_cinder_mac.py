@@ -183,7 +183,7 @@ def test_relaunch_command():
 
 
 def _redirect(monkeypatch, tmp_path):
-    for name in ("RESULT_PATH", "PROGRESS_PATH", "WAIT_CANCEL_PATH"):
+    for name in ("RESULT_PATH", "PROGRESS_PATH", "WAIT_CANCEL_PATH", "DETAIL_PATH"):
         monkeypatch.setattr(cm, name, str(tmp_path / name))
     monkeypatch.setattr(cm, "CINDER_HOME", str(tmp_path))
 
@@ -361,3 +361,43 @@ def test_symbol_map_progress_counts_over_both_finders(monkeypatch):
     # without a callback the finders are called as before
     m, _ = cm.build_symbol_map("Discord.app")
     assert set(m["symbols"]) == {"gateway_peek", "ui_div"}
+
+
+def test_symbol_map_reports_each_function_found_and_missing(monkeypatch, tmp_path):
+    import types
+    core = types.ModuleType("mac_symbols")
+    core.symbol_names = lambda: ["gateway_peek", "rest_request", "crash_reports_gate_branch_2"]
+    ui = types.ModuleType("mac_ui_symbols")
+    ui.SYMBOLS = ["settings_sidebar", "ui_div"]
+    found_live = []
+
+    def core_map(app, progress=None, on_found=None):
+        progress(0, 2, "gateway_peek")
+        on_found("gateway_peek", 0x10)
+        found_live.append(len(open(path, encoding="utf-8").read().splitlines()))
+        progress(1, 2, "rest_request")
+        return {"symbols": {"gateway_peek": {"rva": 0x10, "head": "00"}}, "fields": {}}, ["rest_request: no unique match"]
+
+    def ui_map(app, progress=None):
+        return {"symbols": {"ui_div": {"rva": 0x20, "head": "00"}}, "fields": {}}, []
+    core.build_map, ui.build_map = core_map, ui_map
+    monkeypatch.setitem(sys.modules, "mac_symbols", core)
+    monkeypatch.setitem(sys.modules, "mac_ui_symbols", ui)
+    monkeypatch.setattr(cm, "REQUIRED", ("gateway_peek", "settings_sidebar"))
+    path = str(tmp_path / "progress-detail.txt")
+    report = cm.progress_text.ScanReport(path)
+    report.start(cm.expected_symbol_names())
+    m, problems = cm.build_symbol_map("Discord.app", report.look, on_found=report.hit)
+    scan = cm.report_scan(report, m["symbols"], problems)
+    assert found_live == [3], "scan, look, found: the found line is written while the scan runs"
+    recs = [cm.progress_text.parse_record(l) for l in open(path, encoding="utf-8")]
+    kinds = [r[0] for r in recs]
+    assert kinds[0] == "scan" and recs[0][1] == "5" and kinds[-1] == "done"
+    assert ["found", "gateway_peek", "0x10", "the reader for live Discord events"] in recs
+    assert ["found", "ui_div", "0x20", "Discord's basic box widget"] in recs
+    missing = {r[1]: r[2:] for r in recs if r[0] == "missing"}
+    assert missing["rest_request"][0] == "optional" and missing["rest_request"][2] == "no unique match"
+    assert missing["settings_sidebar"][0] == "required"
+    assert "crash_reports_gate_branch_2" not in missing   # only some builds have it
+    assert recs[-1] == ["done", "2", "4", "rest_request", "settings_sidebar"]
+    assert scan["found"] == 2 and scan["at"] == {"gateway_peek": "0x10", "ui_div": "0x20"}

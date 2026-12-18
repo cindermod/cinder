@@ -296,17 +296,41 @@ def symbol_map(phoenix, cache_path, rescan=False):
     except (OSError, ValueError):
         cache = {}
     hit = cache.get(exe_sha)
-    if hit and hit.get("patcher") == patcher_hash() and not rescan:
-        return hit["map"], hit["errors"]
-
     sys.path.insert(0, HERE)
+    import progress_text   # plain data
+    # Each function looked for, found or not, for install.sh's live list (progress-detail.txt
+    # next to the cache); a fresh scan also logs each one (stderr: the launcher's log).
+    detail = os.path.join(os.path.dirname(os.path.abspath(cache_path)), progress_text.DETAIL_FILE)
+    if hit and hit.get("patcher") == patcher_hash() and not rescan:
+        import cinder_symbols   # plain data
+        report = progress_text.ScanReport(detail)
+        syms = hit["map"].get("symbols", {})
+        missed = [(e[0], e[1]) for e in hit["errors"] if cinder_symbols.is_declared(e[0]) and e[0] not in syms]
+        report.start(list(syms) + [n for n, _ in missed], reused=True)
+        for name, v in syms.items():
+            report.hit(name, int(v["rva"]))
+        required = set(cinder_symbols.required("l"))
+        for name, why in missed:
+            report.miss(name, why, optional=name not in required)
+        report.done()
+        return hit["map"], hit["errors"]
+    report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
+
     import phxpatch   # numpy, capstone, pyelftools: only needed for a scan
     log(f"scanning {phoenix} (once per Discord update)...")
     notify("Cinder is getting ready", "Discord was updated: Cinder is adapting to the new version. "
            "This takes a couple of minutes, once per update.")
     t0 = time.time()
     img = phxpatch.open_image(phoenix)
-    syms, errors = phxpatch.symbols(img, lambda i, n, name: print(f"  {i + 1}/{n} {name}", file=sys.stderr))
+    names = phxpatch.symbol_names(img)
+    report.start(names)
+    syms, errors = phxpatch.symbols(img, report.look, found=report.hit)
+    for name, why in errors:
+        report.miss(name, why, optional=name in phxpatch.LINUX_OPTIONAL_SYMBOLS)
+    for name in names:
+        if name not in syms:
+            report.miss(name, "not in this Discord build", optional=name in phxpatch.LINUX_OPTIONAL_SYMBOLS)
+    report.done()
     # No version string ships with the Linux build: the binary's hash names it. It is never the
     # Windows baseline, so the runtime keeps its fixed-offset parts off.
     fields, ferrors = phxpatch.linux_fields(img)

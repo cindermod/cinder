@@ -57,6 +57,7 @@ DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
 REDIRECT_LOG = os.path.join(CINDER_HOME, "redirect.log")   # the redirect watcher (LaunchAgent)
 PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")   # "<percent>\t<text>", read by the installer
+DETAIL_PATH = os.path.join(CINDER_HOME, progress_text.DETAIL_FILE)   # per-function records, for install.sh
 RESULT_PATH = os.path.join(CINDER_HOME, "build-result.txt")  # "<ok|failed|blocked|nodiscord>\t<text>", same
 SAVED_STATE = os.path.join(HOME, "Library", "Saved Application State", "com.hnc.Discord.savedState")
 if FROZEN:   # Cinder.app/Contents/MacOS/Cinder; the runtime and the UI helper ship in the bundle
@@ -269,6 +270,40 @@ def missing_required(symbols):
     return [n for n in REQUIRED if n not in symbols]
 
 
+def expected_symbol_names():
+    """What the scan looks for: mac_symbols' finders and mac_ui_symbols' (when present)."""
+    import mac_symbols
+    names = mac_symbols.symbol_names()
+    try:
+        import mac_ui_symbols
+        names += [n for n in mac_ui_symbols.SYMBOLS if n not in names]
+    except ImportError:
+        pass
+    return names
+
+
+def report_scan(report, symbols, problems):
+    """The mac finders return the whole map at once: each function found or not goes to the
+    report (install.sh's list, the log) afterwards. Returns build.json's "scan"."""
+    for name in expected_symbol_names() + sorted(symbols):
+        v = symbols.get(name)
+        if isinstance(v, dict) and "rva" in v:
+            report.hit(name, int(v["rva"]))
+    why = {}
+    for p in problems:
+        n, _, rest = str(p).partition(": ")
+        why.setdefault(n, rest)
+    for name in expected_symbol_names():
+        if name not in symbols and not name.startswith("crash_reports_gate_branch_"):
+            report.miss(name, why.get(name, "not found"), optional=name not in REQUIRED)
+    for name in REQUIRED:
+        if name not in symbols:
+            report.miss(name, why.get(name, "not found"), optional=False)
+    # the count is what was found or missed: crash_reports_gate_branch_N exist in some builds only
+    report.total = len(report.found) + len(report.missing)
+    return report.done()
+
+
 def can_read(path, runner=subprocess.run):
     """True if a NEW process of this app may list `path`. A short-lived child, not os.listdir here:
     the child is attributed to Cinder too, and a fresh process sees a permission given after this
@@ -422,7 +457,7 @@ def clone_tree(src, dst):
     return "copy"
 
 
-def build_symbol_map(app, progress=None):
+def build_symbol_map(app, progress=None, on_found=None):
     """(map dict, problems). mac_ui_symbols (UI finders, optional) is merged when present.
     progress(done, total, name), if given, is called before each symbol is looked up, counting
     over both finders."""
@@ -440,7 +475,8 @@ def build_symbol_map(app, progress=None):
 
     def ui(i, n, name):
         progress(n_core[0] + i, n_core[0] + n, name)
-    m, problems = mac_symbols.build_map(app, progress=core) if progress else mac_symbols.build_map(app)
+    kw = {"on_found": on_found} if on_found else {}
+    m, problems = mac_symbols.build_map(app, progress=core, **kw) if progress else mac_symbols.build_map(app, **kw)
     if mac_ui_symbols is None:
         return m, problems
     try:
@@ -501,11 +537,15 @@ def build(name, src_app, out, runtime, phash):
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
-        report_progress(45, "Looking for Discord's functions")
+        report = progress_text.ScanReport(DETAIL_PATH, log=lambda line: log.info("scan: %s", line))
+        report_progress(45, report.start(expected_symbol_names()))
         m, problems = build_symbol_map(
-            app, lambda i, n, sym: report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n)))
+            app, lambda i, n, sym: (report.look(i, n, sym),
+                                    report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n))),
+            on_found=report.hit)
         for p in problems:
             log.info("map: %s", p)
+        scan = report_scan(report, m["symbols"], problems)
         miss = missing_required(m["symbols"])
         if miss:
             return False, ("this Discord version is not supported yet: could not find "
@@ -519,7 +559,7 @@ def build(name, src_app, out, runtime, phash):
                 "source_version": plist_version(src_app),
                 "source_sha256": buildinfo.sha256_file(os.path.join(src_app, BINARY)),
                 "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": phash,
-                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems,
+                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems, "scan": scan,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
         report_progress(92, "Saving the build details")
         with open(os.path.join(partial, "build.json"), "w") as f:
