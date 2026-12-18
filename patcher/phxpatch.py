@@ -290,7 +290,7 @@ class Image:
     def write(self, rva, raw):
         off = self.rva_to_off(rva)
         self.data[off:off + len(raw)] = raw
-        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache"):   # scans see the patched bytes
+        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache"):   # scans see the patched bytes
             self.__dict__.pop(k, None)
 
 
@@ -973,7 +973,10 @@ def _callers_upto(img, func, goal, depth):
 def _rest_future(img):
     """libdiscord http client.rs: the boxed request future's vtable {drop, size, align, poll}.
     exec (the REST executor, "rest gate: waiting out the route's pause") has one caller, the tracing
-    Instrumented poll; of that poll's callers the request future's poll handles "captcha: retry answered"."""
+    Instrumented poll; of that poll's callers the request future's poll handles "captcha: retry answered".
+    Cached on img: three symbols and a field ask for it."""
+    if "_rest_future_cache" in img.__dict__:
+        return img.__dict__["_rest_future_cache"]
     exe = _one((f for f, _ in funcs_referencing(img, "rest gate: waiting out the route's pause")), "rest executor")
     captcha = {f for f, _ in funcs_referencing(img, "captcha: retry answered")}
     poll = _one(_callers_upto(img, exe, captcha, 3), "rest future poll")
@@ -984,7 +987,8 @@ def _rest_future(img):
             if i >= 3 and 0x1000 <= int(q[i - 2]) <= 0x10000 and int(q[i - 1]) in (8, 16):
                 hits.append((sec_rva + (int(i) - 3) * 8, int(q[i - 3]) - img.base, int(q[i - 2])))
     vt, drop, size = _one(hits, "rest future vtable")
-    return {"poll": poll, "drop": drop, "vtable": vt, "size": size}
+    img.__dict__["_rest_future_cache"] = r = {"poll": poll, "drop": drop, "vtable": vt, "size": size}
+    return r
 
 
 def sym_rest_request(img):
