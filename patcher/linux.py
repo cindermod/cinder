@@ -746,14 +746,14 @@ def status(root):
     ok = os.path.isfile(ph)
     print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
     if ok:
-        v = phoenix_release(ph)
-        if v:
-            print(f"             Discord build {v}")
+        ph_hash = sha256_file(ph)
+        # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
+        print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
             print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
-            hit = cache.get(sha256_file(ph))
+            hit = cache.get(ph_hash)
         except (OSError, ValueError):
             hit = None
         if hit:
