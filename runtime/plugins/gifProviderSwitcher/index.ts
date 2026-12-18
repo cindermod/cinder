@@ -21,8 +21,9 @@
 // replaced: the handler asks the provider and waits for it (as MessageEvents waits for async
 // listeners) for up to 4 seconds; if the provider fails or is too slow, Discord's Klipy results
 // stay. The media format and locale come from Phoenix's request (a format asked for is the one
-// handed back; Phoenix names none and plays search tiles as mp4, so it gets mp4). Not on Cinder:
-// the provider selector in the picker (only in the plugin's settings) and the /tenor command.
+// handed back; Phoenix asks for mp4 and plays search tiles as video, the preview too). Not on
+// Cinder: the provider selector in the picker (only in the plugin's settings) and the /tenor
+// command.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
