@@ -78,14 +78,21 @@ export default definePlugin({
         const { id, nonce } = message;
 
         // Message wasn't received through gateway
-        if (!isNonNullish(nonce) || !/^\d{15,22}$/.test(String(nonce))) return null;
+        if (!isNonNullish(nonce)) return null;
 
         // Bots basically never send a nonce, and if someone does do it then it's usually not a snowflake
         if (message.author.bot) return null;
         if (ignoreSelf && message.author.id === AuthenticationStore.getId()) return null;
 
         let isDiscordKotlin = false;
-        let delta = SnowflakeUtils.extractTimestamp(id) - SnowflakeUtils.extractTimestamp(nonce); // milliseconds
+        // Discord's extractTimestamp gives NaN for a nonce that is not a number (so Vencord shows
+        // nothing); Cinder's BigInt one throws instead.
+        let delta: number;
+        try {
+            delta = SnowflakeUtils.extractTimestamp(id) - SnowflakeUtils.extractTimestamp(nonce); // milliseconds
+        } catch {
+            return null;
+        }
         if (!showMillis) {
             delta = Math.round(delta / 1000) * 1000;
         }
