@@ -927,6 +927,14 @@ def _style_layout(c):
     txt = dict(zip(("color", "font_size", "font_weight"), parts("text", ["color", "font_size", "font_weight"])))
     for k, v in txt.items():
         out["text_" + k] = out["text"] + v
+    # Optional: the text's white_space (Option<WhiteSpace>: Normal 0, Nowrap 1), for one-line labels.
+    try:
+        _, tsub = _debug_struct(c, _debug_fmt(c, top["text"][1]))
+        ws = tsub.get("white_space")
+        if ws and ws[0] is not None and _enum_names(c, ws[1])[:2] == ["Normal", "Nowrap"]:
+            out["text_white_space"] = out["text"] + ws[0]
+    except M.MachOError:
+        pass
     # The enum values tree_style writes (taffy's and gpui's numbering), checked by name.
     _, ov = _debug_struct(c, _debug_fmt(c, top["overflow"][1]))
     want = {"overflow": (ov["x"][1], {2: "Hidden", 3: "Scroll"}),
@@ -1053,6 +1061,144 @@ def ui_button_new(c):
     good = [f for f in fs if ("stp", "x0, x1, [x8, #0x1b8]") in c.ops(f)
             and not any(m == "bl" for m, _ in c.ops(f))]
     return _top([(c.ncallers(f), f) for f in good], "ui_button_new", floor=200)
+
+
+BUTTON_SIZE = 0x330   # the Button ui_child_button moves (docs/mac-ui-abi.md)
+_STORE = {"strb": 1, "sturb": 1, "strh": 2, "sturh": 2, "str": 0, "stur": 0}
+_IMM = re.compile(r"^([wx])(\d+), #(-?0x[0-9a-f]+|-?\d+)$")
+_ADDSP = re.compile(r"^x(\d+), (sp|x29|x\d+), #(0x[0-9a-f]+|\d+)(, lsl #12)?$")
+_MEM = re.compile(r"^([wx](?:\d+|zr)), \[(sp|x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+
+
+def _frame_stores(c, site, fend, out_reg="8"):
+    """[(offset, bytes, value)] stored into the value a call at `site` returns through x8 (a stack
+    slot, sp or x29 based): the call site's own writes after the call, following the value through
+    memcpy moves (`bl` with x0, x1 = stack slots and a constant w2) to the slot it is moved to.
+    Only constant values (`mov wN, #imm`, wzr) are kept. Stops at any other call or branch."""
+    ptrs, consts = {"31": ("sp", 0)}, {}
+
+    def track(x):
+        m = _IMM.match(x.op_str)
+        if x.mnemonic in ("mov", "movz") and m:
+            consts[m.group(2)] = int(m.group(3), 0) & (0xFFFFFFFF if m.group(1) == "w" else ~0)
+            ptrs.pop(m.group(2), None)
+            return
+        m = _ADDSP.match(x.op_str)
+        if x.mnemonic in ("add", "sub") and m:
+            base = ("x29", 0) if m.group(2) == "x29" else ptrs.get("31" if m.group(2) == "sp" else m.group(2)[1:])
+            d = int(m.group(3), 0) << (12 if m.group(4) else 0)
+            if base:
+                ptrs[m.group(1)] = (base[0], base[1] + (d if x.mnemonic == "add" else -d))
+            else:
+                ptrs.pop(m.group(1), None)
+            consts.pop(m.group(1), None)
+            return
+        if x.mnemonic == "mov" and re.match(r"^[wx]\d+, (sp|[wx]\d+|[wx]zr)$", x.op_str):
+            d, s = x.op_str.split(", ")
+            s = "31" if s == "sp" else s[1:]
+            ptrs.pop(d[1:], None)
+            consts.pop(d[1:], None)
+            if s == "zr":
+                consts[d[1:]] = 0
+            elif s in ptrs and d[0] == "x":
+                ptrs[d[1:]] = ptrs[s]
+            elif s in consts:
+                consts[d[1:]] = consts[s]
+            return
+        if x.mnemonic.startswith(("st", "b.", "cb", "tb")) or x.mnemonic in ("cmp", "cmn", "tst", "b", "bl", "nop", "prfm"):
+            return   # writes no register
+        r = x.op_str.split(",")[0]
+        if re.match(r"^[wx]\d+$", r):
+            ptrs.pop(r[1:], None)
+            consts.pop(r[1:], None)
+        if x.mnemonic.startswith("ldp") or x.mnemonic == "ldpsw":
+            r2 = x.op_str.split(", ")[1]
+            ptrs.pop(r2[1:], None)
+            consts.pop(r2[1:], None)
+
+    try:
+        fbeg = c.img.func_of(site)[0]
+    except M.MachOError:
+        return []
+    for x in c.img.disasm(max(fbeg, site - 0x60), site):
+        track(x)
+    a = ptrs.get(out_reg)
+    if not a or a[0] not in ("sp", "x29"):
+        return []
+    bufs, out = [a], []
+    for x in c.img.disasm(site + 4, min(fend, site + 0x200)):
+        if x.mnemonic in _STORE:
+            m = _MEM.match(x.op_str)
+            if m:
+                b = ("x29", 0) if m.group(2) == "x29" else ptrs.get("31" if m.group(2) == "sp" else m.group(2)[1:])
+                if b:
+                    at = b[1] + int(m.group(3) or "0", 0)
+                    r = m.group(1)
+                    v = 0 if r[1:] == "zr" else consts.get(r[1:])
+                    n = _STORE[x.mnemonic] or (8 if r[0] == "x" else 4)
+                    for buf in bufs:
+                        if buf[0] == b[0] and 0 <= at - buf[1] < BUTTON_SIZE:
+                            if v is not None:
+                                out.append((at - buf[1], n, v & ((1 << 8 * n) - 1)))
+                            break
+            continue
+        if x.mnemonic == "bl":
+            dst, src, n = ptrs.get("0"), ptrs.get("1"), consts.get("2")
+            if not (dst and src in bufs and n):
+                break
+            bufs.append(dst)   # a move: the value now (also) lives at dst
+            for r in range(19):   # caller-saved registers are gone after the call
+                ptrs.pop(str(r), None)
+                consts.pop(str(r), None)
+            continue
+        if x.mnemonic in ("b", "br", "blr", "ret") or x.mnemonic.startswith(("cb", "tb", "b.")):
+            break
+        track(x)
+    return out
+
+
+@_cached
+def _button_style(c):
+    """Button style fields, written by Phoenix's call sites right after Button::new (as on Linux,
+    phxpatch._lx_button_style):
+      ui_button_icon     u16, 0xffff in new; of those, the halfword callers set to icon ids most
+      ui_button_scale    u8, 2 (medium) in new; of those, the byte callers set to 1 (small) most
+      ui_button_variant  u8; the byte callers set to the most different small values (0 primary,
+                         1 secondary, 2 critical, ... 8 ghost)
+    Callers write them into the Button they got back through x8, or into the copy a memcpy moved
+    it to (`add x8, sp, #A; bl new; mov w8, #8; strb w8, [sp, #A + 0x32c]`, or
+    `bl memcpy(sp + B, sp + A, 0x312); mov w8, #icon; strh w8, [sp, #B + 0x312]`)."""
+    new = ui_button_new(c)
+    regs, ffff, twos = {}, set(), set()
+    for x in c.ins(new):
+        m = _IMM.match(x.op_str)
+        if x.mnemonic == "mov" and m:
+            regs[m.group(2)] = int(m.group(3), 0) & 0xFFFFFFFF
+        m = re.match(r"^w(\d+), \[x8, #(0x[0-9a-f]+|\d+)\]$", x.op_str)
+        if m and x.mnemonic in ("strh", "strb"):
+            v, off = regs.get(m.group(1)), int(m.group(2), 0)
+            if x.mnemonic == "strh" and v == 0xFFFF:
+                ffff.add(off)
+            elif x.mnemonic == "strb" and v == 2:
+                twos.add(off)
+    words, bytes_ = Counter(), {}
+    for site in sorted(c.sites(new)):
+        try:
+            fend = c.img.func_of(site)[1]
+        except M.MachOError:
+            continue
+        for off, n, v in _frame_stores(c, site, fend):
+            if n == 2 and v != 0xFFFF:
+                words[off] += 1
+            elif n == 1:
+                bytes_.setdefault(off, Counter())[v] += 1
+    icon = _top([(words[o], o) for o in ffff], "ui_button_icon", ratio=2.0, floor=5)
+    scale = _top([(bytes_.get(o, Counter())[1], o) for o in twos], "ui_button_scale", ratio=2.0, floor=5)
+    variant = _top([(len([v for v in vs if v < 16]), o) for o, vs in bytes_.items()], "ui_button_variant",
+                   ratio=1.5, floor=4)
+    if len({icon, scale, variant}) < 3 or max(icon + 2, scale + 1, variant + 1) > BUTTON_SIZE:
+        raise M.MachOError(f"button style fields overlap: icon {icon:#x}, scale {scale:#x}, variant {variant:#x}")
+    return {"ui_button_icon": icon, "ui_button_scale": scale, "ui_button_variant": variant}
 
 
 def _select_setter(c, off, what):
@@ -2650,7 +2796,7 @@ def fields(img):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
     footer_text_size, footer_text_colour, request_frame_force, row_message_id, listeners_mouse_down,
     app_propagate, listeners_mouse_move, style_* (StyleRefinement offsets, _style_layout),
-    interactivity_element_id, content_props_message_id}.
+    interactivity_element_id, content_props_message_id, ui_button_variant/scale/icon (_button_style)}.
     menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
@@ -2679,6 +2825,10 @@ def fields(img):
     try:
         for k, v in _style_layout(c).items():
             out["interactivity_element_id" if k == "element_id" else "style_" + k] = v
+    except M.MachOError:
+        pass
+    try:
+        out.update(_button_style(c))
     except M.MachOError:
         pass
     try:
