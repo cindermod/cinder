@@ -6,10 +6,10 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (15): done 7, partial 6, todo 2 (BlurNSFW,
+Also in the table, ported from `vencord-triage.md` (16): done 7, partial 7, todo 2 (BlurNSFW,
 CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow, EditUsers, FakeProfileThemes,
-HideMedia, NoProfileThemes, OverrideForumDefaults, QuickMention, ReviewDB, UserMessagesPronouns,
-ViewIcons).
+HideMedia, MessageLinkEmbeds, NoProfileThemes, OverrideForumDefaults, QuickMention, ReviewDB,
+UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -66,6 +66,7 @@ ViewIcons).
 | MessageDecorationsAPI | done | @api/MessageDecorations (text after the header time); a `Tooltip`'s text in a decoration goes under the full date in Phoenix's own tooltip on the time (checked live on 2.0.101652 with PlatformIndicators) |
 | MessageEventsAPI | core | `@api/MessageEvents`, `onBeforeMessageSend`; async listeners are awaited, network included, for up to 5 s (`__native.waitIO`) |
 | MessageLatency | done | delay shown as text after the header time (message decorations); no icon/tooltip |
+| MessageLinkEmbeds | partial | `runtime/plugins/messageLinkEmbeds`: a message that links another (up to 5, each once, channels you can see, Vencord's ID list as black- or whitelist) gets a card under it as a message accessory: where the message is ("Server - #channel", "Direct Message - @name", "Group DM"), the author's avatar and name, the time, the text (mentions, channels, roles and custom emoji by name, `<t:...>` as a date; no other markdown) and its images fitted into 400 x 300, or Vencord's "[no content, ...]" line. Messages not in the store are fetched one at a time (the history around them) and kept (500, "Clear the linked message cache" empties it). Not ported: Discord's own embed and message components (the card is Cinder's), the AutoMod-style embed setting, components and non-image attachments in the card. Checked in node (`test/messagelinkembeds_test.mjs`), not live |
 | MessageLogger | partial | `runtime/plugins/messageLogger`. Edit history is render-only: kept in the native cache and drawn **above** the message text, under the author, as Vencord does (the `message-top:<id>` slot: ui/message_top.cpp on Windows, not checked live there yet; platform/mac/message_top_mac.cpp on macOS, checked live with faked edits in the forge; docs/ui-inject-research.md section 11). Where that hook is not found or faults it is a message accessory under the message instead. Each old version dimmed (brightness 80%) with a small "(edited)", light markdown only (headings, -#, quotes, code, **bold**, mentions/emoji/timestamps as text; no italics, links or custom emoji images). Own messages included (Vencord's ignoreSelf, default off). The message text Phoenix stores is never changed for edits, so the edit box and what is sent never hold history; an outgoing guard (core/http.cpp on Windows, the plugin's httpRequest on both) strips any text Cinder ever wrote into a message. Deleted: kept in chat, red words via the paint hook on Windows (content markers; a deleted message cannot be edited), elsewhere the content stays and a red "deleted" label is drawn. Vencord's settings and defaults (logDeletes, logEdits, inlineEdits, ignoreBots/Self/Users/Channels/Guilds); `editsInContent` (off) is the old in-text look, other people's messages only. Clear Message History / Toggle Deleted Highlight work on macOS too, including removing a cleared deleted message at once (gateway injection is ported to macOS: docs/mac-ui-abi.md, Gateway). The history modal (Vencord's tabs per version, a disabled tab when earlier edits were not logged) opens from an old version's "(edited)"; Phoenix's own "(edited)" on the current text cannot be clicked from Cinder (not checked live). Not ported: deleteStyle "overlay", collapseDeleted, deleted attachments. |
 | MessagePopoverAPI | core | message context menu |
 | MessageUpdaterAPI | core | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
