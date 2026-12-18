@@ -612,6 +612,12 @@ def install(a, root):
     runtime = os.path.abspath(a.runtime or default_runtime())
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
+    # Before anything is written: a launcher and menu entries for a runtime this system cannot load
+    # would only ever start Discord without Cinder.
+    why = runtime_load_problem(runtime)
+    if why:
+        sys.exit(f"cinder: this system cannot load this Cinder build's runtime ({why}); nothing was "
+                 "installed or changed. A Cinder release built for this system is needed.")
     phoenix, how = choose_phoenix(a.phoenix, root)
     python = ensure_scan_python(root)
     conf = load_conf(root)
