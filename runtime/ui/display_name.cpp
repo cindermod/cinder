@@ -26,12 +26,18 @@
 //     paints (paint_glyph 0xa926390 / 0x9bbb8c0: rcx = Window*, xmm1/xmm2 = origin; paint_glyph_plain
 //     0xa925fe0 / 0x9bbb500), pre-hooked here: the first glyph a painter call paints draws its icons,
 //     with the run found in the painter's frame (its glyphs, count, font size and bounds.x).
+//   The painter pushes a content mask (its bounds padded for the effect) and the glyph paths push
+//     per-glyph ones, which clip the icon away: it is drawn under the mask the painter was entered
+//     with (gpui Window's mask stack, ptr +0x2cd0, len +0x2cd8: the length is lowered for the draw
+//     and restored; checked on 2.0.101652 and 2.0.101321, left alone elsewhere). Checked live on
+//     2.0.101652: a hovered DM row and styled friends list rows show the icon where text_paint does.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include "MinHook.h"
 #include "core/inline_icons.h"
 #include "core/prehook.h"
@@ -39,6 +45,7 @@
 
 extern void vp_log(const char* fmt, ...);
 void* modal_app();   // ui/modal.cpp
+std::wstring native_page_cinder_dir();   // core/vpcore.cpp: Cinder's folder
 
 namespace {
 
@@ -65,13 +72,21 @@ struct Call {
 };
 thread_local Call tl{};
 
-// A log line at most every 2 s once the first few are out, and the same thing again only after 3 s
-// (the canvas repaints every frame while its effect runs; a new hover logs again).
+// Diagnostics (painter hits, paths, masks, glyph dumps, draw rates) only with probes.txt in Cinder's
+// folder, as the research probes (core/probe.cpp). Always logged: the hooks, the first icon drawn,
+// the first three misses with their reason, and faults.
+bool g_verbose = false;
+std::atomic<bool> g_first_draw{false};
+std::atomic<int> g_misses{0};
+
+// Diagnostics: a line at most every 2 s once the first few are out, and the same thing again only
+// after 3 s (the canvas repaints every frame while its effect runs; a new hover logs again).
 struct Limiter {
     std::atomic<int> count{0};
     std::atomic<unsigned long long> last{0}, key_at{0};
     std::atomic<uint32_t> key{0};
     bool ok(uint32_t k) {
+        if (!g_verbose) return false;
         unsigned long long now = GetTickCount64();
         if (key.load() == k && now - key_at.load() < 3000) { key_at = now; return false; }
         key = k;
@@ -242,7 +257,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
         return;
     }
     if (n > 0) {
-        if (g_draw_log.ok(fnv(b, sizeof b, (uint32_t)n)))
+        if (!g_first_draw.exchange(true) || g_draw_log.ok(fnv(b, sizeof b, (uint32_t)n)))
             vp_log("display name: icon drawn at %.1f,%.1f (bounds %.1f %.1f %.1f %.1f, baseline %.1f, font %.1f, "
                    "origin %.1f,%.1f, %d icon(s), %zu glyphs, via %s from +%#llx)",
                    b[0], b[1], b[0], b[1], b[2], b[3], b[4], font, ox, oy + yoff, n, ng, how, from);
@@ -252,7 +267,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
                    "painter's %.1f %.1f %.1f %.1f, painter bounds %.1f %.1f %.1f %.1f",
                    tl.masks, now_depth, lowered ? "icon drawn under the painter's" : "unchanged", top[0], top[1], top[2],
                    top[3], outer[0], outer[1], outer[2], outer[3], tl.bounds[0], tl.bounds[1], tl.bounds[2], tl.bounds[3]);
-        count_draw();
+        if (g_verbose) count_draw();
         return;
     }
     // Why not: the markers, and how many start on one of the glyphs.
@@ -264,11 +279,12 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
             if (g[k].idx >= i && g[k].idx < i + 7) { mapped++; break; }
         i += 6;
     }
-    if (!g_miss_log.ok(0x80000000u | (uint32_t)(markers << 8 | mapped))) return;
+    bool first = g_misses.load() < 3 && g_misses.fetch_add(1) < 3;
+    if (!first && !g_miss_log.ok(0x80000000u | (uint32_t)(markers << 8 | mapped))) return;
     vp_log("display name: no icon drawn (%d marker(s), %d on a glyph, %zu glyphs mapped, font %.1f, via %s from "
            "+%#llx; icon slots not ready if all are on a glyph)",
            markers, mapped, ng, font, how, from);
-    log_glyphs(run);
+    if (g_verbose) log_glyphs(run);
 }
 
 // The painter's glyph loop: draws before its first glyph when it is this painter call's run.
@@ -328,6 +344,8 @@ bool display_name_install() {
     uint8_t* exe = cinder_exe_base();
     g_exe = exe;
     g_masks_known = !strcmp(cinder_build(), "phoenix-2.0.101652") || !strcmp(cinder_build(), "phoenix-2.0.101321");
+    std::wstring dir = native_page_cinder_dir();
+    if (FILE* f = dir.empty() ? nullptr : _wfopen((dir + L"/probes.txt").c_str(), L"rb")) { g_verbose = true; fclose(f); }
     uint8_t* paint = cinder_symbol_opt("display_name_paint");
     uint8_t* glyphs = cinder_symbol_opt("display_name_glyphs");
     if (!exe || !paint || !glyphs) {
@@ -341,8 +359,9 @@ bool display_name_install() {
     if (a == MH_OK) a = MH_EnableHook(glyphs);
     MH_STATUS b = a == MH_OK ? MH_CreateHook(paint, stub, &g_paint_tramp) : MH_ERROR_NOT_EXECUTABLE;
     if (b == MH_OK) b = MH_EnableHook(paint);
-    vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s", (unsigned long long)(glyphs - exe),
-           MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b));
+    vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s%s", (unsigned long long)(glyphs - exe),
+           MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b),
+           g_verbose ? " (diagnostics on: probes.txt)" : "");
     if (a != MH_OK || b != MH_OK) return false;
     // The effects that do not use the glyph loop (the hover animation among them).
     const char* names[2] = {"paint_glyph", "paint_glyph_plain"};
