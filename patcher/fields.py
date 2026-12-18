@@ -61,6 +61,9 @@ ANCHORS = {
     "dm_key_flag": ("dm_sort_key", 0xc604ae3, "disp"),                 # mov [rax + 0x10], r14b
     "dm_key_channel": ("dm_sort_key", 0xc604aee, "disp"),              # mov [rax + 0x18], rbx
     "dm_update_changed": ("dm_order_update", 0xaac92b6, "disp"),       # mov byte ptr [rax + 0x18], 8
+    # BetterUploadButton: the chat pane view's Rc cell holding the "+" button's bounds, cloned
+    # right after the button is keyed "ta-attach"
+    "composer_plus_bounds": ("composer_render", 0x6e3ccfa, "disp"),     # mov r8, [rax + 0x410]
 }
 
 MAX_WINDOW = 12
@@ -87,6 +90,9 @@ ALT_WINDOWS = {
     # 2.0.101652: the key is stored through the out register itself, then `mov rax, rsi`
     "dm_key_channel": [{"pattern": ["mov byte ptr m, r", "mov qword ptr m, r", "mov qword ptr m, r",
                                     "mov qword ptr m, r", "mov r, r"], "at": 3, "what": "disp"}],
+    # 2.0.101652 keeps the view in a register (no reload before the read): the window after it
+    "composer_plus_bounds": [{"pattern": ["mov r, qword ptr m", "inc qword ptr m", "je i", "mov byte ptr m, i",
+                                          "lea r, m", "lea r, m", "call i"], "at": 0, "what": "disp"}],
 }
 
 _MEM = re.compile(r"\[[^\]]*\]")

@@ -1,11 +1,12 @@
 // BetterUploadButton: the composer's "+" uploads on a click and opens its menu on a right click,
 // as Vencord's (which swaps the button's onClick and onDoubleClick).
 //
-// Phoenix (2.0.101321): the "+" ("ta-attach", in the composer render 0x6e371d5(out, view, ...))
-// calls plus_clicked(view: &mut ChatPaneView, click_count, window, cx) 0x6e2a6a5, which uploads on
-// a double click (count 2) and otherwise opens or closes the menu. A left click is passed on as a
-// double click. The button only takes the left button; its bounds are kept in a cell at
-// [view+0x410] (+0x10: origin x, y, size w, h in window pixels), which the menu is anchored to. A
+// Phoenix: the "+" ("ta-attach", in composer_render(out, view, ...)) calls
+// plus_clicked(view: &mut ChatPaneView, click_count, window, cx) (composer_plus_clicked: 0x6e2a6a5
+// on 2.0.101321, 0x7264390 on 2.0.101652), which uploads on a double click (count 2) and otherwise
+// opens or closes the menu. A left click is passed on as a double click. The button only takes the
+// left button; its bounds are kept in an Rc cell in the view (field composer_plus_bounds, 0x410 on
+// both builds; +0x10: origin x, y, size w, h in window pixels), which the menu is anchored to. A
 // right press inside them is answered with a left click at the same spot, passed on as a plain
 // click, so it opens the menu as before.
 #include <windows.h>
@@ -30,10 +31,9 @@ plus_t g_plus_orig = nullptr;
 render_t g_render_orig = nullptr;
 std::atomic<uint8_t*> g_view{nullptr};
 std::atomic<ULONGLONG> g_right_at{0};
+int64_t g_bounds_cell = 0;   // composer_plus_bounds
 HHOOK g_mouse = nullptr;
 int g_logs = 0;
-
-constexpr size_t kBoundsCell = 0x410;
 
 bool enabled() {
     static ULONGLONG last = 0;
@@ -47,7 +47,7 @@ bool plus_bounds(float b[4]) {
     uint8_t* view = g_view.load();
     if (!view) return false;
     SEH_TRY {
-        const uint8_t* cell = *(const uint8_t* const*)(view + kBoundsCell);
+        const uint8_t* cell = *(const uint8_t* const*)(view + g_bounds_cell);
         if (!cell) return false;
         memcpy(b, cell + 0x10, 16);
         return b[2] > 0 && b[3] > 0 && b[2] < 200 && b[3] < 200;
@@ -99,6 +99,8 @@ void start() {
     uint8_t* plus = cinder_symbol_opt("composer_plus_clicked");
     uint8_t* render = cinder_symbol_opt("composer_render");
     if (!plus || !render) { vp_log("BetterUploadButton: the composer's + button not found on this build"); return; }
+    g_bounds_cell = cinder_field("composer_plus_bounds", 0x410);
+    if (g_bounds_cell == kNoField) { vp_log("BetterUploadButton: the + button's bounds not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
     if (st == MH_OK) st = MH_EnableHook(plus);
     if (st == MH_OK) st = MH_CreateHook(render, (void*)&render_hook, (void**)&g_render_orig);
@@ -108,4 +110,4 @@ void start() {
 
 }  // namespace
 
-static NativePatch reg{"BetterUploadButton", start};
+static NativePatch reg{"BetterUploadButton", start, true};

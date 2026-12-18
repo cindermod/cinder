@@ -79,8 +79,13 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - PinDMs: fields `dm_key_flag`, `dm_key_channel`, `dm_update_changed`. `dm_order_rebuild` is
   `dm_order_update`'s first call; `dm_sort_key` is the key builder its `dm_order.rs` helper calls.
 
-BetterUploadButton and VolumeBooster still wait for their functions (`composer_plus_clicked`,
-`volume_to_slider_position`), not for offsets.
+- BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
+  into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
+  "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
+  jumps to it.
+
+VolumeBooster still waits for its functions (`volume_to_slider_position`, and the slider call's
+return address), not for offsets.
 
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,
