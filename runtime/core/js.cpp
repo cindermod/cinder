@@ -63,10 +63,19 @@ std::recursive_mutex g_mu;
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
-std::mutex g_q_mu;
-std::condition_variable g_q_cv;
-std::deque<std::function<void()>> g_queue;
-bool g_wake = false;
+// Never freed: a detached thread still waits on the condition variable when the process exits,
+// and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
+// blocks forever on newer glibc (pthread_cond_destroy waits for its waiters).
+struct JsQueue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> jobs;
+    bool wake = false;
+};
+JsQueue& jsq() {
+    static JsQueue* q = new JsQueue;
+    return *q;
+}
 
 // UTF-8 text <-> path (std::filesystem::path(std::string) would use the ANSI code page on Windows).
 std::filesystem::path upath(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
@@ -81,8 +90,8 @@ const EmbeddedJs* embedded(const std::string& path) {
 }
 
 void post(std::function<void()> fn) {
-    { std::lock_guard<std::mutex> lk(g_q_mu); g_queue.push_back(std::move(fn)); g_wake = true; }
-    g_q_cv.notify_one();
+    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().jobs.push_back(std::move(fn)); jsq().wake = true; }
+    jsq().cv.notify_one();
 }
 
 // ---- errors -------------------------------------------------------------------------------------
@@ -191,9 +200,9 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (g_deadline < want) g_deadline = want;
     std::deque<std::function<void()>> work;
     {
-        std::unique_lock<std::mutex> lk(g_q_mu);
-        g_q_cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !g_queue.empty(); });
-        work.swap(g_queue);
+        std::unique_lock<std::mutex> lk(jsq().mu);
+        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !jsq().jobs.empty(); });
+        work.swap(jsq().jobs);
     }
     for (auto& fn : work) fn();
     run_jobs();
@@ -213,8 +222,8 @@ JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
-    { std::lock_guard<std::mutex> lk(g_q_mu); g_wake = true; }
-    g_q_cv.notify_one();
+    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
+    jsq().cv.notify_one();
     return JS_UNDEFINED;
 }
 JSValue n_setting_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -742,15 +751,15 @@ void js_thread() {
     uint32_t wait = 1000;
     for (;;) {
         {
-            std::unique_lock<std::mutex> lk(g_q_mu);
-            g_q_cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return g_wake; });
-            g_wake = false;
+            std::unique_lock<std::mutex> lk(jsq().mu);
+            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake; });
+            jsq().wake = false;
         }
         // Enter JS before taking the work: code waiting in __native.waitIO holds JS and runs the
         // completions it waits for itself, so they must stay in the queue until then.
         JsScope js(5000);
         std::deque<std::function<void()>> work;
-        { std::lock_guard<std::mutex> lk(g_q_mu); work.swap(g_queue); }
+        { std::lock_guard<std::mutex> lk(jsq().mu); work.swap(jsq().jobs); }
         for (auto& fn : work) fn();
         unsigned gen = cinder_settings_generation();
         if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
