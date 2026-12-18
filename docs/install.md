@@ -130,7 +130,9 @@ Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. T
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
-- Linux/macOS: `brotli`, else node's zlib.
+- Linux/macOS: `brotli`, else node's zlib; on Linux (python3 is required there anyway) else Python's
+  `brotli` module, python3's own or pip-installed into the scanner's venv (`<data>/venv`; internet once).
+  A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
   Windows PowerShell 5.1, so that last one is what most people get: install.ps1 downloads and
@@ -234,7 +236,8 @@ served as file:// URIs through the same web requests a real download makes, not 
 `CINDER_TEST_LNK=1` (shortcuts inside `-TestHome` written for real, so a test reads back their target,
 arguments and icon) and `CINDER_TEST_NO_DECODER=1` (no brotli decoder but the last resort:
 install.ps1 unpacks with the release's Cinder.exe, which in the fixtures is a small windowed stub
-running `launcher/cinder.py --expand-brotli` with the Python that made them) only work together with a dry run. `run_windows.ps1` runs both (win-web,
+running `launcher/cinder.py --expand-brotli` with the Python that made them; install.sh with Python's
+brotli module) only work together with a dry run. `run_windows.ps1` runs both (win-web,
 win-lnk): a plain dry run never reaches the https code or a real shortcut, and both broke the first
 real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
