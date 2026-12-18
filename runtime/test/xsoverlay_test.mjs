@@ -176,6 +176,24 @@ connects = [];
 Plugin.settings.store.webSocketPort = 4000;
 check("changing the port reconnects there", connects, [4000]);
 
+// A platform without the native side (macOS) gives an empty helper object: nothing is sent, nothing throws.
+const realNative = globalThis.VencordNative;
+globalThis.VencordNative = { pluginHelpers: { XSOverlay: Object.freeze({}) } };
+let threw = null;
+const onUnhandled = e => { threw = String(e); };
+process.on("unhandledRejection", onUnhandled);
+try {
+    Plugin.stop(); Plugin.start();
+    sent = [];
+    flux("MESSAGE_CREATE", { ...msg(GEN, user(BOB, "bob"), "no transport"), guild_id: G });
+    flux("CALL_CREATE", { channel_id: GDM, message_id: "2", region: "x", ringing: [ME] });
+    await settle();
+    Plugin.stop();
+} catch (e) { threw = String(e); }
+process.off("unhandledRejection", onUnhandled);
+check("no native transport: no error, nothing sent", [threw, sent.length], [null, 0]);
+globalThis.VencordNative = realNative;
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);

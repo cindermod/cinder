@@ -44,12 +44,16 @@ interface NotificationObject {
     sourceApp: string;
 }
 
-// native.cpp. Missing where Cinder's build has no native side for it (macOS).
-const Native = () => VencordNative.pluginHelpers.XSOverlay as undefined | {
+// native.cpp. A platform whose build has none (macOS) gives an empty helper object: undefined then.
+type OverlayNative = {
     sendToOverlay(data: any): boolean;
     wsConnect(port: number): boolean;
     wsSend(port: number, text: string): boolean;
     closeSocket(): void;
+};
+const Native = (): OverlayNative | undefined => {
+    const h = VencordNative.pluginHelpers.XSOverlay as Partial<OverlayNative> | undefined;
+    return typeof h?.wsSend === "function" && typeof h.sendToOverlay === "function" ? h as OverlayNative : undefined;
 };
 
 const settings = definePluginSettings({
