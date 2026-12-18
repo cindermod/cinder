@@ -7,8 +7,9 @@
 // voice's SAPI token id. Text is spoken as plain text (SPF_IS_NOT_XML), so names can't carry
 // SAPI markup. Rate: the web's rate is a speed factor; SAPI's -10..10 spans 1/3x..3x, so
 // round(10 * log3(rate)).
-// Linux: speech-dispatcher's spd-say (what Chromium's speechSynthesis uses there), one default
-// voice, started without a shell (the text is one argv entry after "--").
+// Linux: speech-dispatcher (what Chromium's speechSynthesis uses there) over its SSIP socket on a
+// thread of its own, one default voice; spd-say (no shell, the text one argv entry after "--") when
+// the socket can't be reached.
 // Elsewhere (macOS) nothing is registered, so index.tsx sees no narrator on the platform.
 // No Phoenix offsets: the helpers are portable.
 #if defined(_WIN32) || defined(__linux__)
@@ -18,11 +19,13 @@
 #pragma comment(lib, "sapi.lib")
 #pragma comment(lib, "ole32.lib")
 #else
-#include <spawn.h>
-#include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <cstdlib>
-extern char** environ;
+#include <cstring>
+#include "platform/linux/os.h"
 #endif
 #include <algorithm>
 #include <chrono>
@@ -215,27 +218,235 @@ json speak(const json& args) {
 
 #else   // Linux: speech-dispatcher
 
-// spd-say on PATH (looked up without a shell).
-bool have_spd_say() {
-    static int have = -1;
-    if (have < 0) {
-        have = 0;
-        std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/local/bin:/usr/bin:/bin";
-        for (size_t i = 0; i <= path.size() && !have;) {
-            size_t j = path.find(':', i);
-            if (j == std::string::npos) j = path.size();
-            std::string dir = j > i ? path.substr(i, j - i) : ".";
-            have = access((dir + "/spd-say").c_str(), X_OK) == 0;
-            i = j + 1;
+// speech-dispatcher (what Chromium's speechSynthesis uses on Linux), over its SSIP socket: one
+// connection on the narrator thread, kept open, so an announcement costs a few lines on a socket
+// instead of a process. No socket: `speech-dispatcher --spawn` is started once (what spd-say's
+// autospawn does) and the socket tried again for a few seconds. Still none: that message goes
+// through spd-say (some distros set speechd up differently), and the socket is tried again on the
+// next one. A kept connection that fails gets one fresh one (speechd restarted). speechd reached
+// but refusing or not answering (2 s): the message is dropped (spd-say would wait on the same
+// speechd), logged once. The JS thread only queues: a stalled speechd fills the queue (64), and
+// what does not fit is dropped and logged once.
+constexpr size_t kMaxQueue = 64;
+constexpr int kTimeoutMs = 2000;
+
+// A program on PATH (looked up without a shell).
+bool have(const char* prog) {
+    std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/local/bin:/usr/bin:/bin";
+    for (size_t i = 0; i <= path.size();) {
+        size_t j = path.find(':', i);
+        if (j == std::string::npos) j = path.size();
+        std::string dir = j > i ? path.substr(i, j - i) : ".";
+        if (access((dir + "/" + prog).c_str(), X_OK) == 0) return true;
+        i = j + 1;
+    }
+    return false;
+}
+// Looked up once (a static's first use is thread-safe: the JS and narrator threads both ask).
+bool have_spd_say() { static const bool h = have("spd-say"); return h; }
+bool have_speechd() { static const bool h = have("speech-dispatcher"); return h; }
+
+// The SSIP socket: SPEECHD_ADDRESS "unix_socket:PATH" (speechd's own variable), else
+// $XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock. "" when speechd is not reached over a unix
+// socket here (an inet_socket address: spd-say handles that).
+std::string socket_path() {
+    if (const char* a = std::getenv("SPEECHD_ADDRESS"); a && *a) {
+        std::string s = a;
+        if (s.rfind("unix_socket:", 0) == 0 && s.size() > 12) return s.substr(12);
+        if (s != "unix_socket") return "";
+    }
+    const char* run = std::getenv("XDG_RUNTIME_DIR");
+    return run && *run ? std::string(run) + "/speech-dispatcher/speechd.sock" : "";
+}
+
+struct Job { std::string text; int rate, volume; };
+struct Queue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<Job> jobs;
+    bool started = false, dropped_logged = false;
+};
+Queue& q() {   // never freed: the detached thread still waits on it at exit (see deferred.cpp)
+    static Queue* s = new Queue;
+    return *s;
+}
+
+// The narrator thread's connection.
+int g_fd = -1;
+bool g_spawned = false, g_reached = false;   // g_reached: the last connect() got speechd
+bool g_spd_say_logged = false, g_failed_logged = false;
+int g_rate = 999, g_volume = 999;   // what the connection was last set to
+std::string g_in;                   // reply bytes read past the last line
+
+void disconnect() {
+    if (g_fd >= 0) close(g_fd);
+    g_fd = -1;
+    g_in.clear();
+    g_rate = g_volume = 999;
+}
+
+bool send_all(const std::string& s) {
+    for (size_t done = 0; done < s.size();) {
+        ssize_t n = send(g_fd, s.data() + done, s.size() - done, MSG_NOSIGNAL);
+        if (n <= 0) return false;
+        done += (size_t)n;
+    }
+    return true;
+}
+
+// One SSIP reply: lines "NNN-..." then "NNN text"; the code of the last, or -1.
+int reply() {
+    for (;;) {
+        size_t nl;
+        while ((nl = g_in.find('\n')) != std::string::npos) {
+            std::string line = g_in.substr(0, nl);
+            g_in.erase(0, nl + 1);
+            if (line.size() >= 4 && line[3] == ' ') return std::atoi(line.substr(0, 3).c_str());
+            if (line.size() < 4 || line[3] != '-') return -1;
+        }
+        if (g_in.size() > 4096) return -1;
+        char buf[512];
+        ssize_t n = recv(g_fd, buf, sizeof buf, 0);
+        if (n <= 0) return -1;
+        g_in.append(buf, (size_t)n);
+    }
+}
+
+bool command(const std::string& line, int want_class = 2) {
+    return send_all(line + "\r\n") && reply() / 100 == want_class;
+}
+
+bool try_connect(const std::string& path) {
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (path.size() >= sizeof a.sun_path) { close(fd); return false; }
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
+    g_reached = connect(fd, (sockaddr*)&a, sizeof a) == 0;
+    if (!g_reached) { close(fd); return false; }
+    timeval t{kTimeoutMs / 1000, (kTimeoutMs % 1000) * 1000};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+    g_fd = fd;
+    if (command("SET SELF CLIENT_NAME user:cinder:vcnarrator")) return true;
+    disconnect();
+    return false;
+}
+
+bool ensure_connected() {
+    g_reached = false;
+    if (g_fd >= 0) return true;
+    std::string path = socket_path();
+    if (path.empty()) return false;
+    if (try_connect(path)) return true;
+    if (g_spawned || !have_speechd()) return false;
+    g_spawned = true;   // once per run, as spd-say's autospawn
+    const char* argv[] = {"speech-dispatcher", "--spawn", nullptr};
+    if (!os_spawn(argv)) return false;
+    for (int i = 0; i < 30; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (try_connect(path)) return true;
+    }
+    return false;
+}
+
+// The text as SSIP data: CRLF lines, a line starting with "." gets another (the end is a lone ".").
+std::string ssip_data(const std::string& text) {
+    std::string out;
+    size_t i = 0;
+    while (i <= text.size()) {
+        size_t j = text.find('\n', i);
+        if (j == std::string::npos) j = text.size();
+        std::string line = text.substr(i, j - i);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line[0] == '.') out += '.';
+        out += line + "\r\n";
+        i = j + 1;
+    }
+    return out + ".\r\n";
+}
+
+bool speak_once(const Job& j) {
+    bool ok = (j.rate == g_rate || command("SET SELF RATE " + std::to_string(j.rate))) &&
+              (j.volume == g_volume || command("SET SELF VOLUME " + std::to_string(j.volume))) &&
+              command("SPEAK", 2) && send_all(ssip_data(j.text)) && reply() / 100 == 2;
+    if (ok) {
+        g_rate = j.rate;
+        g_volume = j.volume;
+        return true;
+    }
+    disconnect();
+    return false;
+}
+
+enum Result { SPOKEN, UNREACHABLE, FAILED };
+Result connect_result() { return g_reached ? FAILED : UNREACHABLE; }
+
+Result speak_ssip(const Job& j) {
+    bool kept = g_fd >= 0;   // a kept connection may be stale (speechd restarted): one fresh try
+    if (!ensure_connected()) return connect_result();
+    if (speak_once(j)) return SPOKEN;
+    if (!kept) return FAILED;
+    if (!ensure_connected()) return connect_result();
+    return speak_once(j) ? SPOKEN : FAILED;
+}
+
+void speak_spd_say(const Job& j) {
+    if (!have_spd_say()) return;
+    std::string r = std::to_string(j.rate), v = std::to_string(j.volume);
+    const char* argv[] = {"spd-say", "-r", r.c_str(), "-i", v.c_str(), "--", j.text.c_str(), nullptr};
+    os_spawn(argv);
+}
+
+void worker() {
+    for (;;) {
+        Job j;
+        {
+            std::unique_lock<std::mutex> lk(q().mu);
+            q().cv.wait(lk, [] { return !q().jobs.empty(); });
+            j = std::move(q().jobs.front());
+            q().jobs.pop_front();
+        }
+        Result r = speak_ssip(j);
+        if (r == UNREACHABLE) {
+            if (!g_spd_say_logged) {
+                g_spd_say_logged = true;
+                vp_log("VcNarrator: speech-dispatcher's socket not reachable, using spd-say");
+            }
+            speak_spd_say(j);
+        } else if (r == FAILED && !g_failed_logged) {
+            g_failed_logged = true;
+            vp_log("VcNarrator: speech-dispatcher refused or did not answer, dropping that announcement");
         }
     }
-    return have == 1;
 }
+
+bool post(Job j) {
+    std::lock_guard<std::mutex> lk(q().mu);
+    if (!q().started) {
+        q().started = true;
+        std::thread(worker).detach();
+    }
+    if (q().jobs.size() >= kMaxQueue) {
+        if (!q().dropped_logged) {
+            q().dropped_logged = true;
+            vp_log("VcNarrator: speech-dispatcher is not keeping up, dropping announcements");
+        }
+        return false;
+    }
+    q().jobs.push_back(std::move(j));
+    q().cv.notify_one();
+    return true;
+}
+
+// The socket is checked each time: speechd may start or stop while Discord runs.
+bool have_speech() { return have_spd_say() || have_speechd() || access(socket_path().c_str(), F_OK) == 0; }
 
 json voices(const json&) {
     json out = json::array();
-    if (!have_spd_say()) return out;
-    // spd-say speaks with speech-dispatcher's default voice; its language from the locale.
+    if (!have_speech()) return out;
+    // speech-dispatcher's default voice; its language from the locale.
     std::string lang;
     if (const char* l = std::getenv("LANG")) {
         lang = l;
@@ -249,17 +460,12 @@ json voices(const json&) {
 
 json speak(const json& args) {
     std::string text = arg_str(args, 0);
-    if (text.empty() || !have_spd_say()) return false;
+    if (text.empty() || !have_speech()) return false;
     double factor = arg_num(args, 3, 1);
-    // spd-say: rate and volume -100..100, 0 normal.
+    // SSIP and spd-say: rate and volume -100..100, 0 normal.
     int rate = factor > 0 ? std::clamp((int)std::lround(50 * std::log2(factor)), -100, 100) : 0;
     int volume = std::clamp((int)std::lround(arg_num(args, 2, 1) * 200 - 100), -100, 100);
-    std::string r = std::to_string(rate), v = std::to_string(volume);
-    std::vector<char*> argv = {(char*)"spd-say", (char*)"-r", r.data(), (char*)"-i", v.data(), (char*)"--", text.data(), nullptr};
-    pid_t pid = 0;
-    if (posix_spawnp(&pid, "spd-say", nullptr, nullptr, argv.data(), environ) != 0) return false;
-    std::thread([pid] { waitpid(pid, nullptr, 0); }).detach();
-    return true;
+    return post({std::move(text), rate, volume});
 }
 
 #endif

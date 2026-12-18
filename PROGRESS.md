@@ -211,7 +211,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | USRBG | ❌ |  | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
 | ValidReply | ✅ | ⭐ | Fixes "Message could not be loaded" upon hovering over the reply | Ported |
 | ValidUser | ✅ | ⭐ | Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it) | Ported |
-| VcNarrator | ✅ |  | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), spd-say on Linux; own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
+| VcNarrator | ✅ |  | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), speech-dispatcher on Linux (one SSIP connection, spd-say if its socket is missing); own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 |  | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 |  | Contains patches for Vesktop | Vesktop only |
 | ViewIcons | ⚠️ |  | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons; clicking avatars not ported; not checked live |
