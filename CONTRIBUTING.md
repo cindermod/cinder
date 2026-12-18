@@ -46,6 +46,12 @@ node tools/commit-title.mjs "plugin(PinDMs): sort by last message"
 node tools/commit-title.mjs --range origin/main..HEAD
 ```
 
+## Progress
+
+[PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status
+emoji. A PR that changes a plugin's status updates its row there and in `docs/priority-status.md`,
+recounts the Summary line and moves "Last updated". Keep each note to one short line.
+
 ## Versions
 
 Nobody edits a version number by hand. `tools/version.py` works it out from the commit titles on

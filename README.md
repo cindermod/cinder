@@ -2,7 +2,7 @@
 
 Client mod runtime for Discord's native desktop client (Phoenix, the Rust/GPUI rewrite).
 
-Private, work in progress.
+Private, work in progress. Where every plugin and part stands: [PROGRESS.md](PROGRESS.md).
 
 ## Layout
 - `launcher/` – `cinder.py` day-to-day launcher: picks the current Phoenix install, rebuilds the patched copy when it is missing, failed or stale, starts it. `Cinder.cmd` runs it without a console.
