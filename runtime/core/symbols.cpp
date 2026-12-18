@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include "json.hpp"
+#include "core/health.h"
 
 void vp_log(const char* fmt, ...);
 
@@ -92,8 +93,16 @@ std::string cinder_symbol_head(const char* name) {
 uint8_t* cinder_symbol(const char* name) {
     if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
-    if (!g_exe || !find_symbol(name, s)) { vp_log("symbol %s: not in symbol map", name); return nullptr; }
-    if (!head_matches(g_exe + s.rva, s.head)) { vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva); return nullptr; }
+    if (!g_exe || !find_symbol(name, s)) {
+        vp_log("symbol %s: not in symbol map", name);
+        cinder_health("symbol", name, false, "not in the symbol map");
+        return nullptr;
+    }
+    if (!head_matches(g_exe + s.rva, s.head)) {
+        vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva);
+        cinder_health("symbol", name, false, "its first bytes do not match this build");
+        return nullptr;
+    }
     return g_exe + s.rva;
 }
 
@@ -119,6 +128,7 @@ bool cinder_offsets_checked(const char* what) {
     if (cinder_is_baseline()) return true;
     vp_log("%s off: its struct offsets are checked on %s, not on %s", what, kCinderBaseline,
            *cinder_build() ? cinder_build() : "this build");
+    cinder_health("offsets", what, false, std::string("struct offsets checked on ") + kCinderBaseline + " only");
     return false;
 }
 
@@ -126,15 +136,17 @@ int64_t cinder_field(const char* name, int64_t baseline) {
     if (auto it = tables().fields.find(std::string_view(name)); it != tables().fields.end()) return it->second;
     if (cinder_is_baseline()) return baseline;
     vp_log("field %s: not found for %s", name, *cinder_build() ? cinder_build() : "this build");
+    cinder_health("field", name, false, "not found for this build");
     return kNoField;
 }
 
 bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* target = cinder_symbol(name);
-    if (!target) return false;
+    if (!target) { cinder_health("hook", name, false, "its function was not found"); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st));
+    cinder_health("hook", name, st == MH_OK, st == MH_OK ? std::string() : MH_StatusToString(st));
     return st == MH_OK;
 }
 
