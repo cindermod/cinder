@@ -191,6 +191,8 @@ GROUPS = [
         ("paint_image", "wm", ""),
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_glyphs", "w", ""),
+        ("paint_glyph", "w", ""),                    # gpui's glyph paints, where styled names' effects end
+        ("paint_glyph_plain", "w", ""),
     ]),
     ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
         ("voice_user_row", "wm", ""),
