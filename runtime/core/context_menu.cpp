@@ -112,8 +112,8 @@ int g_danger = 0;    // same
 bool g_style_fixed = false;   // the baseline's checked offsets (kVariant trusted before learning)
 
 // Phoenix's disabled flag: by the item size nav_menus.cpp learned (checked on 2.0.101321 and
-// 2.0.101652), else from the variant offset where that is trusted. 0 = not known: a disabled item
-// then only loses its click.
+// 2.0.101652, where it is also the variant offset - 0xb; a variant that disagrees turns it off).
+// 0 = not known (no size, e.g. on macOS): a disabled item then only loses its click.
 std::atomic<size_t> g_disabled_by_size{0};
 size_t disabled_offset() {
     constexpr size_t kFromVariant = 0xb;
@@ -124,7 +124,7 @@ size_t disabled_offset() {
         if (!told.exchange(true)) vp_log("menu: disabled flag at +%#zx by size but +%#zx by variant, disabled style off", by_size, by_variant);
         return 0;
     }
-    return by_size ? by_size : by_variant;
+    return by_size;
 }
 
 // ---- icons
