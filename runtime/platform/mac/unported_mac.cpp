@@ -43,5 +43,6 @@ void themes_set_enabled(const std::string&, bool) {}
 std::wstring themes_dir() { return {}; }
 // ui/click_actions.cpp
 bool click_actions_last_press(float*, float*) { return false; }
+void click_actions_run_later(const std::string&) {}
 // ui/nav_menus.cpp
 bool nav_menu_open(const std::string&, float, float) { return false; }
