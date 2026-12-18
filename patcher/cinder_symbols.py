@@ -59,7 +59,7 @@ GROUPS = [
         ("wrapped_line_paint", "wm", "w"),
         ("shaped_line_paint", "wm", "w"),
         ("shaped_line_paint_runs", "wm", "w"),
-        ("rich_text_glyph_runs", "wm", "w"),
+        ("rich_text_glyph_runs", "wlm", "w"),         # Linux: core/inline_icons.cpp keeps the span text
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [

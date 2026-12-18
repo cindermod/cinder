@@ -4913,6 +4913,7 @@ LINUX_SYMBOLS = [
     ("click_hitbox_is_hovered", lambda img: _lx_hitbox_is_hovered(img)),
     ("paint_line", lambda img: _lx_paint_line(img)),
     ("text_align_x", lambda img: _lx_text_align_x(img)),
+    ("rich_text_glyph_runs", lambda img: _lx_rich_text_glyph_runs(img)),
     ("paint_svg", lambda img: _lx_paint_svg(img))]
 
 
@@ -4956,6 +4957,27 @@ def _lx_text_align_x(img):
                 any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body)):
             hits.add(tb)
     return _one(hits, "text_align_x")
+
+
+def _lx_rich_text_glyph_runs(img):
+    """mana rich_text's span painter on Linux (rdi = the span: Arc<LineLayout> at +0x20, text SmolStr
+    at +0x28, as on Windows). Its runs paint passes paint_line an empty text, so Cinder keeps the
+    span while it paints (core/inline_icons.cpp). The paint_line caller of at most 0x100 bytes that
+    passes its r9 on as the Window (`mov rdi, r9`) is the runs paint; the span painter is its
+    caller that reads the span's text (`add rdi, 0x28`)."""
+    pl = _lx_paint_line(img)
+    runs = set()
+    for c in _call_sites(img, pl):
+        b, e = img.func_of(c)
+        if e - b <= 0x100 and any(x.mnemonic == "mov" and x.op_str == "rdi, r9" for x in img.disasm(b, e)):
+            runs.add(b)
+    runs = _one(runs, "shaped_line_paint_runs")
+    hits = set()
+    for c in _call_sites(img, runs):
+        b, e = img.func_of(c)
+        if any(x.mnemonic == "add" and x.op_str == "rdi, 0x28" for x in img.disasm(b, e)):
+            hits.add(b)
+    return _one(hits, "rich_text_glyph_runs")
 
 
 def _lx_paint_svg(img):

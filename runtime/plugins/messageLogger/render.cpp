@@ -326,7 +326,11 @@ static void* g_tramps[5];
 
 bool render_install(int kind, const char* name, uint8_t* target) {
     void* stub = make_prehook_stub((void*)&on_text_paint, (uintptr_t)kind, &g_tramps[kind]);
-    MH_STATUS st = stub ? MH_CreateHook(target, stub, &g_tramps[kind]) : MH_ERROR_MEMORY_ALLOC;
+    if (!stub) {   // Linux: no pre-hook stubs (platform/linux/os.cpp)
+        vp_log("hook %s: no pre-hook stub (none on Linux)", name);
+        return false;
+    }
+    MH_STATUS st = MH_CreateHook(target, stub, &g_tramps[kind]);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     if (st != MH_OK) return false;
