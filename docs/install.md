@@ -128,9 +128,17 @@ when a Phoenix the script installed is older than the tested pin, the script off
 
 Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. The download is its own
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
-whose app is under `files/`: unpacked with `brotli` (or node's zlib) and `tar --strip-components=1
-files` on Linux/macOS, .NET BrotliStream (PowerShell 7; Windows PowerShell 5.1 uses pwsh, brotli or
-node) and `tar.exe` on Windows. It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
+whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
+after a brotli decoder:
+- Linux/macOS: `brotli`, else node's zlib.
+- Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
+  `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
+  Windows PowerShell 5.1, so that last one is what most people get: install.ps1 downloads and
+  SHA-checks the Cinder zip *before* "Unpack and install Phoenix" (and `-CheckUpdate`'s Phoenix
+  update downloads it too, as its own step, when there is no other decoder), unpacks it into the temp
+  folder, runs Cinder.exe from there and checks its exit code (stderr goes into the error message).
+
+It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 (version, channel); the scripts replace or remove only folders with that marker and never touch
 Discord's own install. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
 
@@ -192,7 +200,9 @@ API when it should be offered as the pin), set `unlisted` to `try` to let unknow
 
 ### Publishing a release
 
-1. Build the payloads (Windows: `runtime\build.cmd` then `python installer\build.py`; macOS: `installer/mac/build.sh`; Linux:
+1. Build the payloads (Windows: `runtime\build.cmd` then `python installer\build.py`, which needs
+   `pip install pyinstaller pillow numpy pefile capstone brotli` and stops when brotli is missing or
+   not frozen into Cinder.exe; macOS: `installer/mac/build.sh`; Linux:
    `runtime/build.sh`).
 2. `python install/make_manifest.py --collect dist/` on each build machine; copy the files into one
    `dist/`.
@@ -222,7 +232,9 @@ logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_T
 `CINDER_TEST_LOG` (where the dry run's log goes), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
 served as file:// URIs through the same web requests a real download makes, not read directly) and
 `CINDER_TEST_LNK=1` (shortcuts inside `-TestHome` written for real, so a test reads back their target,
-arguments and icon) only work together with a dry run. `run_windows.ps1` runs both (win-web,
+arguments and icon) and `CINDER_TEST_NO_DECODER=1` (no brotli decoder but the last resort:
+install.ps1 unpacks with the release's Cinder.exe, which in the fixtures is a small windowed stub
+running `launcher/cinder.py --expand-brotli` with the Python that made them) only work together with a dry run. `run_windows.ps1` runs both (win-web,
 win-lnk): a plain dry run never reaches the https code or a real shortcut, and both broke the first
 real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and

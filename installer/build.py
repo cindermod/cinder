@@ -5,7 +5,9 @@
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
 one folder, no console), add vpcore.dll next to it, pack that folder into payload.bin (format in
 installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
-Needs: pip install pyinstaller pillow numpy pefile capstone; MSVC (vcvars64).
+Needs: pip install pyinstaller pillow numpy pefile capstone brotli; MSVC (vcvars64).
+brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
+PowerShell 5.1 with no other brotli decoder, so a Cinder.exe without it is not built.
 """
 import os, struct, subprocess, sys, shutil
 
@@ -46,13 +48,29 @@ def draw_icon(path):
     im.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
+def need_brotli():
+    try:
+        import brotli  # noqa: F401
+    except ImportError:
+        sys.exit("the brotli module is missing (pip install brotli): Cinder.exe --expand-brotli needs it")
+
+
+def check_brotli(app):
+    """The frozen app carries brotli's native module (PyInstaller found it through the hidden import)."""
+    for root, _, files in os.walk(app):
+        if any(f.lower().startswith("_brotli") and f.lower().endswith(".pyd") for f in files):
+            return
+    sys.exit(f"{app} has no _brotli*.pyd: Cinder.exe --expand-brotli would not work")
+
+
 def freeze(icon):
+    need_brotli()
     work = os.path.join(OUT, "pyi")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Cinder",
                     "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "build"), "--specpath", work,
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
-                    "--hidden-import", "progress_text",
+                    "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
                     "--add-data", f"{os.path.join(REPO, 'patcher', 'native_patterns.py')};patcher",
@@ -105,6 +123,7 @@ def main():
     icon = os.path.join(OUT, "cinder.ico")
     draw_icon(icon)
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
+    check_brotli(app)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
