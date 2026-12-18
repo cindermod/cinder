@@ -305,7 +305,7 @@ function TextReplaceTesting() {
             <Flex flexDirection="column" gap={6}>
                 <TextInput id="tr-test-input" placeholder="Type a message to test rules on" onChange={setValue} />
                 {/* Vencord's read-only TextInput: Phoenix's fields are always editable, so a box */}
-                <div style={{ padding: "8px 10px", borderRadius: 4, background: "var(--input-background, #1e1f22)", color: value ? undefined : "var(--text-muted, #949ba4)" }}>
+                <div style={{ padding: "8px 10px", borderRadius: 4, background: "var(--input-background, #1e1f22)", color: value ? "var(--text-default, #dbdee1)" : "var(--text-muted, #949ba4)" }}>
                     {applyRules(value) || "Message with rules applied"}
                 </div>
             </Flex>

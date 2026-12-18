@@ -238,6 +238,14 @@ check("editor: typing saves the rule", strip(get("stringRules")), [{ name: "", f
 check("editor: title follows find", titles()[0], "Rule 1 - brb");
 type("Type a message to test rules on", "ok brb");
 check("editor: tester shows the result", text(tree()).includes("ok be right back"), true);
+{   // the result is drawn in the normal text colour (Vencord's TextInput), the empty box in muted
+    const colorOf = s => nodes(tree()).find(x => x.st?.bg && text(x) === s)?.st?.color;
+    const result = colorOf("ok be right back");
+    type("Type a message to test rules on", "");
+    const empty = colorOf("Message with rules applied");
+    check("editor: tester result in the text colour, empty box muted", [result, empty], [C.parseColor("#dbdee1"), C.parseColor("#949ba4")]);
+    type("Type a message to test rules on", "ok brb");
+}
 click("Add Rule");
 check("editor: add rule", titles().slice(0, 2), ["Rule 1 - brb", "Empty Rule 2"]);
 const clickable = label => nodes(tree()).some(x => x.click && text(x).trim() === label);
