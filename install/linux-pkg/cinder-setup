@@ -2,6 +2,14 @@
 # Cinder's menu entry, from the cinder-setup package. Cinder itself is installed per user, without
 # root: once this user has it, the entry starts Discord with Cinder; until then it runs the
 # installer in windows (install.sh --window), which downloads the newest Cinder release.
+#
+# Installed means a finished install, not just the launcher: the installer writes the launcher
+# before the scan and install.conf last (save_record), so an install that stopped halfway runs the
+# installer again, which repairs it. An install from a source checkout (linux.py --install, no
+# install.conf) records its checkout as "source" in linux.json.
+data=${XDG_DATA_HOME:-$HOME/.local/share}/cinder
 launcher=$HOME/.local/bin/cinder
-[ -x "$launcher" ] && exec "$launcher" "$@"
+if [ -x "$launcher" ] && { [ -f "$data/install.conf" ] || grep -q '"source"' "$data/linux.json" 2>/dev/null; }; then
+   exec "$launcher" "$@"
+fi
 CINDER_SETUP_VERSION=@VERSION@ exec sh /usr/share/cinder-setup/install.sh --window
