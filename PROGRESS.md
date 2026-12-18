@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 69 · 🧩 9 · ⚠️ 30 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 8
+✅ 70 · 🧩 9 · ⚠️ 30 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -211,7 +211,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | USRBG | ❌ |  | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
 | ValidReply | ✅ | ⭐ | Fixes "Message could not be loaded" upon hovering over the reply | Ported |
 | ValidUser | ✅ | ⭐ | Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it) | Ported |
-| VcNarrator | ➖ |  | Announces when users join, leave, or move voice channels via narrator | Triage: fully portable (voice events plus system TTS) |
+| VcNarrator | ✅ |  | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), spd-say on Linux; own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 |  | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 |  | Contains patches for Vesktop | Vesktop only |
 | ViewIcons | ⚠️ |  | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons; clicking avatars not ported; not checked live |
