@@ -123,7 +123,14 @@ cat >"$out/zbin/zenity" <<'ZEOF'
 #!/bin/sh
 printf 'ZENITY %s\n' "$*" >>"$ZENITY_LOG"
 case "$*" in
-   *--progress*) while IFS= read -r l; do printf 'PROGRESS %s\n' "$l" >>"$ZENITY_LOG"; done; exit 0 ;;
+   *--progress*)
+      # ZENITY_PROGRESS=die: the window is gone at once; =quit: it closes after a few lines
+      [ "${ZENITY_PROGRESS:-}" = die ] && exit 1
+      n=0
+      while IFS= read -r l; do
+         printf 'PROGRESS %s\n' "$l" >>"$ZENITY_LOG"
+         n=$((n + 1)); [ "${ZENITY_PROGRESS:-}" = quit ] && [ $n -ge 3 ] && exit 1
+      done; exit 0 ;;
    *"is ready"*) exit 1 ;;
    *--question*) [ "${ZENITY_ANSWER:-}" = cancel ] && exit 1; exit 0 ;;
 esac
@@ -157,6 +164,31 @@ lacks linux-window-cancel "ZENITY --progress"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"
+# The progress window dies at once, or is closed partway: the install still finishes and says so.
+ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
+has linux-window-nowin "is ready (dry run: nothing changed)"
+ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
+has linux-window-closed "is ready (dry run: nothing changed)"
+lacks linux-window-closed "PROGRESS # Finish"
+
+# cinder-setup (the package's menu entry): Discord with Cinder only after a finished install.
+sbin="$out/setup-bin"; mkdir -p "$sbin"
+sed "s|exec sh /usr/share/cinder-setup/install.sh --window|echo INSTALLER; exit 0|; s|@VERSION@|0.9.0|" \
+   "$here/../linux-pkg/cinder-setup" >"$sbin/cinder-setup"
+setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP done, then cinder-setup
+   sh_home="$out/setup-$1"; rm -rf "$sh_home"; mkdir -p "$sh_home/.local/bin" "$sh_home/.local/share/cinder"
+   printf '#!/bin/sh\necho LAUNCHER\n' >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
+   n=$1 w=$2; shift 2
+   for f in "$@"; do printf '%s\n' "${f#*=}" >"$sh_home/.local/share/cinder/${f%%=*}"; done
+   got=$(env -u XDG_DATA_HOME HOME="$sh_home" sh "$sbin/cinder-setup")
+   if [ "$got" = "$w" ]; then printf 'ok    %-26s %s\n' "setup-$n" "$got"
+   else printf 'FAIL  %-26s %s (want %s)\n' "setup-$n" "$got" "$w"; fail=$((fail + 1)); fi
+}
+setup_case half-install INSTALLER                       # launcher written, scan failed: no install.conf
+setup_case finished LAUNCHER "install.conf=version=0.9.0"
+setup_case checkout LAUNCHER 'linux.json={"source": "/src/cinder"}'
+setup_case script-linux-json INSTALLER 'linux.json={"phoenix": "/x"}'
+
 ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }

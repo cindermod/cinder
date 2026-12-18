@@ -146,6 +146,8 @@ cleanup() {
    cleanup_rc=${1:-$?}
    [ -n "${tty_saved:-}" ] && stty "$tty_saved" </dev/tty 2>/dev/null
    [ -n "${tty_out:-}" ] && printf '\033[?25h'
+   # --window: a progress window still up (an error or a signal ended the run)
+   [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1993,13 +1995,17 @@ win_open() {
    win_zenity --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \
       --auto-close --no-cancel <"$work/win.fifo" >/dev/null 2>&1 &
    win_pid=$!
-   exec 7>"$work/win.fifo"
+   # Read-write, so the open never waits for zenity and a write never raises SIGPIPE (which would
+   # end this script without its cleanup) if zenity is gone: this shell holds a reader too.
+   exec 7<>"$work/win.fifo"
    win_on=1
 }
 
 # win_say TEXT: the progress window's line, at the current step's share of the bar.
 win_say() {
    [ -n "${win_on:-}" ] && [ -z "${win_sub:-}" ] || return 0
+   # The window was closed or zenity died: the install goes on without it (the result still shows).
+   kill -0 "$win_pid" 2>/dev/null || { exec 7>&-; win_on=''; return 0; }
    printf '%s\n# %s\n' "${win_pct:-0}" "$(printf '%s' "$1" | win_esc)" >&7 2>/dev/null || :
 }
 
@@ -2015,7 +2021,10 @@ win_close() {
    printf '100\n' >&7 2>/dev/null || :
    exec 7>&-
    win_on=''
-   wait "$win_pid" 2>/dev/null || :
+   # (zenity --auto-close ends at 100; a stuck one is not waited for)
+   wc_i=0
+   while kill -0 "$win_pid" 2>/dev/null && [ $wc_i -lt 30 ]; do sleep 0.1 2>/dev/null || sleep 1; wc_i=$((wc_i + 1)); done
+   kill "$win_pid" 2>/dev/null || :
 }
 
 main "$@"

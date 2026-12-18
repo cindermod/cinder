@@ -26,7 +26,8 @@ import argparse, gzip, hashlib, io, os, re, tarfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL_SH = os.path.join(os.path.dirname(HERE), "install.sh")
 PACKAGE = "cinder-setup"
-DEPENDS = "python3 (>= 3.9), python3-venv, curl | wget, tar, zenity"
+# brotli: Discord ships Phoenix brotli-compressed; without it install.sh pip-installs the module.
+DEPENDS = "python3 (>= 3.9), python3-venv, python3-brotli | brotli, curl | wget, tar, zenity"
 MTIME = 0   # fixed, so the same inputs give the same .deb
 
 
