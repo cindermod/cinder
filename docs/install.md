@@ -50,7 +50,10 @@ closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
 Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
-`curl | sh`. A failed step prints the end of the log and keeps it (`install.log` in the Cinder folder).
+`curl | sh`. Every run's log goes on the end of `install.log` in the Cinder folder, under a header
+line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
+1 MB); a failed step also prints where it is. A finished uninstall removes it with the rest. A dry
+run keeps only its own log, in the temp folder (`cinder-install-dry-run.log`, or `CINDER_TEST_LOG`).
 
 The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
 headline names how many and in which parts of Discord ("Looking for 205 Discord functions:

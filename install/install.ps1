@@ -104,6 +104,7 @@ $script:PlanExtra = 0   # lines under the status line (the scan's list)
 $script:Scan = $null
 $script:Work = $null
 $script:LogPath = $null
+$script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
 function Get-Width { try { $w = [Console]::WindowWidth; if ($w -gt 20) { return [Math]::Min($w, 120) } } catch { }; return 80 }
 function Set-Cursor([bool]$Visible) { try { [Console]::CursorVisible = $Visible } catch { } }
@@ -131,11 +132,31 @@ function Fail([string]$Text) {
     if ($script:PlanTop -ge 0) { End-Plan }
     W ''
     W ("$($G.bad) $Text") 'Red'
-    if ($script:LogPath -and (Test-Path -LiteralPath $script:LogPath)) {
-        $keep = if ($DryRun) { Join-Path ([IO.Path]::GetTempPath()) 'cinder-install-dry-run.log' } else { Join-Path $script:CinderHome 'install.log' }
-        try { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Copy-Item -LiteralPath $script:LogPath $keep -Force; W "  log: $keep" 'DarkGray' } catch { }
-    }
     throw [System.OperationCanceledException]::new($Text)
+}
+
+# Where a run's log is kept: install.log in the Cinder folder, every run appended under a header
+# (install.log.1 holds the older runs once it passes 1 MB). A dry run keeps only its own log, in
+# the temp folder (or CINDER_TEST_LOG).
+function Log-Keep-Path {
+    if ($DryRun) { if ($env:CINDER_TEST_LOG) { return $env:CINDER_TEST_LOG }; return Join-Path ([IO.Path]::GetTempPath()) 'cinder-install-dry-run.log' }
+    return Join-Path $script:CinderHome 'install.log'
+}
+
+function Keep-Log([string]$Result) {
+    if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
+    $keep = Log-Keep-Path
+    try {
+        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Copy-Item -LiteralPath $script:LogPath $keep -Force }
+        elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
+        else {
+            if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
+            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
+            $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
+            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8)) -Encoding UTF8
+        }
+        if ($Result -ne 'ok') { W "  log: $keep" 'DarkGray' }
+    } catch { }
 }
 
 function Banner([string]$Sub) {
@@ -1436,13 +1457,16 @@ function Main {
     $script:TickWatch = [Diagnostics.Stopwatch]::StartNew(); $script:TickIndex = 0
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
+    $result = 'failed'
     try {
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
         else { Do-Install }
+        $result = 'ok'
     } finally {
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
+        Keep-Log $result
         if ($DryRun -and $env:CINDER_TEST_SCREEN) { Save-Screen $env:CINDER_TEST_SCREEN }
         Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
     }
