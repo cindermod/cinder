@@ -377,23 +377,35 @@ export const TypingStore = {
     getName: () => "TypingStore",
 };
 
-// Notification settings per server (Vencord's UserGuildSettingsStore, mute state only).
-const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, channels: Map(channelId -> { muted, until }) }
+// Notification settings per server (Vencord's UserGuildSettingsStore: mutes and notification levels).
+// Levels as Discord's: 0 all messages, 1 only mentions, 2 nothing, 3 not set (the server's default /
+// the server's setting for a channel).
+const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, level, suppressEveryone, suppressRoles, channels: Map(channelId -> { muted, until, level }) }
 const activeMute = o => !!o?.muted && (!o.until || Date.parse(o.until) > Date.now());
 function putGuildSettings(e) {
     if (!e) return;
     const channels = new Map();
-    for (const c of e.channel_overrides ?? []) channels.set(c.channel_id, { muted: !!c.muted, until: c.mute_config?.end_time ?? null });
-    guildSettings.set(e.guild_id ?? "", { muted: !!e.muted, until: e.mute_config?.end_time ?? null, channels });
+    for (const c of e.channel_overrides ?? [])
+        channels.set(c.channel_id, { muted: !!c.muted, until: c.mute_config?.end_time ?? null, level: c.message_notifications ?? 3 });
+    guildSettings.set(e.guild_id ?? "", {
+        muted: !!e.muted, until: e.mute_config?.end_time ?? null, level: e.message_notifications ?? 3,
+        suppressEveryone: !!e.suppress_everyone, suppressRoles: !!e.suppress_roles, channels,
+    });
 }
+const channelOverride = (g, channelId) => g?.channels.get(channelId) ?? g?.channels.get(channels.get(channelId)?.parent_id);
 export const UserGuildSettingsStore = {
     addChangeListener() { }, removeChangeListener() { },
     isMuted: guildId => activeMute(guildSettings.get(guildId ?? "")),
-    isChannelMuted: (guildId, channelId) => {
-        const g = guildSettings.get(guildId ?? "");
-        const c = g?.channels.get(channelId) ?? g?.channels.get(channels.get(channelId)?.parent_id);
-        return activeMute(c);
+    isChannelMuted: (guildId, channelId) => activeMute(channelOverride(guildSettings.get(guildId ?? ""), channelId)),
+    // The server's level, its default when not set.
+    getMessageNotifications: guildId => {
+        const level = guildSettings.get(guildId ?? "")?.level ?? 3;
+        return level !== 3 ? level : guilds.get(guildId)?.default_message_notifications ?? 0;
     },
+    // A channel's own level (3 when it follows the server's, as Discord's NULL).
+    getChannelMessageNotifications: (guildId, channelId) => channelOverride(guildSettings.get(guildId ?? ""), channelId)?.level ?? 3,
+    isSuppressEveryoneEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressEveryone,
+    isSuppressRolesEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressRoles,
     getName: () => "UserGuildSettingsStore",
 };
 
