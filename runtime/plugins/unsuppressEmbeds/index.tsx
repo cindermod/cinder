@@ -10,7 +10,7 @@ import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
-import { Menu, RestAPI, showToast, Toasts } from "@webpack/common";
+import { ChannelStore, Menu, PermissionsBits, PermissionStore, RestAPI, showToast, Toasts, UserStore } from "@webpack/common";
 
 const EMBED_SUPPRESSED = 1 << 2;
 const logger = new Logger("UnsuppressEmbeds");
@@ -28,6 +28,17 @@ export default definePlugin({
             const hasEmbedsInSnapshots = (message?.message_snapshots ?? message?.messageSnapshots ?? [])
                 .some(s => s?.message?.embeds?.length);
             if (!isEmbedSuppressed && !message?.embeds?.length && !hasEmbedsInSnapshots) return;
+
+            // Vencord puts the item next to Discord's Delete Message, so it is only there when Delete
+            // is: your own message, or Manage Messages in a server. Cinder's list always has "delete".
+            const channel = ChannelStore.getChannel(message.channel_id);
+            if (channel) {
+                const isPrivate = !channel.guild_id;
+                const mine = message.author?.id === UserStore.getCurrentUser()?.id;
+                if (!mine && (isPrivate || !PermissionStore.can(PermissionsBits.MANAGE_MESSAGES, channel))) return;
+                const hasEmbedPerms = isPrivate || PermissionStore.can(PermissionsBits.EMBED_LINKS, channel);
+                if (mine && !hasEmbedPerms) return;
+            }
 
             const group = findGroupChildrenByChildId("delete", children) ?? children;
             const at = group.findIndex(i => i?.props?.id === "delete");
