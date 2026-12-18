@@ -1534,7 +1534,7 @@ remove_owned_phoenix() {
 }
 
 remove_installer_files() {
-   for f in install.sh install.conf paused installer-undo install.log; do
+   for f in install.sh install.conf paused installer-undo install.log progress-detail.txt; do
       [ -e "$state_dir/$f" ] && act rm -f "$state_dir/$f"
    done
    return 0
