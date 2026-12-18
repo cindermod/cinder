@@ -89,7 +89,8 @@ nlohmann::json set_palette(const nlohmann::json& args) {
     return set > 0;
 }
 
-static NativeHelper h{"ShikiCodeblocks", "setPalette", set_palette};
+// Portable: Cinder's own palette state, read by the paint-time recolour (installed part by part).
+static NativeHelper h{"ShikiCodeblocks", "setPalette", set_palette, true};
 
 }  // namespace
 
