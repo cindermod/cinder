@@ -1,0 +1,58 @@
+// Runs every node test in this folder (*_test.mjs), each in its own process, a few at a time, and
+// prints one line per test and a summary. A failing test's output is printed after the summary.
+// Exits 1 if any test fails.
+//   node runtime/test/run_all.mjs               all tests
+//   node runtime/test/run_all.mjs url menus     only tests whose name contains "url" or "menus"
+//   node runtime/test/run_all.mjs -v            print every test's output
+// The tests bundle plugins with esbuild: run `npm install` in runtime/tools once first.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const verbose = args.includes("-v");
+const filters = args.filter(a => a !== "-v");
+const tests = fs.readdirSync(dir).filter(f => f.endsWith("_test.mjs") && (!filters.length || filters.some(s => f.includes(s)))).sort();
+
+if (!fs.existsSync(path.join(dir, "..", "tools", "node_modules", "esbuild"))) {
+    process.stdout.write("esbuild is missing: run `npm install` in runtime/tools first\n");
+    process.exit(1);
+}
+if (!tests.length) {
+    process.stdout.write(`no tests match ${filters.join(", ")}\n`);
+    process.exit(1);
+}
+
+function run(file) {
+    return new Promise(resolve => {
+        const started = Date.now();
+        const child = spawn(process.execPath, [path.join(dir, file)], { cwd: path.join(dir, ".."), stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        child.stdout.on("data", d => { out += d; });
+        child.stderr.on("data", d => { out += d; });
+        child.on("close", code => {
+            const last = out.trim().split("\n").pop() ?? "";
+            resolve({ file, ok: code === 0, out, last, secs: (Date.now() - started) / 1000 });
+        });
+    });
+}
+
+const results = [];
+const queue = [...tests];
+const workers = Array.from({ length: Math.min(4, os.availableParallelism?.() ?? 4, tests.length) }, async () => {
+    while (queue.length) {
+        const r = await run(queue.shift());
+        results.push(r);
+        process.stdout.write(`${r.ok ? "PASS" : "FAIL"}  ${r.file.padEnd(28)} ${r.secs.toFixed(1).padStart(6)} s  ${r.last}\n`);
+        if (verbose) process.stdout.write(r.out.replace(/^/gm, "    ") + "\n");
+    }
+});
+await Promise.all(workers);
+
+const failed = results.filter(r => !r.ok);
+if (failed.length && !verbose) for (const r of failed) process.stdout.write(`\n---- ${r.file} ----\n${r.out}`);
+process.stdout.write(`\n${results.length - failed.length}/${results.length} test files passed\n`);
+process.exit(failed.length ? 1 : 0);
