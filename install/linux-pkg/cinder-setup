@@ -1,0 +1,7 @@
+#!/bin/sh
+# Cinder's menu entry, from the cinder-setup package. Cinder itself is installed per user, without
+# root: once this user has it, the entry starts Discord with Cinder; until then it runs the
+# installer in windows (install.sh --window), which downloads the newest Cinder release.
+launcher=$HOME/.local/bin/cinder
+[ -x "$launcher" ] && exec "$launcher" "$@"
+CINDER_SETUP_VERSION=@VERSION@ exec sh /usr/share/cinder-setup/install.sh --window
