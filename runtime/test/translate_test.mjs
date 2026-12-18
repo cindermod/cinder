@@ -133,6 +133,9 @@ check("menu: an AutoMod alert's text", ids(open({ id: "53", content: "", embeds:
 const noCopy = [Menu.MenuGroup({ children: [Menu.MenuItem({ id: "reply" })] })];
 Translate.contextMenus.message(noCopy, { message: { id: "54", channel_id: "1", content: "x", embeds: [] } });
 check("menu: nothing added without a Copy Text group", noCopy[0].props.children.length, 1);
+// What the native side gets: the item and the stock item it goes after (core/context_menu.cpp keeps it there).
+const native = JSON.parse(C.messageMenu("Translate", JSON.stringify({ id: "55", channel_id: "1", content: "bonjour", embeds: [] })));
+check("native menu: Translate goes after copy-text", native.add.map(it => [it.id, it.after]), [["vc-trans", "copy-text"]]);
 
 reset(); answers.push(google("fr", "hello"));
 await c[0].props.children[1].props.action();
