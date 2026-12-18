@@ -245,6 +245,7 @@ GROUPS = [
         ("volume_to_slider_position", "w", ""),
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wm", ""),
+        ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles

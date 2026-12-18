@@ -3096,6 +3096,63 @@ def sym_hover_bar_render(img):
     return hits[0]
 
 
+def _char_count_host_callers(img, path=None):
+    """Functions calling one of the composer's "char-count-host" element builders (with a panic
+    Location in `path`, if given)."""
+    out = set()
+    for b, _ in funcs_referencing(img, "char-count-host"):
+        for site in _call_sites(img, b):
+            try:
+                out.add(img.func_of(site)[0])
+            except PatchError:
+                pass
+    return out & _location_funcs_any(img, path) if path else out
+
+
+def sym_char_counter_render(img):
+    """CharacterCounter: counter_render(props), the composer counter's number. The one function
+    referencing "SlateCharacterCount" that a "char-count-host" builder calls: 0x670234f on
+    2.0.101321, 0x6bb2d3b on 2.0.101652 (0x70f -> 0xa42 bytes)."""
+    hosts = {b for b, _ in funcs_referencing(img, "char-count-host")}
+    hits = set()
+    for b, _ in funcs_referencing(img, "SlateCharacterCount"):
+        for site in _call_sites(img, b):
+            try:
+                if img.func_of(site)[0] in hosts:
+                    hits.add(b)
+            except PatchError:
+                pass
+    if len(hits) != 1:
+        raise PatchError(f"char_counter_render: expected 1 counter render under char-count-host, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
+def sym_char_counter_props(img):
+    """CharacterCounter: counter_props(out, text ptr, text len, max), the composer counter's props
+    (+0 kind: 2 = no counter). It counts the draft's UTF-16 units, then fills out as
+    counter_state did (inlined into it on 2.0.101652). The chat composer (chat/composer.rs) function
+    that builds the "char-count-host" element calls it; it is the callee comparing the count with
+    2001 (`cmp reg, 0x7d1`, the Nitro-less limit) and writing kind 2 (`mov qword ptr [reg], 2`).
+    0xbdc9bd1 on 2.0.101321, 0x1147b275 on 2.0.101652 (the edit field and the forum and forward
+    composers have their own copies there)."""
+    hits = set()
+    for f in _char_count_host_callers(img, _DESKTOP + "discord-desktop-chat/src\\chat\\composer.rs"):
+        for t in _callees(img, f):
+            try:
+                b, e = img.func_of(t)
+            except PatchError:
+                continue
+            if b != t or e - b > 0x200:
+                continue
+            ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+            if any(m == "cmp" and o.endswith(", 0x7d1") for m, o in ops) and \
+                    any(m == "mov" and o.startswith("qword ptr [r") and o.endswith("], 2") and "+" not in o for m, o in ops):
+                hits.add(t)
+    if len(hits) != 1:
+        raise PatchError(f"char_counter_props: expected 1 counter props builder, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3162,6 +3219,7 @@ NATIVE_FALLBACKS = {
     "menu_role_open": lambda img: _role_fns(img)["open"],
     "rtc_panel_text": sym_rtc_panel_text,
     "hover_bar_render": sym_hover_bar_render,
+    "char_counter_render": sym_char_counter_render,
 }
 
 
@@ -3249,6 +3307,9 @@ SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), 
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
+# CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
+# props builder, hooked instead.
+SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 
 
 def _workspace_hooks(img):

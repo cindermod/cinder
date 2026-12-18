@@ -71,9 +71,14 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - ShowAllMessageButtons: fields `hover_bar_extra_kinds`, `hover_bar_delete_only`. The finder takes
   the "msg-bar-" render that tests the delete-only flag first (the "rule" string its pattern
   referenced is merged into another literal on 2.0.101652).
+- CharacterCounter: fields `char_counter_*`. 2.0.101652 inlines `char_counter_state` into its
+  caller, `char_counter_props` (the chat composer's counter props, found there and on
+  2.0.101321), which the plugin hooks instead, counting the draft's UTF-16 units as Phoenix does.
+  The edit field and the forum and forward composers have their own copies there, left alone
+  (2.0.101321's `char_counter_state` served the chat composer only).
 
-CharacterCounter, PinDMs, BetterUploadButton and VolumeBooster still wait for their functions
-(`char_counter_*`, `dm_sort_key`, ...), not for offsets.
+PinDMs, BetterUploadButton and VolumeBooster still wait for their functions (`dm_sort_key`,
+`dm_order_rebuild`, ...), not for offsets.
 
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,
