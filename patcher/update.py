@@ -16,6 +16,7 @@ import argparse, json, os, shutil, sys, time, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phxpatch
 import buildinfo
+import progress_text
 from buildinfo import DEFAULT_SOURCE, DEFAULT_RUNTIME
 
 DEFAULT_OUT = os.path.join(buildinfo.REPO, "build")
@@ -55,7 +56,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
     images, all_edits, errors = {}, [], []
     for i, rel in enumerate(targets):
-        step(2 + 8 * i // len(targets), f"Reading {os.path.basename(rel)}")
+        step(2 + 8 * i // len(targets), f"Reading {os.path.basename(rel)} to find what to patch")
         img = phxpatch.Image(os.path.join(src, rel))
         edits, errs = phxpatch.plan(img, ("app-access",) if app_access else ())
         images[rel] = (img, edits)
@@ -71,12 +72,12 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         cache = {}
     hit = cache.get(exe_sha)
     if hit and hit.get("patcher") == buildinfo.patcher_hash():
-        step(80, "Found Discord's functions (saved from an earlier build)")
+        step(80, "Reusing the functions an earlier build found")
         syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
     else:
         syms, sym_errors = phxpatch.symbols(
             images["Discord.exe"][0],
-            lambda i, n, sym: step(10 + 70 * i // max(n, 1), f"Finding Discord's functions: {i + 1} of {n} ({sym})"))
+            lambda i, n, sym: step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n)))
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])   # this build and the two before it
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
@@ -87,6 +88,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             print(f"symbol cache not saved: {e}")
     # Struct offsets for this build (fields.py); a field not found turns its feature off.
     import fields as fieldmod
+    step(80, "Working out how Discord stores its data")
     flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
@@ -132,23 +134,29 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
 
     def copy(s, d):
         size = os.path.getsize(s)
-        step(80 + 15 * copied[0] // total,
-             f"Copying Discord's files: {mb(copied[0])} of {mb(total)}" + (f" ({os.path.basename(s)})" if size > 8 << 20 else ""))
+        step(80 + 15 * copied[0] // total, f"Copying {os.path.basename(s)} ({mb(copied[0])} of {mb(total)})")
         r = shutil.copy2(s, d)
         copied[0] += size
         return r
     shutil.copytree(src, tmp, copy_function=copy)
-    step(95, "Writing the patched Discord.exe")
     for rel, (img, edits) in images.items():
+        base = os.path.basename(rel)
+        for patch in dict.fromkeys(e[0] for e in edits):   # each patch once, in order
+            step(95, progress_text.patching(patch, base))
         for _, rva, old, new, _ in edits:
             img.write(rva, new)
         data = img.data
         if rel == "Discord.exe" and not no_runtime:
+            step(95, progress_text.patching("entry-loader", base))
             data = phxpatch.add_entry_loader(data, "vpcore.dll")
+        step(95, f"Saving the patched {base}")
         open(os.path.join(tmp, rel), "wb").write(data)
     if not no_runtime:
+        step(96, "Adding Cinder (vpcore.dll)")
         shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
+        step(96, "Saving the list of functions Cinder found")
         json.dump({"version": name, "symbols": syms, "fields": flds}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
+    step(97, "Saving the build details")
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
     step(98, "Switching to the new build")
     # Swap in the new build. Move the old one aside first: if it is running

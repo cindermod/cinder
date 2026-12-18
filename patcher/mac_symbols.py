@@ -379,19 +379,11 @@ def version_of(app):
         return "mac-unknown"
 
 
-def build_map(app):
+def build_map(app, progress=None):
+    """progress(done, total, name), if given, is called before each symbol (or group of symbols
+    found together, under its first name) is looked up."""
     img = M.MachOImage(os.path.join(app, "Contents", "MacOS", "Discord"))
     found, problems = {}, []
-    try:
-        found["gateway_peek"], found["gateway_parse_a"], found["gateway_parse_b"] = gateway_parsers(img)
-    except M.MachOError as e:
-        problems.append(str(e))
-    try:
-        for i, rva in enumerate(crash_gate_branches(img)):
-            found["crash_reports_gate_branch" + (f"_{i + 1}" if i else "")] = rva
-    except M.MachOError as e:
-        problems.append(str(e))
-    fields = {}
     rest = [("rest_future_poll", lambda: rest_future(img)["poll"]),
             ("rest_future_drop", lambda: rest_future(img)["drop"]),
             ("rest_request", lambda: rest_request(img)),
@@ -399,7 +391,31 @@ def build_map(app):
             ("tokio_enter", lambda: tokio(img)["enter"]),
             ("rust_dealloc", lambda: rust_dealloc(img)),
             ("bytes_static_clone", lambda: bytes_static_clone(img))]
+    try:
+        import native_anchors
+        anchors = sorted(native_anchors.ANCHORS.items())
+    except ImportError:
+        native_anchors = anchors = None
+    total, done = 2 + len(rest) + len(anchors or ()), [0]
+
+    def step(name):
+        if progress:
+            progress(done[0], total, name)
+        done[0] += 1
+    step("gateway_peek")
+    try:
+        found["gateway_peek"], found["gateway_parse_a"], found["gateway_parse_b"] = gateway_parsers(img)
+    except M.MachOError as e:
+        problems.append(str(e))
+    step("crash_reports_gate_branch")
+    try:
+        for i, rva in enumerate(crash_gate_branches(img)):
+            found["crash_reports_gate_branch" + (f"_{i + 1}" if i else "")] = rva
+    except M.MachOError as e:
+        problems.append(str(e))
+    fields = {}
     for name, fn in rest:
+        step(name)
         try:
             found[name] = fn()
         except M.MachOError as e:
@@ -408,10 +424,12 @@ def build_map(app):
         fields["rest_future_size"] = rest_future(img)["size"]
     except M.MachOError:
         pass
-    try:
-        import native_anchors
+    if native_anchors is None:
+        problems.append("native_anchors.py missing: anchor symbols skipped")
+    else:
         finder = Finder(img)
-        for name, rules in sorted(native_anchors.ANCHORS.items()):
+        for name, rules in anchors:
+            step(name)
             if name in found:
                 continue
             rva = finder.anchor(rules)
@@ -419,8 +437,6 @@ def build_map(app):
                 problems.append(f"{name}: no unique match")
             else:
                 found[name] = rva
-    except ImportError:
-        problems.append("native_anchors.py missing: anchor symbols skipped")
     symbols = {}
     for name, rva in sorted(found.items()):
         off = img.rva_to_off(rva)

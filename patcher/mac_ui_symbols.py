@@ -2628,13 +2628,16 @@ NOT_ON_MAC = {
 }
 
 
-def build(img, problems=None):
+def build(img, problems=None, progress=None):
     """{name: rva} for every symbol in SYMBOLS that was found. Failures are appended to `problems`
-    (a list) when given, otherwise dropped."""
+    (a list) when given, otherwise dropped. progress(done, total, name), if given, is called before
+    each symbol is looked up."""
     c = img.__dict__.setdefault("_ui_ctx", None) or _Ctx(img)
     img._ui_ctx = c
     out = {}
-    for name in SYMBOLS:
+    for i, name in enumerate(SYMBOLS):
+        if progress:   # outside the try: a broken callback must not read as missing symbols
+            progress(i, len(SYMBOLS), name)
         try:
             out[name] = int(globals()[name](c))
         except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:
@@ -2687,13 +2690,14 @@ def fields(img):
     return out
 
 
-def build_map(app):
+def build_map(app, progress=None):
     """For launcher/cinder_mac.py: ({"symbols": {name: rva}, "fields": {...}}, problems) for a
-    Discord.app bundle (or the binary itself). Never raises on a missing symbol: those go to problems."""
+    Discord.app bundle (or the binary itself). Never raises on a missing symbol: those go to problems.
+    progress: as for build()."""
     path = os.path.join(app, "Contents", "MacOS", "Discord") if os.path.isdir(app) else app
     img = M.MachOImage(path)
     problems = []
-    syms = build(img, problems)
+    syms = build(img, problems, progress)
     try:
         flds = fields(img)
     except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:

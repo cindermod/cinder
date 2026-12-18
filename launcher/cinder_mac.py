@@ -46,6 +46,7 @@ if not FROZEN:
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy)
 import cinder_symbols  # noqa: E402  (plain data)
+import progress_text  # noqa: E402  (plain data: what the progress window says)
 import mac_takeover as takeover  # noqa: E402  (Open Cinder when Discord opens)
 
 HOME = os.path.expanduser("~")
@@ -390,17 +391,30 @@ def clone_tree(src, dst):
     return "copy"
 
 
-def build_symbol_map(app):
-    """(map dict, problems). mac_ui_symbols (UI finders, optional) is merged when present."""
+def build_symbol_map(app, progress=None):
+    """(map dict, problems). mac_ui_symbols (UI finders, optional) is merged when present.
+    progress(done, total, name), if given, is called before each symbol is looked up, counting
+    over both finders."""
     import mac_symbols
-    m, problems = mac_symbols.build_map(app)
     try:
         import mac_ui_symbols
     except ImportError:
+        mac_ui_symbols = None
+    n_ui = len(getattr(mac_ui_symbols, "SYMBOLS", None) or ())
+    n_core = [0]
+
+    def core(i, n, name):
+        n_core[0] = n
+        progress(i, n + n_ui, name)
+
+    def ui(i, n, name):
+        progress(n_core[0] + i, n_core[0] + n, name)
+    m, problems = mac_symbols.build_map(app, progress=core) if progress else mac_symbols.build_map(app)
+    if mac_ui_symbols is None:
         return m, problems
     try:
         fn = getattr(mac_ui_symbols, "build_map", None)
-        res = fn(app) if fn else None
+        res = (fn(app, progress=ui) if progress else fn(app)) if fn else None
         extra, more = (res if isinstance(res, tuple) else (res, []))
         extra = extra or {}
         syms = extra.get("symbols", extra) if isinstance(extra, dict) else {}
@@ -437,35 +451,38 @@ def build(name, src_app, out, runtime, phash):
         shutil.rmtree(partial, ignore_errors=True)
         os.makedirs(partial)
         app = os.path.join(partial, APP)
-        report_progress(3, "Copying Discord")
+        report_progress(3, "Copying Discord (the original stays untouched)")
         how = clone_tree(src_app, app)
-        report_progress(15, "Preparing the copy")
+        report_progress(15, "Clearing the copy's downloaded-file warning")
         run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app])
         # LaunchServices starts of the copy load Cinder too (the path is the final one, after the rename).
+        report_progress(17, "Telling the copy to load Cinder when it starts")
         plist = os.path.join(app, "Contents", "Info.plist")
         with open(plist, "rb") as f:
             raw = f.read()
         fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
         with open(plist, "wb") as f:
             plistlib.dump(copy_environment(plistlib.loads(raw), os.path.join(final, "libcinder.dylib")), f, fmt=fmt)
-        report_progress(20, "Signing the copy")
+        report_progress(20, "Re-signing Discord so macOS accepts it")
         # Ad-hoc signature, no --options runtime and no entitlements: the official restricted
         # entitlements (team id, keychain groups) cannot be kept without Discord's certificate,
         # and without the hardened runtime dyld honours DYLD_INSERT_LIBRARIES.
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
-        report_progress(45, "Finding Discord's functions")
-        m, problems = build_symbol_map(app)
+        report_progress(45, "Looking for Discord's functions")
+        m, problems = build_symbol_map(
+            app, lambda i, n, sym: report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n)))
         for p in problems:
             log.info("map: %s", p)
         miss = missing_required(m["symbols"])
         if miss:
             return False, ("this Discord version is not supported yet: could not find "
                            + ", ".join(miss))
-        report_progress(85, "Adding Cinder")
+        report_progress(85, "Saving the list of functions Cinder found")
         with open(os.path.join(partial, "vp-symbols.json"), "w") as f:
             json.dump(m, f, indent=2)
+        report_progress(88, "Adding Cinder next to Discord (libcinder.dylib)")
         shutil.copy2(runtime, os.path.join(partial, "libcinder.dylib"))
         info = {"version": name, "status": "ok", "source": src_app,
                 "source_version": plist_version(src_app),
@@ -473,14 +490,16 @@ def build(name, src_app, out, runtime, phash):
                 "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": phash,
                 "copy": how, "symbols": len(m["symbols"]), "map_problems": problems,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        report_progress(92, "Saving the build details")
         with open(os.path.join(partial, "build.json"), "w") as f:
             json.dump(info, f, indent=2)
-        report_progress(95, "Finishing")
+        report_progress(95, "Switching to the new build")
         if os.path.exists(final):
             old = f"{final}.old-{int(time.time())}"
             os.rename(final, old)
             shutil.rmtree(old, ignore_errors=True)
         os.rename(partial, final)
+        report_progress(98, "Telling macOS about the new build")
         run([takeover.LSREGISTER, "-f", os.path.join(final, APP)])   # LaunchServices reads the new Info.plist
         log.info("built %s (%s, %d symbols, %d map problems)", final, how, len(m["symbols"]), len(problems))
         report_progress(100, "Done")
