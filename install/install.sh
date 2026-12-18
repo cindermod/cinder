@@ -465,7 +465,7 @@ SCAN_ROWS=8
 # scan_begin: the next step runs a scan (Linux: linux.py --install; macOS: the installer's build).
 scan_begin() {
    scan_on=1 scan_seen=0 scan_total='' scan_groups='' scan_reused='' scan_look='' scan_done=''
-   scan_found=0 scan_opt='' scan_req='' scan_list=0
+   scan_found=0 scan_opt='' scan_req='' scan_list=0 scan_last=''
    sb_i=1
    while [ $sb_i -le $SCAN_ROWS ]; do eval "scan_l$sb_i=''"; sb_i=$((sb_i + 1)); done
    if [ -n "$dry_run" ]; then scan_file=$work/progress-detail.txt
@@ -538,6 +538,9 @@ scan_record() {
 
 # scan_push COLOR GLYPH TEXT TEXT_COLOR: the newest line of the list.
 scan_push() {
+   # the same line twice in a row shows once
+   [ "$3" = "${scan_last:-}" ] && return 0
+   scan_last=$3
    if [ -n "$verbose" ] && [ -z "$plan_drawn" ]; then
       printf '    %s%s%s %s%s%s\n' "$1" "$2" "$c_reset" "$4" "$3" "$c_reset"
       return 0

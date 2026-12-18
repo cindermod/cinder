@@ -322,7 +322,7 @@ $script:ScanRows = 8
 
 function Scan-Begin([string]$Path) {
     $script:Scan = @{ file = $Path; offset = [long]0; total = 0; groups = ''; reused = $false; look = ''; done = $false
-        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false; status = $false }
+        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false; status = $false; last = '' }
     if (-not $DryRun) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
 }
 
@@ -395,10 +395,12 @@ function Scan-Record([string[]]$F) {
 
 function Scan-Push([string]$Glyph, [string]$GlyphFg, [string]$Text, [string]$TextFg) {
     if (-not $script:Fancy) {
-        if ($Verbose) { W ("    $Glyph ") $GlyphFg -NoNewline; W $Text $TextFg }
+        if ($Verbose -and $script:Scan.last -ne $Text) { W ("    $Glyph ") $GlyphFg -NoNewline; W $Text $TextFg }
+        $script:Scan.last = $Text
         return
     }
     $l = $script:Scan.list
+    if ($l.Count -and $l[$l.Count - 1][2] -eq $Text) { return }   # the same line twice in a row: once
     [void]$l.Add(@($Glyph, $GlyphFg, $Text, $TextFg))
     while ($l.Count -gt $script:ScanRows) { $l.RemoveAt(0) }
 }
