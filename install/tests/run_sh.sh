@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
+total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
 
 run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
    name=$1 os=$2 arch=$3 home=$4 want=$5
@@ -41,12 +42,12 @@ lacks() {
    if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
    else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
 }
-has linux-no-phoenix "found 203 of 205 Discord functions"
+has linux-no-phoenix "found $((total - 2)) of $total Discord functions"
 has linux-no-phoenix "optional missing: spotify_auto_pause_poll, rtc_status_label"
 lacks linux-no-phoenix "at 0x"
-has macos-no-phoenix "found 203 of 205 Discord functions"
+has macos-no-phoenix "found $((total - 2)) of $total Discord functions"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
-has linux-verbose "Looking for 205 Discord functions: widgets, chat, menus"
+has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
 CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
@@ -63,4 +64,25 @@ has linux-verbose "base_url  discord_build"
 CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
 has macos-wait "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to 10 minutes"
 has macos-wait "macOS permission given"
+
+# Linux without the brotli command or node (CINDER_TEST_NO_DECODER=1): Python's brotli module
+# unpacks Discord's package. Needs a python3 with it (pip install brotli); on Windows the one
+# `python` runs, through a python3 shim.
+nd_path=$PATH
+if ! python3 -c 'import brotli' 2>/dev/null; then
+   for nd_p in python py; do
+      if command -v "$nd_p" >/dev/null 2>&1 && "$nd_p" -c 'import brotli' 2>/dev/null; then
+         mkdir -p "$out/pybin"
+         printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$nd_p")" >"$out/pybin/python3"
+         chmod +x "$out/pybin/python3"
+         nd_path=$(cd "$out/pybin" && pwd):$PATH   # pwd: /c/... under Git Bash, not C:/... (a ':' in PATH)
+         break
+      fi
+   done
+fi
+PATH=$nd_path CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
+PATH=$nd_path
+has linux-no-decoder "with Python's brotli module"
+has linux-no-decoder "Unpack and install Phoenix"
+lacks linux-no-decoder "could not be unpacked"
 exit $fail

@@ -19,8 +19,13 @@ $runs = [ordered]@{
     # written for real inside a copy of home-windows (CINDER_TEST_LNK)
     'win-web'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-lnk'          = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-lnk'))
+    # a stock Windows PowerShell 5.1 (no BrotliStream, pwsh, brotli or node): the release's
+    # Cinder.exe (the fixtures' stub) unpacks Discord's package, on install and on -CheckUpdate
+    'win-no-decoder'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-cu-no-decoder' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
 }
-$runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' } }
+$runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
+    'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
 Remove-Item -LiteralPath $lnkHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -59,7 +64,8 @@ foreach ($name in $checks.Keys) {
 # The scan's list ends in how many functions were found and which are missing.
 foreach ($name in 'win-replace', 'win-update') {
     $screen = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).screen.txt"
-    foreach ($want in 'found 203 of 205 Discord functions', 'optional missing: spotify_auto_pause_poll, rtc_status_label') {
+    $total = [int]((Get-Content -LiteralPath (Join-Path $Fixtures 'scan-detail.txt') -TotalCount 1) -split "`t")[1]   # the fixtures' scan
+    foreach ($want in "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label') {
         if ((Test-Path -LiteralPath $screen) -and (Get-Content -LiteralPath $screen -Raw).Contains($want)) { "{0,-18} has '{1}'" -f $name, $want }
         else { "{0,-18} LACKS '{1}'" -f $name, $want; $fail++ }
     }
@@ -79,6 +85,8 @@ $logWant = [ordered]@{
     'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')
     'win-replace'     = @('"url_handler":', '"protocol_before":')
+    'win-no-decoder'  = @('with cinder', 'Cinder.exe --expand-brotli: ', 'would: create ')
+    'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
 }
 foreach ($name in $logWant.Keys) {
     $log = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).log"

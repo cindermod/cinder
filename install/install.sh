@@ -185,7 +185,9 @@ vlog() { printf '%s\n' "$*" >>"$log"; [ -n "$verbose" ] && printf '%s  %s%s\n' "
 # The width of the terminal (80 when unknown).
 cols() {
    [ -n "${cols_cache:-}" ] && { printf '%s' "$cols_cache"; return; }
-   c=$({ stty size </dev/tty; } 2>/dev/null | cut -d' ' -f2)
+   # /dev/tty, else the terminal on stderr: a sandbox (bwrap --new-session, setsid) has no
+   # controlling terminal, and an 80 guessed wider than the terminal breaks the in-place redraws
+   c=$({ { stty size </dev/tty; } 2>/dev/null || { [ -t 2 ] && stty size <&2 2>/dev/null; }; } | cut -d' ' -f2)
    # 0: a terminal with no size set (script(1), some ssh and CI ptys); below 20 the lines cut to
    # the width (scan_fit) would have no room left.
    case $c in '' | 0 | *[!0-9]*) c=80 ;; esac
@@ -1050,22 +1052,66 @@ linux_phoenix_binary() {
 # Linux: the folder for a Phoenix this script installs: --dir, else the one it installed before.
 phoenix_home() { printf '%s' "${dir_arg:-${phx_owned:-${prev_owned:-$owned_default}}}"; }
 
+# A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
+# Python's brotli module: python3's own, or pip installed into the scanner's venv (brotli_python).
+# Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
+has_decoder() {
+   [ -n "$dry_run" ] && [ "${CINDER_TEST_NO_DECODER:-}" = 1 ] && return 1
+   need "$1"
+}
+
 unbrotli_cmd() {
-   if need brotli; then echo "brotli -dc"
-   elif need node; then echo node
+   if has_decoder brotli; then echo "brotli -dc"
+   elif has_decoder node; then echo node
+   elif [ "$os" = linux ] && need python3; then echo python3
    else return 1; fi
 }
+
+# brotli_python: prints a Python that can import brotli: python3, else the venv the scanner uses
+# ($state_dir/venv, which linux.py makes and fills itself later; dry run: one in the temp folder),
+# with brotli pip-installed into it (needs internet once, like the scanner's packages).
+brotli_python() {
+   python3 -c 'import brotli' 2>/dev/null && { printf '%s' python3; return 0; }
+   bp_venv=$state_dir/venv
+   [ -n "$dry_run" ] && bp_venv=$work/venv
+   bp_py=$bp_venv/bin/python
+   if [ ! -x "$bp_py" ]; then
+      echo "setting up a Python venv in $bp_venv for brotli" >&2
+      python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
+   fi
+   if ! "$bp_py" -c 'import brotli' 2>/dev/null; then
+      "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
+         { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
+   fi
+   printf '%s' "$bp_py"
+}
+
+# stdin to stdout through Python's brotli module; fails on a truncated stream.
+PY_UNBROTLI='import sys, brotli
+d = brotli.Decompressor()
+while True:
+    b = sys.stdin.buffer.read(1 << 20)
+    if not b:
+        break
+    sys.stdout.buffer.write(d.process(b))
+sys.exit(0 if d.is_finished() else "the brotli stream ends early")'
 
 # unpack_phoenix PACKAGE DEST: Discord's .distro is a brotli-compressed tar; its app is under files/.
 unpack_phoenix() {
    mkdir -p "$2"
    ok=$work/unbrotli.ok
    rm -f "$ok"
-   if need brotli; then
+   if has_decoder brotli; then
       { brotli -dc <"$1" && : >"$ok"; } | { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
-   else
+   elif has_decoder node; then
       { node -e "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)" <"$1" && : >"$ok"; } |
          { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+   elif [ "$os" = linux ]; then
+      up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
+      vlog "unpack $1 with Python's brotli module ($up_py)"
+      { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+   else
+      echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
    [ -f "$ok" ] || { echo "Discord's package could not be unpacked"; fail_step; return 1; }
 }
@@ -1296,7 +1342,7 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   unbrotli_cmd >/dev/null || die "unpacking Discord's package needs brotli (or node): install it, e.g.
+   unbrotli_cmd >/dev/null || die "unpacking Discord's package needs brotli (or node, or on Linux python3): install it, e.g.
     Debian/Ubuntu: sudo apt install brotli    Fedora: sudo dnf install brotli
     Arch: sudo pacman -S brotli               macOS: brew install brotli"
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
