@@ -64,7 +64,7 @@ async function fetchGiphyResults(path: string, locale: string, limit: number, ex
 }
 
 // The Giphy rendition for the format asked for (media_format). Giphy has webp and mp4 but no webm
-// (mp4 then, as Vencord). Phoenix asks for none and plays tiles as video: mp4.
+// (mp4 then, as Vencord). Phoenix asks for mp4 and plays tiles as video; without a format, mp4 too.
 export function giphyFormat(mediaFormat: string): "webp" | "mp4" | "url" {
     const f = mediaFormat.toLowerCase();
     if (f.includes("webp")) return "webp";
@@ -75,7 +75,9 @@ export function giphyFormat(mediaFormat: string): "webp" | "mp4" | "url" {
 function toDiscordGif(item: GiphyResult, mediaFormat: string): DiscordGif | null {
     const { id, title, url, images } = item;
     const { original, fixed_height, fixed_height_still } = images ?? {};
-    const src = fixed_height?.[giphyFormat(mediaFormat)] ?? fixed_height?.url;
+    const asked = giphyFormat(mediaFormat);
+    const video = asked === "mp4" && !!fixed_height?.mp4;
+    const src = fixed_height?.[asked] ?? fixed_height?.url;
     if (!original?.url || !src) return null;
     return {
         id,
@@ -85,8 +87,8 @@ function toDiscordGif(item: GiphyResult, mediaFormat: string): DiscordGif | null
         src,
         width: Number(fixed_height.width),
         height: Number(fixed_height.height),
-        // Phoenix (no media_format) plays the preview too: the video, as Discord's.
-        preview: mediaFormat ? fixed_height_still?.url ?? original.url : src
+        // A video's preview is the video, as in Discord's answer (Phoenix plays it); else the still.
+        preview: video ? src : fixed_height_still?.url ?? original.url
     };
 }
 
