@@ -109,6 +109,7 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
 }
 
 struct Draw { float b[4]; int slot; float hsla[4]; bool img; };
+constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
 // Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
@@ -233,7 +234,9 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             continue;
         }
         Slot* s = g_slots[slot];
-        float size = min(adv * 0.9f, lh * 0.95f);
+        // Slightly wider than the marker's room and up to the line's height, as Vencord's icons
+        // are bigger than the text around them (message headers: the time's small font).
+        float size = min(adv * kIconOverAdv, lh * kIconOverLine);
         if (s->size > 0) size = min(size, s->size);
         if (size < 4) { i += mlen - 1; continue; }
         Draw& d = out[got];
