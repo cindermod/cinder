@@ -9,7 +9,9 @@
 // "Playing" activity (type 0) while it detects a game, so that is the detector: the presence goes
 // out unchanged. The status setting is changed as in Vencord, through Discord's settings API
 // (PATCH /users/@me/settings-proto/1, PreloadedUserSettings.status.status), so other sessions and
-// Phoenix's own status menu follow. A change waits a few seconds, so a presence that flaps does
+// Phoenix's own status menu follow. The current setting comes from READY and later updates; Phoenix
+// identifies with the settings version it has cached, so READY often leaves the proto out, and
+// then it is fetched (GET /users/@me/settings-proto/1) when first needed. A change waits a few seconds, so a presence that flaps does
 // not send several. Only Phoenix's own "Playing" activity counts: plugins see the presence in
 // folder order, so CustomRPC's is added after this one looks.
 
@@ -24,7 +26,8 @@ const SETTLE_MS = 3000;
 
 let savedStatus: string | null = null;
 let lastStatus: string | null = null;   // the synced status setting, as last seen (null: not known yet)
-let playing = false, timer: any = null;
+let playing = false, timer: any = null, seenPresence = false;
+let fetching: Promise<void> | null = null;
 
 const settings = definePluginSettings({
     statusToSet: {
@@ -97,34 +100,62 @@ function seeStatus(status: string) {
 async function setStatus(status: string) {
     lastStatus = status;
     try {
-        await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings: encodeStatus(status) } });
+        const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings: encodeStatus(status) } });
+        logger.info(`status set to ${status} (HTTP ${r?.status})`);
     } catch (e) {
         logger.error(`Failed to set status ${status}`, e);
     }
 }
 
+// The status setting from Discord's settings API, when READY did not carry it.
+function fetchStatus() {
+    return fetching ??= RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
+        const proto = r?.body?.settings;
+        if (typeof proto !== "string") return logger.info("settings-proto/1 has no settings in it");
+        if (lastStatus === null) seeStatus(statusOf(proto) || "online");   // an update meanwhile wins
+        logger.info(`status setting fetched: ${lastStatus}`);
+    }, e => logger.error("Failed to fetch the status setting", e)).finally(() => { fetching = null; });
+}
+
 // Vencord's RUNNING_GAMES_CHANGE handler, on the detected state once it has settled.
 async function apply() {
     timer = null;
-    const status = lastStatus;
-    if (status === null) return;
+    if (lastStatus === null) {
+        logger.info("status setting not known yet, fetching it");
+        await fetchStatus();
+        if (timer) return;   // the state changed meanwhile: that run decides
+        if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
+    }
+    const status = lastStatus, target = settings.store.statusToSet;
     if (playing) {
-        if (status !== settings.store.statusToSet && status !== "invisible") {
+        if (status === target) logger.info(`playing: already ${status}`);
+        else if (status === "invisible") logger.info("playing: invisible, left alone");
+        else {
+            logger.info(`playing: ${status} -> ${target}`);
             savedStatus = status;
-            await setStatus(settings.store.statusToSet);
+            await setStatus(target);
         }
     } else if (savedStatus) {
         const toRestore = savedStatus;
         savedStatus = null;
-        if (status !== toRestore) await setStatus(toRestore);
-    }
+        if (status !== toRestore) {
+            logger.info(`stopped playing: ${status} -> ${toRestore}`);
+            await setStatus(toRestore);
+        } else logger.info(`stopped playing: already ${status}`);
+    } else logger.info(`stopped playing: nothing to put back (${status})`);
 }
 
-function see(presence: any) {
+function see(presence: any, from: string) {
     if (!presence || !Array.isArray(presence.activities)) return;
     const now = presence.activities.some((a: any) => a?.type === 0);
+    const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
+    if (!seenPresence) {
+        seenPresence = true;
+        logger.info(`first presence (${from}): activity types ${types}`);
+    }
     if (now === playing) return;
     playing = now;
+    logger.info(`${now ? "playing" : "not playing"} (${from}, activity types ${types}); deciding in ${SETTLE_MS / 1000} s`);
     clearTimeout(timer);
     timer = setTimeout(apply, SETTLE_MS);
 }
@@ -138,8 +169,12 @@ export default definePlugin({
 
     flux: {
         READY(e: any) {
-            if (typeof e?.userSettingsProto !== "string") return;
+            if (typeof e?.userSettingsProto !== "string") {
+                logger.info("READY has no userSettingsProto: the status setting is fetched when needed");
+                return;
+            }
             seeStatus(statusOf(e.userSettingsProto) || "online");   // not in it: Discord's default
+            logger.info(`READY: status setting ${lastStatus}`);
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
@@ -147,18 +182,22 @@ export default definePlugin({
             // A partial update leaves out what did not change; a full one leaves out defaults.
             if (status) seeStatus(status);
             else if (!e.partial) seeStatus("online");
+            else return;
+            logger.info(`status setting updated: ${lastStatus}`);
         },
     },
 
     // Only watched: whether Phoenix's presence has a game in it. Nothing is changed.
     gatewaySend: {
-        IDENTIFY(d: any) { see(d?.presence); },
-        PRESENCE_UPDATE(d: any) { see(d); },
+        IDENTIFY(d: any) { see(d?.presence, "IDENTIFY"); },
+        PRESENCE_UPDATE(d: any) { see(d, "op 3"); },
     },
 
     stop() {
         clearTimeout(timer);
         timer = null;
         playing = false;
+        seenPresence = false;
+        lastStatus = null;   // updates are not seen while stopped: fetched again when next needed
     },
 });
