@@ -1,8 +1,9 @@
 /*
  * Cinder port of Vencord's IgnoreActivities (Devs.Nuckyz, Devs.Kylie).
  * Vencord filters the LocalActivityStore; Phoenix has no such store, so this filters the activities
- * in the presence update (gateway op 3) Phoenix sends. Ignored activities still show for you locally.
- * Per-activity toggles from the Registered Games tab are not available: use the ids / names list.
+ * in the presence Phoenix sends (IDENTIFY's and every op 3). Ignored activities still show for you
+ * locally. Per-activity toggles from the Registered Games tab are not available: use the ids / names
+ * list; a Vencord import's toggled-off activities (ignoredActivities) are honoured.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -55,6 +56,12 @@ const settings = definePluginSettings({
         description: "Ignore all competing activities (These are normally special game activities)",
         default: false,
     },
+    // Vencord's list of activities turned off one by one ({ id, name, type }: id is the application
+    // id, or a game's exe path). Cinder has no toggles to fill it yet; it comes with a Vencord import.
+    ignoredActivities: {
+        type: OptionType.CUSTOM,
+        default: [] as { id: string; name?: string; type?: number; }[],
+    },
 });
 
 const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -77,7 +84,16 @@ export function isActivityNotIgnored(a: { type: number; application_id?: string;
     if (a.type === 4) return true;   // custom status is not an activity here
     if (isActivityTypeIgnored(a.type, a.application_id)) return false;
     if (a.name && list(settings.store.ignoredNames).includes(a.name.toLowerCase())) return false;
-    return true;
+    const ignored = settings.store.ignoredActivities;
+    if (!Array.isArray(ignored) || !ignored.length) return true;
+    // As Vencord: a listed application is hidden unless the whitelist names it. A game without an
+    // application id is listed by exe path; Vencord finds that path from the running game of the same
+    // name, Cinder has no running games, so the name is matched instead.
+    if (a.application_id != null) {
+        return !ignored.some(i => i?.id === a.application_id)
+            || (settings.store.listMode === FilterMode.Whitelist && list(settings.store.idsList).includes(a.application_id));
+    }
+    return !(a.name && ignored.some(i => i?.name === a.name && !/^\d+$/.test(i.id ?? "")));
 }
 
 export default definePlugin({
@@ -88,6 +104,13 @@ export default definePlugin({
     settings,
 
     gatewaySend: {
+        // The presence Phoenix connects with (a game already running at start).
+        IDENTIFY(d) {
+            const activities = d?.presence?.activities;
+            if (!Array.isArray(activities)) return;
+            const kept = activities.filter(isActivityNotIgnored);
+            if (kept.length !== activities.length) return { ...d, presence: { ...d.presence, activities: kept } };
+        },
         PRESENCE_UPDATE(d) {
             if (!Array.isArray(d?.activities)) return;
             const kept = d.activities.filter(isActivityNotIgnored);
