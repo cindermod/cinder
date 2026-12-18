@@ -130,6 +130,12 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         onFocus() {}, onBlur() {},
         "aria-label": typeof text === "string" ? text : undefined,
     };
+    // Text-only places (message decorations) gather the tooltips of what they show, for Phoenix's
+    // own tooltip there (cinder.js messageDecoration).
+    if (Array.isArray(C.tipSink) && shouldShow && text != null && text !== "" && text !== false) {
+        const tip = typeof text === "string" || typeof text === "number" ? String(text).trim() : "";
+        if (tip && !C.tipSink.includes(tip)) C.tipSink.push(tip);
+    }
     const child = typeof children === "function" ? children(tipProps) : children ?? null;
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";

@@ -5,7 +5,7 @@
 // returns a node handle): argument 1 is the message id, argument 10 the visible time ("2:41 PM") as a
 // Rust String the builder takes over, argument 17 the full date for its tooltip. The hook replaces
 // argument 10 with "2:41 PM  ·  decoration", allocated with Phoenix's own allocator; the old buffer
-// is freed with Phoenix's dealloc.
+// is freed with Phoenix's dealloc. Tooltips around a decoration are added to argument 17 the same way.
 // Found by probing: the closure body in docs/ui-inject-research.md (0xc025e40) never runs for chat
 // messages on this build, and the 0x88-byte argument 7 is not the time Div (adding a child to it
 // corrupted the heap).
@@ -16,12 +16,15 @@
 #include "core/seh.h"
 #include <atomic>
 #include <cstdint>
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <ctime>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include "MinHook.h"
+#include "core/smolstr.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
@@ -89,6 +92,73 @@ bool read_rstring(u64 p, RString* s, char* text /*257*/) {
 
 std::atomic<int> g_clock{0};   // Phoenix's clock in message headers: 0 not seen yet, 12 or 24
 
+// Plugins' tooltips (Vencord's Tooltip around a decoration) go under the full date in the time's
+// own tooltip, argument 17: a SmolStr (24 bytes, first byte 0..23 inline length with the bytes at
+// +1, 24 a static str and 25 an Arc<str>, each {ptr, len} at +8) that the builder takes over
+// ("Tuesday, December 15, 2026 9:56 AM", an Arc<str>, on 2.0.101652 and 2.0.101321 alike). It is
+// replaced by one made with Phoenix's SmolStr::new and the old one is released. It is only touched
+// when it reads as the full date of the visible time (both hold its "h:mm"), so a builder whose
+// arguments moved keeps its tooltip and Cinder's tooltips are off (logged once).
+std::atomic<bool> g_tip_failed{false};
+
+// "h:mm" (or "hh:mm") in a time text, empty if none.
+std::string clock_of(const char* text, u64 len) {
+    for (u64 i = 0; i + 2 < len; i++) {
+        if (text[i] != ':' || i == 0) continue;
+        if (!isdigit((unsigned char)text[i - 1]) || !isdigit((unsigned char)text[i + 1]) || !isdigit((unsigned char)text[i + 2])) continue;
+        u64 start = i - 1;
+        if (start > 0 && isdigit((unsigned char)text[start - 1])) start--;
+        return std::string(text + start, i + 3 - start);
+    }
+    return std::string();
+}
+
+bool read_smol(u64 p, std::string* out, uint8_t* tag) {
+    SEH_TRY {
+        const uint8_t* b = (const uint8_t*)p;
+        *tag = b[0];
+        if (b[0] < 24) { out->assign((const char*)b + 1, b[0]); return true; }
+        if (b[0] != 24 && b[0] != 25) return false;
+        const uint8_t* ptr = *(const uint8_t* const*)(b + 8);
+        u64 len = *(const u64*)(b + 16);
+        if (!ptr || len > 512) return false;
+        if (b[0] == 25) {
+            u64 strong = *(const u64*)ptr;
+            if (strong == 0 || strong > (1ull << 40)) return false;
+            ptr += 16;
+        }
+        out->assign((const char*)ptr, (size_t)len);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool add_tooltip(u64 time_arg, u64 tip_arg, const std::string& tips) {
+    if (g_tip_failed || tip_arg < 0x10000) return false;
+    RString time;
+    char time_text[257];
+    std::string tip, clock;
+    uint8_t tag = 0xff;
+    if (read_rstring(time_arg, &time, time_text)) clock = clock_of(time_text, time.len);
+    bool ok = read_smol(tip_arg, &tip, &tag);
+    if (!ok || clock.empty() || tip.find(clock) == std::string::npos) {
+        g_tip_failed = true;
+        vp_log("header: the time's tooltip is not where it was (argument 17, first byte %u, read %d), plugin tooltips in "
+               "message headers off", (unsigned)tag, (int)ok);
+        return false;
+    }
+    std::string full = tip + "\n" + tips.substr(0, 1000);
+    uint8_t ours[24] = {};
+    if (!cinder_smolstr_make(ours, full.data(), full.size())) return false;
+    uint8_t old[24];
+    memcpy(old, (const void*)tip_arg, 24);
+    memcpy((void*)tip_arg, ours, 24);
+    cinder_smolstr_drop(old);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3)
+        vp_log("header: %zu plugin tooltip line(s) added to the time's tooltip", (size_t)1 + std::count(tips.begin(), tips.end(), '\n'));
+    return true;
+}
+
 u64 __fastcall time_hook(ARGS20) {
     if (g_failed || !a1 || a10 < 0x10000) return g_orig(PASS20);
     if (!g_clock.load(std::memory_order_relaxed)) {
@@ -101,6 +171,10 @@ u64 __fastcall time_hook(ARGS20) {
         }
     }
     std::string extra = decoration_for(a1);
+    if (extra.empty()) return g_orig(PASS20);
+    std::string tips;
+    if (size_t sep = extra.find('\x1e'); sep != std::string::npos) { tips = extra.substr(sep + 1); extra.resize(sep); }
+    if (!tips.empty()) add_tooltip(a10, a17, tips);
     if (extra.empty()) return g_orig(PASS20);
     RString old;
     char time[257];

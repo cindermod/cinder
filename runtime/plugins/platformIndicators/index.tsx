@@ -18,7 +18,7 @@
 
 // Cinder: Vencord's plugin with its own icons, coloured by status, after the name in the server
 // member list and after the time in message headers (Cinder draws <svg> elements inside text). Not
-// on Phoenix yet: tooltips, profile badges (Phoenix only draws badges with a CDN image), and the
+// on Phoenix yet: tooltips outside message headers (there they go in the time's tooltip), profile badges (Phoenix only draws badges with a CDN image), and the
 // mobile avatar mask patch.
 
 import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";

@@ -1111,9 +1111,16 @@
             const add = (who, fn) => {
                 try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
             };
-            for (const [key, fn] of decorationsFactories) add(key, fn);
-            for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q));
-            return parts.join("  ·  ");
+            // Tooltips in the decorations go after U+001E: Phoenix shows them under the full date in
+            // the time's own tooltip (ui/message_header.cpp).
+            // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
+            const tips = globalThis.__cinder.tipSink = [];
+            try {
+                for (const [key, fn] of decorationsFactories) add(key, fn);
+                for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q));
+            } finally { globalThis.__cinder.tipSink = null; }
+            const text = parts.join("  ·  ");
+            return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
         messageMenu, menuAction, navMenu, openContextMenu,
