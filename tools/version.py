@@ -7,7 +7,7 @@ everything its branch brought in. Each step bumps by its biggest change:
 
     major  a "!" before the colon (feat!: ..., fix(core)!: ...) or a BREAKING CHANGE: footer
     minor  feat
-    patch  fix, perf, revert, plugins
+    patch  fix, perf, revert, plugin (and plugins, its older spelling)
     none   docs, style, refactor, test, build, ci, chore, merges, anything else
 
 A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0).
@@ -49,7 +49,7 @@ def bump_of(message):
     kind = m.group(1)
     if kind == "feat":
         return MINOR
-    if kind in ("fix", "perf", "revert", "plugins"):
+    if kind in ("fix", "perf", "revert", "plugin", "plugins"):
         return PATCH
     return NONE
 
