@@ -663,9 +663,10 @@ are tested through debug commands, not coordinates.
 ## Cinder page: folders and Backup & Restore (platform/mac/backup_mac.mm)
 
 No Phoenix symbols. native_page.cpp's Windows code (ShellExecute, IFileDialog) has `#else` branches
-that call `mac_open_dir(which)` and `mac_backup_start(export)`. The page's "Open Cinder folder",
-"Open user plugins folder" and Backup & Restore rows are now built on both platforms; the status
-line comes from `mac_backup_status()` on the mac. Folders open in Finder (`NSWorkspace openURL:`).
+that call `mac_open_dir(which)` and `mac_backup_start(export)`. The page itself is the same on
+every platform (laid out like Vencord's "Vencord" tab: Quick Actions grid, Settings switches,
+Notifications, Backup & Restore); its styles follow `native_tree_style_ok()` like everything else,
+and the status line comes from `mac_backup_status()` on the mac. Folders open in Finder (`NSWorkspace openURL:`).
 Export uses `NSSavePanel` and import uses `plat::pick_file` (`NSOpenPanel`), both `runModal` in a
 main-queue block after the click, then the same JSON handling as Windows: Cinder backups replace
 settings.json, Vencord backups go through `cinder_import_vencord`. **Checked live**: "Open user
