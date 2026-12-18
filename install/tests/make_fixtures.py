@@ -74,7 +74,9 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 def phoenix_files(osarch, version):
     if osarch.startswith("linux"):
         return {"Discord": (b"#!/bin/sh\nexec \"$(dirname \"$0\")/bin/discord-phoenix\" \"$@\"\n", 0o755),
-                "bin/discord-phoenix": (ELF_X64 + b"fake phoenix " + version.encode(), 0o755),
+                # with the release id real builds carry (install.sh's build id for a foreign Phoenix)
+                "bin/discord-phoenix": (ELF_X64 + b"fake phoenix " + version.encode() +
+                                        b"\0discord-desktop-phoenix@2.0.20261217224052.105+gc0d8104\0", 0o755),
                 "discord-packaging.json": (json.dumps({"version": version}).encode(), 0o644)}
     if osarch.startswith("macos"):
         return {"Discord.app/Contents/Info.plist": (PLIST.format(v=version).encode(), 0o644),
