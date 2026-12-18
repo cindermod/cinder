@@ -16,11 +16,13 @@ import definePlugin from "@utils/types";
 import { ContextMenuApi, Menu, UserStore } from "@webpack/common";
 import { addElementContextMenu, removeElementContextMenu } from "cinder/ui";
 
+// Outside a server the item is still there, disabled (Vencord: disabled={getGuildId() == null}).
 function viewServerProfileItem() {
     const me = UserStore.getCurrentUser();
     const channel = getCurrentChannel();
     const guildId = channel?.guild_id ?? channel?.getGuildId?.();
-    if (!me || !guildId) return null;
+    if (!me) return null;
+    if (!guildId) return <Menu.MenuItem id="vc-ap-view-alternate-popout" label="View Server Profile" disabled action={() => { }} />;
     return (
         <Menu.MenuItem
             id="vc-ap-view-alternate-popout"
@@ -34,7 +36,7 @@ function viewServerProfileItem() {
 
 function openAccountPanelContextMenu(event: any) {
     const item = viewServerProfileItem();
-    if (!item) return;   // not in a server: Vencord shows the item disabled
+    if (!item) return;
     ContextMenuApi.openContextMenu(event, () => <Menu.Menu navId="vc-ap-server-profile" onClose={() => { }}>{item}</Menu.Menu>);
 }
 
@@ -51,8 +53,9 @@ export default definePlugin({
         "user-profile-actions"(children, { user }) {
             const me = UserStore.getCurrentUser();
             if (!user || !me || user.id !== me.id) return;
+            // Cinder's extra copy here (not in Vencord) only shows inside a server.
             const item = viewServerProfileItem();
-            if (item) children.push(item);
+            if (item && !item.props?.disabled) children.push(item);
         },
     },
 });
