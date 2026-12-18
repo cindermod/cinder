@@ -1,0 +1,40 @@
+# Commit and PR titles follow CONTRIBUTING.md: Conventional Commits, and
+# "plugins(PluginName): ..." for plugin work. Checked by tools/commit-title.mjs.
+name: Commit titles
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  titles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: node tools/commit-title.mjs "$TITLE"
+      - name: Commits in the PR
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node tools/commit-title.mjs --range "$BASE..$HEAD"
+      - name: Commits pushed to main
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: node tools/commit-title.mjs --range "$BEFORE..$AFTER"

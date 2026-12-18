@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Checks commit titles (and PR titles) against Cinder's style: Conventional Commits, plus
+// "plugins(PluginName): ..." for plugin work. See CONTRIBUTING.md.
+//
+//   node tools/commit-title.mjs "fix(mac): keep the symbol map"     check one title
+//   node tools/commit-title.mjs --file .git/COMMIT_EDITMSG           check a message file (commit-msg hook)
+//   node tools/commit-title.mjs --range origin/main..HEAD            check every commit in a range
+//
+// Exits 1 and prints what is wrong when a title does not match.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// The Conventional Commits types (as in @commitlint/config-conventional), plus Cinder's "plugins".
+export const TYPES = ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert", "plugins"];
+const MAX_LENGTH = 100;
+
+// Plugin names as plugins declare them (definePlugin's name), for a hint on a misspelt scope.
+function pluginNames() {
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "runtime", "plugins");
+    const names = new Set();
+    let dirs = [];
+    try { dirs = fs.readdirSync(root); } catch { return names; }
+    for (const d of dirs) {
+        for (const f of ["index.ts", "index.tsx", "index.js", "index.jsx"]) {
+            let text;
+            try { text = fs.readFileSync(path.join(root, d, f), "utf8"); } catch { continue; }
+            const m = text.match(/\bname:\s*["'`]([^"'`]+)["'`]/);
+            if (m) names.add(m[1]);
+            break;
+        }
+    }
+    return names;
+}
+
+// Titles git or GitHub write themselves, left as they are.
+function exempt(title) {
+    return /^Merge (pull request|branch|remote-tracking branch|tag|commit) /.test(title)
+        || /^Revert ".*"$/.test(title)
+        || /^(fixup|squash|amend)! /.test(title);
+}
+
+// Returns a list of problems (empty when the title is fine) and warnings.
+export function checkTitle(title, known = null) {
+    const problems = [], warnings = [];
+    if (exempt(title)) return { problems, warnings };
+    const m = title.match(/^([a-z]+)(?:\(([^()]*)\))?(!)?: (.*)$/);
+    if (!m) {
+        problems.push('not "type(scope): subject" or "type: subject"');
+        return { problems, warnings };
+    }
+    const [, type, scope, , subject] = m;
+    if (type === "plugin") problems.push('the type is "plugins": "plugins(PluginName): ..."');
+    else if (!TYPES.includes(type)) problems.push(`unknown type "${type}" (one of: ${TYPES.join(", ")})`);
+    if (type === "plugin") return { problems, warnings };
+    if (scope !== undefined && !scope.trim()) problems.push("empty scope: leave out the parentheses");
+    if (type === "plugins") {
+        if (scope === undefined) problems.push('plugins needs the plugin\'s name: "plugins(PluginName): ..."');
+        else {
+            const names = scope.split(",").map(s => s.trim());
+            for (const n of names) {
+                if (!/^[A-Z][A-Za-z0-9]*$/.test(n)) problems.push(`"${n}": use the plugin's name as it is declared, e.g. ShowAllMessageButtons`);
+                else if (known && known.size && !known.has(n)) warnings.push(`"${n}" is not a plugin in runtime/plugins (fine if the commit removes or renames it)`);
+            }
+        }
+    } else if (scope !== undefined && scope.trim() && !/^[a-z0-9][a-z0-9._/-]*(, ?[a-z0-9][a-z0-9._/-]*)*$/.test(scope)) {
+        problems.push(`scope "${scope}": lowercase, e.g. mac, linux, windows, core, installer, patcher, settings (plugin work: "plugins(PluginName)")`);
+    }
+    if (!subject.trim()) problems.push("empty subject");
+    else {
+        if (/^\s|\s$/.test(subject)) problems.push("subject starts or ends with a space");
+        if (/\.$/.test(subject) && !/\.\.\.$/.test(subject)) problems.push("subject ends with a full stop");
+        // Lowercase first word, unless it is a name or identifier (RestAPI, IDENTIFY, ws_buffer, 2.0.101652...).
+        const first = subject.split(/\s/)[0];
+        if (/^[A-Z][a-z]+[,:;]?$/.test(first)) problems.push(`subject starts with "${first}": start lowercase (imperative: "add", "fix", "keep"...)`);
+    }
+    if (title.length > MAX_LENGTH) problems.push(`${title.length} characters, at most ${MAX_LENGTH}`);
+    return { problems, warnings };
+}
+
+function report(label, title, known) {
+    const { problems, warnings } = checkTitle(title, known);
+    for (const w of warnings) process.stderr.write(`warning: ${label}: ${w}\n`);
+    if (!problems.length) return true;
+    process.stderr.write(`${label}: "${title}"\n${problems.map(p => `  - ${p}\n`).join("")}`);
+    return false;
+}
+
+const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
+  types: ${TYPES.join(", ")}
+  plugin work: plugins(PluginName): subject   e.g. plugins(ShowAllMessageButtons): show the delete button
+  other scopes are lowercase and optional: fix(mac): ..., feat(installer): ..., docs: ...
+  breaking change: feat(core)!: ...
+See CONTRIBUTING.md.
+`;
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const args = process.argv.slice(2);
+    const known = pluginNames();
+    let ok = true;
+    if (args[0] === "--file") {
+        const text = fs.readFileSync(args[1], "utf8");
+        const title = text.split(/\r?\n/).find(l => l.trim() && !l.startsWith("#")) ?? "";
+        ok = report("commit title", title.trimEnd(), known);
+    } else if (args[0] === "--range") {
+        const out = execFileSync("git", ["log", "--format=%H %s", args[1]], { encoding: "utf8" });
+        for (const line of out.split("\n").filter(Boolean)) {
+            const sha = line.slice(0, 40), title = line.slice(41);
+            ok = report(`commit ${sha.slice(0, 7)}`, title, known) && ok;
+        }
+    } else if (args.length) {
+        ok = report("title", args.join(" "), known);
+    } else {
+        process.stdout.write(HELP);
+        process.exit(0);
+    }
+    if (!ok) { process.stderr.write("\n" + HELP); process.exit(1); }
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Checks the commit title against CONTRIBUTING.md's style. Turn on once per clone:
+#   git config core.hooksPath .githooks
+exec node "$(git rev-parse --show-toplevel)/tools/commit-title.mjs" --file "$1"
