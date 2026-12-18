@@ -502,8 +502,9 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 }
 
 // __native.decodeImage(bytes): decodes a PNG, JPEG, GIF (first frame), BMP or TIFF with Windows
-// Imaging Component into { width, height, data } (data: ArrayBuffer of RGBA, straight alpha), or
-// null. Up to 4096x4096. Synchronous; for small images (avatars, emoji, stickers).
+// Imaging Component (Linux: PNG, JPEG, GIF, BMP, and WebP with the system's libwebp; see
+// platform/linux/image.cpp) into { width, height, data } (data: ArrayBuffer of RGBA, straight
+// alpha), or null. Up to 4096x4096. Synchronous; for small images (avatars, emoji, stickers).
 JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_NULL;
     std::string bytes = arg_bytes(ctx, argv[0]);

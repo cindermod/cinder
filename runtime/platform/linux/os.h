@@ -13,7 +13,8 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
                             std::string& error);
 // Whether Phoenix's window has the keyboard focus. Unknown on Linux for now: false.
 bool os_app_focused();
-// Image bytes to straight-alpha RGBA. Not available on Linux yet: false.
+// Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
+// RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
 // Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload; stdin gets `input`
 // when given. Returns false if it could not start.

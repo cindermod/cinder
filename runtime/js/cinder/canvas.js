@@ -1,5 +1,6 @@
 // A small 2D canvas for plugins (Phoenix has no DOM, so no <canvas>): enough for what Vencord's
-// image plugins draw. loadImage() decodes PNG, JPEG, GIF (first frame) or BMP with Windows (WIC).
+// image plugins draw. loadImage() decodes PNG, JPEG, GIF (first frame) or BMP (Windows: WIC;
+// Linux: stb_image, and WebP with libwebp when installed).
 //
 //   const img = await loadImage("https://cdn.discordapp.com/avatars/.../x.png?size=256");
 //   const c = new Canvas(128, 128);
