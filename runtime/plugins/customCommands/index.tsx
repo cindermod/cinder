@@ -1,0 +1,333 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Cinder port of Vencord's CustomCommands (Devs.Ven, Devs.Luna), formerly MessageTags.
+ * Tags are stored as Vencord stores them (tagsList: { [name]: { name, message } }), so a Vencord
+ * settings import keeps them; each tag is a command with an option per {{argument = default}} and
+ * an "ephemeral" option, and /tags creates, lists and deletes them. What Phoenix changes:
+ * - commands run when typed in full ("/greet user:@Clyde mood:sad", see @api/Commands); Phoenix's
+ *   command picker does not list them
+ * - the response is not sent as a reply: Phoenix keeps its reply state to itself
+ * - the response field is one line: write \n for a new line (Vencord turns \n into one too)
+ */
+
+import { findOption, registerCommand, sendBotMessage, unregisterCommand } from "@api/Commands";
+import { definePluginSettings, migratePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Card } from "@components/Card";
+import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
+import { Margins } from "@components/margins";
+import { Paragraph } from "@components/Paragraph";
+import { Devs } from "@utils/constants";
+import { sendMessage } from "@utils/discord";
+import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import definePlugin, { OptionType } from "@utils/types";
+import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
+import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, TextInput, useState } from "@webpack/common";
+
+export interface Tag {
+    name: string;
+    message: string;
+}
+
+// ---- settings.ts --------------------------------------------------------------------------------
+export const settings = definePluginSettings({
+    tagsList: {
+        type: OptionType.CUSTOM,
+        default: {} as Record<string, Tag>,
+    },
+    tagComponent: {
+        type: OptionType.COMPONENT,
+        component: () => <SettingsTagList />
+    }
+});
+
+export function getTags() {
+    return Object.values(settings.store.tagsList) as Tag[];
+}
+
+export function getTag(name: string) {
+    return settings.store.tagsList[name] as Tag | undefined;
+}
+
+export function addTag(tag: Tag) {
+    unregisterCommand(tag.name);
+
+    settings.store.tagsList[tag.name] = tag;
+    registerTagCommand(tag);
+}
+
+export function removeTag(name: string) {
+    delete settings.store.tagsList[name];
+    unregisterCommand(name);
+}
+
+// ---- index.ts -----------------------------------------------------------------------------------
+const ArgumentRegex = /{{(.+?)}}/g;
+
+export function parseTagArguments(message: string) {
+    const args = [] as { name: string, defaultValue: string | null; }[];
+
+    for (const [, value] of message.matchAll(ArgumentRegex)) {
+        const [name, defaultValue] = value.split("=").map(s => s.trim());
+
+        if (!name) continue;
+        if (args.some(arg => arg.name === name)) continue;
+
+        args.push({ name: name.toLowerCase(), defaultValue: defaultValue ?? null });
+    }
+
+    return args;
+}
+
+export function registerTagCommand(tag: Tag) {
+    const tagArguments = parseTagArguments(tag.message);
+
+    registerCommand({
+        name: tag.name,
+        description: tag.name,
+        inputType: ApplicationCommandInputType.BUILT_IN,
+        options: [
+            ...tagArguments.map(arg => ({
+                name: arg.name,
+                description: arg.name,
+                type: ApplicationCommandOptionType.STRING,
+                required: arg.defaultValue === null
+            })),
+            {
+                name: "ephemeral",
+                description: "Whether the response should only be visible to you",
+                type: ApplicationCommandOptionType.BOOLEAN,
+                required: false
+            }
+        ],
+
+        execute: async (args, { channel }) => {
+            const ephemeral = findOption(args, "ephemeral", false);
+
+            const response = tag.message
+                .replace(ArgumentRegex, (fullMatch, value: string) => {
+                    const [argName, defaultValue] = value.split("=").map(s => s.trim());
+                    return findOption(args, argName, null) ?? defaultValue ?? fullMatch;
+                })
+                .replaceAll("\\n", "\n");
+
+            const doSend = ephemeral ? sendBotMessage : sendMessage;
+            doSend(channel.id, { content: response }, false, MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id)));
+            FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId: channel.id });
+        },
+    }, "CustomCommands");
+}
+
+// ---- CreateTagModal.tsx -------------------------------------------------------------------------
+export function openCreateTagModal(initialValue: Tag = { name: "", message: "" }) {
+    openModal(modalProps => (
+        <CreateTagDialog initialValue={initialValue} modalProps={modalProps} />
+    ));
+}
+
+const EXAMPLE_RESPONSE = "Hello {{user}}! I am feeling {{mood = great}}.";
+
+function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; modalProps: { onClose(): void; }; }) {
+    const [name, setName] = useState(initialValue.name);
+    // Vencord shows saved "\n" as new lines; Phoenix's field is one line, so they stay "\n" here.
+    const [message, setMessage] = useState(initialValue.message);
+    const [showGuide, setShowGuide] = useState(false);
+
+    const isEdit = Boolean(initialValue.name);
+
+    const detectedArguments = parseTagArguments(message);
+    const hasReservedEphemeral = detectedArguments.some(arg => arg.name === "ephemeral");
+    const nameAlreadyExists = name !== initialValue.name && getTag(name);
+
+    const notice = hasReservedEphemeral
+        ? 'The argument name "ephemeral" is reserved and cannot be used.'
+        : nameAlreadyExists
+            ? `A tag with the name "${name}" already exists and will be overwritten.`
+            : undefined;
+
+    const disabled = !name || !message || hasReservedEphemeral;
+    const save = () => {
+        if (isEdit && initialValue.name !== name) {
+            removeTag(initialValue.name);
+        }
+
+        const tag = { name, message };
+        addTag(tag);
+        modalProps.onClose();
+    };
+
+    return (
+        <ModalRoot {...modalProps} size={ModalSize.MEDIUM}>
+            <ModalHeader>
+                <Flex flexDirection="column" gap={4}>
+                    <Heading tag="h2">{isEdit ? "Edit Tag" : "Create New Tag"}</Heading>
+                    <Paragraph>{isEdit ? "Edit your custom command." : "Create a new tag which will be registered as a slash command."}</Paragraph>
+                </Flex>
+            </ModalHeader>
+            <ModalContent>
+                <Flex flexDirection="column" gap={12}>
+                    {notice && <Paragraph style={{ color: "var(--text-danger, #f23f43)" }}>{notice}</Paragraph>}
+
+                    <section>
+                        <Heading className={Margins.bottom8}>Name</Heading>
+                        <TextInput id="cc-tag-name" value={name} onChange={setName} placeholder="greet" />
+                    </section>
+
+                    <section>
+                        <Heading className={Margins.bottom8}>Response</Heading>
+                        <TextArea id="cc-tag-message" value={message} onChange={setMessage} placeholder={EXAMPLE_RESPONSE} />
+                    </section>
+
+                    {detectedArguments.length > 0 && (
+                        <section>
+                            <Heading className={Margins.bottom8}>Detected Arguments</Heading>
+                            {detectedArguments.map(arg => (
+                                <Paragraph key={arg.name}>
+                                    {`— ${arg.name}${arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}`}
+                                </Paragraph>
+                            ))}
+                        </section>
+                    )}
+
+                    <Paragraph style={{ color: "var(--text-muted, #949ba4)" }} onClick={() => setShowGuide(v => !v)}>
+                        {`ⓘ View Arguments guide ${showGuide ? "▴" : "▾"}`}
+                    </Paragraph>
+                    {showGuide && (
+                        <Flex flexDirection="column" gap={12}>
+                            <Paragraph>
+                                {"Your response can include variables wrapped in double curly braces which will become command arguments, for example `Hello {{user}}`."}
+                            </Paragraph>
+                            <Paragraph>
+                                {"You can specify arguments with default values by using an equals sign, for example `Hello {{user = pal}}`."}
+                            </Paragraph>
+                            <Paragraph>{`Example Command response: ${EXAMPLE_RESPONSE}`}</Paragraph>
+                            <Paragraph>{"Example usage: /greet user:@Clyde"}</Paragraph>
+                            <Paragraph>{"Example output: Hello @Clyde! I am feeling great."}</Paragraph>
+                        </Flex>
+                    )}
+                </Flex>
+            </ModalContent>
+            <ModalFooter>
+                <Button variant="secondary" onClick={modalProps.onClose}>Cancel</Button>
+                <Button variant="primary" disabled={disabled} onClick={disabled ? undefined : save}>{isEdit ? "Save" : "Create"}</Button>
+            </ModalFooter>
+        </ModalRoot>
+    );
+}
+
+// ---- SettingsTagList.tsx ------------------------------------------------------------------------
+export function SettingsTagList() {
+    const tags = getTags();
+
+    return (
+        <section className={Margins.top8}>
+            <Heading tag="h4">Registered Tags</Heading>
+            <Flex flexDirection="column" gap="0.5em" className={Margins.top8}>
+                {tags.map(tag => (
+                    <Card key={tag.name}>
+                        <Flex alignItems="center" gap={8}>
+                            <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
+                            <Button variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
+                            <Button variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
+                        </Flex>
+                    </Card>
+                ))}
+                <Button onClick={() => openCreateTagModal()}>Create Tag</Button>
+            </Flex>
+        </section>
+    );
+}
+
+migratePluginSettings("CustomCommands", "MessageTags");
+export default definePlugin({
+    name: "CustomCommands",
+    description: "Allows you to create custom slash commands / tags",
+    searchTerms: ["MessageTags"],
+    authors: [Devs.Ven, Devs.Luna,],
+    tags: ["Commands", "Customisation", "Utility"],
+    settings,
+
+    start() {
+        getTags().forEach(registerTagCommand);
+    },
+
+    stop() {
+        getTags().forEach(tag => unregisterCommand(tag.name));
+    },
+
+    commands: [
+        {
+            name: "tags",
+            description: "Manage all custom commands",
+            inputType: ApplicationCommandInputType.BUILT_IN,
+            options: [
+                {
+                    name: "create",
+                    description: "Create a new tag",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                },
+                {
+                    name: "list",
+                    description: "List all your tags",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                    options: []
+                },
+                {
+                    name: "delete",
+                    description: "Remove a tag by name",
+                    type: ApplicationCommandOptionType.SUB_COMMAND,
+                    options: [
+                        {
+                            name: "tag-name",
+                            description: "The name of the tag",
+                            type: ApplicationCommandOptionType.STRING,
+                            required: true
+                        }
+                    ]
+                },
+            ],
+
+            async execute(args, ctx) {
+                switch (args[0].name) {
+                    case "create": {
+                        openCreateTagModal();
+                        break;
+                    }
+
+                    case "delete": {
+                        const name: string = findOption(args[0].options, "tag-name", "");
+
+                        if (!getTag(name))
+                            return sendBotMessage(ctx.channel.id, {
+                                content: `A Tag with the name **${name}** does not exist!`
+                            });
+
+                        removeTag(name);
+
+                        sendBotMessage(ctx.channel.id, {
+                            content: `Successfully deleted the tag **${name}**!`
+                        });
+
+                        break;
+                    }
+
+                    case "list": {
+                        const content = getTags()
+                            .map(tag => `\`${tag.name}\`: ${tag.message.slice(0, 72).replaceAll("\\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
+                            .join("\n");
+
+                        sendBotMessage(ctx.channel.id, {
+                            content: content || "Woops! There are no tags yet, use `/tags create` to create one!",
+                        });
+
+                        break;
+                    }
+                }
+            }
+        }
+    ]
+});
