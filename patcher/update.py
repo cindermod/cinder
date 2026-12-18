@@ -134,7 +134,8 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
 
     def copy(s, d):
         size = os.path.getsize(s)
-        step(80 + 15 * copied[0] // total, f"Copying {os.path.basename(s)} ({mb(copied[0])} of {mb(total)})")
+        # the amounts first: a long file name may be cut off at the window's edge
+        step(80 + 15 * copied[0] // total, f"Copying Discord: {mb(copied[0])} of {mb(total)} ({os.path.basename(s)})")
         r = shutil.copy2(s, d)
         copied[0] += size
         return r

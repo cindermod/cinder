@@ -3,9 +3,10 @@ Windows patcher (update.py) and the mac launcher (cinder_mac.py) both read it.
 
 DESCRIPTIONS names, for every symbol declared in cinder_symbols.py, the part of Discord its finder
 locates; the window shows "Locating <description> (i of n)". PATCHES does the same for the binary
-patches ("Patching: <text>"). Both windows are narrow (the mac step label is ~390 px of 13 pt text,
-the Windows one 52 characters wide), so a whole line stays within MAX_LINE characters: keep a
-description to 34 at most. patcher/tests/test_progress_text.py checks that every declared symbol has
+patches ("Patching: <text>"). Both windows are narrow: the mac step label is ~390 px of 13 pt text
+(it cuts a longer line with "..."), the Windows one (launcher/cinder.py) 52 widths of "0", which
+holds about 56 characters of ordinary text and cuts the rest off. So a whole line stays within
+MAX_LINE characters: keep a description to 34 at most. patcher/tests/test_progress_text.py checks that every declared symbol has
 one and that every line fits.
 
 A name with no entry still shows: the generated pattern helpers (cinder_symbols.is_pattern_helper)
@@ -27,7 +28,7 @@ DESCRIPTIONS = {
     "gateway_decode": "the live event decoder",
     "gateway_on_message": "the handler for incoming events",
     "gateway_decode_text": "the live event text decoder",
-    "gateway_poll": "the live connection's receive loop",
+    "gateway_poll": "the live connection's main loop",
     "gateway_ws_next": "the live connection's next message",
     "gateway_utf8_got": "the live event text check, part 1",
     "gateway_utf8_ret_a": "the live event text check, part 2",
@@ -48,8 +49,8 @@ DESCRIPTIONS = {
     "text_paint": "the code that draws text",
     "wrapped_line_paint": "the code that draws wrapped lines",
     "shaped_line_paint": "the code that draws a line of text",
-    "shaped_line_paint_runs": "the code that colours text",
-    "rich_text_glyph_runs": "the chat message text layout",
+    "shaped_line_paint_runs": "the code that draws styled text",
+    "rich_text_glyph_runs": "the formatted text painter",
     "icon_names": "Discord's list of icons",
     # Message context menu
     "message_menu_item": "the message right-click menu",
@@ -137,7 +138,7 @@ DESCRIPTIONS = {
     "ui_site_chatbar_apps": "the chat bar's apps button",
     "ui_site_chatbar_send": "the chat bar's send button",
     "ui_site_settings_footer": "the settings footer",
-    "footer_copy_text": "the settings footer's copy text",
+    "footer_copy_text": "the footer's copied version text",
     "footer_version_child_call": "the footer version line, part 1",
     "footer_version_child": "the footer version line, part 2",
     "footer_text_new": "the footer text maker",
@@ -204,10 +205,10 @@ DESCRIPTIONS = {
     "menu_guild_items_push": "the add-a-server-menu-item helper",
     "menu_guild_items_grow": "the server menu growth helper",
     "menu_emoji_build": "the emoji right-click menu",
-    "menu_chain_item_new": "the chained menu item maker",
-    "menu_chain_icon": "the menu item icon setter",
-    "menu_chain_set_click": "the menu item click setter",
-    "menu_chain_push": "the chained add-menu-item helper",
+    "menu_chain_item_new": "the emoji menu item maker",
+    "menu_chain_icon": "the emoji menu item icon",
+    "menu_chain_set_click": "the emoji menu click setter",
+    "menu_chain_push": "the add-an-emoji-menu-item helper",
     "menu_role_item": "the role menu item",
     "menu_role_open": "the role menu opener",
     "menu_profile_actions_build": "the profile actions menu",
@@ -223,7 +224,7 @@ DESCRIPTIONS = {
     "volume_slider_call_ret": "the user volume slider",
     "char_counter_state": "the character counter",
     "char_counter_render": "the character counter display",
-    "char_counter_props": "the character counter settings",
+    "char_counter_props": "the character limit check",
     "hover_bar_render": "the message hover buttons",
     "relative_time_bucket": "the timestamp rounding",
     "profile_roles_count": "the profile role count",
