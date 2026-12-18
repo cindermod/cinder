@@ -14,4 +14,9 @@ FIELDS = {
     'reply_author_name_len': {'pattern': ['mov qword ptr m, r', 'mov r, qword ptr m', 'mov qword ptr m, r', 'mov r, byte ptr m', 'mov byte ptr m, r', 'mov byte ptr m, r'], 'at': 2, 'what': 'disp', 'value': 280, 'func': 'reply_quote'},
     'hover_bar_extra_kinds': {'pattern': ['mov qword ptr m, r', 'mov r, qword ptr m', 'mov r, qword ptr m'], 'at': 1, 'what': 'disp', 'value': 32, 'func': 'hover_bar_render'},
     'hover_bar_delete_only': {'pattern': ['mov byte ptr m, r', 'cmp byte ptr m, i', 'je i'], 'at': 1, 'what': 'disp', 'value': 76, 'func': 'hover_bar_render'},
+    'char_counter_remaining': {'pattern': ['jne i', 'mov r, qword ptr m', 'test r, r'], 'at': 1, 'what': 'disp', 'value': 8, 'func': 'char_counter_render'},
+    'char_counter_max': {'pattern': ['mov r, qword ptr m', 'movq r, r'], 'at': 0, 'what': 'disp', 'value': 48, 'func': 'char_counter_render'},
+    'char_counter_count': {'pattern': ['sub r, qword ptr m'], 'at': 0, 'what': 'disp', 'value': 56, 'func': 'char_counter_render'},
+    'char_counter_flair': {'pattern': ['cmp byte ptr m, i'], 'at': 0, 'what': 'disp', 'value': 64, 'func': 'char_counter_render'},
+    'char_counter_upsell': {'pattern': ['mov byte ptr m, r', 'movups xmmword ptr m, r'], 'at': 0, 'what': 'disp', 'value': 40, 'func': 'char_counter_props'},
 }

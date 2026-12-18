@@ -50,6 +50,13 @@ ANCHORS = {
     # cap before, len after) and the delete-only flag
     "hover_bar_extra_kinds": ("hover_bar_render", 0xa11fdbd, "disp"),   # mov rax, [rsi + 0x20]
     "hover_bar_delete_only": ("hover_bar_render", 0xa11fd74, "disp"),   # cmp byte ptr [rcx + 0x4c], 0
+    # CharacterCounter: the counter props as counter_render reads them
+    "char_counter_remaining": ("char_counter_render", 0x670237b, "disp"),  # mov r14, [rsi + 8]
+    "char_counter_max": ("char_counter_render", 0x67026aa, "disp"),     # mov r15, [rsi + 0x30]
+    "char_counter_count": ("char_counter_render", 0x6702834, "disp"),   # sub r15, [rsi + 0x38]
+    "char_counter_flair": ("char_counter_render", 0x670267e, "disp"),   # cmp byte ptr [rsi + 0x40], 0
+    # ... and its upsell state byte, written only by counter_props (0xff: none)
+    "char_counter_upsell": ("char_counter_props", 0xbdc9c95, "disp"),  # mov byte ptr [rbx + 0x28], sil
 }
 
 MAX_WINDOW = 12
@@ -65,6 +72,14 @@ ALT_WINDOWS = {
     # (7 instructions: the 3 around the lea alone also match an unrelated site on 2.0.101321)
     "channel_item_name": [{"pattern": ["mov r, i", "jmp i", "xor r, r", "lea r, m", "cmp byte ptr m, i", "je i",
                                        "mov r, qword ptr m"], "at": 3, "what": "disp"}],
+    # 2.0.101652: the lone `cmp byte ptr [rsi + 0x40], 0` fits 5 compares there; with the Nitro
+    # line's string set up after it (`mov qword ptr [rcx + 8], 0x3e`), as on 2.0.101321
+    "char_counter_flair": [{"pattern": ["mov r, r", "mov qword ptr m, r", "cmp byte ptr m, i", "je i", "lea r, m",
+                                        "lea r, m", "mov qword ptr m, r", "mov qword ptr m, i"], "at": 2, "what": "disp"}],
+    # 2.0.101652: counter_state inlined, the props stored field by field
+    "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
+                                         "mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r"],
+                             "at": 2, "what": "disp"}],
 }
 
 _MEM = re.compile(r"\[[^\]]*\]")
