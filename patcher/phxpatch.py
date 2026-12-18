@@ -3234,6 +3234,86 @@ def sym_composer_plus_clicked(img):
     return hits.pop()
 
 
+def _volume_items(img):
+    """The user context menu's volume item builders: the functions keying their item
+    "user-volume" ("User Volume" / "Stream Volume"). 0x52e9e00 on 2.0.101321, 0x58d6820 on
+    2.0.101652 (each with a voice panel copy that has no slider of its own)."""
+    cache = img.__dict__.setdefault("_volume_items", None)
+    if cache is None:
+        cache = img.__dict__["_volume_items"] = sorted(b for b, _ in funcs_referencing(img, "user-volume"))
+    return cache
+
+
+def _rip_float(img, ins, fmt):
+    import struct
+    t = rip_target(ins)
+    if t is None:
+        return None
+    try:
+        off = img.rva_to_off(t)
+    except PatchError:
+        return None
+    n = struct.calcsize(fmt)
+    return struct.unpack(fmt, bytes(img.data[off:off + n]))[0]
+
+
+def sym_volume_to_slider_position(img):
+    """VolumeBooster: the volume slider's curve, position(f32 volume) -> f32: below 100%
+    100 * (v/100)^(1/2.8), above 100 * (1 + 20*log10(v/100)/6), capped at 200 (+6 dB). The small
+    callee of a volume item builder (_volume_items) whose constants are those: divsd by 6.0,
+    mulsd by 20.0, minsd with 200.0. 0x8380e5f on 2.0.101321, 0x8f08c1b on 2.0.101652 (an extra
+    `xorps xmm0, xmm0` there breaks the pattern)."""
+    hits = set()
+    for item in _volume_items(img):
+        for t in _callees(img, item):
+            try:
+                b, e = img.func_of(t)
+            except PatchError:
+                continue
+            if b != t or e - b > 0x100:
+                continue
+            consts = {(x.mnemonic, _rip_float(img, x, "<d")) for x in img.disasm(b, e) if rip_target(x) is not None}
+            if {("divsd", 6.0), ("mulsd", 20.0), ("minsd", 200.0)} <= consts:
+                hits.add(t)
+    if len(hits) != 1:
+        raise PatchError(f"volume_to_slider_position: expected 1 volume curve, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
+def sym_volume_slider_call_ret(img):
+    """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
+    the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
+    volume item builder (_volume_items) or one of its callees (the slider builder): 0x50eda50 on
+    2.0.101321 (in 0x50ed972), 0x574bc7f on 2.0.101652 (in 0x574bba7). VolumeBooster raises the max
+    for that call only."""
+    slider = _symbol_any(img, "slider_new")
+    funcs = set()
+    for item in _volume_items(img):
+        funcs.add(item)
+        funcs |= _callees(img, item)
+    hits = set()
+    for f in sorted(funcs):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            continue
+        if b != f:
+            continue
+        ins = list(img.disasm(b, e))
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x") or int(x.op_str, 16) != slider:
+                continue
+            before = ins[max(0, k - 4):k]
+            zero_min = any(y.mnemonic == "xorps" and y.op_str == "xmm1, xmm1" for y in before)
+            max_200 = any(y.mnemonic == "movss" and y.op_str.startswith("xmm2, dword ptr [rip")
+                          and _rip_float(img, y, "<f") == 200.0 for y in before)
+            if zero_min and max_200:
+                hits.add(x.address + x.size)
+    if len(hits) != 1:
+        raise PatchError(f"volume_slider_call_ret: expected 1 slider_new(0, 200) call, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3304,6 +3384,7 @@ NATIVE_FALLBACKS = {
     "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
     "dm_sort_key": lambda img: _dm_order(img)["key"],
     "composer_plus_clicked": sym_composer_plus_clicked,
+    "volume_to_slider_position": sym_volume_to_slider_position,
 }
 
 
@@ -3394,6 +3475,7 @@ SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
 # CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
+SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 
 
 def _workspace_hooks(img):

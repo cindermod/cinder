@@ -83,9 +83,11 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
   into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
   "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
   jumps to it.
-
-VolumeBooster still waits for its functions (`volume_to_slider_position`, and the slider call's
-return address), not for offsets.
+- VolumeBooster: no offsets. Both its places are found from the user menu's volume item (the
+  function keying "user-volume"): `volume_to_slider_position` is its small callee with the
+  curve's constants (6.0, 20.0, cap 200.0; an extra `xorps` on 2.0.101652 broke the pattern), and
+  `volume_slider_call_ret` follows its one `slider_new` call with min 0 and max 200.0 (it was a
+  hard-coded 2.0.101321 address before).
 
 `patcher/fields.py` finds offsets like functions: an anchor is an instruction in a known function
 that uses the offset; it becomes a window of instructions around it with registers,
