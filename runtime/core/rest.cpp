@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -48,6 +49,7 @@ uint32_t g_future_size = 0;
 
 std::atomic<bool> g_ready{false};         // symbols found
 std::atomic<bool> g_broken{false};        // a request faulted: no more requests this session
+bool g_get_only = false;                  // CINDER_REST_GET_ONLY=1: Cinder's own requests are GET only (testing)
 Handle g_handle = {2, nullptr};           // captured once, one strong ref kept forever
 std::atomic<void*> g_client{nullptr};     // ArcInner<ClientInner>*, one strong ref kept forever
 void* g_client_slot = nullptr;            // what rest_request reads through &Client
@@ -57,6 +59,7 @@ struct Job {
     int method;
     std::string path, body;
     RestDone done;
+    std::string content_type;   // "" for JSON; read by Phoenix while the request runs
 };
 // Never freed: a detached thread still waits on the condition variable when the process exits,
 // and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
@@ -125,16 +128,24 @@ void default_opts(uint8_t* o) {
     d(0x218, -1); d(0x228, -1); d(0x238, -1);
 }
 
-// Raw JSON body: the branch encode_body takes for Phoenix's raw-JSON routes. String {cap 0
-// (never freed), "application/json"} at +0x178, Bytes at +0x190 over our buffer with bytes'
-// STATIC_VTABLE (its clone and drop do nothing).
-bool set_body(uint8_t* o, const std::string& body) {
+// Raw body: the branch encode_body takes for Phoenix's raw-JSON routes. The content type String
+// {cap 0 (never freed), "application/json" or a multipart form's} at +0x178, Bytes at +0x190 over
+// our buffer with bytes' STATIC_VTABLE (its clone and drop do nothing). Checked live with a
+// multipart message send (one PNG file and payload_json).
+bool set_body(uint8_t* o, const std::string& body, const std::string& content_type) {
     const void* vt = cinder_bytes_static_vtable();
     if (!vt) return false;
     auto q = [o](size_t off, uint64_t v) { memcpy(o + off, &v, 8); };
+    // The content type is a String {cap 0 (never freed), ptr, len}: our static text, or the job's
+    // own (it outlives the request).
     q(0x178, 0);
-    q(0x180, (uint64_t)kJson);
-    q(0x188, sizeof kJson - 1);
+    if (content_type.empty()) {
+        q(0x180, (uint64_t)kJson);
+        q(0x188, sizeof kJson - 1);
+    } else {
+        q(0x180, (uint64_t)content_type.data());
+        q(0x188, content_type.size());
+    }
     q(0x190, (uint64_t)vt);
     q(0x198, (uint64_t)body.data());
     q(0x1a0, body.size());
@@ -217,12 +228,13 @@ void finish(Job& j, int status, std::string body, std::string error) {
 void run(Job& j) {
     if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
     if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
+    if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
     uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, kOptsSize);
     if (!opts) return finish(j, 0, {}, "out of memory");
     default_opts(opts);
-    if (!j.body.empty() && !set_body(opts, j.body)) {
+    if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         HeapFree(GetProcessHeap(), 0, opts);
         return finish(j, 0, {}, "no body support");
     }
@@ -280,7 +292,7 @@ DWORD WINAPI worker(LPVOID) {
         g_broken = true;
         vp_log("rest: entering Phoenix's runtime faulted, REST off");
     } else {
-        vp_log("rest: ready");
+        vp_log("rest: ready%s", g_get_only ? " (GET only)" : "");
     }
     for (;;) {
         Job j;
@@ -336,6 +348,8 @@ void rest_install() {
         vp_log("rest: symbols missing, RestAPI off");
         return;
     }
+    const char* get_only = getenv("CINDER_REST_GET_ONLY");
+    g_get_only = get_only && *get_only && *get_only != '0';
     g_wake = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!g_wake || !make_waker()) return;
     g_ready = true;
@@ -354,9 +368,14 @@ bool path_ok(const std::string& p) {
     return true;
 }
 
-void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done) {
+void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
+                 const std::string& content_type) {
     if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
+        return;
+    }
+    if (!rest_content_type_ok(content_type) || body.size() > kRestMaxBody) {
+        if (done) done(0, {}, "bad content type or body too large");
         return;
     }
     std::lock_guard<std::mutex> lk(jobq().mu);
@@ -368,6 +387,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    jobq().jobs.push_back({method, path, body, std::move(done)});
+    jobq().jobs.push_back({method, path, body, std::move(done), content_type});
     jobq().cv.notify_one();
 }

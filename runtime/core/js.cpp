@@ -481,8 +481,9 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-// rest(id, method, path, body): a Discord API request through Phoenix's own client (core/rest.cpp),
-// then __cinder.restDone(id, status, body, error) on the JS thread.
+// rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
+// (core/rest.cpp), then __cinder.restDone(id, status, body, error) on the JS thread. body is JSON
+// text, or bytes (an ArrayBuffer or typed array) with a multipart contentType.
 JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 4) return JS_FALSE;
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]);
@@ -490,11 +491,12 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int tag = 0;
     for (auto& [name, t] : kTags) if (method == name) tag = t;
     if (!tag) return JS_FALSE;
-    cinder_rest(tag, arg_str(ctx, argv[2]), arg_str(ctx, argv[3]), [id](int status, std::string body, std::string error) {
+    std::string content_type = argc > 4 && !JS_IsUndefined(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
+    cinder_rest(tag, arg_str(ctx, argv[2]), arg_bytes(ctx, argv[3]), [id](int status, std::string body, std::string error) {
         post([id, status, body = std::move(body), error = std::move(error)] {
             call_cinder("restDone", {id, std::to_string(status), body, error});
         });
-    });
+    }, content_type);
     return JS_TRUE;
 }
 
@@ -560,7 +562,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
     };

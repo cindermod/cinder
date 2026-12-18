@@ -6,7 +6,7 @@
 //   const file = await openFile({ title: "Choose a file" });   // { name, data } or null
 //   await sendFiles(channelId, [file], "here you go");
 //   await addFilesToMessage(channelId, messageId, [file]);      // your own message
-// A file is { name, data: ArrayBuffer | Uint8Array | string, contentType? }.
+// A file is { name, data: ArrayBuffer | Uint8Array | Blob | string, contentType? }, or a File.
 import { RestAPI } from "cinder/rest";
 
 const N = globalThis.__native;
@@ -34,6 +34,7 @@ const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "i
     webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", txt: "text/plain", json: "application/json", pdf: "application/pdf" };
 
 function bytesOf(data) {
+    if (data instanceof Blob) return data._bytes;
     if (data instanceof ArrayBuffer) return new Uint8Array(data);
     if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     return new TextEncoder().encode(String(data ?? ""));
@@ -41,7 +42,10 @@ function bytesOf(data) {
 
 /** Uploads files to a channel's storage. Returns the message attachment entries for them. */
 export async function uploadFiles(channelId, files) {
-    const list = files.map((f, i) => ({ f, bytes: bytesOf(f.data), id: String(i) }));
+    const list = files.map((f, i) => {
+        if (f instanceof File) f = { name: f.name, data: f, contentType: f.type || undefined };
+        return { f, bytes: bytesOf(f.data), id: String(i) };
+    });
     const { body } = await RestAPI.post({
         url: `/channels/${channelId}/attachments`,
         body: { files: list.map(x => ({ id: x.id, filename: x.f.name, file_size: x.bytes.byteLength, is_clip: false })) },
