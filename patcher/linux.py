@@ -301,17 +301,20 @@ def symbol_map(phoenix, cache_path, rescan=False):
     # Each function looked for, found or not, for install.sh's live list (progress-detail.txt
     # next to the cache); a fresh scan also logs each one (stderr: the launcher's log).
     detail = os.path.join(os.path.dirname(os.path.abspath(cache_path)), progress_text.DETAIL_FILE)
-    if hit and hit.get("patcher") == patcher_hash() and not rescan:
-        import cinder_symbols   # plain data
+    # A reused scan reports the same functions as the scan that made it (the names it looked for,
+    # kept in the cache), so the totals match: "found 77 of 83" both times.
+    if hit and hit.get("patcher") == patcher_hash() and "names" in hit and not rescan:
         report = progress_text.ScanReport(detail)
         syms = hit["map"].get("symbols", {})
-        missed = [(e[0], e[1]) for e in hit["errors"] if cinder_symbols.is_declared(e[0]) and e[0] not in syms]
-        report.start(list(syms) + [n for n, _ in missed], reused=True)
-        for name, v in syms.items():
-            report.hit(name, int(v["rva"]))
-        required = set(cinder_symbols.required("l"))
-        for name, why in missed:
-            report.miss(name, why, optional=name not in required)
+        names, optional = hit["names"], set(hit.get("optional", []))
+        why = {e[0]: e[1] for e in hit["errors"]}
+        report.start(names, reused=True)
+        for name in names:
+            if name in syms:
+                report.hit(name, int(syms[name]["rva"]))
+        for name in names:
+            if name not in syms:
+                report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
@@ -339,7 +342,8 @@ def symbol_map(phoenix, cache_path, rescan=False):
     cache = {k: v for k, v in cache.items() if k != exe_sha}
     cache = dict(list(cache.items())[-2:])
     cache[exe_sha] = {"patcher": patcher_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
-                      "seconds": round(time.time() - t0)}
+                      "seconds": round(time.time() - t0), "names": list(names),
+                      "optional": sorted(set(names) & set(phxpatch.LINUX_OPTIONAL_SYMBOLS))}
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     tmp = cache_path + ".new"
     json.dump(cache, open(tmp, "w"))
