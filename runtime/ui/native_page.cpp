@@ -687,11 +687,13 @@ void add_button(DivBuf& parent, const char* id, const char* label, uint64_t acti
 }
 
 // Button style fields (written after Button::new, as Phoenix's own call sites do): variant byte,
-// scale byte, icon u16 (0xffff none). Linux offsets from the patcher (fields ui_button_variant,
-// ui_button_scale, ui_button_icon); without them buttons keep Phoenix's defaults.
+// scale byte, icon u16 (0xffff none). Linux and macOS offsets from the patcher (fields
+// ui_button_variant, ui_button_scale, ui_button_icon; read_button_styles); without them buttons
+// keep Phoenix's defaults. Windows has no finder for them yet, so it draws text buttons.
 int64_t g_btn_variant = -1, g_btn_scale = -1, g_btn_icon = -1;
 // Variants seen on 2.0.101686 (Linux): 0 primary, 1 secondary (grey), 2 critical, 4 positive,
-// 8 ghost (icon only, no background). Scale 1 = small, 2 = medium (default).
+// 8 ghost (icon only, no background). Scale 1 = small, 2 = medium (default). macOS 2.0.101652:
+// the same (its one variant 8 button, "conjure-patch-note-dismiss", is a small XSmall icon).
 enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
@@ -835,6 +837,21 @@ void st_grow(DivBuf& d) {
     put_len(S + kMinSize, 0, 0.0f);
 }
 void st_no_shrink(DivBuf& d) { if (uint8_t* S = style_of(d)) put_len(S + kFlexShrink, 1, 0.0f); }
+// Text on one line, the rest clipped (Vencord's plugin cards keep the name on one line instead of
+// breaking it mid-word). The text style's white_space (Option<WhiteSpace>: Normal 0, Nowrap 1) at
+// 0xcd (docs/native-settings-plan.md); macOS checks it in the map (style_text_white_space).
+constexpr size_t kWhiteSpace = 0xcd;
+void st_one_line(DivBuf& d) {
+#ifdef __APPLE__
+    static const bool ok = cinder_field("style_text_white_space", -1) == (int64_t)kWhiteSpace;
+    if (!ok) return;
+#endif
+    uint8_t* S = style_of(d);
+    if (!S) return;
+    S[kWhiteSpace] = 1;
+    S[kOverflowX] = 2;   // Overflow::Hidden
+    S[kOverflowY] = 2;
+}
 void st_stretch(DivBuf& d) { if (uint8_t* S = style_of(d)) S[kAlignItems] = 6; }
 // Scroll vertically (Overflow::Scroll needs an element id, which keeps the offset between frames);
 // sid: a stable id of at most 23 bytes (an inline SmolStr, nothing to free). Clips when ids are unknown.
@@ -1438,6 +1455,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     hrow(head, 12);
     stack(name, 0);
     st_grow(name);
+    st_one_line(name);
     add_label(name, p.name, 15, 700, g_look.text);
     add_div(head, name);
     bool has = !p.options.empty() || !p.components.empty();
@@ -1762,6 +1780,19 @@ void* sw_set(SwInnerStr inner, void* out, void* self, SStr* s) {
 void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_label, out, self, s); }
 void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
 
+#ifndef _WIN32
+// Optional: button style fields from the patcher (Linux: phxpatch._lx_button_style, macOS:
+// mac_ui_symbols._button_style); plain text buttons without them.
+void read_button_styles() {
+    int64_t* const style[] = {&g_btn_variant, &g_btn_scale, &g_btn_icon};
+    const char* const names[] = {"ui_button_variant", "ui_button_scale", "ui_button_icon"};
+    for (int i = 0; i < 3; i++) {
+        int64_t v = cinder_field(names[i], -1);
+        *style[i] = v > 0 && (size_t)v + 2 <= kButton ? v : -1;
+    }
+}
+#endif
+
 #if !defined(_WIN32) && !defined(__APPLE__)
 // Phoenix's Linux build allocates with the C allocator (Rust's dealloc is free(), see
 // builtin_symbol in core/vpcore.cpp), so the Rc boxes and option vectors it frees come from it too.
@@ -1812,13 +1843,7 @@ bool lx_dims() {
         vp_log("native page: widget sizes and slots disagree, native pages off");
         return false;
     }
-    // Optional: button style fields (plain buttons without them).
-    int64_t* const style[] = {&g_btn_variant, &g_btn_scale, &g_btn_icon};
-    const char* const names[] = {"ui_button_variant", "ui_button_scale", "ui_button_icon"};
-    for (int i = 0; i < 3; i++) {
-        int64_t v = cinder_field(names[i], -1);
-        *style[i] = v > 0 && (size_t)v + 2 <= kButton ? v : -1;
-    }
+    read_button_styles();
     return true;
 }
 #endif
@@ -1939,6 +1964,8 @@ bool native_page_init(uint8_t* exe) {
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
     g_set_value_vtable = find_set_value_vtable(exe);
     if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
+    read_button_styles();
+    if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
     g_ready = true;
     return true;

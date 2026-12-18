@@ -129,6 +129,16 @@ Offsets used by native_page.cpp that were checked in mac code:
   `+0x1a8 = 2`, `+0x312 = 0xffff`. **on_click** is at **+0x2c0** (Rc ptr) / **+0x2c8** (vtable), the
   same as Windows. The setter 0x8acf008 drops the old value (`add x0, x19, #0x2c0; bl drop`) and
   then stores both words.
+* Button style (fields `ui_button_variant` **0x32c**, `ui_button_scale` **0x325**, `ui_button_icon`
+  **0x312**, found by `_button_style`): Phoenix's call sites write them into the Button that
+  Button::new returned through x8, or into the copy a memcpy moved it to, e.g. 0x2bb2cd0
+  ("conjure-patch-note-dismiss"): `bl new; mov w8, #8; strb w8, [sp+A, #0x32c]; memcpy(sp+B, sp+A,
+  0x312); mov w8, #0x2c3 (XSmall); strh w8, [sp, #B+0x312]; strb w19 (1), [sp, #B+0x325]`. Icon is
+  the 0xffff halfword of new that callers set most (172 stores; +0x310 none), scale the
+  2-byte of new that callers set to 1 most (286; +0x1a0/+0x1a8 none), variant the byte with the
+  most different small values (10: 0..9; 1 secondary 384, 0 primary 216, 7 with NitroWheel and
+  BoostGem icons, 8 ghost). The text style's `white_space` is at +0xcd (field
+  `style_text_white_space`, from the TextStyleRefinement Debug impl; Normal 0, Nowrap 1), as on Windows.
 * Switch **on_change** is at **+0x240 / +0x248**, as on Windows (e.g. 0xefa60 stores the Rc at
   +0x240 and its vtable at +0x248 before moving the 0x258-byte Switch).
 * Select: label +0x2f8, value +0x298, options +0x1f8, 0x470 total. **on_change** is at
