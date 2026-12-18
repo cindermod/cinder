@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 68 · 🧩 9 · ⚠️ 25 · 🚧 1 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 14
+✅ 68 · 🧩 9 · ⚠️ 26 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 14
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -170,7 +170,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ReplyTimestamp | ✅ | ⭐ | Shows a timestamp on replied-message previews | Time on reply previews |
 | RevealAllSpoilers | ➖ |  | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Not started; needs a Ctrl+click hook on spoilers |
 | ReverseImageSearch | ✅ | ⭐ | Adds ImageSearch to image context menus | Ported |
-| ReviewDB | 🚧 |  | Review other users (Adds a new settings to profiles) | #54 in review: read-only; writing reviews needs ReviewDB's OAuth |
+| ReviewDB | ⚠️ |  | Review other users (Adds a new settings to profiles) | Read-only: View Reviews in the user and server menus opens the reviews modal. Writing, voting and blocking need ReviewDB's OAuth login (not done, Inimi to decide) |
 | RoleColorEverywhere | ⚠️ | ⭐ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
 | SecretRingToneEnabler | ⌛ |  | Always play the secret version of the discord ringtone (except during special ringtone events) | Needs control of Phoenix's sound selection |
 | SendTimestamps | ✅ | ⭐ | Send timestamps easily via chat box button & text shortcuts. Read the extended description! | Text shortcut and picker modal; the date is a text field |
