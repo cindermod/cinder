@@ -3,6 +3,8 @@
 # folder (tests excluded) and platform/linux/. Needs g++ (C++20), gcc, node + npm, python3.
 #   ./build.sh            build
 #   ./build.sh clean      remove out/ first
+# CINDER_SKIP_JS=1 uses the JS bundle already in out/gen (no node needed): the release build
+# (tools/build_linux_release.sh) bundles JS on the host and compiles in an old-glibc container.
 set -eu
 cd "$(dirname "$0")"
 [ "${1:-}" = clean ] && rm -rf out
@@ -27,9 +29,13 @@ if [ ! -f out/qjs/quickjs.o ]; then
   wait
 fi
 
-[ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
-node tools/build_plugins.mjs
-python3 tools/embed_js.py
+if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
+  [ -f out/gen/js_bundle.cpp ] || { echo "CINDER_SKIP_JS=1 but out/gen/js_bundle.cpp is missing" >&2; exit 1; }
+else
+  [ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+  node tools/build_plugins.mjs
+  python3 tools/embed_js.py
+fi
 
 # One object per source, in parallel; out/obj mirrors the tree.
 srcs=$(ls core/*.cpp ui/*.cpp plugins/*/*.cpp platform/linux/*.cpp out/gen/js_bundle.cpp)
