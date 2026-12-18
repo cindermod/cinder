@@ -312,7 +312,10 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
 // "Share your detected activities" (the synced setting status.showCurrentGame) is off
 // (SelfPresenceStore); Vencord's goes through that, so Cinder leaves it out the same way. The
 // setting comes from READY and USER_SETTINGS_PROTO_UPDATE, and the last value is kept in the
-// plugin's settings for the first IDENTIFY of the next launch.
+// plugin's settings for the first IDENTIFY of the next launch. Phoenix identifies with the settings
+// version it has cached, so READY often leaves the proto out: then it is fetched
+// (GET /users/@me/settings-proto/1), as the kept value may be from before a change made elsewhere,
+// or missing (on, Discord's default) the first time.
 const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
 
 // A protobuf reader over a base64 string that decodes only the bytes it reads: skipping a
@@ -363,6 +366,16 @@ function showCurrentGameOf(base64: string): boolean | undefined {
 
 function setActivitySharing(on: boolean) {
     if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
+}
+
+let sharingUpdates = 0;   // USER_SETTINGS_PROTO_UPDATEs seen: one during a fetch is newer than it
+function fetchActivitySharing() {
+    const seen = sharingUpdates;
+    RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
+        const proto = r?.body?.settings;
+        if (typeof proto !== "string" || sharingUpdates !== seen) return;
+        setActivitySharing(showCurrentGameOf(proto) ?? true);
+    }, e => logger.error("Failed to fetch Activity Sharing", e));
 }
 
 export const activitySharingEnabled = () => settings.store.activitySharing !== false;
@@ -421,13 +434,14 @@ export default definePlugin({
     flux: {
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
         READY(e: any) {
-            const sharing = typeof e?.userSettingsProto === "string" ? showCurrentGameOf(e.userSettingsProto) : undefined;
-            // Not in READY's settings: Discord's default (on).
-            if (typeof e?.userSettingsProto === "string") setActivitySharing(sharing ?? true);
+            // Not in READY's settings: Discord's default (on). No settings in READY: fetched.
+            if (typeof e?.userSettingsProto === "string") setActivitySharing(showCurrentGameOf(e.userSettingsProto) ?? true);
+            else fetchActivitySharing();
             setRpc();
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
+            sharingUpdates++;
             const sharing = showCurrentGameOf(e.settings.proto);
             // A partial update leaves out what did not change; a full one leaves out defaults.
             if (sharing !== undefined) setActivitySharing(sharing);
