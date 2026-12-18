@@ -132,8 +132,32 @@ function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     return out;
 }
 
-const handle = (body: any, req: { route: string, path: string, method: string; }) =>
-    wait(replacement(`${req.method} ${req.route}`, req.path, body));
+// The shape of an answer, for the log: its type and keys, and the first GIF's keys and links.
+export function describe(v: any): string {
+    const cut = (x: any) => JSON.stringify(x)?.slice(0, 160);
+    const item = (g: any) => g && typeof g === "object"
+        ? `first {${Object.keys(g).join(", ")}} src=${cut(g.src)} gif_src=${cut(g.gif_src)} preview=${cut(g.preview)} width=${cut(g.width)} height=${cut(g.height)}`
+        : `first ${cut(g)}`;
+    if (Array.isArray(v)) return `array(${v.length})${v.length ? " " + item(v[0]) : ""}`;
+    if (v && typeof v === "object") {
+        const list = Object.keys(v).find(k => Array.isArray(v[k]) && v[k].length && typeof v[k][0] === "object");
+        return `object {${Object.keys(v).join(", ")}}${list ? ` ${list}[${v[list].length}] ${item(v[list][0])}` : ""}`;
+    }
+    return cut(v) ?? "undefined";
+}
+
+const described = new Set<string>();
+
+function handle(body: any, req: { route: string, path: string, method: string; }) {
+    const route = `${req.method} ${req.route}`;
+    const out = wait(replacement(route, req.path, body));
+    if (!described.has(route)) {
+        described.add(route);
+        logger.info(`${route} Discord's: ${describe(body)}`);
+        if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
+    }
+    return out;
+}
 
 export default definePlugin({
     name: "GifProviderSwitcher",
