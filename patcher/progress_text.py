@@ -171,6 +171,8 @@ DESCRIPTIONS = {
     "paint_line": "the code that draws a text line",
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
+    "display_name_paint": "the styled name painter",
+    "display_name_glyphs": "the styled name's letters",
     # Name colours
     "voice_user_row": "the voice channel user row",
     "voice_name_leaf": "the voice channel user name",
