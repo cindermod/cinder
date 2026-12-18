@@ -41,11 +41,42 @@ export default definePlugin({
 });
 ```
 
+## Your first plugin
+
+From nothing to a plugin running in Discord, with a test:
+
+1. **Make it.** `node runtime/tools/new-plugin.mjs ShowMeTheTime` (the name as users see it, in
+   PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name). It
+   creates `runtime/plugins/showMeTheTime/index.ts`, Vencord's layout with `definePlugin`,
+   `definePluginSettings` and one example setting, and `runtime/test/showMeTheTime_test.mjs`.
+   Both work as made: the example adds the setting's text to messages you send.
+2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
+   fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
+   Porting a Vencord plugin: copy its folder in and change what needs changing; the Vencord
+   imports work as they are (`docs/vencord-triage.md` says which plugins port).
+3. **Test it.** `npm install` in `runtime/tools` once (esbuild; the build scripts do it too), then
+   `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
+   Change the generated test to check what your plugin does (see "Testing" below).
+4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
+   TypeScript/JSX errors); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
+   Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
+   with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
+   restart `cinder`.
+5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
+   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
+   hooks are not in yet (REST, outgoing rewrites, context menus, ...: the README's Linux section and
+   `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
+   `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+
+A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
+(see the table below).
+
 ## Where plugins live
 
 | | Vencord | Cinder |
 |---|---|---|
-| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`) |
+| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
 
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
