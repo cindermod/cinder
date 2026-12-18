@@ -5,8 +5,9 @@
  *
  * Cinder port of Vencord's BlurNSFW (Devs.Ven). Vencord blurs the images of messages in NSFW
  * channels with CSS until hovered. Phoenix has no CSS, but it blurs spoiler attachments: so in NSFW
- * channels each attachment is handed to Phoenix marked as a spoiler (the SPOILER_ filename prefix
- * Discord uses, and the IS_SPOILER flag), in new and edited messages (and forwarded ones), history,
+ * channels each attachment is handed to Phoenix marked as a spoiler (the IS_SPOILER flag; not the
+ * SPOILER_ name prefix, which shows in file names and in other plugins), in new and edited messages
+ * (and forwarded ones), history,
  * pins and search results. Differences: a click reveals an image instead of hovering over it, embeds
  * (link previews) are not blurred, Phoenix's own blur is used (Blur Amount 0 turns it off, any other
  * value blurs the same), and "Show spoiler content: always" in Discord's settings shows them.
@@ -20,7 +21,6 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, GuildStore, MessageStore } from "cinder/stores";
 
-const PREFIX = "SPOILER_";
 const IS_SPOILER = 1 << 3;   // MessageAttachmentFlags
 
 const settings = definePluginSettings({
@@ -50,22 +50,24 @@ function shouldBlur(channelId?: string) {
     return !ignoredChannels.includes(channel.id) && !(channel.parent_id && ignoredChannels.includes(channel.parent_id));
 }
 
-// attachment id -> its filename and flags as Discord sent them; message id -> channel id, for the
+// attachment id -> its flags as Discord sent them; message id -> channel id, for the
 // messages that had one changed (to put them back when the plugin stops or a channel is ignored).
-const originals = new Map<string, { filename: string; flags?: number; }>();
+const originals = new Map<string, { flags?: number; }>();
 const marked = new Map<string, string>();
 
-const isSpoiler = (a: any) => typeof a?.filename === "string" && a.filename.startsWith(PREFIX) || ((a?.flags ?? 0) & IS_SPOILER) !== 0;
+// A file sent as a spoiler: Discord's SPOILER_ name, or the flag.
+const isSpoiler = (a: any) => typeof a?.filename === "string" && a.filename.startsWith("SPOILER_") || ((a?.flags ?? 0) & IS_SPOILER) !== 0;
 const attachmentLists = (msg: any): any[][] => [msg?.attachments, ...(msg?.message_snapshots ?? []).map((s: any) => s?.message?.attachments)].filter(Array.isArray);
 
 // `msg`'s attachments as spoilers (changed in place), when its channel is blurred. True if it changed.
 export function mark(msg: any, channelId = msg?.channel_id) {
-    if (!msg?.id || !shouldBlur(channelId)) return false;
+    if (!msg?.id) return false;
+    noteChannel(channelId);
+    if (!shouldBlur(channelId)) return false;
     let changed = false;
     for (const list of attachmentLists(msg)) for (const a of list) {
         if (!a?.id || isSpoiler(a)) continue;
-        originals.set(a.id, { filename: a.filename ?? "", flags: a.flags });
-        a.filename = PREFIX + (a.filename ?? "");
+        originals.set(a.id, { flags: a.flags });
         a.flags = (a.flags ?? 0) | IS_SPOILER;
         changed = true;
     }
@@ -79,7 +81,6 @@ function unmark(msg: any) {
     for (const list of attachmentLists(msg)) for (const a of list) {
         const o = a?.id && originals.get(a.id);
         if (!o) continue;
-        a.filename = o.filename;
         if (o.flags === undefined) delete a.flags; else a.flags = o.flags;
         changed = true;
     }
@@ -107,9 +108,25 @@ function seeChannel(c: any) {
     if (c.nsfw) nsfwChannels.add(c.id); else nsfwChannels.delete(c.id);
 }
 
+// A message's channel as the stores have it (a thread: its channel): kept if NSFW, so the set
+// mends itself when an event was missed.
+function noteChannel(channelId?: string) {
+    if (!channelId) return;
+    const ch = ChannelStore.getChannel(channelId);
+    const c = ch?.isThread?.() && ch.parent_id ? ChannelStore.getChannel(ch.parent_id) : ch;
+    if (c?.nsfw && !nsfwChannels.has(c.id)) { nsfwChannels.add(c.id); hook(); }
+}
+
+// Every NSFW channel the stores have (once per guild; start and setting changes only).
+function seedFromStores() {
+    for (const gid of Object.keys(GuildStore.getGuilds() ?? {}))
+        for (const c of Object.values(ChannelStore.getMutableGuildChannelsForGuild(gid) ?? {})) seeChannel(c);
+}
+
 // Loaded messages as they should be now: marked in blurred channels, as sent elsewhere (or
 // everywhere once stopped). Vencord's CSS applies at once; here Phoenix gets a MESSAGE_UPDATE.
 function resync() {
+    if (started) seedFromStores();
     hook();
     for (const [id, channelId] of [...marked]) {
         if (started && shouldBlur(channelId)) continue;
@@ -154,7 +171,6 @@ export default definePlugin({
 
     flux: {
         READY(e: any) {
-            nsfwChannels.clear();
             for (const g of e.guilds ?? []) for (const c of g.channels ?? []) seeChannel(c);
             hook();
         },
@@ -181,9 +197,6 @@ export default definePlugin({
 
     start() {
         started = true;
-        // Turned on after login: the channels Cinder's stores already have.
-        for (const gid of Object.keys(GuildStore.getGuilds() ?? {}))
-            for (const c of Object.values(ChannelStore.getMutableGuildChannelsForGuild(gid) ?? {})) seeChannel(c);
         resync();
     },
 
