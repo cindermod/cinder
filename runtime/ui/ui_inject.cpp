@@ -335,11 +335,11 @@ namespace {
 
 // The pane's channel: Option<ChannelId> at the start of ChatPaneView, the tag byte at +0 (1 = Some)
 // and the id at +8 (pane_send reads both, docs/composer-submit-research.md). Checked on Windows
-// 2.0.101321 and 2.0.101652 and Linux 2.0.101686. Where the composer's RichTextState TypeId is
-// known (Windows, macOS), the pane is read only when its composer handle carries it, as
-// read_draft_raw checks, so a build whose ChatPaneView layout moved is caught before a stray value
-// is taken for the channel. Where it is not (Linux has no entity_read_rich_text yet), the tag byte
-// must be 0 or 1: any other value means the layout moved, and the read stays off for the session.
+// 2.0.101321 and 2.0.101652 and Linux 2.0.101686. On Windows and macOS the pane is read only when
+// its composer handle carries the composer's RichTextState TypeId, as read_draft_raw checks, so a
+// build whose ChatPaneView layout moved is caught before a stray value is taken for the channel.
+// Linux has no entity_read_rich_text yet, so there, while the TypeId is unknown, the tag byte must
+// be 0 or 1: any other value means the layout moved, and the read stays off for the session.
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
@@ -353,7 +353,11 @@ void read_channel(const uint8_t* pane) {
     uint64_t id = 0;
     uint8_t tag = 0;
     SEH_TRY {
+#ifdef __linux__
         if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+#else
+        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+#endif
         tag = pane[0];
         if (tag == 1) id = *(const uint64_t*)(pane + 8);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
@@ -366,6 +370,8 @@ void read_channel(const uint8_t* pane) {
     uint64_t ms = id >> 22;
     if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
     if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    static bool logged = false;
+    if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
     if (auto fn = g_channel_listener.load()) fn(id);
 }
