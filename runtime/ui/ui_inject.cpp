@@ -335,21 +335,43 @@ namespace {
 
 // The pane's channel: Option<ChannelId> at the start of ChatPaneView, the tag byte at +0 (1 = Some)
 // and the id at +8 (pane_send reads both, docs/composer-submit-research.md). Checked on Windows
-// 2.0.101321 and Linux 2.0.101686; a value that is not a plausible snowflake is ignored.
+// 2.0.101321 and 2.0.101652 and Linux 2.0.101686. On Windows and macOS the pane is read only when
+// its composer handle carries the composer's RichTextState TypeId, as read_draft_raw checks, so a
+// build whose ChatPaneView layout moved is caught before a stray value is taken for the channel.
+// Linux has no entity_read_rich_text yet, so there, while the TypeId is unknown, the tag byte must
+// be 0 or 1: any other value means the layout moved, and the read stays off for the session.
+// Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
 std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
 std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
 
+bool g_pane_layout_bad = false;   // UI thread only
+
 void read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return;
     uint64_t id = 0;
+    uint8_t tag = 0;
     SEH_TRY {
-        if (pane[0] == 1) id = *(const uint64_t*)(pane + 8);
+#ifdef __linux__
+        if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+#else
+        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+#endif
+        tag = pane[0];
+        if (tag == 1) id = *(const uint64_t*)(pane + 8);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+    if (tag > 1) {
+        g_pane_layout_bad = true;
+        vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);
+        return;
+    }
     // A snowflake's top 42 bits are milliseconds since 2015: from Discord's launch to well ahead.
     uint64_t ms = id >> 22;
     if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
     if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    static bool logged = false;
+    if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
     if (auto fn = g_channel_listener.load()) fn(id);
 }
@@ -588,7 +610,14 @@ void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(di
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     g_channel_listener.store(fn);
-    if (uint64_t id = g_pane_channel.load(); id && fn) fn(id);   // (a change racing this is reported twice: harmless)
+    // Report the pane's channel until it stops changing: a change on the UI thread racing this can
+    // reach the listener before the value read here, which would otherwise be reported last.
+    for (uint64_t sent = 0; fn;) {
+        uint64_t id = g_pane_channel.load();
+        if (!id || id == sent) break;
+        fn(id);
+        sent = id;
+    }
 }
 
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }

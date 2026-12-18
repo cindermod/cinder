@@ -65,12 +65,34 @@ std::string route_of(const std::string& path) {
 // (A refcounted vtable of our own crashed only because its drop expected &data, see BytesDrop.)
 const void* g_static_vtable = nullptr;
 
+// A Bytes' vtable is static data in Phoenix's image, and its drop (slot 4) is Phoenix code. Both
+// are checked before the old body is dropped through them: the response and encode offsets these
+// Bytes are read at are only checked on the builds they were found on, and a wrong offset must
+// leave the body alone rather than call through a stray pointer.
+BytesDrop bytes_drop(const uint64_t* b) {
+    const uint8_t *lo = cinder_exe_base(), *hi = cinder_exe_end();
+    if (!lo || !hi) return nullptr;
+    auto inside = [&](uint64_t p) { return p >= (uint64_t)lo && p < (uint64_t)hi; };
+    SEH_TRY {
+        uint64_t vt = b[0];
+        if (!inside(vt) || (vt & 7) || !inside(vt + 5 * 8)) return nullptr;
+        uint64_t drop = ((const uint64_t*)vt)[4];
+        return inside(drop) ? (BytesDrop)drop : nullptr;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
 bool set_bytes(uint64_t* b, const std::string& s) {
     if (!g_static_vtable) return false;
+    BytesDrop drop = bytes_drop(b);
+    if (!drop) {
+        static int logged = 0;
+        if (logged++ < 3) vp_log("http: body not replaced, its Bytes vtable is not in Phoenix's image");
+        return false;
+    }
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, s.size() ? s.size() : 1);
     if (!buf) return false;
     memcpy(buf, s.data(), s.size());
-    ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
+    drop((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
     b[0] = (uint64_t)g_static_vtable;
     b[1] = (uint64_t)buf;
     b[2] = s.size();
