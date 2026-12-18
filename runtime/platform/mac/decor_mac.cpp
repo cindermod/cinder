@@ -623,7 +623,7 @@ int collect_line(const uint8_t* line, float x, float y, float lh, Draw* out, int
         if (x1 < 0 || x1 < x0) x1 = width;
         float adv = x1 - x0;
         Slot* s = g_slots[slot];
-        float size = fminf(adv * 0.9f, lh * 0.95f);
+        float size = fminf(adv * 1.12f, lh * 1.08f);   // as core/inline_icons.cpp (kIconOverAdv/Line)
         if (s->size > 0) size = fminf(size, s->size);
         if (!(size >= 4 && size < 200)) { i += mlen - 1; continue; }
         Draw& d = out[got];
