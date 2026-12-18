@@ -219,6 +219,32 @@ int main() {
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
     check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
           s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
+    // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
+    auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
+        json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
+        if (std::string(t) == "MESSAGE_UPDATE") d["edited_timestamp"] = "2026-12-14T02:00:00Z";
+        return feed(t, json({{"t", t}, {"op", 0}, {"d", d}}).dump());
+    };
+    auto event = [](const char* t, const json& d) { feed(t, json({{"t", t}, {"op", 0}, {"d", d}}).dump()); };
+    // 777 is ignored (above). READY: 910 in category 777, 911 in category 778; GUILD_CREATE: 912 in 777
+    event("READY", {{"user", {{"id", "1"}}}, {"guilds", {{{"id", "g1"}, {"channels", {{{"id", "910"}, {"parent_id", "777"}}, {{"id", "911"}, {"parent_id", "778"}}}}}}}});
+    event("GUILD_CREATE", {{"id", "g2"}, {"channels", {{{"id", "912"}, {"parent_id", "777"}}}}, {"threads", json::array()}});
+    event("THREAD_CREATE", {{"id", "913"}, {"parent_id", "777"}});
+    for (const char* ch : {"910", "911", "912", "913"}) {
+        std::string id = std::string("15") + ch;
+        msg_in("MESSAGE_CREATE", ch, id.c_str(), "a");
+        msg_in("MESSAGE_UPDATE", ch, id.c_str(), "b");
+    }
+    check(entry("910", "15910").is_null(), "ignoreChannels: a channel in an ignored category (READY)");
+    check(!entry("911", "15911").is_null(), "ignoreChannels: a channel in another category is logged");
+    check(entry("912", "15912").is_null(), "ignoreChannels: a channel in an ignored category (GUILD_CREATE)");
+    check(entry("913", "15913").is_null(), "ignoreChannels: a thread of an ignored channel (THREAD_CREATE)");
+    // moved out of the category: logged again
+    event("CHANNEL_UPDATE", {{"id", "910"}, {"parent_id", "778"}});
+    msg_in("MESSAGE_CREATE", "910", "15920", "a");
+    msg_in("MESSAGE_UPDATE", "910", "15920", "b");
+    check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
+
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }
