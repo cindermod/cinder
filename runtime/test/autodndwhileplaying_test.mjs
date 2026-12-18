@@ -1,6 +1,7 @@
-// Node test: AutoDNDWhilePlaying. While the presence Phoenix sends (op 3, and IDENTIFY's) has a
-// "Playing" activity, its status goes out as the chosen one (Do Not Disturb by default); without one
-// it goes out as sent; invisible is never changed.
+// Node test: AutoDNDWhilePlaying. As Vencord, it changes the synced status setting while a game is
+// detected and puts it back after: a "Playing" activity in the presence Phoenix sends (op 3,
+// IDENTIFY) is the detector, the presence itself goes out unchanged, and the status is set with
+// PATCH /users/@me/settings-proto/1 once the state has settled for 3 s.
 // Run: node runtime/test/autodndwhileplaying_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import os from "node:os";
@@ -12,20 +13,27 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-autodndwhileplaying-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/autoDndWhilePlaying/index.ts"))};`);
+fs.writeFileSync(entry, `export { default as Plugin, statusOf, encodeStatus } from ${JSON.stringify(path.join(R, "plugins/autoDndWhilePlaying/index.ts"))};`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
 await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error" });
 
 const stored = new Map();
+let now = 1000;
+const patches = [];
 globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+    now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    rest: (id, method, url, body) => {
+        patches.push(`${method} ${url} ${body}`);
+        setImmediate(() => globalThis.__cinderRestDone(id, "200", "{}", ""));
+        return true;
+    },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { Plugin, statusOf, encodeStatus } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -35,37 +43,80 @@ const check = (name, got, want) => {
     if (!ok) bad++;
     process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
 };
-const GAME = { type: 0, name: "Minecraft", application_id: "356875570916753438" };
-const MUSIC = { type: 2, name: "Spotify" };
+const b64 = bytes => Buffer.from(bytes).toString("base64");
+const proto = status => encodeStatus(status);
+const GAME = { type: 0, name: "osu!", application_id: "367827983903490050" };
 const CUSTOM = { type: 4, name: "Custom Status", state: "hi" };
-// What goes out for an op 3 Phoenix sends: [status, since, afk, activity count], or "same" when unchanged.
-const op3 = (status, activities, since = 0, afk = false) => {
-    const r = C.intercept("send:3", JSON.stringify({ op: 3, d: { status, since, activities, afk } }));
-    if (!r) return "same";
-    const d = JSON.parse(r).d;
-    return [d.status, d.since, d.afk, d.activities.length];
+const flush = () => new Promise(r => setImmediate(r));
+// Phoenix sends a presence: what goes out ("same" = unchanged).
+const presence = async (status, activities) => {
+    const r = C.intercept("send:3", JSON.stringify({ op: 3, d: { status, since: 0, activities, afk: false } }));
+    await flush();
+    return r ? "changed" : "same";
 };
-const identify = (status, activities) => {
-    const r = C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status, since: 0, activities, afk: false } } }));
-    return r ? JSON.parse(r).d.presence.status : "same";
+// Time passes (Cinder's timers), then the REST calls settle. Returns the statuses PATCHed meanwhile.
+const after = async ms => {
+    patches.length = 0;
+    now += ms; C.tick(); await flush(); await flush();
+    // (Cinder's own stores GET settings-proto/2 now and then: not the plugin's.)
+    return patches.filter(p => p.startsWith("PATCH ")).map(p => { const m = /^PATCH \/users\/@me\/settings-proto\/1 (.*)$/.exec(p); return m ? statusOf(JSON.parse(m[1]).settings) : p; });
 };
+const setting = (status, partial = false) => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE",
+    d: { settings: { type: 1, proto: status === null ? "" : proto(status) }, partial } }));
 
-check("default: Do Not Disturb", Plugin.settings.store.statusToSet, "dnd");
-check("online, a game starts: sent as dnd (activities kept)", op3("online", [CUSTOM, GAME]), ["dnd", 0, false, 2]);
-check("the game stops: online goes out as sent", op3("online", [CUSTOM]), "same");
-check("idle while playing: dnd", op3("idle", [GAME]), ["dnd", 0, false, 1]);
-check("Phoenix's auto-idle while playing: dnd, not away", op3("idle", [GAME], 1765000000000, true), ["dnd", 0, false, 1]);
-check("already dnd: unchanged", op3("dnd", [GAME]), "same");
-check("invisible: never changed", op3("invisible", [GAME]), "same");
-check("listening, watching or a custom status is not a game", [op3("online", [MUSIC]), op3("online", [CUSTOM]), op3("online", [])], ["same", "same", "same"]);
-check("IDENTIFY with a game (reconnect while playing): dnd", identify("online", [GAME]), "dnd");
-check("IDENTIFY without one: unchanged", identify("online", []), "same");
-Plugin.settings.store.statusToSet = "idle";
-check("status to set: idle", op3("online", [GAME]), ["idle", 0, false, 1]);
+// The proto: PreloadedUserSettings.status (11) > status (1, a StringValue) > value (1).
+check("encode dnd: 5a 07 0a 05 0a 03 'dnd'", encodeStatus("dnd"), b64([0x5a, 7, 0x0a, 5, 0x0a, 3, 0x64, 0x6e, 0x64]));
+check("encode online", encodeStatus("online"), b64([0x5a, 10, 0x0a, 8, 0x0a, 6, ...Buffer.from("online")]));
+check("read it back, and among other settings (a varint, another message, a fixed64 before it)",
+    [statusOf(encodeStatus("idle")), statusOf(b64([0x08, 0x96, 0x01, 0x12, 2, 0x0a, 0, 0x19, 1, 2, 3, 4, 5, 6, 7, 8, ...Buffer.from(encodeStatus("invisible"), "base64")]))], ["idle", "invisible"]);
+check("read: no status in it, or not a proto", [statusOf(b64([0x12, 2, 0x0a, 0])), statusOf("!!"), statusOf(b64([0x5a, 9]))], [undefined, undefined, undefined]);
+
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, user_settings_proto: proto("online"), guilds: [] } }));
+check("a game starts: the presence goes out unchanged", await presence("online", [CUSTOM, GAME]), "same");
+check("nothing for 3 s (it may still flap)", await after(2000), []);
+check("then the status setting becomes dnd", await after(1000), ["dnd"]);
+setting("dnd");
+check("Phoenix's next presence (now dnd, still playing): nothing more", [await presence("dnd", [GAME]), await after(5000)], ["same", []]);
+await presence("dnd", [CUSTOM]);
+check("the game stops: online put back after 3 s", await after(3000), ["online"]);
+setting("online");
+
+await presence("online", [GAME]);
+await after(1000);
+await presence("online", []);
+check("a game for 1 s (flapping): nothing set", await after(5000), []);
+
+setting("invisible");
+await presence("invisible", [GAME]);
+check("invisible: left alone", await after(3000), []);
+await presence("invisible", []);
+check("and nothing to put back", await after(3000), []);
+
+setting("dnd");
+await presence("dnd", [GAME]);
+check("already dnd: nothing set", await after(3000), []);
+await presence("dnd", []);
+check("and dnd stays after", await after(3000), []);
+
+setting("online");
+await presence("online", [GAME]);
+check("online again, a game: dnd", await after(3000), ["dnd"]);
+setting("dnd");
+setting("idle");
+await presence("idle", []);
+check("idle picked while playing: not put back to online (as Vencord)", await after(3000), []);
+
+setting(null, true);
+await presence("idle", [GAME]);
+check("a partial update without the status keeps the known one (idle → dnd)", await after(3000), ["dnd"]);
+setting("dnd");
+await presence("dnd", []);
+await after(3000);
+setting("idle");
+
 Plugin.settings.store.statusToSet = "invisible";
-check("status to set: invisible", op3("dnd", [GAME]), ["invisible", 0, false, 1]);
-Plugin.settings.store.statusToSet = "online";
-check("status to set: online (a picked dnd goes out online while playing)", op3("dnd", [GAME]), ["online", 0, false, 1]);
+check("IDENTIFY counts too (reconnect while playing); status to set: invisible",
+    [C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status: "idle", since: 0, activities: [GAME], afk: false } } })) || "same", await after(3000)], ["same", ["invisible"]]);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
