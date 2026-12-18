@@ -16,9 +16,15 @@
 // What symbols.cpp links against, stubbed.
 void vp_log(const char* fmt, ...) { (void)fmt; }
 uint8_t* cinder_exe_hi() { return nullptr; }
+#ifdef __APPLE__   // platform/mac/include/MinHook.h: plain void*, no calling convention
+MH_STATUS MH_CreateHook(void*, void*, void**) { return MH_OK; }
+MH_STATUS MH_EnableHook(void*) { return MH_OK; }
+const char* MH_StatusToString(MH_STATUS) { return "MH_OK"; }
+#else
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
+#endif
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -81,7 +87,22 @@ static void differential(const char* path) {
     printf("%s: %zu symbols and %zu fields read the same as before\n", path, n, nf);
 }
 
+// macOS loads the map from main_mac.cpp's constructor, before symbols.cpp's own initialisers run
+// (dyld runs them in link order). This file is linked first, so this constructor runs at the same
+// point: the tables must already exist and must not be reset afterwards.
+static uint8_t g_early_image[0x10];
+__attribute__((constructor)) static void load_from_constructor() {
+    g_early_image[4] = 0xc3;
+    cinder_symbols_load(R"({"version": "early", "symbols": {"early": {"rva": 4, "head": "c3"}},
+        "fields": {"early_field": 7}})", g_early_image);
+}
+
 int main(int argc, char** argv) {
+    // Loaded from a constructor that ran before symbols.cpp's initialisers: still there.
+    CHECK(std::string(cinder_build()) == "early");
+    CHECK(cinder_symbol("early") == g_early_image + 4);
+    CHECK(cinder_field("early_field", -1) == 7);
+
     // Lookups, the head check, and symbols vs fields as separate names.
     memcpy(g_image + 0x10, "\x55\x48\x89\xe5", 4);
     cinder_symbols_load(R"({"version": "phoenix-2.0.999",
