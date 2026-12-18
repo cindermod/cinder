@@ -368,7 +368,8 @@ def runtime_load_problem(so):
     if not ldd:
         return None
     try:
-        r = subprocess.run([ldd, so], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([ldd, so], capture_output=True, text=True, timeout=20,
+                           env={**os.environ, "LC_ALL": "C", "LANGUAGE": "C"})   # the English "not found"
     except (OSError, subprocess.TimeoutExpired):
         return None
     # "/path/libcinder.so: /usr/lib/.../libm.so.6: version `GLIBC_2.44' not found (required by ...)"
@@ -387,8 +388,8 @@ def prepare(phoenix, runtime, root, rescan=False):
     if why:
         # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
         # picked up without a reinstall).
-        sys.exit(f"cinder: this system cannot load Cinder's runtime ({why}); Discord starts without "
-                 "Cinder. A Cinder release built for this system fixes it (cinder --update).")
+        sys.exit(f"cinder: this system cannot load Cinder's runtime ({why}). Discord starts without "
+                 "Cinder until a Cinder release built for this system is installed (cinder --update).")
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
     m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan)
