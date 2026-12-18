@@ -6,9 +6,9 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (13): done 6, partial 5, todo 2 (BlurNSFW,
+Also in the table, ported from `vencord-triage.md` (14): done 6, partial 6, todo 2 (BlurNSFW,
 CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow, EditUsers, FakeProfileThemes,
-HideMedia, NoProfileThemes, OverrideForumDefaults, UserMessagesPronouns, ViewIcons).
+HideMedia, NoProfileThemes, OverrideForumDefaults, ReviewDB, UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -91,6 +91,7 @@ HideMedia, NoProfileThemes, OverrideForumDefaults, UserMessagesPronouns, ViewIco
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |
 | ReplyTimestamp | done | native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
 | ReverseImageSearch | done | `runtime/plugins/reverseImageSearch` |
+| ReviewDB | partial | `runtime/plugins/reviewDB`, read-only: "View Reviews" in the user and server menus opens Vencord's reviews modal (ReviewDB's API, pages of 50 with Previous/Next instead of Discord's paginator, system reviews first, blocked users' reviews hidden by setting, avatar, name, badges, date, "Read more" past 200 characters; failures as Vencord shows them). Not ported: writing, voting, reporting, deleting, blocking and the new-review notice (they need a ReviewDB login, an OAuth grant done in Vencord's authorize modal), the "User Reviews" card in profile popouts (native), Discord markdown in review text. Checked in node (`test/reviewdb_test.mjs`), not live |
 | RoleColorEverywhere | partial | voice user list and user mentions (chat and message box, checked live in forge: `@Develini` takes the member's role colour; the pill background stays Phoenix's); member list role headers (a hoisted role's name, checked live: "cinder pink" header in its pink); Phoenix colours authors/member list names itself; reactors, polls, message text not yet. macOS: mentions, member list role headers and voice user names too (platform/mac/colors_mac.cpp; all three checked live in forge with faked frames: `@Develini`, the "cinder pink" header and the voice row in pink) |
 | SendTimestamps | done | `runtime/plugins/sendTimestamps`: the `HH:MM` text shortcut, and the chat bar button with the timestamp picker modal (Copy, Insert, the 9 formats). Differs: the date is a text field ("YYYY-MM-DD HH:MM"; Phoenix has no date picker) with step buttons beside it, and the previews are en-US text, not Discord's parser |
 | ServerInfo | done | `runtime/plugins/serverInfo`: Vencord's modal with its four tabs; the server icon (acronym when there is none), the banner, the owner's avatar and member avatars, user tabs list members Cinder has seen |
