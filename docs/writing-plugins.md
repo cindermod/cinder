@@ -111,6 +111,12 @@ Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runti
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
 exit code is 1 if any test fails.
 
+Node has APIs Cinder's engine (QuickJS) does not, such as `Intl.DateTimeFormat` and
+`Intl.NumberFormat`, so a plugin can pass its node test and still fail to load in Discord. After
+`runtime\build.cmd`, `runtime\test\qjs_smoke.cmd` loads `js/cinder.js` and every built plugin
+in Cinder's own QuickJS (native side stubbed) and prints each one that throws while loading; the
+exit code is 1 if any does. It only loads plugins: `start()` and the hooks are not run.
+
 ## API
 
 Imports use Vencord's paths. What exists:

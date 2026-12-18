@@ -1,0 +1,156 @@
+// Loads js/cinder.js, the boot modules and every built plugin (out/gen/plugins/<name>/index.js) in
+// the QuickJS that Cinder embeds, with a stub __native, and reports each one that throws while it
+// loads. The node tests run plugins in Node, which has APIs QuickJS lacks (Intl.DateTimeFormat,
+// Intl.NumberFormat, ...), so a plugin can pass them and still fail to load in Cinder.
+// Build and run: test\qjs_smoke.cmd (after build.cmd). Exit code 1 if anything failed to load.
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+extern "C" {
+#include "quickjs.h"
+}
+
+static std::string g_root;   // runtime/
+
+static bool read_file(const std::string& p, std::string& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::stringstream ss; ss << f.rdbuf(); out = ss.str();
+    return true;
+}
+
+// Embedded names map to disk: "js/..." under runtime/, "plugins/..." under runtime/out/gen/.
+static std::string disk_path(const std::string& n) {
+    if (n.rfind("plugins/", 0) == 0) return g_root + "out/gen/" + n;
+    return g_root + n;
+}
+
+static char* normalize(JSContext* ctx, const char* base, const char* name, void*) {
+    std::string n = name, b = base ? base : "", out;
+    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
+        out = "js/" + n;
+        if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
+    } else if (n.rfind("./", 0) == 0 || n.rfind("../", 0) == 0) {
+        std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
+        if (p.size() < 3 || p.compare(p.size() - 3, 3, ".js") != 0) p += ".js";
+        std::vector<std::string> parts; size_t i = 0;
+        while (i <= p.size()) {
+            size_t j = p.find('/', i); if (j == std::string::npos) j = p.size();
+            std::string seg = p.substr(i, j - i);
+            if (seg == "..") { if (!parts.empty()) parts.pop_back(); }
+            else if (seg != "." && !(seg.empty() && !parts.empty())) parts.push_back(seg);
+            i = j + 1;
+        }
+        for (size_t k = 0; k < parts.size(); k++) out += (k ? "/" : "") + parts[k];
+    } else {
+        out = n;
+    }
+    char* r = (char*)js_malloc(ctx, out.size() + 1);
+    memcpy(r, out.c_str(), out.size() + 1);
+    return r;
+}
+
+static JSModuleDef* loader(JSContext* ctx, const char* name, void*) {
+    std::string src;
+    // generated into the bundle by tools/embed_js.py, not a file on disk
+    if (!strcmp(name, "js/cinder/version.js")) src = "export const version = \"0.0.0\"; export const gitHash = \"smoke\";";
+    else if (!read_file(disk_path(name), src)) { JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name); return nullptr; }
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(v)) return nullptr;
+    JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(v);
+    JS_FreeValue(ctx, v);
+    return m;
+}
+
+static std::string exception_text(JSContext* ctx) {
+    JSValue e = JS_GetException(ctx);
+    std::string s;
+    const char* m = JS_ToCString(ctx, e);
+    if (m) { s = m; JS_FreeCString(ctx, m); }
+    JSValue st = JS_GetPropertyStr(ctx, e, "stack");
+    if (!JS_IsUndefined(st)) { const char* t = JS_ToCString(ctx, st); if (t) { s += "\n"; s += t; JS_FreeCString(ctx, t); } }
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, e);
+    return s;
+}
+
+static void run_jobs(JSContext* ctx) {
+    JSContext* c;
+    while (JS_ExecutePendingJob(JS_GetRuntime(ctx), &c) > 0) {}
+}
+
+// Returns "" when the module loaded, else the error.
+static std::string eval_module(JSContext* ctx, const std::string& name, const std::string& src) {
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
+    if (JS_IsException(v)) return exception_text(ctx);
+    run_jobs(ctx);
+    std::string err;
+    if (JS_PromiseState(ctx, v) == JS_PROMISE_REJECTED) {
+        JS_Throw(ctx, JS_DupValue(ctx, JS_PromiseResult(ctx, v)));
+        err = exception_text(ctx);
+    }
+    JS_FreeValue(ctx, v);
+    return err;
+}
+
+// __native stub: every function returns undefined, except the few whose result shape cinder.js
+// relies on while loading. Unknown names still resolve, so only engine gaps and plugin bugs throw.
+static const char* kStub = R"JS(
+globalThis.__native = new Proxy({
+    now: () => Date.now(),
+    pluginSettings: () => "{}",
+    settingGet: () => undefined,
+    pluginEnabled: () => false,
+    dataLoad: () => "{}",
+    nativeHelpers: () => "[]",
+}, { get: (t, k) => k in t ? t[k] : () => undefined });
+)JS";
+
+int main(int argc, char** argv) {
+    g_root = argc > 1 ? argv[1] : ".";
+    if (!g_root.empty() && g_root.back() != '/' && g_root.back() != '\\') g_root += "/";
+
+    JSRuntime* rt = JS_NewRuntime();
+    JS_SetMaxStackSize(rt, 256 * 1024);
+    JS_SetModuleLoaderFunc(rt, normalize, loader, nullptr);
+    JSContext* ctx = JS_NewContext(rt);
+
+    int failed = 0, loaded = 0;
+    JSValue r = JS_Eval(ctx, kStub, strlen(kStub), "stub.js", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(r)) { printf("FAIL stub.js: %s\n", exception_text(ctx).c_str()); return 2; }
+    JS_FreeValue(ctx, r);
+
+    std::string core;
+    if (!read_file(g_root + "js/cinder.js", core)) { printf("FAIL: no %sjs/cinder.js\n", g_root.c_str()); return 2; }
+    r = JS_Eval(ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(r)) { printf("FAIL js/cinder.js: %s\n", exception_text(ctx).c_str()); return 1; }
+    JS_FreeValue(ctx, r);
+
+    // Same boot modules as core/js.cpp.
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
+    std::string e = eval_module(ctx, "js/boot.js", boot);
+    if (!e.empty()) { printf("FAIL js/boot.js: %s\n", e.c_str()); failed++; }
+
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (const auto& d : std::filesystem::directory_iterator(g_root + "out/gen/plugins", ec))
+        if (d.is_directory(ec) && std::filesystem::exists(d.path() / "index.js", ec)) names.push_back(d.path().filename().string());
+    std::sort(names.begin(), names.end());
+    if (names.empty()) { printf("FAIL: no plugins in %sout/gen/plugins (run build.cmd first)\n", g_root.c_str()); return 2; }
+
+    for (const std::string& n : names) {
+        std::string p = "plugins/" + n + "/index.js", src;
+        read_file(disk_path(p), src);
+        std::string err = eval_module(ctx, p, src);
+        if (err.empty()) loaded++;
+        else { failed++; printf("FAIL %s: %s\n", p.c_str(), err.c_str()); }
+    }
+    printf("%d plugin(s) loaded, %d failed (QuickJS %s)\n", loaded, failed, JS_GetVersion());
+    fflush(stdout);   // no JS_FreeRuntime: its leak assert would abort, and the process ends anyway
+    return failed ? 1 : 0;
+}
