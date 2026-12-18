@@ -1,8 +1,10 @@
 /*
  * Cinder port of Vencord's NoTrack (Devs.Cyn, Devs.Ven, Devs.Nuckyz, Devs.Arrow, Devs.Cramber).
- * Vencord stubs the analytics store; Phoenix sends its analytics as REST batches, so this empties
- * them on the way out (keeping badge events if asked). Crash reporting is switched off by the
- * Cinder patcher itself.
+ * Vencord stubs the analytics store; Phoenix sends its analytics as REST batches, so with badge
+ * tracking off they are blocked, and with it on only badge events are kept. A batch left with none
+ * still goes out as events: [] (Vencord sends nothing): dropping it would take failing the request
+ * once its body is known, which Phoenix may report in X-Failed-Requests. Crash reporting is
+ * switched off by the Cinder patcher itself.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -38,6 +40,15 @@ export default definePlugin({
         return streamEvents.has(type) && properties?.context === "stream" && properties.participant_type !== "receiver";
     },
 
+    // Badge tracking off: Vencord swaps the analytics store for a stub, so no batch is ever sent.
+    // Blocked before it starts, as SilentTyping blocks typing.
+    httpBlock: {
+        "POST /science"() {
+            return settings.store.disableAnalytics && !settings.store.allowBadgeTracking;
+        },
+    },
+    // Badge tracking on: Vencord drops a batch with no badge events too, but the body is only known
+    // once the request is under way, so here it goes out empty (events: []).
     httpRequest: {
         "POST /science"(body) {
             if (!settings.store.disableAnalytics || !Array.isArray(body?.events)) return;
