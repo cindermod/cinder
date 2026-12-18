@@ -497,8 +497,11 @@ function Tick([string]$StatusText = $null) {
 
 # ===================================================================== system
 
-function Act([string]$What, [scriptblock]$Do) {
-    if ($DryRun) { Log "would: $What"; return }
+# -Real: tests (CINDER_TEST_LNK=1) let a dry run carry it out, for changes inside -TestHome only.
+function Act([string]$What, [scriptblock]$Do, [string]$Real) {
+    $test = $DryRun -and $Real -and $TestHome -and $env:CINDER_TEST_LNK -eq '1' -and
+        $Real.StartsWith($TestHome.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+    if ($DryRun -and -not $test) { Log "would: $What"; return }
     Log "+ $What"
     & $Do
 }
@@ -679,10 +682,16 @@ function Fixture([string]$Url) {
     return Join-Path $env:CINDER_FIXTURES ($Url.Substring(8) -replace '/', '\')
 }
 
+# @{ file } to read, or @{ url; fetch } to download (fetch: the address to ask, the URL itself, or
+# with CINDER_TEST_WEB=1 in a dry run the fixture as a file:// URI, so tests go through the web path).
 function Resolve-Source([string]$Url) {
     if ($Url -match '^https://') {
-        if ($DryRun -and $env:CINDER_FIXTURES) { return @{ file = (Fixture $Url) } }
-        return @{ url = $Url }
+        if ($DryRun -and $env:CINDER_FIXTURES) {
+            $f = Fixture $Url
+            if ($env:CINDER_TEST_WEB -eq '1') { return @{ url = $Url; fetch = ([Uri]$f).AbsoluteUri } }
+            return @{ file = $f }
+        }
+        return @{ url = $Url; fetch = $Url }
     }
     if ((Local-Ok) -and (Test-Path -LiteralPath $Url -PathType Leaf)) { return @{ file = $Url } }
     throw "refusing $Url (not https)"
@@ -694,14 +703,15 @@ function Get-Text([string]$Url) {
     Log "GET $Url"
     $wc = New-Object Net.WebClient
     $wc.Headers['User-Agent'] = 'cinder-install'
-    try { return $wc.DownloadString($Url) } finally { $wc.Dispose() }
+    try { return $wc.DownloadString($src.fetch) } finally { $wc.Dispose() }
 }
 
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
     try {
-        $r = [Net.HttpWebRequest]::Create($Url); $r.Method = 'HEAD'; $r.UserAgent = 'cinder-install'
+        $r = [Net.WebRequest]::Create($src.fetch); $r.Method = 'HEAD'
+        if ($r -is [Net.HttpWebRequest]) { $r.UserAgent = 'cinder-install' }
         $resp = $r.GetResponse(); $n = $resp.ContentLength; $resp.Close(); return $n
     } catch { return 0 }
 }
@@ -715,9 +725,11 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
         else {
             Log "GET $Url"
-            $req = [Net.HttpWebRequest]::Create($Url); $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true
+            $req = [Net.WebRequest]::Create($src.fetch)
+            if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true }
             $resp = $req.GetResponse()
-            if ($resp.ResponseUri.Scheme -ne 'https') { throw "redirected to $($resp.ResponseUri) (not https)" }
+            # https (file only for a CINDER_TEST_WEB dry run)
+            if ($resp.ResponseUri.Scheme -ne ([Uri]$src.fetch).Scheme) { throw "redirected to $($resp.ResponseUri) (not https)" }
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
@@ -1081,7 +1093,7 @@ function New-Shortcut([string]$Lnk, [string]$Target, [string]$LnkArgs, [string]$
         $s.TargetPath = $Target; $s.Arguments = $LnkArgs; $s.WorkingDirectory = $WorkDir; $s.Description = $Desc
         $s.IconLocation = $(if ($Icon) { $Icon } else { "$Target,0" })
         $s.Save()
-    }
+    } $Lnk
 }
 
 function Read-Shortcut([string]$Lnk) {
