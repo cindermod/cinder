@@ -2132,8 +2132,13 @@ void logs_modal(DivBuf& root) {
         if (lines.empty()) { add_label(b, "The log is empty, or could not be read.", 14, 0, g_look.muted); return; }
         DivBuf l;
         stack(l, 2);
-        add_label(l, pooled("Last " + std::to_string(lines.size()) + " lines of " + path_text(log_path()) + " (tokens are hidden)"), 12, 0, g_look.muted);
-        for (const auto& s : lines) add_label(l, pooled(s), 12, 0, g_look.text);
+        // Oldest first, scrolled to the end, needs Cinder's own scroll handle (Linux has it: field
+        // ui_scroll_handle). Without one the list starts at the top, so it is newest first instead.
+        bool at_end = kScrollHandle && g_scroll_new;
+        add_label(l, pooled("Last " + std::to_string(lines.size()) + " lines of " + path_text(log_path()) +
+                            (at_end ? "" : ", newest first") + " (tokens are hidden)"), 12, 0, g_look.muted);
+        if (at_end) for (const auto& s : lines) add_label(l, pooled(s), 12, 0, g_look.text);
+        else for (auto it = lines.rbegin(); it != lines.rend(); ++it) add_label(l, pooled(*it), 12, 0, g_look.text);
         add_div(b, l);
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
         {"cinder-logs-copy", "Copy", BV_SECONDARY, "Copy", action(K_LOG_COPY)},
@@ -2147,7 +2152,7 @@ void logs_modal(DivBuf& root) {
         if (left > 0) g_logv_bottom--;
     }
     float v[3];
-    if (left > 0 && scroll_read(s.h, v)) {
+    if (left > 0 && kScrollHandle && scroll_read(s.h, v)) {
         if (v[2] > 0) {
             uint8_t* off = *(uint8_t**)(s.h + 0x40);
             float y = -v[2];

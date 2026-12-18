@@ -798,8 +798,12 @@ bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr; }
 bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
     if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app) return false;
     ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
+    // A menu item's closure gets a Context (its first field the App*), not the App itself:
+    // user_profile_open starts with `mov r14, [r9]` (2.0.101652). A Button's click gets App*, so
+    // hand it a stand-in whose first field is the App.
+    void* cx[4] = {app, nullptr, nullptr, nullptr};
     SEH_TRY {
-        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(event, &req, window, app);
+        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(event, &req, window, cx);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         vp_log("menus: opening the profile of %llu faulted", (unsigned long long)user);
         return false;
