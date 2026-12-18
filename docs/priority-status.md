@@ -6,9 +6,10 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (14): done 6, partial 6, todo 2 (BlurNSFW,
+Also in the table, ported from `vencord-triage.md` (15): done 7, partial 6, todo 2 (BlurNSFW,
 CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow, EditUsers, FakeProfileThemes,
-HideMedia, NoProfileThemes, OverrideForumDefaults, ReviewDB, UserMessagesPronouns, ViewIcons).
+HideMedia, NoProfileThemes, OverrideForumDefaults, QuickMention, ReviewDB, UserMessagesPronouns,
+ViewIcons).
 
 | Plugin | Status | Notes |
 |---|---|---|
@@ -86,6 +87,7 @@ HideMedia, NoProfileThemes, OverrideForumDefaults, ReviewDB, UserMessagesPronoun
 | PinDMs | done | `runtime/plugins/pinDms` (Vencord's pins, categories and menu items; Phoenix's DM list ordered natively, pins on top by last message or custom order; categories have no headers yet; "Add Category" opens Vencord's category modal, swatches and a hex field for the colour); no category header menu (Vencord opens it with openContextMenu from the headers it draws; Phoenix's DM list has no headers to right-click) |
 | PlatformIndicators | partial | Vencord's icons, coloured by status (Cinder draws `<svg>` in text): after the header time in messages (the platform names, Vencord's tooltips, show under the date in the time's own tooltip; checked live on 2.0.101652), after the name in the server member list and in DM rows; tooltips there and profile badges not on Phoenix yet |
 | PreviewMessage | partial | `runtime/plugins/previewMessage`: Vencord's chat bar button (shown while the message box has text, reads it through `DraftStore`) shows the message as you, only to you (checked live); also /preview <message>. Missing: attachments are not previewed (Phoenix's pending uploads are not readable) |
+| QuickMention | done | `runtime/plugins/quickMention`: Vencord's hover bar button is a message menu item ("Quick Mention", Phoenix's "At" icon), shown where Vencord shows the button (not in a server channel you can't send in). It adds `<@id> ` at the end of the open message box, where Vencord inserts at the cursor; copied to the clipboard with a toast where the box can't be written. Checked in node (`test/quickmention_test.mjs`), not live |
 | ReactErrorDecoder | n/a | React only |
 | ReadAllNotificationsButton | done | `runtime/plugins/readAllNotificationsButton` |
 | RelationshipNotifier | done | `runtime/plugins/relationshipNotifier` |

@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 68 · 🧩 9 · ⚠️ 26 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 14
+✅ 69 · 🧩 9 · ⚠️ 26 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 13
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -161,7 +161,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; no profile badges |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
-| QuickMention | ➖ |  | Adds a quick mention button to the message actions bar | Not started; would use insertTextIntoChatInputBox from the message menu |
+| QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box |
 | QuickReply | ➖ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Not started; key hooks (NoF1) and reply/edit (MessageClickActions) exist |
 | ReactErrorDecoder | 🚫 | ⭐ | Replaces "Minified React Error" with the actual error. | React only |
 | ReadAllNotificationsButton | ✅ | ⭐ | Read all server notifications with a single button click! | Ported |
