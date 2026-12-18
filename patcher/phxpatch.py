@@ -785,6 +785,18 @@ def _text_run_size(img):
     raise PatchError("text_run_size: paint_line's runs loop not found")
 
 
+def _text_paint_app(img):
+    """1 if TextLayout::paint(state, pass, window, app) still takes the App (r9, kept before its
+    first call), 0 if not: 2.0.101989 dropped it (paint(state, pass, window)), and its r9 is
+    whatever the caller left there. core/inline_icons.cpp then uses the App it captured itself."""
+    for x in img.disasm(*img.func_of(sym_text_paint(img)))[:48]:
+        if x.mnemonic == "call":
+            break
+        if x.mnemonic == "mov" and x.op_str.endswith(", r9"):
+            return 1
+    return 0
+
+
 def _line_paint_wrapper(img, inline_cap_cmp):
     """Callers of paint_line that read a line's SmallVec by its capacity field (cmp rcx, N)."""
     pl = _paint_line(img)
@@ -3802,6 +3814,7 @@ DERIVED_FIELDS.update({
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "text_run_size": _text_run_size,
+    "text_paint_app": _text_paint_app,
 })
 
 
