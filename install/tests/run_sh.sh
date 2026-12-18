@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
+total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
 
 run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
    name=$1 os=$2 arch=$3 home=$4 want=$5
@@ -41,12 +42,12 @@ lacks() {
    if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
    else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
 }
-has linux-no-phoenix "found 203 of 205 Discord functions"
+has linux-no-phoenix "found $((total - 2)) of $total Discord functions"
 has linux-no-phoenix "optional missing: spotify_auto_pause_poll, rtc_status_label"
 lacks linux-no-phoenix "at 0x"
-has macos-no-phoenix "found 203 of 205 Discord functions"
+has macos-no-phoenix "found $((total - 2)) of $total Discord functions"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
-has linux-verbose "Looking for 205 Discord functions: widgets, chat, menus"
+has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
 CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes

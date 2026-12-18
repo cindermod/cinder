@@ -64,7 +64,8 @@ foreach ($name in $checks.Keys) {
 # The scan's list ends in how many functions were found and which are missing.
 foreach ($name in 'win-replace', 'win-update') {
     $screen = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).screen.txt"
-    foreach ($want in 'found 203 of 205 Discord functions', 'optional missing: spotify_auto_pause_poll, rtc_status_label') {
+    $total = [int]((Get-Content -LiteralPath (Join-Path $Fixtures 'scan-detail.txt') -TotalCount 1) -split "`t")[1]   # the fixtures' scan
+    foreach ($want in "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label') {
         if ((Test-Path -LiteralPath $screen) -and (Get-Content -LiteralPath $screen -Raw).Contains($want)) { "{0,-18} has '{1}'" -f $name, $want }
         else { "{0,-18} LACKS '{1}'" -f $name, $want; $fail++ }
     }
