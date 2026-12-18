@@ -19,8 +19,12 @@ def needs(path):
     """{"GLIBC": [(2, 34), ...], ...}: the symbol versions the library binds to."""
     out = subprocess.run(["objdump", "-T", path], capture_output=True, text=True, check=True).stdout
     found = {}
-    for name, ver in re.findall(r"\((GLIBC|GLIBCXX|CXXABI)_([0-9.]+)\)", out):
+    # binutils prints the version in parentheses, or bare in some releases: accept both.
+    for name, ver in re.findall(r"(?<![\w.])\(?(GLIBC|GLIBCXX|CXXABI)_([0-9]+(?:\.[0-9]+)+)\)?(?![\w.])", out):
         found.setdefault(name, set()).add(tuple(int(x) for x in ver.split(".")))
+    if "GLIBC" not in found:
+        # A preloaded lib always needs some glibc symbols: none read means the format was not understood.
+        raise SystemExit(f"{path}: no GLIBC version needs read from objdump -T; cannot check the floor")
     return found
 
 
