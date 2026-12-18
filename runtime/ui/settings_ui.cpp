@@ -31,6 +31,8 @@
 #pragma comment(lib, "gdiplus.lib")
 
 void vp_log(const char* fmt, ...);
+// ui/native_page.cpp: runs the option's onChange (and hidden()) in JS, as Vencord does for every change.
+void native_page_setting_changed(const std::string& plugin, const std::string& key);
 
 using json = nlohmann::json;
 
@@ -430,7 +432,8 @@ bool end_edit(bool commit, bool keep_invalid = false) {
         if (o.type == OptionType::Number) {
             double d;
             if (parse_number(t, d)) {
-                if (!cur.is_number() || cur.get<double>() != d) ok = cinder_setting_set_number(p.name, o.key, d);
+                if ((!cur.is_number() || cur.get<double>() != d) && (ok = cinder_setting_set_number(p.name, o.key, d)))
+                    native_page_setting_changed(p.name, o.key);
             } else if (keep_invalid) {
                 MessageBeep(MB_ICONWARNING);
                 SendMessageW(S.edit, EM_SETSEL, 0, -1);
@@ -438,7 +441,8 @@ bool end_edit(bool commit, bool keep_invalid = false) {
             }
         } else {
             std::string v = narrow(to_lf(t));
-            if (v != (cur.is_string() ? cur.get<std::string>() : std::string())) ok = cinder_setting_set_string(p.name, o.key, v);
+            if (v != (cur.is_string() ? cur.get<std::string>() : std::string()) && (ok = cinder_setting_set_string(p.name, o.key, v)))
+                native_page_setting_changed(p.name, o.key);
         }
         S.write_failed = !ok;
     }
@@ -543,7 +547,10 @@ bool pick_choice(HWND w, const Hit& h) {
     DestroyMenu(m);
     if (cmd <= 0 || cmd > (int)o.choices.size()) return true;   // 0: dismissed
     const json& nv = o.choices[cmd - 1].value;
-    return nv == cur || cinder_setting_set(p.name, o.key, nv);
+    if (nv == cur) return true;
+    if (!cinder_setting_set(p.name, o.key, nv)) return false;
+    native_page_setting_changed(p.name, o.key);
+    return true;
 }
 
 int max_scroll() { return S.content > S.view ? S.content - S.view : 0; }
@@ -583,8 +590,10 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
     else if (h.kind == kField) {
         if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);
         else begin_edit(w, h);
-    } else if (p.options[h.option].type == OptionType::Boolean)
-        ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !bool_of(p, p.options[h.option]));
+    } else if (p.options[h.option].type == OptionType::Boolean) {
+        if ((ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !bool_of(p, p.options[h.option]))))
+            native_page_setting_changed(p.name, p.options[h.option].key);
+    }
     S.write_failed = !ok;
     InvalidateRect(w, nullptr, FALSE);
 }
