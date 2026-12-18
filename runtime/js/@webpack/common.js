@@ -31,7 +31,8 @@ export const FluxDispatcher = {
     dispatch(action) {
         if (!action?.type) return Promise.resolve();
         if (action.type === "CREATE_PENDING_REPLY") {
-            // Phoenix starts replies itself: run its own Reply command (only inside a message click).
+            // Phoenix starts replies itself: run its own Reply command (only inside a message click
+            // or a plugin keybind).
             C.queueUiCommand?.({ cmd: "reply", id: action.message?.id, mention: action.shouldMention !== false });
             return Promise.resolve();
         }
@@ -159,12 +160,12 @@ const STATUS_COLORS = { online: "#23a55a", idle: "#f0b232", dnd: "#f23f43", stre
 export const useStatusFillColor = status => STATUS_COLORS[status] ?? STATUS_COLORS.offline;
 
 // Vencord's MessageActions (startEditMessage, deleteMessage). Editing runs Phoenix's own Edit
-// command, which only works while Phoenix handles a click on that message (a message click
-// handler such as MessageClickActions); elsewhere it is logged and ignored. Deleting goes through
-// Discord's API (Phoenix's REST client).
+// command, which only works in a plugin keybind's onKeyDown or while Phoenix handles a click on
+// that message (a message click handler such as MessageClickActions); elsewhere it is logged and
+// ignored. Deleting goes through Discord's API (Phoenix's REST client).
 export const MessageActions = {
     startEditMessage(channelId, messageId) {
-        if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click");
+        if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click or keybind");
     },
     endEditMessage() { },
     deleteMessage(channelId, messageId) {
