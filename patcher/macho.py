@@ -259,12 +259,27 @@ class MachOImage:
         return list(self.cs.disasm(bytes(self.data[off:off + end - beg]), beg))
 
 
+# Source folders Phoenix renamed between builds: (old, new), as in phxpatch.SRC_RENAMES (2.0.101989
+# vendors gpui as vendor/gpui, vendor/gpui-pre before). Paths are looked up under every name.
+SRC_RENAMES = (("/vendor/gpui-pre/src", "/vendor/gpui/src"),)
+
+
+def src_path_variants(path):
+    """`path` and the same file under each renamed folder."""
+    out = [path]
+    for old, new in SRC_RENAMES:
+        for a, b in ((old, new), (new, old)):
+            if a in path and path.replace(a, b) not in out:
+                out.append(path.replace(a, b))
+    return out
+
+
 def location_funcs_any(img, path):
     """Functions referencing a Rust panic Location whose file is `path` (any line): the mac
     counterpart of phxpatch._location_funcs_any. A Location is {file ptr, file len, line, col};
     its ptr is a chained rebase to the path string."""
     out = set()
-    for srva in img.strings(path):
+    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
         for sec_rva, q in img.qwords():
             for i in np.nonzero(q == np.uint64(srva))[0]:
                 if i + 1 >= len(q) or int(q[i + 1]) != len(path):
