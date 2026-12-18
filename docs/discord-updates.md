@@ -143,6 +143,51 @@ own check before they ship.
   and the captured u64 of every item it makes before using it; the emoji, role, profile and search
   result menus stay baseline-only.
 
+## What happened on 2.0.101989
+
+- gpui was updated and moved from `vendor/gpui-pre` to `vendor/gpui`. Source paths are looked up
+  under both names (`SRC_RENAMES` in phxpatch.py and macho.py) and refs are compared under the old
+  one, so patterns and anchor rules made on older builds still match. gpui's line numbers moved,
+  so text_paint is now the text.rs function with the 0x38/0x5c strides, and paint_line (moved to
+  Discord's line_layout/discord_bidi.rs) is the callee of text_paint that both line wrappers call.
+  A pattern hit must share a Discord-specific ref when the function had one; gpui's app.rs alone
+  matched an unrelated function for click_row_render.
+- 7 required symbols failed at first; all resolve now. Windows: 132 of 219 symbols before the
+  fixes, 146 after (0 required missing). 2.0.101321 and 2.0.101652 give the same maps as before.
+- The gateway stream's item enum grew: its dispatch is `tag - 0x18` over 8 kinds (was `- 0x17`
+  over 7), so Ready(Message) is 27 (was 26). The patcher reads it from the case that reaches
+  gateway_decode_text (field `ws_message_tag`) and the runtime writes that tag when it injects.
+  The Message case itself (Pending -2, the inner `tag - 2` switch, Binary 3) is unchanged.
+- RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
+  old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
+  rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
+- The message context menu builder now takes a 16-byte menu entry by reference, the item ids sit
+  in a separate leaf and items are 0x220 bytes. The runtime cannot use that yet: the finder
+  refuses it (`Refused`, no anchor fallback) and plugin message menu items are off. The user,
+  channel and server menus' items grew too (0x220, server 0x4b0); nav_menus.cpp knows only
+  0x210/0x218 and 0x488/0x498, so those menus stay off.
+- The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
+  page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`) instead of
+  `88 91 disp32`. The sidebar, page list, icons, visibility, header and title resolve, but
+  settings_set_page does not, so the Cinder settings category stays off. Native pages are off in
+  any case: most `ui_*` builders (Switch, Select, Button, flex) changed with gpui and were not
+  ported.
+- paint_image reads RenderImage 8 bytes later than Cinder builds it; a `LAYOUT_CHECKS` pass drops
+  it (images in text off). paint_svg, the display-name canvas paint, member rows, theme
+  rebuild_derived (so themes), click hitbox and several plugin helpers have no finder on this
+  build yet.
+- The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
+  reset_composer builds (it starts with the pane's Option<ChannelId> check). pane_composer is
+  +0x1aa8, so DraftStore and the chat pane's channel read work.
+- Unchanged and checked by code comparison: text paint (line 0x38, run 0x5c, ShapedLine +0xba0),
+  ThemeDef (0xc28, table +0x60), toast_show, the notice functions and MessageNotice,
+  submit_classify, header_time_build's arguments, the DM row's name Arc at row+0x48, the hover
+  bar's extra-kinds Vec (+0x18..+0x30), tungstenite's buffer_frame. Moved and read per build
+  (fields.py): channel_item_name/id +0x78/+0xd8, row_message_id +0x7f8, rail_items +0x380,
+  hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
+- macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
+  0x2a0 RequestOpts layout.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
