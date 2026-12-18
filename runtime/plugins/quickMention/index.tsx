@@ -1,0 +1,48 @@
+/*
+ * Vencord, a modification for Discord's desktop app
+ * Copyright (c) 2022 Vendicated and contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
+// Cinder: Phoenix has no hover bar on messages for plugins, so Vencord's popover button is a
+// message menu item. Shown where Vencord shows the button: not in a server channel you can't send in.
+
+import { Devs } from "@utils/constants";
+import { insertTextIntoChatInputBox } from "@utils/discord";
+import definePlugin from "@utils/types";
+import { ChannelStore, Menu, PermissionsBits, PermissionStore } from "@webpack/common";
+
+export default definePlugin({
+    name: "QuickMention",
+    description: "Adds a quick mention button to the message actions bar",
+    authors: [Devs.kemo],
+
+    contextMenus: {
+        message(children, { message }) {
+            const id = message?.author?.id;
+            if (!id) return;
+            const channel = ChannelStore.getChannel(message.channel_id);
+            if (channel?.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return;
+            children.push(
+                <Menu.MenuItem
+                    id="vc-quick-mention"
+                    label="Quick Mention"
+                    icon="At"
+                    action={() => insertTextIntoChatInputBox(`<@${id}> `)}
+                />
+            );
+        },
+    },
+});
