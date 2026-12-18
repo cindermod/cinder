@@ -1009,8 +1009,16 @@
         flux(type, frameText) {
             let d;
             try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
+            // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
+            // user was in before (oldChannelId), which the stores no longer know once they are fed.
+            const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
+            const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
             globalThis.__cinder.storeFeed?.(type, d);
             runFlux(type, () => fluxAction(type, d));
+            if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
+                type: "VOICE_STATE_UPDATES",
+                voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
+            }));
             globalThis.__cinder.uiSchedule?.();
             // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
             if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));

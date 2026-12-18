@@ -21,6 +21,7 @@ const sessions = new Map();      // sessionId -> Session (this account's logged-
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 let me = undefined;
+let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
 
@@ -474,6 +475,7 @@ const handlers = {
 
     READY(d) {
         me = putUser(d.user);
+        mySessionId = d.session_id ?? null;
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
         for (const u of d.users ?? []) putUser(u);
@@ -593,6 +595,8 @@ C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
 C.guildOwnerId = id => guilds.get(id)?.owner_id ?? "";
+// A user's voice channel before a VOICE_STATE_UPDATE is applied (VOICE_STATE_UPDATES' oldChannelId).
+C.voiceChannelOf = uid => VoiceStateStore.getVoiceStateForUser(uid)?.channelId;
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
 setTimeout(function preloadFavorites() {
@@ -927,7 +931,18 @@ export const DraftStore = {
     getName: () => "DraftStore",
 };
 C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
-export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: () => undefined, getLastSelectedChannelId: () => selectedChannelId };
+// The voice channel this client is in: this account's voice state from this session (another
+// client of the account, say the phone, can be in voice too); any session before READY says which.
+function myVoiceChannelId() {
+    if (!me) return undefined;
+    for (const m of voiceStates.values()) {
+        const v = m.get(me.id);
+        if (v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId)) return v.channelId;
+    }
+    return undefined;
+}
+export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
+export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: () => selectedGuildId, getLastSelectedGuildId: () => selectedGuildId };
 
 // The server a channel belongs to (messages loaded over REST carry no guild_id).
