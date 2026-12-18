@@ -26,7 +26,9 @@ function pluginNames() {
         for (const f of ["index.ts", "index.tsx", "index.js", "index.jsx"]) {
             let text;
             try { text = fs.readFileSync(path.join(root, d, f), "utf8"); } catch { continue; }
-            const m = text.match(/\bname:\s*["'`]([^"'`]+)["'`]/);
+            // The name definePlugin declares; earlier name: keys (command options, settings) are not it.
+            const at = text.search(/\bdefinePlugin\s*\(\s*\{/);
+            const m = (at >= 0 ? text.slice(at) : text).match(/\bname:\s*["'`]([^"'`]+)["'`]/);
             if (m) names.add(m[1]);
             break;
         }
