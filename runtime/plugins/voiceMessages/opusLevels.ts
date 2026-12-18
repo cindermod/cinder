@@ -8,13 +8,16 @@
  * decode sets the scale (it holds to about 1 dB across encoders, bitrates, frame sizes and content).
  * The rest of each frame is skipped.
  *
- * SILK frames (Opus's speech mode, also inside hybrid frames) carry their level only through the
- * whole excitation and LPC filter, so for a file with any SILK frame this returns null.
+ * SILK frames (Opus's speech mode) carry their level only through the whole excitation and LPC
+ * filter, so they are decoded (silk.ts) and their samples measured. A hybrid frame is a SILK frame
+ * (up to 8 kHz) followed by CELT bands from 8 kHz up: the two levels add.
  *
  * Ported from libopus (Xiph.Org, Skype, CSIRO and others; BSD-3-Clause): celt/entdec.c (the range
  * decoder), celt/laplace.c, celt/quant_bands.c (coarse energy and its tables), celt/celt_decoder.c
  * (the frame header), celt/modes.c (band edges).
  */
+
+import { silkDecodeFrame, silkDecoder, silkReset } from "./silk";
 
 // ---- Opus packet framing (RFC 6716 3.2) ---------------------------------------------------------
 export function opusFrames(p: Uint8Array): Uint8Array[] {
@@ -68,13 +71,13 @@ function normalize() {
         val = ((val << 8) + (255 & ~sym)) & 0x7fffffff;
     }
 }
-function decInit(frame: Uint8Array) {
+export function decInit(frame: Uint8Array) {
     buf = frame; offs = 0; endOffs = 0; endWindow = 0; nendBits = 0; nbitsTotal = 9; rng = 128; ext = 0;
     rem = offs < buf.length ? buf[offs++] : 0;
     val = rng - 1 - (rem >> 1);
     normalize();
 }
-const ecTell = () => nbitsTotal - ilog(rng);
+export const ecTell = () => nbitsTotal - ilog(rng);
 function decode(ft: number) {
     ext = (rng / ft) >>> 0;
     return ft - Math.min(((val / ext) >>> 0) + 1, ft);
@@ -85,17 +88,17 @@ function update(fl: number, fh: number, ft: number) {
     rng = fl > 0 ? ext * (fh - fl) : rng - s;
     normalize();
 }
-function bitLogp(logp: number) {
+export function bitLogp(logp: number) {
     const s = rng >>> logp, ret = val < s;
     if (!ret) val -= s;
     rng = ret ? s : rng - s;
     normalize();
     return ret ? 1 : 0;
 }
-function icdf(table: readonly number[], ftb: number) {
+export function icdf(table: ArrayLike<number>, ftb: number, off = 0) {
     const r = rng >>> ftb;
     let s = rng, t, ret = -1;
-    do { t = s; s = r * table[++ret]; } while (val < s);
+    do { t = s; s = r * table[off + ++ret]; } while (val < s);
     val -= s;
     rng = t - s;
     normalize();
@@ -115,7 +118,7 @@ function bits(n: number) {
     nbitsTotal += n;
     return ret;
 }
-function uint(ft: number) {
+export function uint(ft: number) {
     ft--;
     let ftb = ilog(ft);
     if (ftb > 8) {
@@ -186,23 +189,23 @@ const FRAME_SAMPLES = (config: number) =>
 // 2^(2x) * DEEMPH_POWER[i] * CELT_SCALE^2, as e^(LN4 x + BAND_LOG[i])
 const LN4 = 2 * Math.LN2, BAND_LOG = DEEMPH_POWER.map(p => Math.log(p * CELT_SCALE * CELT_SCALE));
 
-// The mean square of one CELT-only frame's decoded samples (channel 0, as Vencord reads channel 0),
+// The mean square of one CELT frame's decoded samples (channel 0, as Vencord reads channel 0),
 // from its coarse band energies; 0 for a silent or empty frame. `old` is libopus's oldBandE for
-// 2 channels, carried between frames.
-function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, N: number): number {
-    const config = toc >> 3, C = toc & 4 ? 2 : 1, LM = config & 3;
-    const end = END_BAND[config < 20 ? 0 : config < 24 ? 2 : config < 28 ? 3 : 4];
+// 2 channels, carried between frames. A hybrid frame's CELT part starts at band 17, read on from
+// where SILK left the range decoder, within its first `total` bits.
+function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, N: number, start = 0, total = frame.length * 8): number {
+    const config = toc >> 3, C = toc & 4 ? 2 : 1, LM = config < 12 ? 3 : config < 16 ? (config & 1) + 2 : config & 3;
+    const end = END_BAND[config < 12 ? 2 : config < 14 ? 3 : config < 16 ? 4 : config < 20 ? 0 : config < 24 ? 2 : config < 28 ? 3 : 4];
     if (frame.length <= 1) return 0;
-    decInit(frame);
+    if (start === 0) decInit(frame);
     if (C === 1) for (let i = 0; i < NB_BANDS; i++) old[i] = Math.max(old[i], old[NB_BANDS + i]);
-    const total = frame.length * 8;
     let tell = ecTell();
     const silence = tell >= total ? 1 : tell === 1 ? bitLogp(15) : 0;
     if (silence) { old.fill(-28); return 0; }
     // The pitch post-filter (celt.c comb_filter: recursive, its taps sum to 1) gives back what the
     // encoder's pre-filter took from the harmonics, 1 / (1 - gain) there.
     let postGain = 0;
-    if (tell + 16 <= total) {
+    if (start === 0 && tell + 16 <= total) {
         if (bitLogp(1)) {
             const octave = uint(6);
             bits(4 + octave);
@@ -215,7 +218,7 @@ function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, 
     const intra = tell + 3 <= total ? bitLogp(3) : 0;
     const prob = E_PROB_MODEL[LM][intra], coef = intra ? 0 : PRED_COEF[LM], beta = intra ? BETA_INTRA : BETA_COEF[LM];
     const prev = [0, 0];
-    for (let i = 0; i < end; i++) {
+    for (let i = start; i < end; i++) {
         for (let c = 0; c < C; c++) {
             const left = total - ecTell();
             let qi;
@@ -228,10 +231,13 @@ function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, 
             prev[c] += qi - beta * qi;
         }
     }
-    for (let c = 0; c < 2; c++) for (let i = end; i < NB_BANDS; i++) old[c * NB_BANDS + i] = 0;
+    for (let c = 0; c < 2; c++) {
+        for (let i = 0; i < start; i++) old[c * NB_BANDS + i] = 0;
+        for (let i = end; i < NB_BANDS; i++) old[c * NB_BANDS + i] = 0;
+    }
     if (C === 1) for (let i = 0; i < NB_BANDS; i++) old[NB_BANDS + i] = old[i];
     let sum = 0;
-    for (let i = 0; i < end; i++) sum += Math.exp(LN4 * (old[i] + E_MEANS[i]) + BAND_LOG[i]);
+    for (let i = start; i < end; i++) sum += Math.exp(LN4 * (old[i] + E_MEANS[i]) + BAND_LOG[i]);
     return sum / N / ((1 - postGain) * (1 - postGain));
 }
 
@@ -239,26 +245,86 @@ function celtFrameMeanSquare(old: Float64Array, frame: Uint8Array, toc: number, 
 export type Timeline = { t: number; N: number; ms: number; }[];
 
 // The mean square of each frame along the decoded audio (sample 0 is the first after pre-skip), or
-// null when a frame is not CELT-only or the file can't be read.
-export function celtTimeline(packets: Uint8Array[], preSkip: number): Timeline | null {
+// null when the file can't be read.
+export function opusTimeline(packets: Uint8Array[], preSkip: number): Timeline | null {
     try {
-        return readTimeline(packets, preSkip);
+        const it = readTimeline(packets, preSkip);
+        let r = it.next();
+        while (!r.done) r = it.next();
+        return r.value;
     } catch {
         return null;
     }
 }
 
-function readTimeline(packets: Uint8Array[], preSkip: number): Timeline | null {
+// The same, letting other work run between packets: decoding SILK takes about 13 ms per second of
+// audio in QuickJS (CELT about 0.6 ms).
+export async function opusTimelineAsync(packets: Uint8Array[], preSkip: number): Promise<Timeline | null> {
+    try {
+        const it = readTimeline(packets, preSkip);
+        let r = it.next();
+        while (!r.done) {
+            await new Promise(res => setTimeout(res, 0));
+            r = it.next();
+        }
+        return r.value;
+    } catch {
+        return null;
+    }
+}
+
+const SILK_RATE = [8, 12, 16];   // kHz, by bandwidth: NB, MB, WB (hybrid: 16)
+
+// Pauses (yields) between packets after each 50 SILK frames (a second of audio or so).
+function* readTimeline(packets: Uint8Array[], preSkip: number): Generator<void, Timeline | null> {
     const old = new Float64Array(2 * NB_BANDS), out: Timeline = [];
-    let t = -preSkip;
+    const silk = silkDecoder();
+    let t = -preSkip, prevCelt = true, first = true, work = 0;
     for (const p of packets) {
+        if (work >= 50) { work = 0; yield; }
         if (!p.length) continue;
         const toc = p[0], config = toc >> 3;
-        if (config < 16) return null;
-        const N = FRAME_SAMPLES(config);
+        const N = FRAME_SAMPLES(config), celtOnly = config >= 16;
+        // libopus resets SILK when coming from CELT, and CELT when the mode changes to or from CELT.
+        if (!celtOnly && prevCelt && !first) silkReset(silk);
+        if (celtOnly !== prevCelt && !first) old.fill(0);
+        prevCelt = celtOnly; first = false;
         for (const frame of opusFrames(p)) {
-            out.push({ t, N, ms: celtFrameMeanSquare(old, frame, toc, N) });
-            t += N;
+            if (celtOnly) {
+                out.push({ t, N, ms: celtFrameMeanSquare(old, frame, toc, N) });
+                t += N;
+                continue;
+            }
+            const fs = config < 12 ? SILK_RATE[config >> 2] : 16, ms = N / 48;
+            if (frame.length <= 1) {   // DTX: nothing sent (libopus fills in comfort noise), silence
+                out.push({ t, N, ms: 0 });
+                t += N;
+                continue;
+            }
+            decInit(frame);
+            const parts = ms > 20 ? ms / 20 : 1;
+            work += parts;
+            const frameStart = out.length;
+            for (let f = 0; f < parts; f++) {
+                // SILK gives the samples: a level per millisecond, so a sharp start or stop stays sharp.
+                const left = silkDecodeFrame(silk, fs, ms, f === 0, toc & 4 ? 2 : 1), L = fs * ms / parts;
+                for (let i = 1; i <= L; i += fs) {
+                    let sq = 0;
+                    for (let j = i; j < i + fs; j++) sq += left[j] * left[j];
+                    out.push({ t, N: 48, ms: sq / fs / (32768 * 32768) });
+                    t += 48;
+                }
+            }
+            if (config >= 12) {
+                // Hybrid: CELT's bands above SILK's, after the redundancy flags (opus_decoder.c).
+                let total = frame.length * 8;
+                if (ecTell() + 37 <= total && bitLogp(12)) {
+                    bitLogp(1);
+                    total -= (uint(256) + 2) * 8;
+                }
+                const high = ecTell() <= total ? celtFrameMeanSquare(old, frame, toc, N, 17, total) : 0;
+                for (let k = frameStart; k < out.length; k++) out[k].ms += high;
+            }
         }
     }
     return out;

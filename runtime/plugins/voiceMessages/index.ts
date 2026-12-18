@@ -9,9 +9,11 @@
  * The duration is read from the Ogg stream. Vencord computes the waveform from the decoded audio
  * (the RMS of 100 ms slices, eased); Phoenix gives plugins no audio decoder. For audio in Opus's CELT
  * mode (music/general; most encoders above about 32 kbit/s) the level of each frame is read from the
- * band energies at its start (opusLevels.ts) and binned as Vencord bins the samples: against
- * libopus's decode, the waveform matches Vencord's with a correlation of about 0.93. Audio with SILK
- * (speech mode) frames keeps the estimate from packet sizes (the bitrate rises with loudness).
+ * band energies at its start (opusLevels.ts): correlation about 0.93 with Vencord's waveform. SILK
+ * frames (speech mode: voice notes and other low-bitrate audio, alone or in hybrid frames) are
+ * decoded (silk.ts, ported from libopus): the same waveform as Vencord's (correlation 0.99 to 1.00).
+ * Decoding takes about 13 ms per second of SILK audio in QuickJS, so it yields to other plugins
+ * between packets. A file that can't be read falls back to an estimate from packet sizes.
  */
 
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
@@ -20,7 +22,7 @@ import { openFile, sendFiles } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 
-import { celtTimeline, waveformFrom } from "./opusLevels";
+import { opusTimelineAsync, waveformFrom } from "./opusLevels";
 import { FluxDispatcher, MessageActions, PendingReplyStore, showToast, Toasts } from "@webpack/common";
 
 const settings = definePluginSettings({
@@ -99,12 +101,12 @@ export function readOggOpus(bytes: Uint8Array) {
     return { audio, preSkip, duration: Math.max(0, Number(lastGranule) - preSkip) / 48000 };
 }
 
-export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
+export async function estimateMeta(bytes: Uint8Array): Promise<AudioMetadata | null> {
     const ogg = readOggOpus(bytes);
     if (!ogg) return null;
     if (!ogg.audio.length || ogg.duration <= 0) return { ...EMPTY_META, duration: Math.max(ogg.duration, EMPTY_META.duration) };
 
-    const levels = celtTimeline(ogg.audio, ogg.preSkip);
+    const levels = await opusTimelineAsync(ogg.audio, ogg.preSkip);
     if (levels) return {
         waveform: btoa(String.fromCharCode(...waveformFrom(levels, Math.round(ogg.duration * 48000)))),
         duration: ogg.duration,
@@ -179,7 +181,7 @@ export default definePlugin({
             const file = await openFile({ title: "Choose a voice message (.ogg)" });
             if (!file) return;
             const data = new Uint8Array(file.data);
-            const meta = estimateMeta(data);
+            const meta = await estimateMeta(data);
             if (!meta)
                 return sendBotMessage(channel.id, { content: "Voice messages have to be OggOpus to be playable on iOS. This file is not, so it was not sent." });
             await sendAudio(channel.id, data, meta);
