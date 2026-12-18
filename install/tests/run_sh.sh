@@ -54,6 +54,18 @@ CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64
 has linux-required "required missing: settings_sidebar"
 lacks linux-required "optional missing"
 
+# A Phoenix this script did not install shows its build id, not discord-packaging.json's format
+# version. Moving an install to another Phoenix offers to remove the one this script downloaded
+# (the default with --yes); --keep-phoenix keeps it.
+has linux-alongside "2.0.20261217224052.105 (build id; not installed by this script)"
+other_phx=$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
+run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
+has linux-repair-other "Remove the Phoenix Cinder no longer uses"
+run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
+lacks linux-repair-keep "Remove the Phoenix Cinder no longer uses"
+run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
+lacks linux-repair-same "Remove the Phoenix Cinder no longer uses"
+
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes
 has macos-gui "0.8.0 (not installed by this script)"
