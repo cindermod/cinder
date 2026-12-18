@@ -27,7 +27,10 @@ const MEDIA = ["attachments", "embeds", "sticker_items", "components"] as const;
 
 let hiddenMessages = new Set<string>();
 // id -> the media fields as Discord sent them (the message and each forwarded snapshot), and
-// the message's channel.
+// the message's channel. Kept after Show Media too: the message menu gets the message from Cinder's
+// native message cache, which after a restart only has the copy without media from the history
+// fetch (a MESSAGE_UPDATE Cinder hands Phoenix doesn't reach it), so this is how it knows there is
+// media to hide again.
 const originals = new Map<string, { channelId: string; media: any; }>();
 
 async function getHiddenMessages() {
@@ -88,7 +91,6 @@ async function toggleHide(channelId: string, messageId: string) {
         }
     } else {
         const kept = originals.get(messageId);
-        originals.delete(messageId);
         if (kept) updateMessage(channelId, messageId, kept.media);
     }
 
@@ -141,7 +143,7 @@ export default definePlugin({
 
     // Vencord's patch goes with the plugin, so hidden media shows again: here Phoenix gets it back.
     stop() {
-        for (const [id, { channelId, media }] of originals) updateMessage(channelId, id, media);
+        for (const [id, { channelId, media }] of originals) if (hiddenMessages.has(id)) updateMessage(channelId, id, media);
         originals.clear();
         hiddenMessages.clear();
         hook();

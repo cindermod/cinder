@@ -112,6 +112,23 @@ check("stop: hidden media handed back", injected.map(f => [f.d.id, f.d.message_s
 await Plugin.start();
 check("restart: the saved id is hidden again", mediaFields(gw("MESSAGE_CREATE", msg("5", media))), NONE);
 
+// ---- after a restart: only the history copy (without media) is known, in the stores and in the
+// native message cache the message menu reads (which a MESSAGE_UPDATE Cinder hands Phoenix doesn't reach)
+Plugin.stop();
+await Plugin.start();
+const page = JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify([msg("5", media)])) || "null");
+check("restart path: hidden id fetched in history comes without media", page && mediaFields(page[0]), NONE);
+await click(msg("5", { ...NONE }));
+check("restart path: Show Media gives the media back", [injected.at(-1).d.id, mediaFields(injected.at(-1).d)], ["5", media]);
+check("restart path: menu still offers Hide Media (native cache still without media)", label(msg("5", { ...NONE })), ["Hide Media"]);
+await click(msg("5", { ...NONE }));
+check("restart path: Hide again hands Phoenix the message without media", [injected.at(-1).d.id, mediaFields(injected.at(-1).d)], ["5", NONE]);
+await click(msg("5", { ...NONE }));
+check("restart path: and Show again brings it back", mediaFields(injected.at(-1).d), media);
+injected.length = 0;
+Plugin.stop();
+check("stop: shown messages are not sent again", injected.map(f => f.d.id), []);
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
