@@ -21,6 +21,8 @@ Last updated: 2026-12-18
 
 ## Summary
 
+✅ 69 · 🧩 9 · ⚠️ 27 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 12
+
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
 ## Plugins
