@@ -72,7 +72,7 @@ export default definePlugin({
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
         const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
-            .filter(id => id !== me && !RelationshipStore.isBlocked(id));
+            .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
         if (ids.length <= 3) return "";
         const count = ids.length - 2;
         return ids.slice(0, count).map(id => displayName(id, channel.guild_id) + ", ").join("") + `and ${count} others are typing...`;
@@ -86,7 +86,7 @@ export default definePlugin({
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
         for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
-            if (id === me || RelationshipStore.isBlocked(id) || displayName(id, channel.guild_id) !== text) continue;
+            if (id === me || RelationshipStore.isBlockedOrIgnored(id) || displayName(id, channel.guild_id) !== text) continue;
             const url = UserStore.getUser(id)?.getAvatarURL?.(channel.guild_id, 32);
             const m = url ? N?.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
             return m ? m + text : "";
