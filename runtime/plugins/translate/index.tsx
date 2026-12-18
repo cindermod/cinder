@@ -52,9 +52,9 @@ const settings = definePluginSettings({
         description: "Translation provider",
         options: [
             { label: "Google Translate", value: "google", default: true },
-            { label: "DeepL Free - API key required", value: "deepl" },
-            { label: "DeepL Pro - API key required", value: "deepl-pro" },
-            { label: "Kagi Translate - API key required", value: "kagi" },
+            { label: "DeepL Free \u2014 API key required", value: "deepl" },
+            { label: "DeepL Pro \u2014 API key required", value: "deepl-pro" },
+            { label: "Kagi Translate \u2014 API key required", value: "kagi" },
         ],
         onChange: resetLanguageDefaults,
     },
@@ -123,21 +123,52 @@ async function googleTranslate(text: string, sourceLang: string, targetLang: str
     return { sourceLanguage: GoogleLanguages[sourceLanguage] ?? sourceLanguage, text: translation };
 }
 
+function fallbackToGoogle(text: string, sourceLang: string, targetLang: string) {
+    return googleTranslate(text, deeplLanguageToGoogleLanguage(sourceLang), deeplLanguageToGoogleLanguage(targetLang));
+}
+
+let quotaToastShown = false;   // Vencord: onlyOnce
+
 async function deeplTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
-    const fallback = () => googleTranslate(text, deeplLanguageToGoogleLanguage(sourceLang), deeplLanguageToGoogleLanguage(targetLang));
     if (!settings.store.deeplApiKey) {
-        showToast("DeepL API key is not set. Using Google");
-        return fallback();
+        showToast({ text: "DeepL API key is not set. Resetting to Google", variant: "critical" });
+        settings.store.service = "google";
+        resetLanguageDefaults();
+        return fallbackToGoogle(text, sourceLang, targetLang);
     }
-    const res = await fetch(settings.store.service === "deepl-pro" ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `DeepL-Auth-Key ${settings.store.deeplApiKey}` },
-        body: JSON.stringify({ text: [text], target_lang: targetLang.toUpperCase(), ...(sourceLang !== "auto" && { source_lang: sourceLang.split("-")[0].toUpperCase() }) }),
-    });
-    if (res.status === 456) { showToast("Deepl API quota exceeded. Falling back to Google Translate"); return fallback(); }
-    if (res.status === 403) throw "Invalid DeepL API key or version";
-    if (!res.ok) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${res.status} ${await res.text()}`);
-    const { translations } = await res.json();
+
+    let status: number, data: string;
+    try {
+        const res = await fetch(settings.store.service === "deepl-pro" ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `DeepL-Auth-Key ${settings.store.deeplApiKey}` },
+            body: JSON.stringify({ text: [text], target_lang: targetLang, source_lang: sourceLang.split("-")[0] }),
+        });
+        status = res.status;
+        data = await res.text();
+    } catch (e) {
+        status = -1;
+        data = String(e);
+    }
+
+    switch (status) {
+        case 200:
+            break;
+        case -1:
+            throw "Failed to connect to DeepL API: " + data;
+        case 403:
+            throw "Invalid DeepL API key or version";
+        case 456:
+            if (!quotaToastShown) {
+                quotaToastShown = true;
+                showToast({ text: "Deepl API quota exceeded. Falling back to Google Translate", variant: "critical" });
+            }
+            return fallbackToGoogle(text, sourceLang, targetLang);
+        default:
+            throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+    }
+
+    const { translations } = JSON.parse(data);
     const src = translations[0].detected_source_language;
     return { sourceLanguage: DeeplLanguages[src] ?? src, text: translations[0].text };
 }
@@ -161,11 +192,28 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
     return { sourceLanguage: data.detected_language.label, text: data.translation };
 }
 
-export function translate(text: string, kind: "received" | "sent" = "received"): Promise<TranslationValue> {
+export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
     const s = settings.store;
-    const [from, to] = kind === "sent" ? [s.sentInput, s.sentOutput] : [s.receivedInput, s.receivedOutput];
     const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
-    return service(text, from || "auto", to || "en");
+    try {
+        return await service(text, s[`${kind}Input`], s[`${kind}Output`]);
+    } catch (e) {
+        const userMessage = typeof e === "string"
+            ? e
+            : "Something went wrong. If this issue persists, please check the console or ask for help in the support server.";
+        showToast({ text: userMessage, variant: "critical" });
+        throw e instanceof Error ? e : new Error(userMessage);
+    }
+}
+
+// Vencord's: the message's text, a forwarded message's, or an AutoMod alert's.
+function getMessageContent(message: any): string {
+    return message.content
+        || message.message_snapshots?.[0]?.message?.content
+        || message.messageSnapshots?.[0]?.message?.content
+        || message.embeds?.find((e: any) => e.type === "auto_moderation_message")?.rawDescription
+        || message.embeds?.find((e: any) => e.type === "auto_moderation_message")?.description
+        || "";
 }
 
 export const TranslateIcon = ({ height = 20, width = 20, color }: { height?: number; width?: number; color?: string; }) => (
@@ -303,24 +351,24 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id) return;
-            const group = findGroupChildrenByChildId("copy-text", children) ?? children;
-            if (shown.has(message.id)) {
-                group.push(<Menu.MenuItem id="vc-trans" label="Hide Translation" icon="Language" action={() => hideTranslation(message.id)} />);
-                return;
-            }
-            const full = MessageStore.getRawMessage(message.channel_id, message.id);
-            if (!full?.content) return;
-            group.push(
+            const content = getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+            if (!content) return;
+            const group = findGroupChildrenByChildId("copy-text", children);
+            if (!group) return;
+            group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
                     action={async () => {
-                        try { showTranslation(message.id, await translate(full.content)); }
-                        catch (e) { showToast(typeof e === "string" ? e : "Translation failed"); console.error("[Translate]", e); }
+                        const trans = await translate("received", content);
+                        showTranslation(message.id, trans);
                     }} />
-            );
+            ));
         },
     },
 
-    renderMessageAccessory: props => <TranslationAccessory message={props.message} />,
+    // not used, just here in case some other plugin wants it or w/e
+    translate,
+
+    renderMessageAccessory: props => !props.isMessageSnapshot ? <TranslationAccessory message={props.message} /> : null,
 
     chatBarButton: {
         icon: TranslateIcon,
@@ -330,7 +378,7 @@ export default definePlugin({
     async onBeforeMessageSend(_, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
-        const trans = await translate(message.content, "sent");
+        const trans = await translate("sent", message.content);
         message.content = trans.text;
     },
 
