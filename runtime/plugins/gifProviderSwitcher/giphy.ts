@@ -63,13 +63,13 @@ async function fetchGiphyResults(path: string, locale: string, limit: number, ex
     return [...unique.values()].slice(0, limit);
 }
 
-// The Giphy rendition for the format Phoenix asked Discord for (media_format). Giphy has webp and
-// mp4 but no webm (mp4 then, as Vencord); without one, the GIF itself ("url").
+// The Giphy rendition for the format asked for (media_format). Giphy has webp and mp4 but no webm
+// (mp4 then, as Vencord). Phoenix asks for none and plays tiles as video: mp4.
 export function giphyFormat(mediaFormat: string): "webp" | "mp4" | "url" {
     const f = mediaFormat.toLowerCase();
     if (f.includes("webp")) return "webp";
-    if (f.includes("mp4") || f.includes("webm")) return "mp4";
-    return "url";
+    if (f.includes("gif")) return "url";
+    return "mp4";
 }
 
 function toDiscordGif(item: GiphyResult, mediaFormat: string): DiscordGif | null {
@@ -85,7 +85,8 @@ function toDiscordGif(item: GiphyResult, mediaFormat: string): DiscordGif | null
         src,
         width: Number(fixed_height.width),
         height: Number(fixed_height.height),
-        preview: fixed_height_still?.url ?? original.url
+        // Phoenix (no media_format) plays the preview too: the video, as Discord's.
+        preview: mediaFormat ? fixed_height_still?.url ?? original.url : src
     };
 }
 

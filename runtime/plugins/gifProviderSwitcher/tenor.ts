@@ -63,15 +63,15 @@ async function fetchTenorResults(path: string, locale: string, limit: number, ex
     return items;
 }
 
-// The Tenor format for the one Phoenix asked Discord for (media_format). Vencord picks webp for
-// "tinywebp" and tinywebm otherwise; Phoenix plays what it asks for, so that is followed (Tenor only
-// has "webp", not "tinywebp"). Without one, GIF, which every client can draw.
+// The Tenor format for the one asked for (media_format). Vencord picks webp for "tinywebp" and
+// tinywebm otherwise; this follows the request (Tenor only has "webp", not "tinywebp"). Phoenix
+// asks for none and plays search tiles as video, mp4 in src and preview as Discord sends: tinymp4.
 export function tenorFormat(mediaFormat: string) {
     const f = mediaFormat.toLowerCase();
     if (f.includes("webp")) return "webp";
     if (f.includes("webm")) return "tinywebm";
-    if (f.includes("mp4")) return "tinymp4";
-    return "tinygif";
+    if (f.includes("gif")) return "tinygif";
+    return "tinymp4";
 }
 
 function toDiscordGif(item: TenorResult, mediaFormat: string): DiscordGif | null {
@@ -88,7 +88,8 @@ function toDiscordGif(item: TenorResult, mediaFormat: string): DiscordGif | null
         src: mediaItem.url,
         width: mediaItem.dims[0],
         height: mediaItem.dims[1],
-        preview: mediaItem.preview
+        // Phoenix (no media_format) plays the preview too: the video, as Discord's.
+        preview: mediaFormat ? mediaItem.preview : mediaItem.url
     };
 }
 
