@@ -151,6 +151,38 @@ int main(int argc, char** argv) {
         else { failed++; printf("FAIL %s: %s\n", p.c_str(), err.c_str()); }
     }
     printf("%d plugin(s) loaded, %d failed (QuickJS %s)\n", loaded, failed, JS_GetVersion());
+
+    // Hot reload (CINDER_JS_DIR, core/js.cpp dev_reload): each plugin's module evaluated twice more
+    // under a new name must replace its plugin, never add a second one or throw a duplicate.
+    auto js = [&](const char* code) {
+        JSValue v = JS_Eval(ctx, code, strlen(code), "reload.js", JS_EVAL_TYPE_GLOBAL);
+        std::string out;
+        if (JS_IsException(v)) out = "!" + exception_text(ctx);
+        else if (const char* t = JS_ToCString(ctx, v)) { out = t; JS_FreeCString(ctx, t); }
+        JS_FreeValue(ctx, v);
+        return out;
+    };
+    const std::string before = js("__cinder.plugins.map(p => p.name).join()");
+    int reloaded = 0, reload_failed = 0;
+    for (const std::string& n : names) {
+        std::string p = "plugins/" + n + "/index.js", src;
+        read_file(disk_path(p), src);
+        for (int k = 1; k <= 2; k++) {
+            js("__cinder.beginReload()");
+            std::string err = eval_module(ctx, p + "?reload=" + std::to_string(k), src);
+            std::string defined = js("__cinder.endReload()");
+            if (!err.empty() || defined == "[]" || defined[0] == '!') {
+                // A plugin that failed to load above fails here too; count it once.
+                if (err.empty() || k == 1) { reload_failed++; printf("FAIL reload %s: %s %s\n", p.c_str(), defined.c_str(), err.c_str()); }
+                break;
+            }
+            if (k == 2) reloaded++;
+        }
+    }
+    const std::string after = js("__cinder.plugins.map(p => p.name).join()");
+    if (after != before) { reload_failed++; printf("FAIL reload: the plugin list changed\n  before %s\n  after  %s\n", before.c_str(), after.c_str()); }
+    printf("%d plugin(s) reloaded twice, %d failed\n", reloaded, reload_failed);
+    failed += reload_failed;
     fflush(stdout);   // no JS_FreeRuntime: its leak assert would abort, and the process ends anyway
     return failed ? 1 : 0;
 }
