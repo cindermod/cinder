@@ -1,14 +1,16 @@
 // VolumeBooster: the user and stream volume sliders go past 200%, as Vencord raises their maxValue
 // to 200 * multiplier on desktop.
 //
-// Phoenix (2.0.101321): the user context menu's volume item (0x52e9e00, "User Volume" / "Stream
-// Volume") builds its slider in 0x50ed972, which calls the generic slider constructor
-// (0x8aa4840)(out, f32 min, f32 max, f32 value) with min 0 and max 200. The slider works in
-// "position" units: the volume (percent of amplitude) maps to a position on a perceptual curve
-// (0x8380e5f: below 100%, 100 * (v/100)^(1/2.8); above, 100 * (1 + 20*log10(v/100)/6), so 200 is
-// +6 dB) and back (0x8380ecd). This raises the max only for that one call (checked by return
-// address), and lifts the curve's cap of 200 to the same max, so a stored volume above 200% shows
-// at its true position. The new volume goes to the same setter (0x530112e), which does not clamp.
+// Phoenix: the user context menu's volume item ("User Volume" / "Stream Volume"; 0x52e9e00 on
+// 2.0.101321, 0x58d6820 on 2.0.101652) builds its slider in a callee that calls the generic slider
+// constructor slider_new(out, f32 min, f32 max, f32 value) with min 0 and max 200 (the call's
+// return address is volume_slider_call_ret). The slider works in "position" units: the volume
+// (percent of amplitude) maps to a position on a perceptual curve (volume_to_slider_position:
+// below 100%, 100 * (v/100)^(1/2.8); above, 100 * (1 + 20*log10(v/100)/6), so 200 is +6 dB; the
+// same constants on both builds) and back. This raises the max only for that one call (checked
+// by return address), and lifts the curve's cap of 200 to the same max, so a stored volume above
+// 200% shows at its true position. The new volume goes to the same setter (0x530112e on
+// 2.0.101321), which does not clamp.
 // Not yet handled: after a restart a boosted volume comes back as 200%. The MediaEngineStore
 // localVolumes loader (0x7ff3710) clamps to [0, 200], but lifting that clamp did not change it, so
 // the saved value is capped on another path (save, or another loader) still to be found.
@@ -16,7 +18,6 @@
 #include <intrin.h>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -32,10 +33,6 @@ using curve_t = float(__fastcall*)(float volume);
 slider_t g_slider = nullptr;
 curve_t g_curve = nullptr;
 uint8_t* g_volume_slider_ret = nullptr;   // return address of the volume slider's constructor call
-
-constexpr uintptr_t kVolumeSliderRetRva = 0x50eda50;   // 2.0.101321 (no Windows finder yet)
-// The call site: movss xmm2, [rip+...] (the 200); xorps xmm1, xmm1; call rel32.
-const uint8_t kCallSite[16] = {0xf3,0x0f,0x10,0x15,0x88,0xc5,0x50,0x0c,0x0f,0x57,0xc9,0xe8,0xf0,0x6d,0x9b,0x03};
 
 // 1 when the plugin is off; else the multiplier setting (1 to 5, default 2).
 double multiplier() {
@@ -77,8 +74,6 @@ void start() {
     uint8_t* slider = cinder_symbol_opt("slider_new");
     uint8_t* curve = cinder_symbol_opt("volume_to_slider_position");
     uint8_t* ret = cinder_symbol_opt("volume_slider_call_ret");
-    if (!ret && memcmp(exe + kVolumeSliderRetRva - sizeof kCallSite, kCallSite, sizeof kCallSite) == 0)
-        ret = exe + kVolumeSliderRetRva;
     if (!slider || !curve || !ret) {
         vp_log("VolumeBooster: volume slider not found on this build (%d%d%d)", !!slider, !!curve, !!ret);
         return;
@@ -94,4 +89,4 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-static NativePatch reg{"VolumeBooster", start};
+static NativePatch reg{"VolumeBooster", start, true};

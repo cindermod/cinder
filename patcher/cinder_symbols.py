@@ -243,6 +243,7 @@ GROUPS = [
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
         ("volume_to_slider_position", "w", ""),
+        ("volume_slider_call_ret", "w", ""),           # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)

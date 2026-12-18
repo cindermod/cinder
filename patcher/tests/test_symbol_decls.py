@@ -26,7 +26,6 @@ PREFIXES = ("ui_site_chatbar_", "ui_site_", "ui_", "click_", "crash_reports_gate
 # feature that can never turn on.
 UNDECLARED_LOOKUPS = {
     "click_listeners_push": "click_actions.cpp: no patcher finds it yet; without it plugin clicks use own_push",
-    "volume_slider_call_ret": "volumeBooster: no finder yet; 2.0.101321's call site is checked instead",
 }
 
 
