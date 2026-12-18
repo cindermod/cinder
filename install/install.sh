@@ -1106,10 +1106,12 @@ unpack_phoenix() {
    elif has_decoder node; then
       { node -e "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)" <"$1" && : >"$ok"; } |
          { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
-   else
+   elif [ "$os" = linux ]; then
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+   else
+      echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
    [ -f "$ok" ] || { echo "Discord's package could not be unpacked"; fail_step; return 1; }
 }
