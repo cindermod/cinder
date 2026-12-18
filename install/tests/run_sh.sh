@@ -52,4 +52,15 @@ has linux-verbose "the voice call status label (rtc_status_label) not found (opt
 CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
 has linux-required "required missing: settings_sidebar"
 lacks linux-required "optional missing"
+
+# Installed without this script; a base from the environment is not saved; macOS asking for the OK.
+run macos-gui             macos arm64   home-macos-gui        0 --yes
+has macos-gui "0.8.0 (not installed by this script)"
+run linux-gui             linux x86_64  home-linux-gui        0 --yes
+has linux-gui "0.8.0 (not installed by this script)"
+has linux-verbose "CINDER_BASE_URL, for this run only (not saved)"
+has linux-verbose "base_url  discord_build"
+CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
+has macos-wait "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to 10 minutes"
+has macos-wait "macOS permission given"
 exit $fail

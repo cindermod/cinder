@@ -14,6 +14,7 @@ $runs = [ordered]@{
     'win-repair-mode'  = @('-Repair', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-check-update' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-uninstall'    = @('-Uninstall', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
+    'win-gui'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-gui'))   # installed by CinderInstaller.exe
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Fixtures 'home-windows-empty\AppData\Local'), (Join-Path $Fixtures 'home-windows-empty\AppData\Roaming') | Out-Null
 $fail = 0
@@ -27,6 +28,13 @@ foreach ($name in $runs.Keys) {
     if (-not $p.WaitForExit(180000)) { $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}  {2}" -f $name, $p.ExitCode, $screen
     if ($p.ExitCode -ne 0) { $fail++ }
+}
+# Installed without this script; a base from the environment is not saved.
+$checks = [ordered]@{ 'win-gui' = '0.8.0 (not installed by this script)'; 'win-replace' = 'CINDER_BASE_URL, for this run only (not saved)' }
+foreach ($name in $checks.Keys) {
+    $screen = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).screen.txt"
+    if ((Test-Path -LiteralPath $screen) -and (Get-Content -LiteralPath $screen -Raw).Contains($checks[$name])) { "{0,-18} has '{1}'" -f $name, $checks[$name] }
+    else { "{0,-18} LACKS '{1}'" -f $name, $checks[$name]; $fail++ }
 }
 # The scan's list ends in how many functions were found and which are missing.
 foreach ($name in 'win-replace', 'win-update') {

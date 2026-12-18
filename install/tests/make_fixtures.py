@@ -5,7 +5,8 @@
 OUT/release        a release made by make_manifest.py from fake assets (CINDER_BASE_URL for the test)
 OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
                    api/<query>.json for the latest-build API
-OUT/home-*         fake home folders (CINDER_TEST_HOME / -TestHome)
+OUT/home-*         fake home folders (CINDER_TEST_HOME / -TestHome); home-*-gui: Cinder installed
+                   without this script (the GUI installer, install-linux.sh)
 OUT/scan-detail*.txt  a scan's records (CINDER_TEST_SCAN), written by the patcher's own ScanReport:
                    every declared function, two optional ones missing; -required.txt: one
                    required function missing and no optional one
@@ -142,6 +143,13 @@ def main(out):
     os.makedirs(os.path.join(out, "home-macos-empty"), exist_ok=True)
     installed_homes(out)
     scan_records(out)
+    # installed some other way: by the GUI installer (macOS) or install-linux.sh (no install.conf)
+    write(os.path.join(out, "home-macos-gui", "Applications", "Cinder.app", "Contents", "Info.plist"),
+          PLIST.format(v="0.8.0"))
+    write(os.path.join(out, "home-linux-gui", ".local", "share", "cinder", "linux.json"),
+          json.dumps({"version": "0.8.0", "phoenix": "/opt/discord-phoenix/discord-phoenix"}, indent=2))
+    write(os.path.join(out, "home-windows-gui", "AppData", "Local", "Cinder", "app", "version.txt"), "0.8.0\n")
+    os.makedirs(os.path.join(out, "home-windows-gui", "AppData", "Roaming"), exist_ok=True)
     print(f"fixtures in {out}")
 
 

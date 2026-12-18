@@ -29,7 +29,11 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
-CINDER_BASE_URL=${CINDER_BASE_URL:-https://cinder.example/dl}
+CINDER_DEFAULT_BASE=https://cinder.example/dl
+CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
+# For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
+# (or file:///folder) with a release in it, e.g. from install/make_manifest.py. Every file is still
+# checked against that folder's manifest. Such a base is never saved in install.conf.
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with --channel).
 DOWNLOAD_PHOENIX_ALLOWED=1
 DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/latest
@@ -97,6 +101,7 @@ Cinder installer (Linux and macOS)
   --mode alongside   Cinder is its own app; stock Discord stays as it is
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
+  CINDER_ALLOW_LOCAL=1  testing only: CINDER_BASE_URL may be a local release folder
 EOF
 }
 
@@ -128,7 +133,7 @@ ui_setup() {
       g_spin='| / - \'
       b_tl='+' b_tr='+' b_bl='+' b_br='+' b_h='-' b_v='|'
    fi
-   steps=0 plan_drawn='' plan_extra=0 scan_on=''
+   steps=0 plan_drawn='' plan_extra=0 scan_on='' prog_watch=''
 }
 
 cleanup() {
@@ -347,9 +352,9 @@ run_step() {
    shift
    eval "st_state_$rs_n=run"
    start=$(now10)
-   if [ -n "$plan_drawn" ] || { [ -n "$scan_on" ] && [ -n "$verbose" ]; }; then
+   if [ -n "$plan_drawn" ] || [ -n "$prog_watch" ] || { [ -n "$scan_on" ] && [ -n "$verbose" ]; }; then
       # --verbose with the scan's list: the list is what the terminal shows, the output goes to the log
-      [ -z "$plan_drawn" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
+      [ -z "$plan_drawn" ] && [ -n "$verbose" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
       ("$@") >>"$log" 2>&1 &
       pid=$!
       frames=$g_spin
@@ -358,6 +363,7 @@ run_step() {
             kill -0 "$pid" 2>/dev/null || break
             [ -n "$plan_drawn" ] && redraw "$rs_n" "$f"
             [ -n "$scan_on" ] && scan_poll
+            [ -n "$prog_watch" ] && prog_poll
             sleep 0.1 2>/dev/null || sleep 1
          done
       done
@@ -376,6 +382,7 @@ run_step() {
    fi
    eval "st_time_$rs_n=\$(elapsed \$start)"
    if [ "$rc" = 0 ]; then eval "st_state_$rs_n=ok"; else eval "st_state_$rs_n=fail"; fi
+   prog_watch=''
    redraw "$rs_n"
    [ -n "$scan_on" ] && scan_end
    if [ "$rc" != 0 ]; then
@@ -398,6 +405,36 @@ end_plan() {
       if [ "$plan_extra" -gt 0 ]; then status_line ''; printf '\n\033[?25h'; else printf '\r\033[K\033[?25h'; fi
    fi
    plan_drawn='' plan_extra=0
+}
+
+# ---- macOS: the first build waits for the user's OK (Files & Folders) when macOS asks for it.
+# Cinder.app says so in progress.txt (cinder_mac.py WAIT_TEXT, WAIT_SECONDS); this shows it with
+# the time left, so a run over ssh does not sit there silently.
+MAC_WAIT_TEXT="Waiting for your OK in System Settings"
+MAC_WAIT_SECONDS=600
+
+prog_begin() {
+   prog_watch=1 prog_wait=''
+   if [ -n "$dry_run" ]; then prog_file=$work/progress.txt
+   else prog_file=$state_dir/progress.txt; rm -f "$prog_file"; fi
+}
+
+prog_poll() {
+   pp_t=$(cut -f2- "$prog_file" 2>/dev/null | head -n 1)
+   if [ "$pp_t" != "$MAC_WAIT_TEXT" ]; then
+      if [ -n "$prog_wait" ]; then
+         prog_wait=''
+         if [ -n "$plan_drawn" ]; then status_line ''; else say "    macOS permission given"; fi
+      fi
+      return 0
+   fi
+   if [ -z "$prog_wait" ]; then
+      prog_wait=$(now10)
+      [ -z "$plan_drawn" ] && warn "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to $((MAC_WAIT_SECONDS / 60)) minutes"
+   fi
+   pp_left=$((MAC_WAIT_SECONDS - ($(now10) - prog_wait) / 10))
+   [ "$pp_left" -lt 0 ] && pp_left=0
+   status_line "${c_warn}waiting for macOS permission: click Allow on the Mac (Files & Folders), $(printf '%d:%02d' $((pp_left / 60)) $((pp_left % 60))) left${c_reset}"
 }
 
 # ---- the scan's live list: which of Discord's functions the patcher looks for and finds. The
@@ -608,6 +645,16 @@ detect_system() {
    conf_get paused paused_build
    conf_get skipped skipped_build
    conf_get discord_build seen_build
+   # Installed some other way (the GUI installer, install-linux.sh): its version, and say so.
+   other_install=''
+   if [ -z "$installed_version" ]; then
+      if [ "$os" = macos ] && [ -f "$home/Applications/Cinder.app/Contents/Info.plist" ]; then
+         installed_version=$(plist_version "$home/Applications/Cinder.app")
+      elif [ "$os" = linux ] && [ -f "$state_dir/linux.json" ]; then
+         installed_version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$state_dir/linux.json" | head -n 1)
+      fi
+      [ -n "$installed_version" ] && other_install=1
+   fi
 }
 
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -660,14 +707,23 @@ binary_arch() {
 
 # ===================================================================== downloads
 
-# allowed_base: CINDER_BASE_URL must be https (a local folder or file:// only with --dry-run).
+# Local release files stand in for https: with --dry-run, or (testing) CINDER_ALLOW_LOCAL=1.
+local_ok() { [ -n "$dry_run" ] || [ "${CINDER_ALLOW_LOCAL:-}" = 1 ]; }
+
+# check_base: CINDER_BASE_URL must be https (a local folder or file:// only as local_ok allows).
 check_base() {
    case $CINDER_BASE_URL in
       https://*) return 0 ;;
    esac
-   [ -n "$dry_run" ] && [ -d "${CINDER_BASE_URL#file://}" ] && return 0
-   die "CINDER_BASE_URL must be https:// (a local folder only with --dry-run), not $CINDER_BASE_URL"
+   if local_ok && [ -d "${CINDER_BASE_URL#file://}" ]; then
+      [ -z "$dry_run" ] && warn "CINDER_ALLOW_LOCAL=1: installing from the local folder ${CINDER_BASE_URL#file://} (for testing)"
+      return 0
+   fi
+   die "CINDER_BASE_URL must be https:// (a local folder only with --dry-run or, for testing, CINDER_ALLOW_LOCAL=1), not $CINDER_BASE_URL"
 }
+
+# The base install.conf keeps: not one from the environment (a test server, a local folder).
+saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$CINDER_BASE_URL"; return 0; }
 
 # fetch URL DEST: one file, https only. With --dry-run, local paths and fixture folders stand in.
 fetch() {
@@ -675,7 +731,7 @@ fetch() {
    case $f_url in
       https://*) ;;
       *)
-         if [ -n "$dry_run" ] && [ -f "${f_url#file://}" ]; then cp "${f_url#file://}" "$f_dest"; return; fi
+         if local_ok && [ -f "${f_url#file://}" ]; then cp "${f_url#file://}" "$f_dest"; return; fi
          vlog "refusing $f_url (not https)"
          return 1 ;;
    esac
@@ -1018,10 +1074,11 @@ show_facts() {
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
    fi
-   fact "Cinder" "${installed_version:-not installed}${prev_mode:+ ($prev_mode)}"
+   fact "Cinder" "${installed_version:-not installed}${other_install:+ (not installed by this script)}${prev_mode:+ ($prev_mode)}"
    [ -n "$paused_build" ] && fact "  paused for" "Discord $paused_build (no Cinder release supports it yet)"
    if [ -n "${release:-}" ]; then
       fact "Release" "$release_build from ${CINDER_BASE_URL%/}"
+      [ "$CINDER_BASE_URL" != "$CINDER_DEFAULT_BASE" ] && fact "  source" "CINDER_BASE_URL, for this run only (not saved)"
       if [ -n "$phx_version" ]; then
          if supported "$phx_version"; then fact "  supports" "Phoenix $phx_version ($cp_status)"
          else fact "  supports" "${c_warn}not Phoenix $phx_version yet${c_reset} (the launcher falls back to stock Discord)"; fi
@@ -1136,6 +1193,7 @@ do_install() {
    else
       run_step "$s_unpack" mac_unpack
       scan_begin
+      prog_begin
       run_step "$s_inst" mac_install
    fi
    run_step "$s_rec" save_record
@@ -1339,6 +1397,13 @@ mac_install() {
    set -- --install --yes
    if [ "$mode" = replace ]; then set -- "$@" --takeover; else set -- "$@" --no-takeover --dock; fi
    act "$inst" "$@" || { fail_step; return 1; }
+   if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_WAIT:-}" ]; then
+      # dry run: macOS asking for the OK for CINDER_TEST_WAIT seconds
+      printf '0\t%s' "$MAC_WAIT_TEXT" >"$prog_file"
+      sleep "$CINDER_TEST_WAIT"
+      printf '45\t%s' "Looking for Discord's functions" >"$prog_file"
+      sleep 1
+   fi
    scan_replay
 }
 
@@ -1350,7 +1415,7 @@ save_record() {
    fi
    b=$(discord_build_now)
    conf_set version "$release_build" mode "$mode" phoenix "$phx" phoenix_owned "$phx_owned" \
-      channel "${phx_channel:-}" base_url "$CINDER_BASE_URL" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
+      channel "${phx_channel:-}" base_url "$(saved_base)" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
       paused "" skipped ""
    if [ -n "$paused_build" ]; then act rm -f "$state_dir/paused"; fi
 }

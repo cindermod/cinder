@@ -24,6 +24,8 @@
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
 # Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/, checked the same way.
+# For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local
+# folder (or file:///C:/folder) with a release in it; such a base is never saved.
 # This file is ASCII on purpose: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
 param(
     [switch]$Update, [switch]$Uninstall, [switch]$Repair, [switch]$CheckUpdate,
@@ -48,7 +50,11 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
-$CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { 'https://cinder.example/dl' }
+$CinderDefaultBase = 'https://cinder.example/dl'
+$CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
+if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
+# Local release files stand in for https: with -DryRun, or (testing) CINDER_ALLOW_LOCAL=1.
+function Local-Ok { return [bool]($DryRun -or $env:CINDER_ALLOW_LOCAL -eq '1') }
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with -Channel).
 $DownloadPhoenixAllowed = 1
 $DiscordApi = 'https://discord.com/api/updates/distributions/phoenix/manifests/latest'
@@ -624,9 +630,15 @@ function Find-Phoenix {
 
 function Check-Base {
     if ($CinderBaseUrl -match '^https://') { return }
-    if ($DryRun -and (Test-Path -LiteralPath $CinderBaseUrl)) { return }
-    Fail "CINDER_BASE_URL must be https:// (a local folder only with -DryRun), not $CinderBaseUrl"
+    if ((Local-Ok) -and (Test-Path -LiteralPath $CinderBaseUrl -PathType Container)) {
+        if (-not $DryRun) { W "! CINDER_ALLOW_LOCAL=1: installing from the local folder $CinderBaseUrl (for testing)" 'Yellow' }
+        return
+    }
+    Fail "CINDER_BASE_URL must be https:// (a local folder only with -DryRun or, for testing, CINDER_ALLOW_LOCAL=1), not $CinderBaseUrl"
 }
+
+# The base install.json keeps: not one from the environment (a test server, a local folder).
+function Saved-Base { if ($CinderBaseUrl -eq $CinderDefaultBase) { return $CinderBaseUrl }; return $null }
 
 function Join-Url([string]$Rel) {
     if ($CinderBaseUrl -match '^https://') { return $CinderBaseUrl.TrimEnd('/') + '/' + $Rel }
@@ -651,7 +663,7 @@ function Resolve-Source([string]$Url) {
         if ($DryRun -and $env:CINDER_FIXTURES) { return @{ file = (Fixture $Url) } }
         return @{ url = $Url }
     }
-    if ($DryRun -and (Test-Path -LiteralPath $Url)) { return @{ file = $Url } }
+    if ((Local-Ok) -and (Test-Path -LiteralPath $Url -PathType Leaf)) { return @{ file = $Url } }
     throw "refusing $Url (not https)"
 }
 
@@ -880,9 +892,11 @@ function Show-Facts {
         Fact '  where' "$(Short $script:Phx) ($($script:PhxHow))"
     } else { Fact 'Discord Phoenix' 'not found' 'Yellow' }
     $m = if ($script:Record['mode']) { " ($($script:Record['mode']))" } else { '' }
-    Fact 'Cinder' $(if ($script:InstalledVersion) { "$($script:InstalledVersion)$m" } else { 'not installed' })
+    $other = if ($script:InstalledVersion -and -not $script:Record['version']) { ' (not installed by this script)' } else { '' }
+    Fact 'Cinder' $(if ($script:InstalledVersion) { "$($script:InstalledVersion)$other$m" } else { 'not installed' })
     if ($script:LCfg['paused']) { Fact '  paused for' "Discord $($script:LCfg['paused']) (no Cinder release supports it yet)" 'Yellow' }
     if ($script:Release) { Fact 'Release' "$($script:ReleaseBuild) from $CinderBaseUrl" }
+    if ($script:Release -and $CinderBaseUrl -ne $CinderDefaultBase) { Fact '  source' 'CINDER_BASE_URL, for this run only (not saved)' }
     Fact 'Install folder' (Short $script:CinderHome)
     if ($DryRun) { Fact 'Dry run' 'nothing on this system changes' 'Yellow' }
 }
@@ -1152,7 +1166,7 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     $cfg['check_update'] = $ps
     $cfg.Remove('paused'); $cfg.Remove('pin')
     Save-Json $script:LauncherCfg $cfg
-    $rec = @{ version = $script:ReleaseBuild; mode = $Mode; gate = $Gate; desktop = $Desk; base_url = $CinderBaseUrl
+    $rec = @{ version = $script:ReleaseBuild; mode = $Mode; gate = $Gate; desktop = $Desk; base_url = (Saved-Base)
         phoenix = $script:Phx; phoenix_owned = $script:PhxOwned; channel = $script:PhxChannel
         discord_build = $script:PhxVersion; takeover = @($script:Takeover); installed = (Get-Date -Format s) }
     Save-Json $script:RecordPath $rec
