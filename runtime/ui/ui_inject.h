@@ -22,3 +22,7 @@ bool ui_inject_can_write_draft();
 void ui_inject_append_draft(const std::string& text);
 // Called (from the UI thread) when the message box becomes empty or stops being empty.
 void ui_inject_set_draft_listener(void (*fn)(bool empty));
+// Called (UI thread) when the channel of the open chat pane changes, as the chat bar is built; never
+// with 0. Phoenix opens a channel from its cache without any request Cinder could see, so this is
+// how SelectedChannelStore knows it.
+void ui_inject_set_channel_listener(void (*fn)(uint64_t channel));

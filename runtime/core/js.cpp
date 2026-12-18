@@ -878,6 +878,11 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
 
 void cinder_js_start() {
     if (!g_ctx) return;
+    // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
+    ui_inject_set_channel_listener([](uint64_t id) {
+        std::string s = std::to_string(id);
+        post([s] { call_cinder("paneChannel", {s}); });
+    });
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
     for (const JsPlugin& p : g_js_plugins) {
         std::string name = p.name;

@@ -327,7 +327,32 @@ void read_draft(void* pane, uint64_t cx) {
 
 }  // namespace
 void modal_capture(void* window, void* app);   // ui/modal.cpp
+#ifdef __linux__
+void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
+void modal_redraw_pane();
+#endif
 namespace {
+
+// The pane's channel: Option<ChannelId> at the start of ChatPaneView, the tag byte at +0 (1 = Some)
+// and the id at +8 (pane_send reads both, docs/composer-submit-research.md). Checked on Windows
+// 2.0.101321 and Linux 2.0.101686; a value that is not a plausible snowflake is ignored.
+// The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
+// does not rebuild an idle pane): the last value is kept and reported when the listener is set.
+std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
+std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
+
+void read_channel(const uint8_t* pane) {
+    uint64_t id = 0;
+    SEH_TRY {
+        if (pane[0] == 1) id = *(const uint64_t*)(pane + 8);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+    // A snowflake's top 42 bits are milliseconds since 2015: from Discord's launch to well ahead.
+    uint64_t ms = id >> 22;
+    if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
+    if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    g_pane_channel.store(id);
+    if (auto fn = g_channel_listener.load()) fn(id);
+}
 
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
@@ -335,6 +360,10 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         t_chat_placed = false;
         write_pending(a1, s0);
         read_draft(a1, s0);
+        read_channel((const uint8_t*)a1);
+#ifdef __linux__
+        if (s0) modal_redraw_note_pane((void*)s0);   // a3 is the Window, s0 the pane's Context
+#endif
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
 
@@ -535,6 +564,9 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
+#ifdef __linux__
+    if (name == "chatbar-buttons") modal_redraw_pane();
+#endif
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
@@ -554,6 +586,10 @@ void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
+void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
+    g_channel_listener.store(fn);
+    if (uint64_t id = g_pane_channel.load(); id && fn) fn(id);   // (a change racing this is reported twice: harmless)
+}
 
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
