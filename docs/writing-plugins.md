@@ -156,8 +156,11 @@ API root (`/users/@me`); requests are only sent once Phoenix has made one of its
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `fetch` (with
 `Headers`/`Response`; bodies may be strings, `ArrayBuffer`s or typed arrays, and responses have
-`text()`, `json()`, `arrayBuffer()`, `bytes()`), `TextEncoder`/`TextDecoder` (UTF-8), `URL`,
-`URLSearchParams`, `open(url)`, all of ES2023.
+`text()`, `json()`, `arrayBuffer()`, `bytes()`; `redirect: "manual"` gives a 3xx with its
+`Location` header instead of following it, on Windows and Linux; on macOS it rejects),
+`TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
+browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,
+`tidal://`, `itunes://`), all of ES2023.
 
 Messages are sent through Discord's API, so a file a plugin sends is uploaded the way Discord's
 own client does it (an attachment slot from `POST /channels/:id/attachments`, then the file is
