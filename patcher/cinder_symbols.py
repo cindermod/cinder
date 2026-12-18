@@ -63,7 +63,7 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", "w"),
+        ("message_menu_item", "wm", ""),               # 2.0.101989 passes the entry by reference: not supported yet
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wm", ""),
     ]),

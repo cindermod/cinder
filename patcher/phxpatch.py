@@ -20,6 +20,11 @@ class PatchError(Exception):
     pass
 
 
+class Refused(PatchError):
+    """The function is there but changed in a way the runtime cannot use yet: no fallback (anchor
+    rules would find the same function) may stand in for it."""
+
+
 class _Sec:
     """The parts of pefile's section object the finders use, for an ELF section."""
     def __init__(self, name, vaddr, size):
@@ -538,14 +543,25 @@ def sym_gateway_poll(img):
     return funcs.pop()
 
 
-def sym_gateway_ws_next(img):
-    """fn(out, stream, cx): the gateway websocket's Stream::poll_next, called from gateway_poll.
-    The one call in gateway_poll whose result tag is compared with -2 (Poll::Pending) and then
-    dispatched through a jump table on tag - 0x17 (the Message variants)."""
+def _gateway_ws(img):
+    """gateway_ws_next and the tag of its Ready(Message) result.
+
+    gateway_ws_next(out, stream, cx) is the gateway websocket's Stream::poll_next, called from
+    gateway_poll: the one call there whose result tag is compared with -2 (Poll::Pending) and then
+    dispatched through a jump table on tag - N (`mov rax, <tag>; sub rax, N; mov ecx, K`: K stream
+    item kinds, anything else is the default case). N is 0x17 with 7 kinds on 2.0.101321 and
+    2.0.101652, 0x18 with 8 on 2.0.101989 (the stream item enum grew). The Message kind is the case
+    whose code goes on to gateway_decode_text (tag 26 on 2.0.101321 and 2.0.101652, 27 on
+    2.0.101989); the runtime makes that result when it injects (field ws_message_tag)."""
+    import re
+    cache = img.__dict__.setdefault("_gateway_ws", {})
+    if cache:
+        return cache
     poll = sym_gateway_poll(img)
+    decode_text = sym_gateway_decode_text(img)
     b, e = img.func_of(poll)
     ins = list(img.disasm(b, e))
-    out = set()
+    out = {}
     for k, i in enumerate(ins):
         if i.mnemonic != "call" or not i.op_str.startswith("0x"):
             continue
@@ -553,15 +569,55 @@ def sym_gateway_ws_next(img):
         reg = next((x.op_str.split(",")[0] for x in tail if x.mnemonic == "cmp" and x.op_str.endswith(", -2")), None)
         if reg is None or " " in reg:
             continue
-        # Message dispatch: mov rax, <tag reg>; sub rax, 0x17; mov ecx, 7 (Text..Frame, else Err)
-        body = [(x.mnemonic, x.op_str) for x in ins[k + 1:k + 60]]
-        for j in range(len(body) - 2):
-            if body[j] == ("mov", f"rax, {reg}") and body[j + 1] == ("sub", "rax, 0x17") and body[j + 2] == ("mov", "ecx, 7"):
-                out.add(int(i.op_str, 16))
-                break
+        body = ins[k + 1:k + 60]
+        for j in range(len(body) - 3):
+            if not (body[j].mnemonic == "mov" and body[j].op_str == f"rax, {reg}" and body[j + 1].mnemonic == "sub"
+                    and body[j + 2].mnemonic == "mov"):
+                continue
+            m1 = re.fullmatch(r"rax, (0x[0-9a-f]+)", body[j + 1].op_str)
+            m2 = re.fullmatch(r"ecx, (\d+)", body[j + 2].op_str)
+            if not m1 or not m2 or not 0x10 <= int(m1.group(1), 16) <= 0x40 or not 5 <= int(m2.group(1)) <= 12:
+                continue
+            base, kinds = int(m1.group(1), 16), int(m2.group(1))
+            lea = next((x for x in body[j + 3:j + 8] if x.mnemonic == "lea" and "rip" in x.op_str), None)
+            if lea is None:
+                continue
+            table = rip_target(lea)
+            off = img.rva_to_off(table)
+            msg = []
+            for case in range(kinds):
+                at = table + int.from_bytes(img.data[off + 4 * case:off + 4 * case + 4], "little", signed=True)
+                # the case's own code: up to its first direct jmp or ret (a case that only jumps
+                # elsewhere is a shared tail, not the Message case)
+                calls = set()
+                for x in img.disasm(at, min(e, at + 0x400)):
+                    if x.mnemonic == "ret" or (x.mnemonic == "jmp" and x.op_str.startswith("0x")):
+                        break
+                    if x.mnemonic == "call" and x.op_str.startswith("0x"):
+                        calls.add(int(x.op_str, 16))
+                if decode_text in calls:
+                    msg.append(case)
+            out[int(i.op_str, 16)] = (base, kinds, msg)
+            break
     if len(out) != 1:
         raise PatchError(f"gateway_ws_next: expected 1 websocket poll_next in gateway_poll, found {len(out)}")
-    return out.pop()
+    (fn, (base, kinds, msg)), = out.items()
+    if len(msg) != 1:
+        raise PatchError(f"gateway_ws_next: expected 1 Message case (code reaching gateway_decode_text) of the "
+                         f"{kinds} at tag - {base:#x}, found {msg}")
+    cache.update({"next": fn, "message_tag": base + msg[0]})
+    return cache
+
+
+def sym_gateway_ws_next(img):
+    """fn(out, stream, cx): the gateway websocket's Stream::poll_next, called from gateway_poll
+    (see _gateway_ws)."""
+    return _gateway_ws(img)["next"]
+
+
+# Fields (vp-symbols.json "fields") worked out from code by a finder; fields.fields() adds them.
+# ws_message_tag: the gateway stream's Ready(Message) tag, which the runtime writes when it injects.
+DERIVED_FIELDS = {"ws_message_tag": lambda img: _gateway_ws(img)["message_tag"]}
 
 
 def sym_gateway_decode_text(img):
@@ -582,15 +638,39 @@ def sym_gateway_decode_text(img):
     return out[0]
 
 
+# Source folders Phoenix renamed between builds: (old, new). 2.0.101989 vendors gpui as
+# vendor/gpui (vendor/gpui-pre before; Linux builds already said vendor/gpui). A path is looked up
+# under every name, and references are compared under the old one (canon_src_path), so patterns
+# and anchor rules made on older builds keep matching.
+SRC_RENAMES = (("/vendor/gpui-pre/src", "/vendor/gpui/src"),)
+
+
+def src_path_variants(path):
+    """`path` and the same file under each renamed folder."""
+    out = [path]
+    for old, new in SRC_RENAMES:
+        for a, b in ((old, new), (new, old)):
+            if a in path and path.replace(a, b) not in out:
+                out.append(path.replace(a, b))
+    return out
+
+
+def canon_src_path(path):
+    """`path` with every renamed folder under its old name (how refs are compared)."""
+    for old, new in SRC_RENAMES:
+        path = path.replace(new, old)
+    return path
+
+
 def _location_funcs(img, path, line):
     """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
     out = set()
-    for srva in img.strings(path):
+    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
         want = np.uint64(img.base + srva)
         for sec_rva, q in _qwords(img):
             for i in np.nonzero(q == want)[0]:
                 slot = sec_rva + int(i) * 8
-                if int(q[i + 1]) != len(path) or i + 2 >= len(q):
+                if i + 2 >= len(q) or int(q[i + 1]) != len(path):
                     continue
                 if int(q[i + 2]) & 0xFFFFFFFF != line:
                     continue
@@ -609,33 +689,55 @@ GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdisco
 def sym_text_paint(img):
     """gpui TextLayout paint: walks the hard lines of a laid-out text block and paints each.
 
-    Anchors: the only function with panic Locations at elements/text.rs lines 857 and 878.
-    Shape check: iterates 0x38-byte line entries (imul 0x38) holding 0x5c-byte decoration
-    runs (imul 0x5c). Cinder recolors those runs on entry (deleted / edited message lines).
+    Anchors: the one function with panic Locations in elements/text.rs (lines 857, 878 and 889 on
+    2.0.101321 and 2.0.101652; 947, 968 and 979 on 2.0.101989, whose gpui moved them) that
+    iterates 0x38-byte line entries (imul 0x38) holding 0x5c-byte decoration runs (imul 0x5c).
+    Cinder recolors those runs on entry (deleted / edited message lines).
     """
-    a = _location_funcs(img, GPUI_TEXT_RS, 857)
-    b = _location_funcs(img, GPUI_TEXT_RS, 878)
-    both = a & b
-    if len(both) != 1:
-        raise PatchError(f"text_paint: expected 1 function at text.rs:857+878, found {len(both)}")
-    beg, end = both.pop()
-    body = img.disasm(beg, end)
-    if not any(x.mnemonic == "imul" and x.op_str.endswith("0x38") for x in body) or \
-       not any(x.mnemonic == "imul" and x.op_str.endswith("0x5c") for x in body):
-        raise PatchError("text_paint: line/run strides (0x38/0x5c) not found")
-    return beg
+    hits = []
+    for beg in sorted(_location_funcs_any(img, GPUI_TEXT_RS)):
+        body = img.disasm(beg, img.func_of(beg)[1])
+        if any(x.mnemonic == "imul" and x.op_str.endswith("0x38") for x in body) and \
+           any(x.mnemonic == "imul" and x.op_str.endswith("0x5c") for x in body):
+            hits.append(beg)
+    if len(hits) != 1:
+        raise PatchError(f"text_paint: expected 1 text.rs function with the line/run strides (0x38/0x5c), "
+                         f"found {[hex(h) for h in hits]}")
+    return hits[0]
 
 
-GPUI_LINE_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
-                "vendor/gpui-pre/src\\text_system\\line.rs")
+def _small_caller_caps(img, func, limit=0x400):
+    """The `cmp rcx, N` operands N in the small functions (at most `limit` bytes) calling func."""
+    caps = set()
+    for c in _call_sites(img, func):
+        try:
+            beg, end = img.func_of(c)
+        except PatchError:
+            continue
+        if end - beg <= limit:
+            caps |= {x.op_str[5:] for x in img.disasm(beg, end) if x.mnemonic == "cmp" and x.op_str.startswith("rcx, ")}
+    return caps
 
 
 def _paint_line(img):
-    """gpui text_system/line.rs paint_line: draws one laid-out line from its decoration runs."""
-    a = _location_funcs(img, GPUI_LINE_RS, 834) & _location_funcs(img, GPUI_LINE_RS, 835)
-    if len(a) != 1:
-        raise PatchError(f"paint_line: expected 1 function at line.rs:834+835, found {len(a)}")
-    return a.pop()[0]
+    """gpui paint_line: draws one laid-out line from its decoration runs. text_paint calls it, and
+    so do the small WrappedLine::paint (its runs a SmallVec<[_; 1]>: `cmp rcx, 2`) and
+    ShapedLine::paint (SmallVec<[_; 32]>: `cmp rcx, 0x21`). It had text_system/line.rs:834+835
+    Locations until 2.0.101652; 2.0.101989 moved it to Discord's line_layout/discord_bidi.rs."""
+    tp = sym_text_paint(img)
+    hits = []
+    for f in dict.fromkeys(_calls_in(img, *img.func_of(tp))):
+        try:
+            if img.func_of(f)[0] != f:
+                continue
+        except PatchError:
+            continue
+        if len(_call_sites(img, f)) <= 16 and {"2", "0x21"} <= _small_caller_caps(img, f):
+            hits.append(f)   # (4 callers on 2.0.101652 and 2.0.101989; memcpy-like helpers have thousands)
+    if len(hits) != 1:
+        raise PatchError(f"paint_line: expected 1 callee of text_paint that the line wrappers (cmp rcx, 2 / 0x21) "
+                         f"call, found {[hex(h) for h in hits]}")
+    return hits[0]
 
 
 def _line_paint_wrapper(img, inline_cap_cmp):
@@ -704,11 +806,32 @@ def sym_rich_text_glyph_runs(img):
 def sym_message_menu_item(img):
     """fn(out, ctx, kind: u8, flag) -> out: builds one message context menu item (out tag -1 = none).
     The only function referencing the concatenated item-id blob "add-reactionreactions..." (followed
-    by "reply" on 2.0.101321, "editreply" on 2.0.101652: the runtime learns the kinds from built items)."""
-    funcs = {img.func_of(r)[0] for s in img.strings("add-reactionreactions") for r in img.refs(s)}
+    by "reply" on 2.0.101321, "editreply" on 2.0.101652: the runtime learns the kinds from built items).
+
+    2.0.101989 moved the id lookup into a leaf (kind -> &str) and changed the builder: it takes its
+    menu entry by reference, (out, &ctx, &entry) with 16-byte entries (kind at +0, flag at +1;
+    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. The runtime's
+    hooks pass (kind, flag) by value, so that builder is refused here (the menu patches stay off)."""
+    sites = [r for s in img.strings("add-reactionreactions") for r in img.refs(s)]
+    funcs = set()
+    for r in sites:
+        try:
+            funcs.add(img.func_of(r)[0])
+        except PatchError:
+            funcs.add(None)   # in a leaf function without unwind info (2.0.101989)
     if len(funcs) != 1:
         raise PatchError(f"message_menu_item: expected 1 function using the menu item ids, found {len(funcs)}")
-    return funcs.pop()
+    f = funcs.pop()
+    if f is None:
+        raise Refused("message_menu_item: the item ids are in a leaf (kind -> id) and the builder takes its "
+                         "16-byte menu entry by reference (2.0.101989), which the runtime does not support yet")
+    for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
+        if x.mnemonic == "jmp":
+            break
+        if x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]"):
+            raise Refused("message_menu_item: the builder takes its menu entry by reference, which the runtime "
+                             "does not support yet")
+    return f
 
 
 def _message_menu_loops(img):
@@ -1027,7 +1150,10 @@ def _settings(img):
     if img.path in _settings_cache:
         return _settings_cache[img.path]
     key = "USER_SETTINGS_USER_SECTION"
-    nitro = {f for f, _ in funcs_referencing(img, "sidebar.nitro.offer-badge")}
+    # The sidebar: of the functions using the category table, the one that references the Nitro
+    # offer badge (2.0.101321, 2.0.101652) or calls the page title function (all three; 2.0.101989
+    # has no "sidebar.nitro.offer-badge").
+    title = _settings_title_fn(img)
     tables = []
     for srva in img.strings(key):
         for sec_rva, q in _qwords(img):
@@ -1042,8 +1168,9 @@ def _settings(img):
                 users.add(img.func_of(r)[0])
             except PatchError:
                 pass
-        if users & nitro:
-            used.append((t, users & nitro))
+        sidebars = {u for u in users if title in _calls_in(img, *img.func_of(u))}
+        if sidebars:
+            used.append((t, sidebars))
     if len(used) != 1 or len(used[0][1]) != 1:
         raise PatchError(f"settings sidebar: expected 1 category table used by the sidebar, found {len(used)}")
     table, sidebar = used[0][0], next(iter(used[0][1]))
@@ -1066,11 +1193,15 @@ def _settings(img):
     return _settings_cache[img.path]
 
 
+def _settings_title_fn(img):
+    return _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
+                & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+
+
 def sym_settings_page_title(img):
     """title(out: *SmolStr, page: u8): 31-case jump table. Also checks that the Developer Options
     case is the page id Cinder borrows."""
-    title = _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
-                 & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+    title = _settings_title_fn(img)
     if title not in _settings(img)["calls"]:
         raise PatchError("settings page title: not called by the sidebar")
     ins = img.disasm(*img.func_of(title))
@@ -1371,7 +1502,7 @@ def func_refs(img, func):
             # are shared by thousands of functions.
             if path.endswith(b".rs") and all(32 <= c < 127 for c in path) and b"desktop" in path \
                     and not path.startswith(b"/rustc/") and b"crates.io" not in path:
-                out.add("L:" + (win_src_path(path.decode()) if img.is_elf else path.decode()))
+                out.add("L:" + canon_src_path(win_src_path(path.decode()) if img.is_elf else path.decode()))
     cache[func] = out
     return out
 
@@ -1571,7 +1702,11 @@ def pattern_copies(img, name):
             # A prologue can fit an unrelated function on a new build: the hit must still
             # reference one of the source files or strings the function referenced when the
             # pattern was made.
+            # gpui's own source files name thousands of functions: when the function referenced
+            # anything of Discord's, a hit must share that (on 2.0.101989 a message row pattern
+            # also fits an unrelated function that shares only gpui's app.rs).
             want = set(spec["refs"])
+            want = {r for r in want if "/vendor/gpui-pre/src" not in r} or want
             hits = [h for h in hits if func_refs(img, h) & want]
         if not hits or (len(hits) > 1 and (spec.get("leaf") or not same_code(img, hits))):
             raise PatchError(f"pattern matched {len(hits)} functions")
@@ -2538,7 +2673,7 @@ def sym_channel_list_item(img):
 def _location_funcs_any(img, path):
     """Functions that reference a panic Location for `path`, any line."""
     out = set()
-    for srva in img.strings(path):
+    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
         want = np.uint64(img.base + srva)
         for sec_rva, q in _qwords(img):
             for i in np.nonzero(q == want)[0]:
@@ -5355,13 +5490,17 @@ def symbols(img, progress=None, found=None):
                 errors.append((name, str(err)))
         return out, errors
     here = os.path.basename(img.path).lower()
-    out, errors = {}, []
+    out, errors, refused = {}, [], set()
     todo = [s for s in SYMBOLS if s[2] == here]
     for i, (name, fn, file) in enumerate(todo):
         if progress:
             progress(i, len(todo), name)
         try:
             rva = fn(img)
+        except Refused as err:
+            errors.append((name, str(err)))
+            refused.add(name)
+            continue
         except PatchError as err:
             # The finder (scan or byte pattern) no longer fits: find the function by the source
             # files and strings it references instead (anchor_rules.py; checked on every build
@@ -5376,7 +5515,7 @@ def symbols(img, progress=None, found=None):
             found(name, rva)
     # Helpers with no strings of their own: through the call windows of callers found above (or
     # found by their own reference rules), until nothing more turns up.
-    todo = {n for n, _ in errors if n in VIA}
+    todo = {n for n, _ in errors if n in VIA and n not in refused}
     progress = True
     while todo and progress:
         progress = False
