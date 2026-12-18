@@ -78,7 +78,7 @@ export {
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
-import { UserStore as _Users } from "cinder/stores";
+import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
 // Users fetched over REST: one request per id at a time, kept 10 minutes; ids Discord does not
 // know (404) are remembered too, so plugins that check many ids do not repeat requests.
@@ -189,7 +189,13 @@ export const PendingReplyStore = { addChangeListener() { }, removeChangeListener
 // runs outside the edit box, so "not editing" is what plugins see there.
 export const EditMessageStore = { isEditing: () => false, isEditingAny: () => false, getEditingMessage: () => null, getName: () => "EditMessageStore" };
 
-export const AuthenticationStore = { getId: () => _Users.getCurrentUser()?.id, getName: () => "AuthenticationStore" };
+// Vencord's UsernameUtils: the name Discord shows for a user (display name, else username).
+export const UsernameUtils = {
+    getName: u => u?.globalName ?? u?.global_name ?? u?.username,
+    getGlobalName: u => u?.globalName ?? u?.global_name ?? null,
+    getUserTag: u => u?.tag ?? u?.username,
+};
+export const AuthenticationStore = { getId: () => _Users.getCurrentUser()?.id, getSessionId: _getSessionId, getName: () => "AuthenticationStore" };
 
 export const WindowStore = { isFocused: () => true, isElementFullScreen: () => false, addChangeListener() { }, removeChangeListener() { }, getName: () => "WindowStore" };
 
