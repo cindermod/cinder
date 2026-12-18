@@ -4,14 +4,14 @@
 // percent-encode sets and application/x-www-form-urlencoded. Common links take a fast path that
 // gives the same result. Checked against node's URL by test/url_test.mjs.
 // Domain to ASCII stands in NFKC + lowercase (Cherokee kept uppercase, as case folding does) for
-// UTS 46's mapping table, and like node it does not validate "xn--" labels or run the bidi and
-// joiner checks, so a few rare hosts can come out differently than in a browser.
+// UTS 46's mapping table and skips its bidi and joiner checks, so a few rare hosts can come out
+// differently than in a browser.
 
 // ---- code points, UTF-8 and percent-encoding ----------------------------------------------------
 const HEX = "0123456789ABCDEF";
 // A string as the USVString the standard works on: lone surrogates become U+FFFD.
 const usv = s => typeof s.toWellFormed === "function" ? s.toWellFormed()
-    : s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+    : s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
 
 function utf8Bytes(cp, out) {
     if (cp < 0x80) out.push(cp);
@@ -80,12 +80,12 @@ function utf8Decode(bytes) {
             if (b >= 0xC2 && b <= 0xDF) { need = 1; cp = b & 0x1F; }
             else if (b >= 0xE0 && b <= 0xEF) { if (b === 0xE0) lo = 0xA0; if (b === 0xED) hi = 0x9F; need = 2; cp = b & 0xF; }
             else if (b >= 0xF0 && b <= 0xF4) { if (b === 0xF0) lo = 0x90; if (b === 0xF4) hi = 0x8F; need = 3; cp = b & 7; }
-            else s += "�";
+            else s += "\uFFFD";
             continue;
         }
         if (b < lo || b > hi) {
             cp = need = seen = 0; lo = 0x80; hi = 0xBF;
-            s += "�";
+            s += "\uFFFD";
             i--;   // the byte is looked at again
             continue;
         }
@@ -93,7 +93,7 @@ function utf8Decode(bytes) {
         cp = cp << 6 | b & 0x3F;
         if (++seen === need) { s += String.fromCodePoint(cp); cp = need = seen = 0; }
     }
-    if (need) s += "�";
+    if (need) s += "\uFFFD";
     return s;
 }
 
@@ -144,6 +144,36 @@ function punyEncode(label) {
     }
     return out;
 }
+function punyDecode(input) {   // null if not valid punycode
+    const out = [];
+    let i = 0, n = 128, bias = 72;
+    const basic = input.lastIndexOf("-");
+    for (let j = 0; j < Math.max(basic, 0); j++) {
+        if (input.charCodeAt(j) >= 0x80) return null;
+        out.push(input.charCodeAt(j));
+    }
+    for (let idx = basic > 0 ? basic + 1 : 0; idx < input.length;) {
+        const old = i;
+        for (let w = 1, k = BASE; ; k += BASE) {
+            if (idx >= input.length) return null;
+            const c = input.charCodeAt(idx++);
+            const d = c - 48 < 10 ? c - 22 : c - 65 < 26 ? c - 65 : c - 97 < 26 ? c - 97 : BASE;
+            if (d < 0 || d >= BASE) return null;
+            i += d * w;
+            const t = k <= bias ? TMIN : k >= bias + TMAX ? TMAX : k - bias;
+            if (d < t) break;
+            w *= BASE - t;
+            if (i > 0x7FFFFFFF || w > 0x7FFFFFFF) return null;
+        }
+        bias = adapt(i - old, out.length + 1, old === 0);
+        n += Math.floor(i / (out.length + 1));
+        i %= out.length + 1;
+        if (n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF)) return null;
+        out.splice(i++, 0, n);
+    }
+    return String.fromCodePoint(...out);
+}
+
 // UTS 46 ToASCII (non-transitional, CheckHyphens off, no STD3 rules), with NFKC + lowercase standing
 // in for the mapping table. Returns null on failure.
 const IGNORED = c => c === 0xAD || c === 0x34F || (c >= 0x180B && c <= 0x180D) || c === 0x200B || c === 0x2060 ||
@@ -162,12 +192,17 @@ function uts46ToASCII(domain) {
         if (c >= 0x13F8 && c <= 0x13FD) { mapped += String.fromCodePoint(c - 8); continue; }
         mapped += ch.normalize("NFKC").toLowerCase();
     }
-    mapped = mapped.normalize("NFC").replace(/[。．｡]/g, ".");
-    if (mapped.includes("�")) return null;   // disallowed (a bad percent-encoded byte or a lone surrogate)
+    mapped = mapped.normalize("NFC").replace(/[\u3002\uFF0E\uFF61]/g, ".");
+    if (mapped.includes("\uFFFD")) return null;   // disallowed (a bad percent-encoded byte or a lone surrogate)
     const labels = mapped.split(".");
     for (let i = 0; i < labels.length; i++) {
         const label = labels[i];
-        if (/^xn--/i.test(label)) labels[i] = label.toLowerCase();   // kept as given, as node does (no punycode check)
+        if (/^xn--/i.test(label)) {
+            // An "xn--" label must be punycode that decodes and encodes back to itself.
+            const rest = label.slice(4).toLowerCase(), dec = rest === "" ? null : punyDecode(rest);
+            if (dec === null || punyEncode(dec) !== rest) return null;
+            labels[i] = "xn--" + rest;
+        }
         else if (/[^\x00-\x7f]/.test(label)) {
             if (/^\p{M}/u.test(label)) return null;
             labels[i] = "xn--" + punyEncode(label);
