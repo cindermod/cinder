@@ -301,7 +301,7 @@ $script:ScanRows = 8
 
 function Scan-Begin([string]$Path) {
     $script:Scan = @{ file = $Path; offset = [long]0; total = 0; groups = ''; reused = $false; look = ''; done = $false
-        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false }
+        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false; status = $false }
     if (-not $DryRun) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
 }
 
@@ -391,7 +391,7 @@ function Scan-Draw {
         if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($i + 2) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
         else { Plan-Row ($i + 2) }
     }
-    if ($sc.look) { Status-Line $sc.look }
+    if ($sc.look -and $sc.status) { Status-Line $sc.look }   # a real build: progress.txt's line (with %) owns it
 }
 
 # After the build: the list gives way to how many were found and which are missing.
@@ -921,7 +921,7 @@ function Do-Install {
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $d.Value.pin) { $pinned = $d.Value.pin }
     $pinnedNewer = $script:PhxOwned -and $pinned -and ([version]$pinned -gt [version]$script:PhxVersion)
-    if ($Update -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer) {
+    if ($Update -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer) {
         Section 'Up to date'; Say "  Cinder $($script:ReleaseBuild) is installed."; return
     }
 
@@ -1210,6 +1210,7 @@ function Replay-Scan {
     if (-not $src -or -not (Test-Path -LiteralPath $src)) { return }
     $f = Join-Path $script:Work 'progress-detail.txt'
     Scan-Begin $f
+    $script:Scan.status = $true
     $slow = [bool]$env:CINDER_TEST_SLOW
     $enc = New-Object Text.UTF8Encoding $false
     $n = 0

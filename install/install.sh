@@ -1120,7 +1120,9 @@ do_install() {
       exit 1
    fi
 
-   if [ "$action" = update ] && [ -n "$installed_version" ] && [ "$installed_version" = "$release_build" ] &&
+   # (an install made some other way is taken over: no install.conf or saved install.sh yet)
+   if [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
+      [ "$installed_version" = "$release_build" ] &&
       { [ -z "$phx_owned" ] || ! pinned_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
