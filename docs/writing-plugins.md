@@ -116,7 +116,33 @@ Node has APIs Cinder's engine (QuickJS) does not, such as `Intl.DateTimeFormat` 
 `runtime\build.cmd`, `runtime\test\qjs_smoke.cmd` (on Linux `runtime/test/qjs_smoke.sh` after
 `runtime/build.sh`) loads `js/cinder.js` and every built plugin in Cinder's own QuickJS (native
 side stubbed) and prints each one that throws while loading; the exit code is 1 if any does. It
-only loads plugins: `start()` and the hooks are not run.
+only loads plugins: `start()` and the hooks are not run. It also evaluates each plugin twice more
+the way a reload does (below) and fails if that adds a plugin or throws.
+
+### Trying a change in Discord without a runtime build
+
+Start Discord with `CINDER_JS_DIR` set to the checkout's `runtime` folder, for example
+`CINDER_JS_DIR=$PWD/runtime cinder` on Linux. Cinder then reads `js/...` from `runtime/js/` and
+plugins from `runtime/out/gen/plugins/` before its embedded copies (`vpcore.log` says
+"js: development mode"). A change to Cinder's own JS then needs only a Discord restart.
+
+A plugin can be swapped while Discord runs:
+
+```
+node runtime/tools/build_plugins.mjs --only sendTimestamps [otherPlugin ...]
+```
+
+This rebuilds those plugin folders and lists them in `runtime/out/gen/.reload`. Within a second
+the running plugin is stopped, its new module is loaded, and it starts again if it is enabled
+(`js: reloaded SendTimestamps` in the log). A module that fails to load leaves the old plugin
+running. A restart is still needed for:
+- a change to the plugin's settings (its options are registered at start);
+- a new plugin;
+- changes to `js/` modules.
+
+Code a plugin runs at import time (outside `start()`) runs again on every reload, so keep
+registrations in `start()` and undo them in `stop()`, as Vencord plugins do. Without
+`CINDER_JS_DIR` none of this is active.
 
 ## API
 
