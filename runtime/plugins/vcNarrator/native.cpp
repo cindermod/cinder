@@ -8,7 +8,10 @@
 // SAPI markup. Rate: the web's rate is a speed factor; SAPI's -10..10 spans 1/3x..3x, so
 // round(10 * log3(rate)).
 // Linux: speech-dispatcher's spd-say (what Chromium's speechSynthesis uses there), one default
-// voice. No Phoenix offsets: the helpers are portable.
+// voice, started without a shell (the text is one argv entry after "--").
+// Elsewhere (macOS) nothing is registered, so index.tsx sees no narrator on the platform.
+// No Phoenix offsets: the helpers are portable.
+#if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
 #include <windows.h>
 #include <sapi.h>
@@ -17,6 +20,7 @@
 #else
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <cstdlib>
 extern char** environ;
 #endif
@@ -72,13 +76,20 @@ std::string lang_tag(const wchar_t* attr) {
     return narrow(name);
 }
 
-// The narrator thread: COM and the ISpVoice live there; requests run there in order.
-std::mutex g_mu;
-std::condition_variable g_cv;
-std::deque<std::function<void(ISpVoice*)>> g_jobs;
-bool g_started = false;
-std::wstring g_voice_id;          // the voice set on the ISpVoice ("" = SAPI's default)
-long g_volume = -1, g_rate = 99;  // what was last set
+// The narrator thread: COM and the ISpVoice live there; requests run there in order. Its queue is
+// never freed: the detached thread still waits on the condition variable at exit (see deferred.cpp).
+struct Queue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::function<void(ISpVoice*)>> jobs;
+    bool started = false;
+};
+Queue& q() {
+    static Queue* s = new Queue;
+    return *s;
+}
+std::wstring g_voice_id;          // the voice set on the ISpVoice ("" = SAPI's default); narrator thread only
+long g_volume = -1, g_rate = 99;  // what was last set; narrator thread only
 
 void worker() {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -89,23 +100,27 @@ void worker() {
     for (;;) {
         std::function<void(ISpVoice*)> job;
         {
-            std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return !g_jobs.empty(); });
-            job = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            std::unique_lock<std::mutex> lk(q().mu);
+            q().cv.wait(lk, [] { return !q().jobs.empty(); });
+            job = std::move(q().jobs.front());
+            q().jobs.pop_front();
         }
-        job(voice);   // voice may be null: the job answers without it
+        try {
+            job(voice);   // voice may be null: the job answers without it
+        } catch (const std::exception& e) {
+            vp_log("VcNarrator: %s", e.what());
+        }
     }
 }
 
 void post(std::function<void(ISpVoice*)> job) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_started) {
-        g_started = true;
+    std::lock_guard<std::mutex> lk(q().mu);
+    if (!q().started) {
+        q().started = true;
         std::thread(worker).detach();
     }
-    if (g_jobs.size() < 64) g_jobs.push_back(std::move(job));
-    g_cv.notify_one();
+    if (q().jobs.size() < 64) q().jobs.push_back(std::move(job));
+    q().cv.notify_one();
 }
 
 json list_voices_now() {
@@ -200,9 +215,20 @@ json speak(const json& args) {
 
 #else   // Linux: speech-dispatcher
 
+// spd-say on PATH (looked up without a shell).
 bool have_spd_say() {
     static int have = -1;
-    if (have < 0) have = std::system("command -v spd-say >/dev/null 2>&1") == 0;
+    if (have < 0) {
+        have = 0;
+        std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/local/bin:/usr/bin:/bin";
+        for (size_t i = 0; i <= path.size() && !have;) {
+            size_t j = path.find(':', i);
+            if (j == std::string::npos) j = path.size();
+            std::string dir = j > i ? path.substr(i, j - i) : ".";
+            have = access((dir + "/spd-say").c_str(), X_OK) == 0;
+            i = j + 1;
+        }
+    }
     return have == 1;
 }
 
@@ -242,3 +268,5 @@ static NativeHelper h_voices{"VcNarrator", "voices", voices, true};
 static NativeHelper h_speak{"VcNarrator", "speak", speak, true};
 
 }   // namespace
+
+#endif   // _WIN32 || __linux__

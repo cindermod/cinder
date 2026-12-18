@@ -41,16 +41,21 @@ interface VoiceStateChangeEvent {
     sessionId: string;
 }
 
-// The native narrator (native.cpp). Missing on a platform whose build has no native side (macOS).
-const Native = () => VencordNative.pluginHelpers.VcNarrator as undefined | {
+// The native narrator (native.cpp). A platform whose build has none (macOS) gives an empty
+// helper object: undefined then.
+type NarratorNative = {
     speak(text: string, voiceURI: string | null, volume: number, rate: number): boolean;
     voices(): NarratorVoice[];
+};
+const Native = (): NarratorNative | undefined => {
+    const h = VencordNative.pluginHelpers.VcNarrator as Partial<NarratorNative> | undefined;
+    return typeof h?.speak === "function" && typeof h.voices === "function" ? h as NarratorNative : undefined;
 };
 
 let voiceCache: NarratorVoice[] | null = null;
 function getVoices(): NarratorVoice[] {
     if (!voiceCache) {
-        try { voiceCache = Native()?.voices?.() ?? []; } catch (e) { logger.error("could not list the narrator voices", e); voiceCache = []; }
+        try { voiceCache = Native()?.voices() ?? []; } catch (e) { logger.error("could not list the narrator voices", e); voiceCache = []; }
     }
     return voiceCache!;
 }
@@ -225,7 +230,7 @@ function speak(text: string) {
 
     const { volume, rate } = settings.store;
     const native = Native();
-    if (!native?.speak) {
+    if (!native) {
         if (!warnedNoNarrator) logger.warn("No narrator on this platform, so nothing is said");
         warnedNoNarrator = true;
         return;
