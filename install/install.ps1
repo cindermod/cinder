@@ -94,6 +94,8 @@ $script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
 $script:PlanTop = -1
+$script:PlanExtra = 0   # lines under the status line (the scan's list)
+$script:Scan = $null
 $script:Work = $null
 $script:LogPath = $null
 
@@ -241,15 +243,175 @@ function Draw-Plan([string]$Title) {
         for ($i = 0; $i -lt $script:Steps.Count; $i++) { Draw-Step $i }
         Set-Cursor $false
     }
+    $script:PlanExtra = 0
 }
 
 function End-Plan {
     if ($script:PlanTop -ge 0) {
         Status-Line ''
-        [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count + 1)
+        [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count + 1 + $script:PlanExtra)
         Set-Cursor $true
     }
     $script:PlanTop = -1
+    $script:PlanExtra = 0
+}
+
+# Plan-Rows N: N lines under the status line (new ones blank, dropped ones cleared).
+function Plan-Rows([int]$N) {
+    if ($script:PlanTop -lt 0) { return }
+    $base = $script:PlanTop + $script:Steps.Count
+    if ($N -gt $script:PlanExtra) {
+        [Console]::SetCursorPosition(0, $base + $script:PlanExtra)
+        for ($i = $script:PlanExtra; $i -lt $N; $i++) { W '' }
+        # the console may have scrolled to make room
+        $script:PlanTop = [Math]::Max(0, [Console]::CursorTop - $script:Steps.Count - $N)
+        $script:PlanExtra = $N
+    } else {
+        for ($i = $N; $i -lt $script:PlanExtra; $i++) { Plan-Row ($i + 1) }
+        $script:PlanExtra = $N
+    }
+    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+}
+
+# Plan-Row K PARTS: line K (from 1) under the status line, from (text, colour) pairs, cut to the width.
+function Plan-Row([int]$K, [string[]]$Parts = @()) {
+    if ($script:PlanTop -lt 0 -or $K -gt $script:PlanExtra) { return }
+    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count + $K)
+    $room = (Get-Width) - 1
+    for ($i = 0; $i + 1 -lt $Parts.Count -and $room -gt 0; $i += 2) {
+        $t = $Parts[$i]
+        if ($t.Length -gt $room) { $t = $t.Substring(0, $room) }
+        W $t $Parts[$i + 1] -NoNewline
+        $room -= $t.Length
+    }
+    if ($room -gt 0) { W (' ' * $room) -NoNewline }
+    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+}
+
+# ---- the scan's live list: which of Discord's functions the patcher looks for and finds. The
+# launcher's patcher (patcher/progress_text.py, ScanReport) writes one tab-separated record per
+# line to progress-detail.txt: scan, look, found, missing, done ("-" for an empty field).
+$script:ScanRows = 8
+
+function Scan-Begin([string]$Path) {
+    $script:Scan = @{ file = $Path; offset = [long]0; total = 0; groups = ''; reused = $false; look = ''; done = $false
+        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false }
+    if (-not $DryRun) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
+}
+
+function Scan-Headline {
+    $sc = $script:Scan
+    if ($sc.reused) { return "Reusing $($sc.total) Discord functions found before" }
+    $out = "Looking for $($sc.total) Discord functions"
+    $w = (Get-Width) - 6
+    $g = @($sc.groups -split ', ' | Where-Object { $_ })
+    for ($i = 0; $i -lt $g.Count; $i++) {
+        $try = $out + $(if ($i -eq 0) { ': ' } else { ', ' }) + $g[$i]
+        $more = if ($i + 1 -lt $g.Count) { ', ...' } else { '' }
+        if (($try + $more).Length -gt $w) { if ($i -gt 0) { $out += ', ...' }; break }
+        $out = $try
+    }
+    return $out
+}
+
+# The records written since the last call (whole lines only; the writer appends one at a time).
+function Scan-Poll {
+    $sc = $script:Scan
+    if (-not $sc) { return }
+    $text = $null
+    try {
+        $fs = [IO.File]::Open($sc.file, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete')
+        try {
+            if ($fs.Length -lt $sc.offset) { $sc.offset = 0 }
+            if ($fs.Length -gt $sc.offset) {
+                [void]$fs.Seek($sc.offset, 'Begin')
+                $buf = New-Object byte[] ($fs.Length - $sc.offset)
+                $n = $fs.Read($buf, 0, $buf.Length)
+                $last = if ($n -gt 0) { [Array]::LastIndexOf($buf, [byte]10, $n - 1) } else { -1 }
+                if ($last -ge 0) {
+                    $text = [Text.Encoding]::UTF8.GetString($buf, 0, $last + 1)
+                    $sc.offset += $last + 1
+                }
+            }
+        } finally { $fs.Dispose() }
+    } catch { return }
+    if (-not $text) { return }
+    foreach ($line in $text.Split("`n")) {
+        if ($line) { Scan-Record ($line.TrimEnd("`r").Split("`t")) }
+    }
+    Scan-Draw
+}
+
+function Scan-Field([string[]]$F, [int]$I) { if ($I -lt $F.Count -and $F[$I] -ne '-') { return $F[$I] }; return '' }
+
+function Scan-Record([string[]]$F) {
+    $sc = $script:Scan
+    $live = -not $script:Fancy -and $Verbose
+    switch ($F[0]) {
+        'scan' {
+            $sc.total = [int](Scan-Field $F 1); $sc.groups = Scan-Field $F 2; $sc.reused = ((Scan-Field $F 3) -eq '1')
+            $sc.list.Clear(); $sc.shown = $true
+            if ($live) { W ('    ' + (Scan-Headline)) }
+        }
+        'look' { $sc.look = 'Locating {0} ({1} of {2})' -f (Scan-Field $F 4), (Scan-Field $F 1), (Scan-Field $F 2) }
+        'found' { Scan-Push $G.ok 'Green' ('{0} ({1}) at {2}' -f (Scan-Field $F 3), (Scan-Field $F 1), (Scan-Field $F 2)) '' }
+        'missing' {
+            $fg = if ((Scan-Field $F 2) -eq 'required') { 'Red' } else { 'DarkYellow' }
+            Scan-Push $G.bad $fg ('{0} ({1}) not found ({2})' -f (Scan-Field $F 3), (Scan-Field $F 1), (Scan-Field $F 2)) $fg
+        }
+        'done' {
+            $sc.done = $true; $sc.found = [int](Scan-Field $F 1); $sc.total = [int](Scan-Field $F 2)
+            $sc.opt = Scan-Field $F 3; $sc.req = Scan-Field $F 4
+        }
+    }
+}
+
+function Scan-Push([string]$Glyph, [string]$GlyphFg, [string]$Text, [string]$TextFg) {
+    if (-not $script:Fancy) {
+        if ($Verbose) { W ("    $Glyph ") $GlyphFg -NoNewline; W $Text $TextFg }
+        return
+    }
+    $l = $script:Scan.list
+    [void]$l.Add(@($Glyph, $GlyphFg, $Text, $TextFg))
+    while ($l.Count -gt $script:ScanRows) { $l.RemoveAt(0) }
+}
+
+function Scan-Draw {
+    $sc = $script:Scan
+    if (-not $script:Fancy -or $script:PlanTop -lt 0 -or -not $sc.shown) { return }
+    Plan-Rows ($script:ScanRows + 1)
+    Plan-Row 1 @('    ', '', (Scan-Headline), 'White')
+    for ($i = 0; $i -lt $script:ScanRows; $i++) {
+        if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($i + 2) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
+        else { Plan-Row ($i + 2) }
+    }
+    if ($sc.look) { Status-Line $sc.look }
+}
+
+# After the build: the list gives way to how many were found and which are missing.
+function Scan-End {
+    $sc = $script:Scan
+    if (-not $sc) { return }
+    Scan-Poll
+    $script:Scan = $null
+    if (-not $sc.done) { if ($script:Fancy) { Plan-Rows 0 }; return }
+    $rows = @()
+    $head = "found $($sc.found) of $($sc.total) Discord functions"
+    if ($sc.req) { $rows += , @('    ', '', ($G.bad + ' ' + $head), 'Red') }
+    else { $rows += , @('    ', '', ($G.ok + ' '), 'Green', $head, '') }
+    if ($sc.opt) { $rows += , @('      ', '', ('optional missing: ' + ($sc.opt -replace ',', ', ')), 'DarkYellow') }
+    if ($sc.req) { $rows += , @('      ', '', ('required missing: ' + ($sc.req -replace ',', ', ')), 'Red') }
+    Log ("scan: $head" + $(if ($sc.opt) { "; optional missing: $($sc.opt)" }) + $(if ($sc.req) { "; required missing: $($sc.req)" }))
+    if ($script:Fancy -and $script:PlanTop -ge 0) {
+        Plan-Rows $rows.Count
+        for ($i = 0; $i -lt $rows.Count; $i++) { Plan-Row ($i + 1) $rows[$i] }
+        Status-Line ''
+    } else {
+        foreach ($r in $rows) {
+            for ($i = 0; $i + 1 -lt $r.Count; $i += 2) { W $r[$i] $r[$i + 1] -NoNewline }
+            W ''
+        }
+    }
 }
 
 function Human([double]$B) {
@@ -1004,11 +1166,13 @@ function First-Build {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $prog = Join-Path $script:CinderHome 'progress.txt'
     if ($DryRun) {
-        Log "would run: `"$exe`" --build-only (and show its progress.txt)"
+        Log "would run: `"$exe`" --build-only (and show its progress.txt and progress-detail.txt)"
         Log "would start the watcher: `"$exe`" --watch"
+        Replay-Scan
         return
     }
     Remove-Item -LiteralPath $prog -Force -ErrorAction SilentlyContinue
+    Scan-Begin (Join-Path $script:CinderHome 'progress-detail.txt')
     $p = Start-Process $exe -ArgumentList '--build-only' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru
     $null = $p.Handle   # Windows PowerShell only reports ExitCode for a process whose handle was opened
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -1016,11 +1180,36 @@ function First-Build {
         $t = $null
         try { $t = [IO.File]::ReadAllText($prog) } catch { }
         if ($t -and $t.Contains("`t")) { $pc, $tx = $t.Split("`t", 2); Tick ("{0}  {1}%" -f $tx, $pc) } else { Tick 'starting the patcher' }
+        Scan-Poll
         Start-Sleep -Milliseconds 100
     }
     $p.WaitForExit()
+    Scan-End
     Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden | Out-Null
     if ($p.ExitCode -ne 0) { throw "patching this Discord version failed; Cinder is installed. Details: $($script:CinderHome)\launcher.log" }
+}
+
+# Dry run: the records of a scan (CINDER_TEST_SCAN, from install/tests/make_fixtures.py) appear
+# as the patcher would write them, read the same way.
+function Replay-Scan {
+    $src = $env:CINDER_TEST_SCAN
+    if (-not $src -or -not (Test-Path -LiteralPath $src)) { return }
+    $f = Join-Path $script:Work 'progress-detail.txt'
+    Scan-Begin $f
+    $slow = [bool]$env:CINDER_TEST_SLOW
+    $enc = New-Object Text.UTF8Encoding $false
+    $n = 0
+    foreach ($line in [IO.File]::ReadAllLines($src)) {
+        [IO.File]::AppendAllText($f, $line + "`n", $enc)
+        if ($slow) {
+            Scan-Poll
+            Tick $script:Scan.look
+            Start-Sleep -Milliseconds 30
+            # the screen mid-scan, for the tests
+            if (++$n -eq 150 -and $env:CINDER_TEST_SCREEN_MID) { Save-Screen $env:CINDER_TEST_SCREEN_MID }
+        }
+    }
+    Scan-End
 }
 
 # ===================================================================== uninstall
@@ -1209,7 +1398,8 @@ function Gui-Choice([string]$Text) {
 function Save-Screen([string]$Path) {
     try {
         $raw = $Host.UI.RawUI
-        $w = $raw.BufferSize.Width; $h = $raw.CursorPosition.Y + 1
+        $w = $raw.BufferSize.Width
+        $h = [Math]::Max($raw.CursorPosition.Y, $script:PlanTop + $script:Steps.Count + $script:PlanExtra) + 1   # the list under the cursor too
         $rect = New-Object System.Management.Automation.Host.Rectangle 0, 0, ($w - 1), ($h - 1)
         $cells = $raw.GetBufferContents($rect)
         $lines = for ($y = 0; $y -lt $h; $y++) {

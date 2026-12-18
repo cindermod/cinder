@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]
 $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
+$env:CINDER_TEST_SCAN = Join-Path $Fixtures 'scan-detail.txt'   # the scan's records, replayed in First-Build
 $runs = [ordered]@{
     'win-replace'      = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-alongside'    = @('-Yes', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows'))
@@ -26,5 +27,13 @@ foreach ($name in $runs.Keys) {
     if (-not $p.WaitForExit(180000)) { $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}  {2}" -f $name, $p.ExitCode, $screen
     if ($p.ExitCode -ne 0) { $fail++ }
+}
+# The scan's list ends in how many functions were found and which are missing.
+foreach ($name in 'win-replace', 'win-update') {
+    $screen = Join-Path $Out "$name.$(Split-Path -Leaf $Shell).screen.txt"
+    foreach ($want in 'found 203 of 205 Discord functions', 'optional missing: spotify_auto_pause_poll, rtc_status_label') {
+        if ((Test-Path -LiteralPath $screen) -and (Get-Content -LiteralPath $screen -Raw).Contains($want)) { "{0,-18} has '{1}'" -f $name, $want }
+        else { "{0,-18} LACKS '{1}'" -f $name, $want; $fail++ }
+    }
 }
 exit $fail

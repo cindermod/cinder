@@ -52,6 +52,37 @@ Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines an
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
 `curl | sh`. A failed step prints the end of the log and keeps it (`install.log` in the Cinder folder).
 
+The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
+headline names how many and in which parts of Discord ("Looking for 205 Discord functions:
+widgets, chat, menus, settings, ..."), the line under the steps names the one being looked for,
+and the last 8 found scroll under it, each with its id and address:
+
+```
+    Locating the form field's text (78 of 205)
+    Looking for 205 Discord functions: widgets, chat, menus, settings, live events, ...
+      ✓ the dropdown widget (ui_select_new) at 0x140323d46
+      ✓ the form field's text (ui_field_state_text) at 0x1403741cd
+```
+
+At the end the list gives way to a summary ("found 203 of 205 Discord functions", then the ids of
+the optional and the required ones that are missing). With `--verbose` / `-Verbose` every function
+is printed instead. Without Unicode the marks are `+` and `x`. The records come from the patcher
+(`patcher/progress_text.py`, `ScanReport`), one tab-separated line each in `progress-detail.txt` next
+to `progress.txt` (whose single `<percent>\t<text>` line the installer windows read is unchanged):
+
+| record | fields |
+|---|---|
+| `scan` | total, groups (comma-separated), reused 0/1 |
+| `look` | i (from 1), total, id, description |
+| `found` | id, address (RVA, hex), description |
+| `missing` | id, `optional` or `required`, description, why |
+| `done` | found, total, optional ids, required ids |
+
+An empty field is `-` (a shell `read` would merge empty tab-separated fields). Missing functions
+are reported at the end of the scan: a finder's miss can still turn up later through its callers.
+The same list goes to the launcher's log, and `build.json` gets a `scan` entry (counts, each
+function's address, every missing one with why).
+
 ## Modes
 
 - **Replace Discord** (default): opening Discord opens Cinder.
@@ -162,7 +193,7 @@ API when it should be offered as the pin), set `unlisted` to `try` to let unknow
 python install/tests/make_fixtures.py OUT          # fake release, fake Discord packages and API, fake homes
 CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 \
   CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
-python install/tests/record.py OUT/run.cast -- sh install/install.sh --dry-run --yes   # asciicast + final screen
+python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
 ```
@@ -171,7 +202,9 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 
 `--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
 logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
-`CINDER_TEST_TTY`, `CINDER_TEST_SLOW` and `CINDER_TEST_SCREEN` only work together with a dry run.
+`CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
+`CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) only work
+together with a dry run.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
 real installs on Linux and macOS.
 

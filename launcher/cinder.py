@@ -43,6 +43,9 @@ DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
 # What a running build is doing, for the installer to show: "<percent>\t<text>" (UTF-8).
 PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")
+# One record per function the scan looks for (patcher/progress_text.ScanReport), for install.ps1's
+# live list; progress.txt keeps its single "<percent>\t<text>" line for the windows.
+DETAIL_PATH = os.path.join(CINDER_HOME, "progress-detail.txt")
 CONFIG_PATH = os.path.join(CINDER_HOME, "launcher.json")
 
 
@@ -240,7 +243,8 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
             except ImportError as e:
                 return False, f"patcher dependencies missing ({e}); run: pip install numpy pefile capstone"
             rc = update.build(source=source, out=out, version=name, force=True, no_runtime=no_runtime,
-                              app_access=app_access, runtime=runtime, progress=report_progress)
+                              app_access=app_access, runtime=runtime, progress=report_progress,
+                              detail=DETAIL_PATH)
     except Exception as e:
         log.error("patcher crashed:\n%s", traceback.format_exc())
         return False, f"{type(e).__name__}: {e}"

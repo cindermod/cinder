@@ -5,7 +5,7 @@ set -u
 out=${1:?usage: run_sh.sh FIXTURES_OUT}
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
-export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures"
+export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 
 run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
@@ -31,4 +31,25 @@ run macos-check-update    macos arm64   home-macos-installed  0 --check-update -
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
+
+# The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
+has() {   # NAME TEXT: the transcript of run NAME has TEXT
+   if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'ok    %-26s has "%s"\n' "$1" "$2"
+   else printf 'FAIL  %-26s lacks "%s"\n' "$1" "$2"; fail=$((fail + 1)); fi
+}
+lacks() {
+   if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
+   else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
+}
+has linux-no-phoenix "found 203 of 205 Discord functions"
+has linux-no-phoenix "optional missing: spotify_auto_pause_poll, rtc_status_label"
+lacks linux-no-phoenix "at 0x"
+has macos-no-phoenix "found 203 of 205 Discord functions"
+run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
+has linux-verbose "Looking for 205 Discord functions: widgets, chat, menus"
+has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
+has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
+CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
+has linux-required "required missing: settings_sidebar"
+lacks linux-required "optional missing"
 exit $fail
