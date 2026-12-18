@@ -2911,6 +2911,133 @@ def sym_menu_guild_click(img):
     return both.pop()
 
 
+# ---- the emoji picker's menu (a builder chain, runtime/ui/nav_menus.cpp append_chain) and the role
+# menu. 2.0.101652 grew the chain item 0xe0 -> 0xe8 (its element slot moved from +0x30 to +0x38),
+# which every 2.0.101321 pattern of the chain functions spells out. The emoji menu builder (found by
+# its strings) makes each item the same way on both builds:
+#     item_new(&item, id, len, &label); [r8] = {5, icon}; icon(&tmp, &item, r8);
+#     wrapper(&item, &tmp, ...) (sets the click, through set_click); push(&next, &menu, &item)
+
+def _chain_fns(img):
+    """{item_new, icon, push, set_click} of the emoji picker menu's builder chain."""
+    cache = img.__dict__.setdefault("_chain_cache", {})
+    if cache:
+        return cache
+    f = _menu_fn(img, "menu_emoji_build")
+    ins = _menu_ins(img, f)
+
+    def call_at(k):
+        x = ins[k]
+        return int(x.op_str, 16) if x.mnemonic == "call" and x.op_str.startswith("0x") else None
+
+    seqs = []   # (item_new, icon, wrapper, push)
+    for i, x in enumerate(ins):
+        if x.mnemonic != "mov" or x.op_str != "qword ptr [r8], 5":
+            continue
+        a = next((k for k in range(i - 1, max(i - 8, -1), -1) if ins[k].mnemonic == "call"), None)
+        b = next((k for k in range(i + 1, min(i + 10, len(ins))) if ins[k].mnemonic == "call"), None)
+        if a is None or b is None or call_at(a) is None or call_at(b) is None:
+            continue
+        rest = [k for k in range(b + 1, min(b + 40, len(ins))) if ins[k].mnemonic == "call"][:2]
+        if len(rest) != 2 or call_at(rest[0]) is None or call_at(rest[1]) is None:
+            continue
+        item = _reg_slot(ins, a, "rcx")
+        if item is None or _reg_slot(ins, b, "rdx") != item or _reg_slot(ins, rest[1], "r8") != item:
+            continue
+        seqs.append((call_at(a), call_at(b), call_at(rest[0]), call_at(rest[1])))
+    # One item (Favorite) comes from another constructor; the icon and push functions are shared.
+    news = [s[0] for s in seqs]
+    item_new = max(set(news), key=news.count) if news else None
+    if len(seqs) < 2 or news.count(item_new) < 2 or len({(s[1], s[3]) for s in seqs}) != 1:
+        raise PatchError(f"menu_emoji_build: expected one item_new/icon/push chain, found {[tuple(hex(v) for v in s) for s in seqs]}")
+    _, icon, _, push = seqs[0]
+    seqs = [s for s in seqs if s[0] == item_new]
+
+    # item_new: push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, SLOT; call element ctor; ... tag 2 at +0x18
+    head = [(y.mnemonic, y.op_str) for y in img.disasm(item_new, item_new + 0x40)]
+    slot = _imm(head[3][1].split(", ")[1]) if len(head) > 4 and head[3][0] == "add" and head[3][1].startswith("rcx, ") else None
+    if head[:3] != [("push", "rsi"), ("sub", "rsp, 0x20"), ("mov", "rsi, rcx")] or slot not in (0x30, 0x38) \
+            or ("mov", "byte ptr [rsi + 0x18], 2") not in head:
+        raise PatchError(f"menu_chain_item_new: {item_new:#x} is not an item constructor")
+    # push: copies the item (size 0xe0 with the slot at +0x30, 0xe8 with it at +0x38) onto the
+    # menu's list and moves the 0xb0-byte menu out
+    b_, e_ = img.func_of(push)
+    ops = [(y.mnemonic, y.op_str) for y in img.disasm(b_, e_)]
+    size = slot + 0xb0
+    if b_ != push or e_ - b_ > 0x140 or not any(m == "imul" and o.endswith(f", {size:#x}") for m, o in ops) \
+            or not any(m == "mov" and o in ("ecx, 0xb0", "r8d, 0xb0") for m, o in ops):
+        raise PatchError(f"menu_chain_push: {push:#x} does not push {size:#x}-byte items")
+    b_, e_ = img.func_of(icon)
+    if b_ != icon or e_ - b_ > 0x200:
+        raise PatchError(f"menu_chain_icon: {icon:#x} is not a small function")
+
+    # set_click(out, slot, rc, vtable): called by each item's click wrapper (directly or one call
+    # down) with the closure's vtable in r9; it checks for the boxed element (tag 0x1a) first.
+    def set_click_in(w, depth):
+        b_, e_ = img.func_of(w)
+        ins_w = list(img.disasm(b_, e_))
+        found = set()
+        for k, y in enumerate(ins_w):
+            if y.mnemonic != "call" or not y.op_str.startswith("0x"):
+                continue
+            t = int(y.op_str, 16)
+            if any(z.mnemonic == "lea" and z.op_str.startswith("r9, [rip + ") for z in ins_w[max(0, k - 4):k]):
+                first = [(z.mnemonic, z.op_str) for z in img.disasm(t, t + 0x40)][:12]
+                if ("cmp", "byte ptr [rdx], 0x1a") in first:
+                    found.add(t)
+            elif depth and e_ - b_ < 0x400:
+                found |= set_click_in(t, depth - 1)
+        return found
+    clicks = set()
+    for s in seqs:
+        clicks |= set_click_in(s[2], 1)
+    if len(clicks) != 1:
+        raise PatchError(f"menu_chain_set_click: expected 1, found {[hex(c) for c in clicks]}")
+    cache.update(item_new=item_new, icon=icon, push=push, set_click=clicks.pop())
+    return cache
+
+
+def _role_fns(img):
+    """{item, open} of the role menu: `role_item(out, role id)` makes its only item, "Copy Role ID"
+    (its label's text is stored right before its id "COPY_ID_ROLE"; other menus use the pair too);
+    its sole caller moves the item into a one-item Vec and opens the menu with the next call, which
+    takes the click position as floats (xmm2, xmm3) and the Vec as its 5th argument."""
+    cache = img.__dict__.setdefault("_role_cache", {})
+    if cache:
+        return cache
+    label, key = b"Copy Role ID", b"COPY_ID_ROLE"
+    users = set()
+    for h in img.strings(label.decode()):
+        off = img.rva_to_off(h)
+        if bytes(img.data[off + len(label):off + len(label) + len(key)]) != key:
+            continue
+        users |= {img.func_of(r)[0] for r in img.refs(h)}
+
+    def opener_after(item):
+        sites = _call_sites(img, item)
+        if len(sites) != 1:
+            return None
+        b_, e_ = img.func_of(sites[0])
+        ins = list(img.disasm(b_, e_))
+        k = next((i for i, y in enumerate(ins) if y.address == sites[0]), None)
+        if k is None:
+            return None
+        for j in range(k + 1, min(k + 40, len(ins))):
+            y = ins[j]
+            if y.mnemonic == "call":
+                prev = [(z.mnemonic, z.op_str.split(", ")[0]) for z in ins[max(0, j - 4):j]]
+                if y.op_str.startswith("0x") and ("movaps", "xmm2") in prev and ("movaps", "xmm3") in prev and \
+                        any(z.op_str.startswith("qword ptr [rsp + 0x20], ") for z in ins[max(0, j - 8):j]):
+                    return int(y.op_str, 16)
+        return None
+    found = {u: o for u in users for o in [opener_after(u)] if o is not None}
+    if len(found) != 1:
+        raise PatchError(f"menu_role_item: expected 1 role item opened as a menu, found {[(hex(u), hex(o)) for u, o in found.items()]}")
+    item, opener = found.popitem()
+    cache.update(item=item, open=opener)
+    return cache
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -2969,6 +3096,12 @@ NATIVE_FALLBACKS = {
     "menu_guild_finish": sym_menu_guild_finish,
     "menu_guild_click": sym_menu_guild_click,
     "menu_guild_item_new": sym_menu_guild_item_new,
+    "menu_chain_item_new": lambda img: _chain_fns(img)["item_new"],
+    "menu_chain_icon": lambda img: _chain_fns(img)["icon"],
+    "menu_chain_push": lambda img: _chain_fns(img)["push"],
+    "menu_chain_set_click": lambda img: _chain_fns(img)["set_click"],
+    "menu_role_item": lambda img: _role_fns(img)["item"],
+    "menu_role_open": lambda img: _role_fns(img)["open"],
 }
 
 

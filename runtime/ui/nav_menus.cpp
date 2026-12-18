@@ -20,8 +20,8 @@
 // Cinder pushes as the builders do (the list's grow_one when full, then a move), calls the
 // constructor with the u64 as its fifth argument, and proves each item it makes by reading back
 // its label and the u64 in its closure before using it. Off the baseline every item is read back
-// so, whichever functions the build has, and only the user, channel, group DM and server menus
-// run; the others keep to the baseline.
+// so, whichever functions the build has. The emoji menu's chain items grew too (0xe0 to 0xe8); their
+// layout is read from the code and each item checked (append_chain).
 //
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
@@ -504,7 +504,11 @@ u64 __fastcall guild_click_hook(ARGS20) {
 // pointer); the click is an Rc<dyn Fn> at element+0x100, set by `set_click(out, slot, rc, vtable)`.
 // Ours is an RcBox {strong, weak, {magic, sequence number, 0}} from Phoenix's allocator with our own vtable, so
 // Phoenix frees it like its own (drop does nothing; size 0x18, align 8).
-constexpr size_t kChainItem = 0xe0, kChainMenu = 0xb0, kChainSlot = 0x30, kElemLabel = 0x88, kElemClick = 0x100;
+// 2.0.101652 grew the item to 0xe8 bytes, the slot moving to +0x38 (the element is unchanged). Both
+// are read from the code (the push's item stride, the constructor's `add rcx, slot`) and must be
+// one of those two pairs; every item is checked after it is made (slot tag, no click yet, our label).
+constexpr size_t kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
+size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
 using chain_item_new_t = void(__fastcall*)(uint8_t* out, const char* id, size_t len, const uint8_t* label);
 using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_t* icon);
@@ -542,8 +546,9 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         const char* text = intern(it.label);
         *(const char**)(label + 8) = text;
         *(u64*)(label + 16) = strlen(text);
-        alignas(16) uint8_t item[kChainItem], tmp[kChainItem];
+        alignas(16) uint8_t item[kChainMax], tmp[kChainMax];
         memset(item, 0, sizeof item);
+        const size_t kChainSlot = g_chain_slot;
         ((chain_item_new_t)g_fn[CHAIN_ITEM_NEW])(item, it.id.data(), it.id.size(), label);
         u64 elem = *(u64*)(item + kChainSlot + 8), click = 1, lab = 0;
         if (item[kChainSlot] != 0x1a || !read_u64(elem + kElemClick, click) || click != 0 ||
@@ -559,7 +564,7 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             *(uint16_t*)(arg + 8) = (uint16_t)icon;
             memset(tmp, 0, sizeof tmp);
             ((chain_icon_t)g_fn[CHAIN_ICON])(tmp, item, arg);
-            memcpy(item, tmp, sizeof item);
+            memcpy(item, tmp, g_chain_item);
         }
         u64 seq;
         {
@@ -694,6 +699,27 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& 
     return true;
 }
 
+// The emoji menu's item layout on this build: the push's item stride and the constructor's slot
+// (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`), one of the pairs Cinder knows.
+bool learn_chain() {
+    size_t size = push_stride(g_fn[CHAIN_PUSH]);
+    static const uint8_t head[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x48, 0x83, 0xc1};
+    uint8_t code[sizeof head + 1];
+    if (!read_bytes(g_fn[CHAIN_ITEM_NEW], code, sizeof code) || memcmp(code, head, sizeof head) != 0) {
+        vp_log("menus: the emoji menu's item constructor does not start as known, those menus off");
+        return false;
+    }
+    size_t slot = code[sizeof head];
+    if (!((size == 0xe0 && slot == 0x30) || (size == 0xe8 && slot == 0x38))) {
+        vp_log("menus: emoji menu items are %#zx bytes with the element at +%#zx, a layout Cinder does not know: those menus off", size, slot);
+        return false;
+    }
+    if (size != g_chain_item) vp_log("menus: emoji menu items are %#zx bytes on this build (%#zx on the baseline)", size, g_chain_item);
+    g_chain_item = size;
+    g_chain_slot = slot;
+    return true;
+}
+
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
     if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
@@ -730,9 +756,9 @@ bool nav_menus_install() {
     bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
              (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
-    // The emoji, role, profile "..." and search result menus are only known on the baseline.
-    const bool rest = cinder_is_baseline();
-    if (!rest) vp_log("menus: on this build only the user, channel, group DM and server menus take plugin items");
+    // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
+    // menu calls (2.0.101652 inlines it): both are (align, size) -> pointer, aborting when out of memory.
+    if (!g_fn[RC_ALLOC] && !cinder_is_baseline()) g_fn[RC_ALLOC] = cinder_symbol_opt("ui_alloc_or_oom");
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&
@@ -744,17 +770,19 @@ bool nav_menus_install() {
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
         hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
         menus++;
-    if (rest && g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
-        g_fn[RC_ALLOC] && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
+    if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
+        g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
         menus++;
-    if (rest && a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
+    // The role, profile "..." and search result menus use the user menu's items (made and pushed as
+    // there, each read back off the baseline).
+    if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
         MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
         if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
-    if (rest && a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
-    if (rest && a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
+    if (a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
+    if (a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
     vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
