@@ -615,9 +615,35 @@ def sym_gateway_ws_next(img):
     return _gateway_ws(img)["next"]
 
 
+def _rest_opts_size(img):
+    """sizeof(RequestOpts), the struct Cinder's own REST requests build (core/rest.cpp): routes copy
+    theirs into their future just before calling rest_request (`mov r8d, size; mov rcx, rbx; call
+    memcpy; mov [rsp+0x28], rbx` = arg 6). Read at every caller that does, and they must agree:
+    0x2a0 on 2.0.101321/2.0.101652, 0x2b8 on 2.0.101989 (a new field at +0x210)."""
+    sizes = set()
+    for site in _call_sites(img, sym_rest_request(img)):
+        ins = img.disasm(max(site - 0x60, 0), site + 5)
+        ins = [i for i in ins if i.address <= site]
+        if not ins or ins[-1].address != site:
+            continue
+        arg6 = next((i.op_str.split(", ")[1] for i in reversed(ins)
+                     if i.mnemonic == "mov" and i.op_str.startswith("qword ptr [rsp + 0x28], ")), None)
+        for k in range(len(ins) - 2):
+            a, b, c = ins[k], ins[k + 1], ins[k + 2]
+            if (arg6 and a.mnemonic == "mov" and a.op_str.startswith("r8d, 0x") and b.mnemonic == "mov"
+                    and b.op_str == f"rcx, {arg6}" and c.mnemonic == "call"
+                    and 0x100 <= int(a.op_str.split(", ")[1], 16) < 0x1000):   # not a 50001-byte buffer
+                sizes.add(int(a.op_str.split(", ")[1], 16))
+    if len(sizes) != 1:
+        raise PatchError(f"rest_opts_size: callers of rest_request copy RequestOpts of sizes {sorted(map(hex, sizes))}")
+    return sizes.pop()
+
+
 # Fields (vp-symbols.json "fields") worked out from code by a finder; fields.fields() adds them.
 # ws_message_tag: the gateway stream's Ready(Message) tag, which the runtime writes when it injects.
-DERIVED_FIELDS = {"ws_message_tag": lambda img: _gateway_ws(img)["message_tag"]}
+# rest_opts_size: sizeof(RequestOpts); core/rest.cpp knows the 0x2a0 and 0x2b8 layouts.
+DERIVED_FIELDS = {"ws_message_tag": lambda img: _gateway_ws(img)["message_tag"],
+                  "rest_opts_size": _rest_opts_size}
 
 
 def sym_gateway_decode_text(img):
