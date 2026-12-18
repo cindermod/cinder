@@ -6,8 +6,8 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 
 Counts (the 105 in `priority-plugins.txt`): core 10, done 53, partial 20, n/a 13, stock 4, todo 5.
-Also in the table, ported from `vencord-triage.md` (8): done 3, partial 3, todo 2 (CopyUserURLs,
-CustomRPC, EditUsers, FakeProfileThemes, NoProfileThemes, OverrideForumDefaults,
+Also in the table, ported from `vencord-triage.md` (9): done 4, partial 3, todo 2 (CopyUserURLs,
+CustomCommands, CustomRPC, EditUsers, FakeProfileThemes, NoProfileThemes, OverrideForumDefaults,
 UserMessagesPronouns, ViewIcons).
 
 | Plugin | Status | Notes |
@@ -33,6 +33,7 @@ UserMessagesPronouns, ViewIcons).
 | CopyFileContents | done | `runtime/plugins/copyFileContents` |
 | CopyUserURLs | done | `runtime/plugins/copyUserURLs`: Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Not checked live yet |
 | CrashHandler | n/a | React crash recovery |
+| CustomCommands | done | `runtime/plugins/customCommands`: Vencord's tags, stored as Vencord stores them (`tagsList`; MessageTags settings move over). Each tag is a command with an option per `{{argument = default}}` plus `ephemeral` ("/greet user:Bob"), and /tags create, list, delete (subcommands, added to `js/@api/Commands.js`). Create/edit dialog and the settings list (Edit, Delete, Create Tag) as Vencord's. Not as a reply (Phoenix keeps its reply state), the response field is one line (write `\n`), not listed in Phoenix's picker. Not checked live |
 | CustomRPC | partial | `runtime/plugins/customRPC`: Vencord's activity (same fields, validation and profiles; the published activity matched Vencord's own createActivity byte for byte on 13 test profiles) is added to the presence Phoenix sends itself, IDENTIFY's and every op 3 (`gatewaySend`); Cinder sends no presence of its own, so a change shows at the next presence update (connect, status change, a game starting or stopping) until core can make Phoenix resend it. Image links are resolved as Discord's fetchAssetIds does (POST `/applications/:id/external-assets`, once per link, cached in the plugin's settings; half-typed or failed links are not sent again), asset names through GET `/oauth2/applications/:id/assets`. The profile editor is in the plugin's settings, with Vencord's preview above it (a card Cinder draws from the same activity; images from the link or the application's CDN, so it sends nothing; times do not tick) and its Enable Presence and Activity Sharing warnings (no "Enable Activity Sharing" button: that writes your synced Discord settings). As in Discord's client, the activity is left out while you are invisible or Activity Sharing (status.showCurrentGame, read from READY's and later settings protos in about 20 µs) is off. Not ported: the toolbox menu, showing your own buttons. Vencord's profiles come over with a settings import (copied as plugin data by `core/import_vencord.cpp`). Not checked live yet |
 | DontRoundMyTimestamps | done | native: replaces Phoenix's relative-time bucket (its port of moment) with the same logic using floor; labels may refresh up to half a unit late |
 | DynamicImageModalAPI | n/a | React modals |
