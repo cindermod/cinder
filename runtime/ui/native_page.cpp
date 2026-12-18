@@ -40,6 +40,7 @@ typedef unsigned long DWORD;
 #include <algorithm>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include "core/plugins.h"
@@ -65,9 +66,11 @@ std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);  
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-void cinder_open_url_direct(const std::string& url);   // platform/linux/os.cpp
-#endif
+// core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
+// without plugins in between.
+void cinder_open_url_direct(const std::string& url);
+// Vencord's "View Source Code" quick action opens its repository; this is Cinder's.
+static const char kSourceUrl[] = "https://github.com/InimicalPart/cinder";
 
 #ifdef __linux__
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
@@ -182,7 +185,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_SOURCE };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -408,6 +411,16 @@ void __fastcall on_click(Capture* self, void*, void*, void* app) {
 #elif defined(__APPLE__)
     if (kind_of(a) == K_BACKUP) { mac_backup_start(opt_of(a) != 0); return; }   // platform/mac/backup_mac.mm
 #endif
+    if (kind_of(a) == K_SOURCE) {
+        vp_log("native page: opening the source code");
+#ifdef __APPLE__
+        cinder_open_url_direct(kSourceUrl);   // NSWorkspace returns at once
+#else
+        // Off the UI thread: the shell (or xdg-open) can take a moment to answer.
+        std::thread([] { cinder_open_url_direct(kSourceUrl); }).detach();
+#endif
+        return;
+    }
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
         themes_apply(app);
@@ -666,16 +679,6 @@ void div_map(DivBuf& d, Fn f) {
     memcpy(d.b, t.b, kDiv);
 }
 
-// div() + flex: a horizontal row, items centred.
-void row(DivBuf& out) {
-    fn<DivNew>(F_DIV)(out.b, &kLoc);
-    div_map(out, F_FLEX);
-    div_map(out, F_ITEMS_CENTER);
-    DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, out.b, spacing(4));
-    memcpy(out.b, t.b, kDiv);
-}
-
 void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action) {
     ButtonBuf btn;
     SStr l = sstr(label);
@@ -689,7 +692,8 @@ void add_button(DivBuf& parent, const char* id, const char* label, uint64_t acti
 // Button style fields (written after Button::new, as Phoenix's own call sites do): variant byte,
 // scale byte, icon u16 (0xffff none). Linux and macOS offsets from the patcher (fields
 // ui_button_variant, ui_button_scale, ui_button_icon; read_button_styles); without them buttons
-// keep Phoenix's defaults. Only Linux and macOS read them (read_button_styles).
+// keep Phoenix's defaults. Linux and macOS read them (read_button_styles); Windows checks the
+// offsets of its builds on a fresh Button (probe_button_styles).
 int64_t g_btn_variant = -1, g_btn_scale = -1, g_btn_icon = -1;
 // Variants seen on 2.0.101686 (Linux): 0 primary, 1 secondary (grey), 2 critical, 4 positive,
 // 8 ghost (icon only, no background). Scale 1 = small, 2 = medium (default). macOS 2.0.101652:
@@ -697,6 +701,31 @@ int64_t g_btn_variant = -1, g_btn_scale = -1, g_btn_icon = -1;
 enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
+#ifdef _WIN32
+// Windows has no style fields in the map: the offsets Button::new writes on 2.0.101321 and
+// 2.0.101652 (`mov word [rax+0x312], 0xffff` no icon, `mov [rax+0x325], 2` medium,
+// `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652, where the call sites were checked).
+// Used only when a fresh Button shows exactly those defaults there; otherwise text buttons, as before.
+void probe_button_styles() {
+    const int64_t variant = 0x32c, scale = 0x325, icon = 0x312;
+    if ((size_t)variant + 2 > kButton) return;
+    ButtonBuf b;
+    memset(b.b, 0xcc, sizeof b.b);
+    SStr l = sstr("");
+    fn<BtnNew>(F_BTN_NEW)(b.b, "cinder-probe", 12, &l);
+    uint16_t ic;
+    memcpy(&ic, b.b + icon, 2);
+    if (ic != 0xffff || b.b[scale] != 2 || b.b[variant] != 0) {
+        vp_log("native page: Button is not laid out as expected, text buttons");
+        return;
+    }
+    g_btn_variant = variant;
+    g_btn_scale = scale;
+    g_btn_icon = icon;
+    vp_log("native page: button styles on (variant +%#llx, scale +%#llx, icon +%#llx)", (long long)variant,
+           (long long)scale, (long long)icon);
+}
+#endif
 void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action, BtnStyle st) {
     ButtonBuf btn;
     if (st.fallback && (st.icon < 0 || g_btn_icon <= 0)) label = st.fallback;   // no icons: a text button
@@ -989,14 +1018,19 @@ void section(DivBuf& sec, const char* name) {
     add_label(sec, name, 16, 600, g_look.text);
 }
 
-// The line between sections, with 20px above and below.
-void divider(DivBuf& root) {
-    space(root, 20);
+// A thin full-width line (Vencord's Divider).
+void rule(DivBuf& parent) {
     DivBuf d;
     fn<DivNew>(F_DIV)(d.b, &kLoc);
     if (uint8_t* S = style_of(d)) put_len(S + kHeight, 0, 1.0f);
     st_box(d, g_look.line, 0, -1, -1);
-    add_div(root, d);
+    add_div(parent, d);
+}
+
+// The line between sections, with 20px above and below.
+void divider(DivBuf& root) {
+    space(root, 20);
+    rule(root);
     space(root, 20);
 }
 
@@ -1329,101 +1363,144 @@ bool contains_ci(const char* hay, const std::string& needle) {
 
 void build_themes(DivBuf& root, bool own_page);
 
-// Grey buttons with icons in an outlined box (Vencord's Quick Actions).
+// Vencord's Quick Actions: a card holding a grid of grey pills (icon and label), three to a row
+// and each as wide as its column. The pills are Phoenix's secondary buttons, so their colours,
+// hover and press are Phoenix's own (Vencord's pill is the secondary control colour too).
 struct QuickAction { const char* id; const char* label; const char* icon; uint64_t act; };
-void quick_actions(DivBuf& parent, std::initializer_list<QuickAction> list) {
-    DivBuf c, r;
-    card(c, 8, 0);
-    hrow(r, 8);
-    for (const QuickAction& q : list) add_button(r, q.id, q.label, q.act, {BV_SECONDARY, -1, phoenix_icon(q.icon)});
-    add_div(c, r);
+void quick_actions(DivBuf& parent, const std::vector<QuickAction>& list) {
+    size_t cols = (std::min)(list.size(), (size_t)3);
+    if (!cols) return;
+    DivBuf c;
+    card(c, 8, 8);
+    for (size_t k = 0; k < list.size(); k += cols) {
+        DivBuf r;
+        hrow(r, 8);
+        st_stretch(r);
+        for (size_t j = 0; j < cols; j++) {
+            if (k + j >= list.size()) { grid_filler(r); continue; }
+            const QuickAction& q = list[k + j];
+            DivBuf cell;   // the column; the button is stretched across it
+            column(cell, 0);
+            st_grow(cell);
+            st_stretch(cell);
+            add_button(cell, q.id, q.label, q.act, {BV_SECONDARY, -1, phoenix_icon(q.icon)});
+            add_div(r, cell);
+        }
+        add_div(c, r);
+    }
     add_div(parent, c);
 }
 
-void build_backup(DivBuf& root) {
+std::string backup_status() {
 #ifdef __APPLE__
-    // macOS: plain rows. The styled cards below are not checked on macOS yet (docs/mac-ui-abi.md).
-    add_text(root, "Backup & Restore");
-    add_text(root, "Import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.");
-    add_text(root, "Importing a settings file will overwrite your current settings.");
-    add_text(root, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.");
-    DivBuf r;
-    row(r);
-    add_button(r, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0));
-    add_button(r, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1));
-    add_div(root, r);
-    std::string st = mac_backup_status();   // platform/mac/backup_mac.mm
-    if (!st.empty()) add_text(root, pooled(st));
+    return mac_backup_status();   // platform/mac/backup_mac.mm
 #else
+    std::lock_guard<std::mutex> lk(g_backup_mu);
+    return g_backup_status;
+#endif
+}
+
+// Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
+// (it borrows Phoenix's three staff pages, two on macOS).
+void build_backup(DivBuf& root) {
     DivBuf sec;
     section(sec, "Backup & Restore");
     info_card(sec, "Warning", {"Importing a settings file will overwrite your current settings."}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup can be imported too: plugins with the same name get its settings.", 14, 0, g_look.text);
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
+              14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
     {
         DivBuf l;
         stack(l, 2);
-        for (const char* t : {"\xE2\x80\x94 Plugin Settings", "\xE2\x80\x94 Enabled Themes", "\xE2\x80\x94 Notification Style"})
-            add_label(l, t, 14, 0, g_look.text);
+        add_label(l, "\xE2\x80\x94 Plugin Settings", 14, 0, g_look.text);
+        if (themes_ready()) add_label(l, "\xE2\x80\x94 Enabled Themes", 14, 0, g_look.text);
+        add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
-    space(sec, 8);
+    space(sec, 4);
     DivBuf b;
-    hrow(b, 16);
-    add_button(b, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0));
-    add_button(b, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1));
+    hrow(b, 8);
+    add_button(b, "cinder-backup-import", "Import Settings", action(K_BACKUP, 0, 0), {BV_PRIMARY, BS_SMALL});
+    add_button(b, "cinder-backup-export", "Export Settings", action(K_BACKUP, 0, 1), {BV_PRIMARY, BS_SMALL});
     add_div(sec, b);
-    std::string st;
-    { std::lock_guard<std::mutex> lk(g_backup_mu); st = g_backup_status; }
+    std::string st = backup_status();
     if (!st.empty()) add_label(sec, pooled(st), 14, 0, g_look.muted);
     add_div(root, sec);
-#endif
 }
 
 std::atomic<bool> g_themes_inline{false};
 std::atomic<bool> g_staff_visible{false};
 
-void build_cinder(DivBuf& root) {
-#ifdef __APPLE__
-    // macOS: plain buttons (platform/mac/backup_mac.mm opens the folders in Finder).
-    {
-        DivBuf r;
-        row(r);
-        add_button(r, "cinder-open-dir", "Open Cinder folder", action(K_OPEN, 0, 0));
-        add_button(r, "cinder-open-userplugins", "Open user plugins folder", action(K_OPEN, 0, 1));
-        add_div(root, r);
+// Vencord's "Settings" section: its core switches, as rows (title and description on the left,
+// the switch on the right) with a thin line between them. Cinder's core settings: NoTrack's
+// "Block Discord Analytics" (Vencord shows the same option here) and, for accounts that see
+// Discord's staff pages, keeping Experiments.
+void build_core_settings(DivBuf& root) {
+    struct Row { const char* id; bool on; const char* title; const char* desc; uint64_t act; };
+    std::vector<Row> rows;
+    const auto& ps = cinder_plugins();
+    for (size_t i = 0; i < ps.size(); i++) {
+        if (strcmp(ps[i].name, "NoTrack") != 0) continue;
+        for (size_t k = 0; k < ps[i].options.size(); k++) {
+            const PluginOption& o = ps[i].options[k];
+            if (strcmp(o.key, "disableAnalytics") != 0 || o.type != OptionType::Boolean) continue;
+            nlohmann::json v = option_value(ps[i], o);
+            rows.push_back({"cinder-core-analytics", v.is_boolean() && v.get<bool>(), "Block Discord Analytics", o.description,
+                            action(K_BOOL, i, k)});
+        }
     }
-#else   // folders open through the shell (Windows) or xdg-open (Linux)
+    if (g_staff_visible)
+        rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
+                        "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
+                        action(K_KEEP_STAFF)});
+    DivBuf sec;
+    section(sec, "Settings");
+    add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
+    space(sec, 8);
+    for (size_t r = 0; r < rows.size(); r++) {
+        if (r) { space(sec, 8); rule(sec); space(sec, 8); }
+        add_switch(sec, rows[r].id, rows[r].on, rows[r].title, rows[r].desc, rows[r].act);
+    }
+    add_div(root, sec);
+}
+
+// Vencord's Notifications section. Of Vencord's notification settings only the style does
+// anything in Cinder (in-app notifications are Phoenix's toasts, which place and time themselves),
+// so it is shown here instead of behind a "Notification Settings" modal.
+void build_notifications(DivBuf& root) {
+    DivBuf sec;
+    section(sec, "Notifications");
+    add_label(sec, "Settings for notifications sent by Cinder. This does NOT include Discord notifications (messages, etc).",
+              14, 0, g_look.text);
+    space(sec, 4);
+    add_label(sec, "Notification Style", 15, 600, g_look.text);
+    add_label(sec, "Some plugins may show you notifications. Desktop notifications are your system's own (like when you get a ping); Cinder notifications are Discord's in-app toasts.",
+              14, 0, g_look.muted);
+    select_box(sec, 1.0f, true, "cinder-notif-style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
+               action(K_NOTIF_STYLE));
+    add_div(root, sec);
+}
+
+// The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
+// Quick Actions, Settings, Notifications, then what Vencord has on tabs of its own (Themes when
+// there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
+void build_cinder(DivBuf& root) {
     {
         DivBuf sec;
         section(sec, "Quick Actions");
+        // Folders open through the shell (Windows), xdg-open (Linux) or Finder (macOS).
         quick_actions(sec, {{"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)},
-                            {"cinder-open-userplugins", "Open User Plugins Folder", "Folder", action(K_OPEN, 0, 1)}});
+                            {"cinder-open-userplugins", "Open User Plugins Folder", "Folder", action(K_OPEN, 0, 1)},
+                            {"cinder-view-source", "View Source Code", "LinkExternalMedium", action(K_SOURCE)}});
         add_div(root, sec);
     }
     divider(root);
-#endif
-    if (g_staff_visible) {
-        DivBuf sec;
-        section(sec, "Settings");
-        add_switch(sec, "cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
-                   "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
-                   action(K_KEEP_STAFF));
-        add_div(root, sec);
-    }
+    build_core_settings(root);
     divider(root);
-    {
-        DivBuf sec;
-        section(sec, "Notifications");
-        add_label(sec, "Settings for notifications sent by Cinder. This does NOT include Discord notifications (messages, etc).",
-                  14, 0, g_look.text);
-        select_box(sec, 0.5f, true, "cinder-notif-style", {kNotifLabels[0], kNotifLabels[1], kNotifLabels[2]}, notif_style(),
-                   action(K_NOTIF_STYLE));
-        add_div(root, sec);
-    }
+    build_notifications(root);
     if (g_themes_inline) { divider(root); build_themes(root, false); }
     divider(root);
     build_backup(root);
@@ -1902,6 +1979,9 @@ bool native_page_init(uint8_t* exe) {
 #endif
     g_set_value_vtable = find_set_value_vtable(exe);
     if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
+#ifdef _WIN32
+    probe_button_styles();
+#endif
     g_token_off = g_fn[F_WNDPROC] ? find_token_offset((const uint8_t*)g_fn[F_WNDPROC]) : 0;
     vp_log("native page: ready (redraw token at +%#x)", g_token_off);
     g_ready = true;
