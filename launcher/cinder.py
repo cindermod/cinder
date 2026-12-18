@@ -15,11 +15,14 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   python  launcher\\cinder.py --install-shortcut      # Start Menu entry "Cinder"
   --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
-                (a separate build under <out>\gate; for when Cinder does not support a build yet).
+                (a separate build under <out>\\gate; for when Cinder does not support a build yet).
   --stock       start stock Discord Phoenix.
+  Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
+                0 when done, else non-zero and a message on stderr. install.ps1 uses it on a
+                Windows PowerShell 5.1 with no other brotli decoder (no pwsh, brotli or node).
 
-launcher.json (%LOCALAPPDATA%\Cinder, written by install/install.ps1; every key optional):
-  source        the Phoenix folder to use instead of %LOCALAPPDATA%\Discord (a Phoenix the
+launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key optional):
+  source        the Phoenix folder to use instead of %LOCALAPPDATA%\\Discord (a Phoenix the
                 installer downloaded into a folder of Cinder's own)
   app_access    true: open Discord's access gate where Cinder's patch is ported (a build it is
                 not ported to still builds and starts, with the gate as Discord has it)
@@ -558,10 +561,52 @@ def parse_args(argv):
     return a
 
 
+def expand_brotli(src, dst, chunk=1 << 20):
+    """Decompress the brotli file src into dst, streaming (Discord's packages are large). A
+    truncated or corrupt input raises, and leaves no dst behind."""
+    import brotli   # pip brotli; bundled into Cinder.exe by installer/build.py
+    d = brotli.Decompressor()
+    try:
+        with open(src, "rb") as fi, open(dst, "wb") as fo:
+            while True:
+                data = fi.read(chunk)
+                if not data:
+                    break
+                fo.write(d.process(data))
+            if not d.is_finished():
+                raise ValueError("the brotli stream ends early (truncated download?)")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(dst)
+        raise
+
+
+def expand_brotli_cli(args):
+    """Cinder.exe --expand-brotli IN OUT: no logging, lock or dialogs (Cinder.exe is a windowed app,
+    so the exit code is the answer; the message goes to stderr when there is one)."""
+    def err(text):
+        if sys.stderr is not None:
+            with contextlib.suppress(Exception):
+                sys.stderr.write(f"cinder --expand-brotli: {text}\n")
+                sys.stderr.flush()
+    if len(args) != 2:
+        err("usage: --expand-brotli IN OUT")
+        return 2
+    try:
+        expand_brotli(args[0], args[1])
+    except BaseException as e:   # never an unhandled exception: a windowed exe would show a dialog
+        err(f"{type(e).__name__}: {e}")
+        return 1
+    return 0
+
+
 def main(argv=None):
-    a = parse_args(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "--expand-brotli":
+        return expand_brotli_cli(argv[1:])
+    a = parse_args(argv)
     setup_logging()
-    log.info("cinder launcher: %s", " ".join(sys.argv[1:] if argv is None else argv))
+    log.info("cinder launcher: %s", " ".join(argv))
     try:
         if a.install_shortcut:
             lnk = install_shortcut(a.source, a.out)

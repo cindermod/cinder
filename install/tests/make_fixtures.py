@@ -13,7 +13,11 @@ OUT/scan-detail*.txt  a scan's records (CINDER_TEST_SCAN), written by the patche
 
 The fake Phoenix packages are real .distro files (a brotli-compressed tar with files/...), so the
 installers' download, SHA-256 check and unpacking run for real; only the install steps are dry.
-Needs the brotli command (Git Bash has it) or PowerShell 7 to compress them.
+Needs the pip brotli module, the brotli command (Git Bash has it) or PowerShell 7 to compress them.
+
+On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with .NET Framework's
+csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
+module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
 import io, json, os, shutil, subprocess, sys, tarfile, zipfile
 
@@ -28,6 +32,11 @@ PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), 
 
 
 def brotli(raw):
+    try:
+        import brotli as mod
+        return mod.compress(raw, quality=5)
+    except ImportError:
+        pass
     for cmd in (["brotli", "-c", "-q", "5"],):
         if shutil.which(cmd[0]):
             return subprocess.run(cmd, input=raw, capture_output=True, check=True).stdout
@@ -115,7 +124,7 @@ def main(out):
     # fake release assets, as make_manifest.py --collect would name them
     z = io.BytesIO()
     with zipfile.ZipFile(z, "w") as zf:
-        zf.writestr("Cinder.exe", b"MZ fake Cinder launcher")
+        zf.writestr("Cinder.exe", cinder_stub(out) if os.name == "nt" else b"MZ fake Cinder launcher")
         zf.writestr("_internal/base_library.zip", b"fake")
     write(os.path.join(dist, "cinder-windows-x86_64.zip"), z.getvalue())
     write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
@@ -151,6 +160,38 @@ def main(out):
     write(os.path.join(out, "home-windows-gui", "AppData", "Local", "Cinder", "app", "version.txt"), "0.8.0\n")
     os.makedirs(os.path.join(out, "home-windows-gui", "AppData", "Roaming"), exist_ok=True)
     print(f"fixtures in {out}")
+
+
+STUB = r"""using System; using System.Diagnostics;
+class CinderStub {
+    static int Main(string[] a) {
+        if (a.Length != 3 || a[0] != "--expand-brotli") { Console.Error.WriteLine("stub Cinder.exe: only --expand-brotli IN OUT"); return 2; }
+        var psi = new ProcessStartInfo(@"PYTHON", "\"" + @"CINDER" + "\" --expand-brotli \"" + a[1] + "\" \"" + a[2] + "\"");
+        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardError = true;
+        var p = Process.Start(psi); Console.Error.Write(p.StandardError.ReadToEnd()); p.WaitForExit(); return p.ExitCode;
+    }
+}
+"""
+
+
+def cinder_stub(out):
+    """Cinder.exe for the fixture release: a windowed exe (like the real one) whose --expand-brotli
+    is launcher/cinder.py's, run by this Python."""
+    try:
+        import brotli  # noqa: F401
+    except ImportError:
+        sys.exit(f"{sys.executable} needs the brotli module (pip install brotli) for the stub Cinder.exe")
+    csc = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
+    if not os.path.isfile(csc):
+        sys.exit(f"no {csc} to compile the stub Cinder.exe")
+    d = os.path.join(out, "stub")
+    os.makedirs(d, exist_ok=True)
+    launcher = os.path.join(os.path.dirname(INSTALL), "launcher", "cinder.py")
+    src = STUB.replace("PYTHON", sys.executable.replace('"', '""')).replace("CINDER", launcher.replace('"', '""'))
+    write(os.path.join(d, "stub.cs"), src)
+    exe = os.path.join(d, "Cinder.exe")
+    subprocess.run([csc, "/nologo", "/target:winexe", f"/out:{exe}", os.path.join(d, "stub.cs")], check=True, capture_output=True)
+    return open(exe, "rb").read()
 
 
 def scan_records(out):

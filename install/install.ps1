@@ -103,6 +103,7 @@ $script:PlanTop = -1
 $script:PlanExtra = 0   # lines under the status line (the scan's list)
 $script:Scan = $null
 $script:Work = $null
+$script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
 $script:LogPath = $null
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
@@ -868,40 +869,82 @@ function Choose-Phoenix {
     $script:WantPhoenix = $true
 }
 
-# Brotli: .NET's BrotliStream (PowerShell 7), else pwsh, brotli.exe or node.
-function Expand-Brotli([string]$In, [string]$Out) {
-    $t = 'System.IO.Compression.BrotliStream' -as [type]
-    if ($t) {
-        $src = [IO.File]::OpenRead($In); $dst = [IO.File]::Create($Out)
-        try {
-            $br = New-Object System.IO.Compression.BrotliStream($src, [IO.Compression.CompressionMode]::Decompress)
-            $buf = New-Object byte[] 1048576; $done = [long]0
-            while (($n = $br.Read($buf, 0, $buf.Length)) -gt 0) { $dst.Write($buf, 0, $n); $done += $n; Tick ("unpacked {0}" -f (Human $done)) }
-        } finally { $dst.Dispose(); $src.Dispose() }
-        return
+# Brotli: .NET's BrotliStream (PowerShell 7), else pwsh, brotli.exe or node, else Cinder.exe from
+# the release's zip (Cinder.exe --expand-brotli), which a stock Windows with only Windows PowerShell
+# 5.1 needs. Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides all but Cinder.exe.
+function Brotli-Decoder {
+    if ($DryRun -and $env:CINDER_TEST_NO_DECODER -eq '1') { return @{ how = 'cinder' } }
+    if ('System.IO.Compression.BrotliStream' -as [type]) { return @{ how = 'dotnet' } }
+    foreach ($n in 'pwsh', 'brotli', 'node') {
+        $c = Get-Command $n -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($c) { return @{ how = $n; exe = $c.Source } }
     }
-    $pw = Get-Command pwsh -ErrorAction SilentlyContinue
-    if ($pw) {
-        $cmd = "`$s=[IO.File]::OpenRead('$In');`$d=[IO.File]::Create('$Out');`$b=New-Object IO.Compression.BrotliStream(`$s,[IO.Compression.CompressionMode]::Decompress);`$b.CopyTo(`$d);`$d.Dispose();`$s.Dispose()"
-        Wait-Process-Ticking (Start-Process $pw.Source -ArgumentList '-NoProfile', '-Command', $cmd -NoNewWindow -PassThru) 'unpacking (pwsh)'
-        return
-    }
-    $bro = Get-Command brotli -ErrorAction SilentlyContinue
-    if ($bro) { Wait-Process-Ticking (Start-Process $bro.Source -ArgumentList '-d', '-f', '-o', "`"$Out`"", "`"$In`"" -NoNewWindow -PassThru) 'unpacking (brotli)'; return }
-    $node = Get-Command node -ErrorAction SilentlyContinue
-    if ($node) {
-        $js = "require('fs').createReadStream(process.argv[1]).pipe(require('zlib').createBrotliDecompress()).pipe(require('fs').createWriteStream(process.argv[2]))"
-        Wait-Process-Ticking (Start-Process $node.Source -ArgumentList '-e', "`"$js`"", "`"$In`"", "`"$Out`"" -NoNewWindow -PassThru) 'unpacking (node)'
-        return
-    }
-    throw "unpacking Discord's package needs PowerShell 7 (pwsh), brotli or node; install one (winget install Microsoft.PowerShell) and run this again"
+    return @{ how = 'cinder' }
 }
 
-function Wait-Process-Ticking($P, [string]$Text) {
+function Expand-Brotli([string]$In, [string]$Out) {
+    $d = Brotli-Decoder
+    Log "unpack $In with $($d.how)"
+    switch ($d.how) {
+        'dotnet' {
+            $src = [IO.File]::OpenRead($In); $dst = [IO.File]::Create($Out)
+            try {
+                $br = New-Object System.IO.Compression.BrotliStream($src, [IO.Compression.CompressionMode]::Decompress)
+                $buf = New-Object byte[] 1048576; $done = [long]0
+                while (($n = $br.Read($buf, 0, $buf.Length)) -gt 0) { $dst.Write($buf, 0, $n); $done += $n; Tick ("unpacked {0}" -f (Human $done)) }
+            } finally { $dst.Dispose(); $src.Dispose() }
+        }
+        'pwsh' {
+            $cmd = "`$s=[IO.File]::OpenRead('$In');`$d=[IO.File]::Create('$Out');`$b=New-Object IO.Compression.BrotliStream(`$s,[IO.Compression.CompressionMode]::Decompress);`$b.CopyTo(`$d);`$d.Dispose();`$s.Dispose()"
+            Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-NoProfile', '-Command', $cmd -NoNewWindow -PassThru) 'unpacking (pwsh)' $Out
+        }
+        'brotli' { Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-d', '-f', '-o', "`"$Out`"", "`"$In`"" -NoNewWindow -PassThru) 'unpacking (brotli)' $Out }
+        'node' {
+            $js = "require('fs').createReadStream(process.argv[1]).pipe(require('zlib').createBrotliDecompress()).pipe(require('fs').createWriteStream(process.argv[2]))"
+            Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-e', "`"$js`"", "`"$In`"", "`"$Out`"" -NoNewWindow -PassThru) 'unpacking (node)' $Out
+        }
+        default {
+            if (-not $script:AppZip) {
+                throw "no brotli decoder for Discord's package: Cinder.exe from the release is not downloaded (or install PowerShell 7: winget install Microsoft.PowerShell)"
+            }
+            # a windowed app: the exit code says how it went, its message (if any) comes from stderr
+            $exe = Join-Path (Stage-App $script:AppZip) 'Cinder.exe'
+            $err = Join-Path $script:Work 'expand-brotli.err'
+            Log "Cinder.exe --expand-brotli: $exe"
+            Wait-Process-Ticking (Start-Process $exe -ArgumentList '--expand-brotli', "`"$In`"", "`"$Out`"" -NoNewWindow -PassThru -RedirectStandardError $err) 'unpacking (Cinder.exe)' $Out $err
+        }
+    }
+}
+
+# -Grow: a file whose size shows how far it got. -ErrFile: the process's stderr, for the message.
+function Wait-Process-Ticking($P, [string]$Text, [string]$Grow = '', [string]$ErrFile = '') {
     $null = $P.Handle   # Windows PowerShell only reports ExitCode for a process whose handle was opened
-    while (-not $P.HasExited) { Tick $Text; Start-Sleep -Milliseconds 100 }
+    while (-not $P.HasExited) {
+        $t = $Text
+        if ($Grow) { try { $f = New-Object IO.FileInfo $Grow; if ($f.Exists) { $t = "$Text, $(Human $f.Length)" } } catch { } }
+        Tick $t; Start-Sleep -Milliseconds 100
+    }
     $P.WaitForExit()
-    if ($P.ExitCode -ne 0) { throw "$Text failed (exit $($P.ExitCode))" }
+    if ($P.ExitCode -ne 0) {
+        $why = ''
+        if ($ErrFile -and (Test-Path -LiteralPath $ErrFile)) { $why = ((Get-Content -LiteralPath $ErrFile -Raw -ErrorAction SilentlyContinue) -as [string]) }
+        if ($why) { $why = ': ' + $why.Trim() }
+        throw "$Text failed (exit $($P.ExitCode))$why"
+    }
+}
+
+# The release's Cinder zip unpacked once into the temp folder: Cinder.exe for unpacking Phoenix,
+# then the files Put-App installs.
+function Stage-App([string]$Zip) {
+    $stage = Join-Path $script:Work 'app'
+    if ($script:AppStage -ne $stage) {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $stage)
+        if (-not (Test-Path -LiteralPath (Join-Path $stage 'Cinder.exe'))) { throw 'no Cinder.exe in the download' }
+        $script:AppStage = $stage
+    }
+    return $stage
 }
 
 # Discord's .distro: a brotli-compressed tar; the app is under files/. Unpacked beside its target
@@ -1018,9 +1061,12 @@ function Do-Install {
 
     # ---- the plan
     $script:Steps.Clear()
-    if ($script:WantPhoenix) { $sPdl = Step "Download Phoenix $($script:PickPhx.Version) from Discord"; $sPin = Step 'Unpack and install Phoenix' }
-    $sClose = Step 'Close Discord with Cinder and the watcher, if running'
+    # The Cinder zip comes before Phoenix is unpacked: its Cinder.exe unpacks Discord's package where
+    # nothing else on the system can (Windows PowerShell 5.1 without pwsh, brotli or node).
+    if ($script:WantPhoenix) { $sPdl = Step "Download Phoenix $($script:PickPhx.Version) from Discord" }
     $sApp = Step "Download Cinder $($script:Release) ($($app.name))"
+    if ($script:WantPhoenix) { $sPin = Step 'Unpack and install Phoenix' }
+    $sClose = Step 'Close Discord with Cinder and the watcher, if running'
     $sRt = Step "Download the runtime ($($rt.name))"
     $sSelf = Step 'Download this installer for updates and uninstall'
     $sPut = Step "Install into $(Short $script:AppDir)"
@@ -1035,14 +1081,13 @@ function Do-Install {
     }
 
     Draw-Plan 'Installing'
-    if ($script:WantPhoenix) {
-        $pkg = Join-Path $script:Work 'phoenix.distro'
-        Download-Step $sPdl $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
-        Run-Step $sPin { Install-Phoenix $pkg }
-    }
-    Run-Step $sClose { Close-Cinder }
+    $pkg = Join-Path $script:Work 'phoenix.distro'
+    if ($script:WantPhoenix) { Download-Step $sPdl $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha }
     $zip = Join-Path $script:Work $app.name
     Download-Step $sApp (Join-Url $app.url) $zip $app.size $app.sha256
+    $script:AppZip = $zip
+    if ($script:WantPhoenix) { Run-Step $sPin { Install-Phoenix $pkg } }
+    Run-Step $sClose { Close-Cinder }
     $dll = Join-Path $script:Work $rt.name
     Download-Step $sRt (Join-Url $rt.url) $dll $rt.size $rt.sha256
     $ps1 = Join-Path $script:Work 'install.ps1'
@@ -1091,10 +1136,7 @@ function Close-Cinder {
 # app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     $new = $script:AppDir + '.new'; $old = $script:AppDir + '.old'
-    $stage = Join-Path $script:Work 'app'
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $stage)
-    if (-not (Test-Path -LiteralPath (Join-Path $stage 'Cinder.exe'))) { throw 'no Cinder.exe in the download' }
+    $stage = Stage-App $Zip
     Copy-Item -LiteralPath $Dll (Join-Path $stage 'vpcore.dll')
     [IO.File]::WriteAllText((Join-Path $stage 'version.txt'), $script:ReleaseBuild)
     Act "copy the new files to $new, move $($script:AppDir) aside, move $new into place" {
@@ -1492,11 +1534,25 @@ function Do-CheckUpdate {
 
 function Update-OwnedPhoenix {
     $script:Steps.Clear()
-    $a = Step "Download Phoenix $($script:PickPhx.Version) from Discord"; $b = Step 'Unpack and install Phoenix'
+    $a = Step "Download Phoenix $($script:PickPhx.Version) from Discord"
+    # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one
+    # may be too old to know --expand-brotli)
+    $app = $null
+    if ((Brotli-Decoder).how -eq 'cinder') {
+        $app = Asset 'app'
+        if (-not $app) { Fail "the manifest lists no Cinder.exe for $($script:OsArch)" }
+        $c = Step "Download Cinder $($script:Release) ($($app.name)) to unpack it"
+    }
+    $b = Step 'Unpack and install Phoenix'
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     Draw-Plan 'Updating Phoenix'
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
+    if ($app) {
+        $zip = Join-Path $script:Work $app.name
+        Download-Step $c (Join-Url $app.url) $zip $app.size $app.sha256
+        $script:AppZip = $zip
+    }
     Run-Step $b { Install-Phoenix $pkg }
     End-Plan
 }

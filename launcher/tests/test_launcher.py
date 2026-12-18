@@ -519,6 +519,50 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
     assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
 
 
+# ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)
+
+def _brotli():
+    try:
+        import brotli
+        return brotli
+    except ImportError:   # the pip module is a build dependency of Cinder.exe, not of these tests
+        return None
+
+
+def test_expand_brotli_round_trip(tmp_path):
+    brotli = _brotli()
+    if brotli is None:
+        return
+    raw = os.urandom(3 << 20) + b"files/Discord.exe" * 50000   # several 1 MiB reads
+    src = write(str(tmp_path / "p.distro"), brotli.compress(raw, quality=1))
+    dst = str(tmp_path / "p.tar")
+    assert cinder.main(["--expand-brotli", src, dst]) == 0
+    assert open(dst, "rb").read() == raw
+
+
+def test_expand_brotli_truncated_fails_without_output(tmp_path):
+    brotli = _brotli()
+    if brotli is None:
+        return
+    packed = brotli.compress(os.urandom(200000), quality=1)
+    src = write(str(tmp_path / "p.distro"), packed[:len(packed) // 2])
+    dst = str(tmp_path / "p.tar")
+    assert cinder.main(["--expand-brotli", src, dst]) == 1
+    assert not os.path.exists(dst)
+    src = write(str(tmp_path / "junk.distro"), b"not brotli at all" * 100)
+    assert cinder.main(["--expand-brotli", src, dst]) == 1
+    assert not os.path.exists(dst)
+
+
+def test_expand_brotli_bad_args_never_launch(tmp_path):
+    with mock.patch.object(cinder, "launch") as launch, mock.patch.object(cinder, "setup_logging") as logs:
+        assert cinder.main(["--expand-brotli", "only-one"]) == 2
+        assert cinder.main(["--expand-brotli", str(tmp_path / "missing"), str(tmp_path / "out")]) == 1
+    launch.assert_not_called()
+    logs.assert_not_called()
+    assert not os.path.exists(tmp_path / "out")
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     import inspect, pathlib, tempfile, traceback
     failed = 0
