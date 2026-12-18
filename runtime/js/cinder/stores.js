@@ -601,7 +601,14 @@ C.storeFeed = (type, d) => {
 };
 for (const t of Object.keys(handlers)) N.fluxWant(t);
 
-// The channel being viewed, from Phoenix's own message fetches (see http hooks) when known.
+// The channel being viewed: the channel of the chat pane Phoenix draws (ui/ui_inject.cpp), known
+// even when Phoenix opens the channel from its cache, which sends nothing the interceptors below
+// (Phoenix's own message fetches, acks, typing and guild subscriptions) could see.
+// Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
+// the selection; before that (or on a build without it) they are the only clue.
+let paneKnown = false;
+C.paneChannel = id => { paneKnown = true; if (id !== selectedChannelId) { C.setSelected(id); C.uiSchedule?.(); } };
+const selectFromTraffic = (channelId, guildId) => { if (!paneKnown) C.setSelected(channelId, guildId); };
 C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
@@ -1064,15 +1071,15 @@ function selectFromSubscriptions(d) {
     if (!subs || typeof subs !== "object") return;
     for (const [guildId, sub] of Object.entries(subs)) {
         const ids = Object.keys(sub?.channels ?? {});
-        if (ids.length) C.setSelected(ids[ids.length - 1], guildId);
+        if (ids.length) selectFromTraffic(ids[ids.length - 1], guildId);
     }
 }
 addGatewaySendInterceptor(14, d => { selectFromSubscriptions(d); });
 addGatewaySendInterceptor(37, d => { selectFromSubscriptions(d); });
 const channelOf = path => /^\/channels\/(\d+)/.exec(path)?.[1];
-addHttpInterceptor("request", "GET /channels/:id/messages", (body, { path }) => { const c = channelOf(path); if (c) C.setSelected(c); });
-addHttpInterceptor("request", "POST /channels/:id/messages/:id/ack", (body, { path }) => { const c = channelOf(path); if (c) C.setSelected(c); });
-addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c = channelOf(path); if (c) C.setSelected(c); return false; });
+addHttpInterceptor("request", "GET /channels/:id/messages", (body, { path }) => { const c = channelOf(path); if (c) selectFromTraffic(c); });
+addHttpInterceptor("request", "POST /channels/:id/messages/:id/ack", (body, { path }) => { const c = channelOf(path); if (c) selectFromTraffic(c); });
+addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c = channelOf(path); if (c) selectFromTraffic(c); return false; });
 
 // Messages on screen that Cinder has not seen (Phoenix drew them from its own cache): load the
 // open channel's history around them once, through Phoenix's own client as opening a channel
