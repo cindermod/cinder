@@ -411,6 +411,26 @@ float aligned_x(const LineView& v, size_t row, float row_start, void* ctx) {
 
 struct Ret2 { void* a; void* b; };
 using PaintLine = Ret2 (*)(void* window, const uint8_t* args);
+
+// mana rich_text's span painter (rich_text_glyph_runs: rdi = the span, Arc<LineLayout> at +0x20 and
+// its text, a SmolStr, at +0x28) paints through a runs paint that hands paint_line an empty text.
+// The span is kept while its painter runs (UI thread only), so paint_line can match its layout. The
+// detour passes every argument register on (xmm0-7 as doubles) and six stack slots, more than the
+// painter's four.
+using SpanPaint = Ret2 (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double, double);
+SpanPaint g_span_orig = nullptr;
+const uint8_t* g_span = nullptr;
+
+Ret2 span_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t s1, uint64_t s2,
+               uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, double x0, double x1, double x2, double x3, double x4,
+               double x5, double x6, double x7) {
+    const uint8_t* prev = g_span;
+    g_span = (const uint8_t*)a1;
+    Ret2 r = g_span_orig(a1, a2, a3, a4, a5, a6, s1, s2, s3, s4, s5, s6, x0, x1, x2, x3, x4, x5, x6, x7);
+    g_span = prev;
+    return r;
+}
 PaintLine g_line_orig = nullptr;
 volatile LONG g_line_logged = 0;
 
@@ -427,12 +447,16 @@ void paint_line_icons(void* window, const uint8_t* a) {
         LineView v{};
         v.t = *(const uint8_t* const*)(a + 0x48);
         v.n = *(const size_t*)(a + 0x50);
+        v.ll = *(uint8_t* const*)(a + 0x08);
+        if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
+            const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
+            if (!arc || arc + 0x10 != v.ll || !smolstr(g_span + 0x28, &v.t, &v.n)) return;
+        }
         if (!v.t || v.n < 7 || v.n > 100000 || !memchr(v.t, 0xE2, v.n)) return;
         const float* lhp = *(const float* const*)(a + 0x00);
         const float* org = *(const float* const*)(a + 0x30);
         const uint8_t* aw = *(const uint8_t* const*)(a + 0x38);
         const uint8_t* al = *(const uint8_t* const*)(a + 0x40);
-        v.ll = *(uint8_t* const*)(a + 0x08);
         if (!lhp || !org || !aw || !al || !v.ll) return;
         float lh = *lhp;
         if (!(lh > 1 && lh < 500)) return;
@@ -473,6 +497,12 @@ void paint_line_install() {
     if (st == MH_OK) st = MH_EnableHook(at);
     vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
            g_align_x ? "" : " (text_align_x missing: icons in left-aligned text only)");
+    if (st != MH_OK) return;
+    uint8_t* span = cinder_symbol_opt("rich_text_glyph_runs");
+    MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+    if (ss == MH_OK) ss = MH_EnableHook(span);
+    vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
+           ss == MH_OK ? "" : " (icons in rich text spans are left blank)");
 }
 #endif
 
