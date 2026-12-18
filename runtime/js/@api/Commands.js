@@ -6,7 +6,8 @@
 //
 // Typing options: a command whose only option is a string ("message", as /shrug) takes the rest of
 // the line. Otherwise options are written "name:value" (quotes allowed, `name:"two words"`); a USER
-// option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number.
+// option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number. A command
+// with subcommands takes the subcommand's name first: "/tags delete greet".
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
@@ -82,6 +83,15 @@ function convert(opt, raw) {
 export function parseArgs(cmd, rest) {
     const opts = cmd.options ?? [];
     const T = ApplicationCommandOptionType;
+    // Subcommands (/tags delete ...): the first word picks one, as Discord sends them:
+    // [{ name, type: SUB_COMMAND, options }], its own options parsed from the rest.
+    const subs = opts.filter(o => o.type === T.SUB_COMMAND || o.type === T.SUB_COMMAND_GROUP);
+    if (subs.length) {
+        const [, word = "", after = ""] = /^(\S*)\s*([\s\S]*)$/.exec(rest.trim());
+        const sub = subs.find(o => o.name === word);
+        if (!sub) throw `${word ? `unknown subcommand "${word}", ` : ""}use one of: ${subs.map(o => o.name).join(", ")}`;
+        return [{ name: sub.name, type: sub.type, options: parseArgs(sub, after), focused: undefined }];
+    }
     if (opts.length === 1 && opts[0].type === T.STRING) {
         const text = rest.trim();
         if (!text && opts[0].required) throw `${opts[0].name} is required`;
