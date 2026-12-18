@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 69 · 🧩 9 · ⚠️ 27 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 12
+✅ 69 · 🧩 9 · ⚠️ 28 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 4 · 🚫 30 · ➖ 11
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -100,7 +100,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | FullUserInChatbox | 🏠 | ⭐ | Shows the full user mention (name, colour) in the message box instead of plain text | Stock Discord feature now (removed from Vencord) |
 | GameActivityToggle | ✅ | ⭐ | Adds a button next to the mic and deafen button to toggle game activity. Right click it to toggle Spotify activity. | Ported |
 | GifPaste | ➖ |  | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Not started; needs a GIF picker hook, then insertTextIntoChatInputBox |
-| GifProviderSwitcher | ➖ |  | Allows you to use Tenor or Giphy GIF search instead of Klipy | Triage: portable by replacing GIF search responses |
+| GifProviderSwitcher | ⚠️ |  | Allows you to use Tenor or Giphy GIF search instead of Klipy | Phoenix's /gifs responses answered from Tenor or Giphy (waits up to 4 s, else Klipy's stay). No in-picker provider selector or /tenor command |
 | GreetStickerPicker | ❌ |  | Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button | Triage: picker UI only |
 | HideMedia | ✅ |  | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ |  | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
