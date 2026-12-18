@@ -15,7 +15,7 @@
     "builds": {
       "2.0.101989": {
         "status": "partial",
-        "cinder": "0.16.3",
+        "cinder": "0.18.0",
         "gate": false,
         "note": "not live-tested yet; off on this build: Cinder's settings category and native pages, themes, plugin context menu items, message clicks, images and icons in text (docs/discord-updates.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101989/full.distro",
