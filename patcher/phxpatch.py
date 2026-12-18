@@ -2610,6 +2610,15 @@ def _composer_clear(img):
                 continue
             if len(_call_sites(img, t)) == 1:
                 found.add((b, t))
+    if len(found) > 1:
+        # 2.0.101989 has three such closures; the composer's is the one ChatPaneView's reset_composer
+        # builds, which first looks at the pane's Option<ChannelId> (`cmp dword ptr [rcx], 1`: the
+        # tag at +0 that ui_inject.cpp reads too) and reads no entity of another type (the other
+        # builders also reference a "read" + discord_desktop_shared type name).
+        def pane_builder(f):
+            head = " ; ".join(f"{x.mnemonic} {x.op_str}" for x in img.disasm(f, f + 0x40))
+            return "cmp dword ptr [rcx], 1" in head and not any(r.startswith("S:read") for r in func_refs(img, f))
+        found = {(c, t) for c, t in found if any(pane_builder(f) for f in _closure_builders(img, c))}
     if len(found) != 1:
         raise PatchError(f"composer clear closure: {len(found)} candidates "
                          + " ".join(f"{c:#x}->{t:#x}" for c, t in sorted(found)))
@@ -2624,8 +2633,15 @@ def sym_rich_text_set_text(img):
 def sym_reset_composer(img):
     """ChatPaneView's reset_composer: the function that builds the clear closure's vtable
     ({drop, size, align, call_once, call_mut = the closure}) and runs it on the composer entity."""
+    out = _closure_builders(img, _composer_clear(img)[0])
+    if len(out) != 1:
+        raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
+    return out.pop()
+
+
+def _closure_builders(img, closure):
+    """The functions that reference a closure vtable whose call_mut slot (+0x20) is `closure`."""
     import struct
-    closure = _composer_clear(img)[0]
     needle = struct.pack("<Q", img.base + closure)
     sec = img.secs[".rdata"]
     blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
@@ -2637,9 +2653,7 @@ def sym_reset_composer(img):
             except PatchError:
                 pass
         i = blob.find(needle, i + 1)
-    if len(out) != 1:
-        raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
-    return out.pop()
+    return out
 
 
 def _member_rows(img):
