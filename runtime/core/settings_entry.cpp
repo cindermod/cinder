@@ -15,6 +15,12 @@
 // setting keepStaffPage). Everything stays off unless every piece is found. See
 // docs/settings-injection-research.md.
 #include <windows.h>
+#ifdef _WIN32
+#include <intrin.h>   // _ReturnAddress
+#ifndef UNW_FLAG_CHAININFO
+#define UNW_FLAG_CHAININFO 0x4
+#endif
+#endif
 #include "core/seh.h"
 #include <atomic>
 #include <cstdint>
@@ -38,6 +44,7 @@ const char* const kNames[kMaxPages] = {"Cinder", "Plugins", "Themes"};
 const char* const kIcons[kMaxPages] = {"Fire", "PuzzlePiece", "PaintbrushThin"};
 int g_keep_page = -1;   // the staff page left alone when the staff pages are visible (Experiments)
 const char kHeader[] = "Cinder Settings";
+const char kPageTitle[] = "Cinder Settings";   // page 0's header (hook_title)
 constexpr uint8_t kDevOptions = 24;   // a page of the borrowed category (the patcher checks this id)
 
 using Visible = bool (*)(uint8_t page, uint64_t gates);
@@ -125,9 +132,38 @@ bool hook_visible(uint8_t page, uint64_t gates) {
     return g_mode == 1 ? true : r;
 }
 
+#ifdef _WIN32
+// Whether the title is asked for by the sidebar (its row label) rather than the page header or
+// one of Phoenix's other ~20 callers: the function holding the return address, from the exe's
+// unwind table, is settings_sidebar. (On 2.0.101652 its three title calls sit in the sidebar
+// function itself, 0x15341e..0x157a5e, not in a chained fragment.)
+bool called_from_sidebar(void* ret) {
+    static const uint8_t* sidebar = cinder_symbol("settings_sidebar");
+    if (!sidebar) return true;   // unknown: the short name everywhere, as before
+    DWORD64 base = 0;
+    PRUNTIME_FUNCTION f = RtlLookupFunctionEntry((DWORD64)ret, &base, nullptr);
+    // A chained entry (UNW_FLAG_CHAININFO) is a fragment: its primary function follows the
+    // unwind codes (count rounded up to even, 2 bytes each, after the 4-byte header).
+    for (int depth = 0; f && depth < 8; depth++) {
+        const uint8_t* ui = (const uint8_t*)(base + f->UnwindData);
+        if (!((ui[0] >> 3) & UNW_FLAG_CHAININFO)) break;
+        f = (PRUNTIME_FUNCTION)(ui + 4 + 2 * ((ui[2] + 1) & ~1));
+    }
+    return !f || (const uint8_t*)(base + f->BeginAddress) == sidebar;
+}
+#endif
+
+// Page 0's sidebar row is "Cinder" and its header "Cinder Settings", as Vencord's row "Vencord"
+// opens "Vencord Settings" (Windows only so far: the other platforms keep "Cinder" for both).
 void* hook_title(uint8_t* out, uint8_t page) {
     int i = ours() ? index_of(page) : -1;
     if (i < 0) return g_title(out, page);
+#ifdef _WIN32
+    if (i == 0 && !called_from_sidebar(_ReturnAddress())) {
+        write_smol(out, kPageTitle);
+        return out;
+    }
+#endif
     write_smol(out, kNames[i]);
     return out;
 }

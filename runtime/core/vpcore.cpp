@@ -371,9 +371,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
-    CreateMutexW(nullptr, FALSE, L"Local\\CinderCore");
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, L"Local\\CinderCore");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
+        // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
+        // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
+        if (core_mutex) CloseHandle(core_mutex);
         return 0;
     }
 #else
@@ -570,6 +573,19 @@ extern "C" __declspec(dllexport) int vp_init() { return 1; }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
+        // "Relaunch Discord" (ui/native_page.cpp) started this process and is quitting: wait for it
+        // to be gone before Phoenix's own single-instance check (and Cinder's) runs, or this one
+        // would hand its arguments to the old one and exit. Before Discord.exe's entry point, so
+        // nothing else runs yet; the variable is not passed on to the processes Phoenix starts.
+        wchar_t wait[16];
+        DWORD n = GetEnvironmentVariableW(L"CINDER_RELAUNCH_WAIT", wait, 16);
+        if (n > 0 && n < 16) {
+            SetEnvironmentVariableW(L"CINDER_RELAUNCH_WAIT", nullptr);
+            if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(wait, nullptr, 10))) {
+                WaitForSingleObject(old, 15000);
+                CloseHandle(old);
+            }
+        }
         HANDLE t = CreateThread(nullptr, 0, vp_main, h, 0, nullptr);  // never work under the loader lock
         if (t) CloseHandle(t);
     }
