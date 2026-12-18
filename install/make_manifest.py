@@ -147,6 +147,14 @@ def collect(dist):
             note(name)
     so = os.path.join(REPO, "runtime", "out", "libcinder.so")
     if os.path.isfile(so):
+        # A lib built on a newer distro than Phoenix's floor does not load on older systems, and
+        # then Discord does not start: build it with runtime/tools/build_linux_release.sh.
+        sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
+        import check_linux_abi
+        bad = check_linux_abi.too_new(so)
+        if bad:
+            raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
+                             "build it with runtime/tools/build_linux_release.sh")
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
