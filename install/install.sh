@@ -1470,7 +1470,9 @@ linux_preflight() {
    case $miss in *tar*) pf_cmd=${pf_cmd:+$pf_cmd tar} h="$h tar" ;; esac
    [ -n "$dry_run" ] && { warn "missing:$miss (install with: $h); a real run would offer to install it"; return 0; }
    # With a terminal: show the command and ask (--yes accepts); sudo asks for the password there.
-   if [ -n "$pf_cmd" ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
+   # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
+   # where nobody sees it.
+   if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
       section "One thing first"
       say "  Cinder needs Python's venv module, which isn't installed yet. This installs it:"
       say "    sudo $pf_cmd"
