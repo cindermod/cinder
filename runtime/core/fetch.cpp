@@ -19,7 +19,7 @@ std::string narrow(const std::wstring& w) {
 }
 
 FetchResult run(const std::string& method, const std::string& url,
-                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
     std::wstring wurl = widen(url);
     URL_COMPONENTS uc{sizeof(uc)};
@@ -41,6 +41,10 @@ FetchResult run(const std::string& method, const std::string& url,
     if (q) {
         DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
         WinHttpSetOption(q, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+        if (!follow) {
+            DWORD off = WINHTTP_DISABLE_REDIRECTS;
+            WinHttpSetOption(q, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off));
+        }
         std::wstring hs;
         for (auto& [k, v] : headers) hs += widen(k) + L": " + widen(v) + L"\r\n";
         BOOL ok = WinHttpSendRequest(q, hs.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hs.c_str(), (DWORD)-1L,
@@ -83,20 +87,30 @@ struct Job {
     std::string method, url, body;
     std::vector<std::pair<std::string, std::string>> headers;
     std::function<void(FetchResult)> done;
+    bool follow;
 };
 
 DWORD WINAPI worker(void* p) {
     Job* j = (Job*)p;
-    j->done(run(j->method, j->url, j->headers, j->body));
+    j->done(run(j->method, j->url, j->headers, j->body, j->follow));
     delete j;
     return 0;
+}
+
+void start(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+           std::string body, std::function<void(FetchResult)> done, bool follow) {
+    Job* j = new Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow};
+    if (HANDLE t = CreateThread(nullptr, 256 * 1024, worker, j, 0, nullptr)) CloseHandle(t);
+    else { FetchResult r; r.error = "no thread"; j->done(r); delete j; }
 }
 
 }  // namespace
 
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done) {
-    Job* j = new Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done)};
-    if (HANDLE t = CreateThread(nullptr, 256 * 1024, worker, j, 0, nullptr)) CloseHandle(t);
-    else { FetchResult r; r.error = "no thread"; j->done(r); delete j; }
+    start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), true);
+}
+void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
+                              std::string body, std::function<void(FetchResult)> done) {
+    start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), false);
 }
