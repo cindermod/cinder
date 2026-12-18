@@ -85,6 +85,25 @@ held = null;
 await flush();
 check("an update while the fetch is out is newer: it wins", activitySharingEnabled(), false);
 
+held = [];
+remote = SHARING_ON;
+ready(undefined);
+update(b64([0x5a, 5, 0x0a, 3, 0x0a, 1, 0x78]), true);   // a partial update of another setting (the status)
+for (const f of held) f();
+held = null;
+await flush();
+check("a partial update of another setting during the fetch: the fetched value stays", activitySharingEnabled(), true);
+held = [];
+remote = SHARING_ON;
+ready(undefined);
+update(NO_SHARING);   // a full update without it: Discord's default, and newer
+remote = SHARING_OFF;
+for (const f of held) f();
+held = null;
+await flush();
+check("a full update without it during the fetch: it wins (on)", activitySharingEnabled(), true);
+update(SHARING_OFF);
+
 update(SHARING_ON, true);
 check("a partial update with it: on", activitySharingEnabled(), true);
 update(b64([0x12, 0]), true);

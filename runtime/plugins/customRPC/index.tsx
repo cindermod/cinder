@@ -368,7 +368,7 @@ function setActivitySharing(on: boolean) {
     if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
 }
 
-let sharingUpdates = 0;   // USER_SETTINGS_PROTO_UPDATEs seen: one during a fetch is newer than it
+let sharingUpdates = 0;   // updates that set Activity Sharing: one during a fetch is newer than it
 function fetchActivitySharing() {
     const seen = sharingUpdates;
     RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
@@ -441,11 +441,12 @@ export default definePlugin({
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
-            sharingUpdates++;
             const sharing = showCurrentGameOf(e.settings.proto);
             // A partial update leaves out what did not change; a full one leaves out defaults.
             if (sharing !== undefined) setActivitySharing(sharing);
             else if (!e.partial) setActivitySharing(true);
+            else return;   // another setting (AutoDNDWhilePlaying's status, say): a fetch still holds
+            sharingUpdates++;
         },
     },
 
