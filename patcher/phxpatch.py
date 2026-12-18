@@ -1932,7 +1932,32 @@ def _display_name_paint(img):
            any(o.endswith("dword ptr [rcx + 0x10]") for o in ops):
             loops.add(t)
     glyphs = _one(loops, "display name glyph loop")
-    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs}
+    # gpui's glyph paints, which every effect ends in: the glyph loop's (window in rsi: mov rcx, rsi;
+    # call), without a colour argument; and the one with a colour argument (stack +0x38), called by
+    # the painter's single-glyph helper (a small callee reading glyph +0x2c: mov rcx, rdx; call).
+    gl = img.disasm(*img.func_of(glyphs))
+    plain = {int(x.op_str, 16) for k, x in enumerate(gl) if k and x.mnemonic == "call" and x.op_str.startswith("0x")
+             and gl[k - 1].mnemonic == "mov" and gl[k - 1].op_str == "rcx, rsi"}
+    colour = set()
+    for x in img.disasm(*img.func_of(painter)):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        t = int(x.op_str, 16)
+        try:
+            fb, fe = img.func_of(t)
+        except PatchError:
+            continue
+        if fb != t or fe - fb > 0x80:
+            continue
+        ins = img.disasm(fb, fe)
+        if not any(y.op_str.endswith("[r8 + 0x2c]") for y in ins):
+            continue
+        for k, y in enumerate(ins):
+            if k and y.mnemonic == "call" and y.op_str.startswith("0x") and ins[k - 1].op_str == "rcx, rdx":
+                colour.add(int(y.op_str, 16))
+    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs,
+                  "paint_glyph_plain": _one(plain, "glyph paint without colour"),
+                  "paint_glyph": _one(colour, "glyph paint with colour")}
     return cache["v"]
 
 
@@ -3533,6 +3558,8 @@ SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.e
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
+SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
+SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
 
 
 def _workspace_hooks(img):
