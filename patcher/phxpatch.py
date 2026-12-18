@@ -3038,6 +3038,32 @@ def _role_fns(img):
     return cache
 
 
+# ---- native plugin hooks on 2.0.101652 (plugins/*/native.cpp). Each function's 2.0.101321 pattern
+# spells out a frame size or a string reference that moved; these find the same functions on both.
+
+def sym_rtc_panel_text(img):
+    """CallTimer: the voice panel's status line (voice/rtc_panel_text.rs). The one function with a
+    panic Location in rtc_panel_text.rs that calls rtc_status_label (out String, u8 status,
+    locale) and is called by the voice panel (voice/panel.rs; the overlay has its own copy):
+    0x82506fe on 2.0.101321, 0x8f0a58d on 2.0.101652 (frame 0x78 -> 0x98)."""
+    label = {_symbol_any(img, "rtc_status_label")}
+    path = _DESKTOP + "discord-desktop-app-api/src\\voice\\rtc_panel_text.rs"
+    panel = _location_funcs_any(img, _DESKTOP + "discord-desktop-voice/src\\voice\\panel.rs")
+
+    def from_panel(f):
+        for site in _call_sites(img, f):
+            try:
+                if img.func_of(site)[0] in panel:
+                    return True
+            except PatchError:
+                pass
+        return False
+    hits = sorted(f for f in _location_funcs_any(img, path) if _callees(img, f) & label and from_panel(f))
+    if len(hits) != 1:
+        raise PatchError(f"rtc_panel_text: expected 1 status line of the voice panel, found {[hex(h) for h in hits]}")
+    return hits[0]
+
+
 def _dominant_copy(name, ratio=10):
     """For a hot helper whose pattern also fits a rarely called function with the same prologue
     (SmolStr::new on 2.0.101652: 11178 callers against 1): the hit called at least `ratio` times
@@ -3102,6 +3128,7 @@ NATIVE_FALLBACKS = {
     "menu_chain_set_click": lambda img: _chain_fns(img)["set_click"],
     "menu_role_item": lambda img: _role_fns(img)["item"],
     "menu_role_open": lambda img: _role_fns(img)["open"],
+    "rtc_panel_text": sym_rtc_panel_text,
 }
 
 
