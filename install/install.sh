@@ -186,8 +186,11 @@ vlog() { printf '%s\n' "$*" >>"$log"; [ -n "$verbose" ] && printf '%s  %s%s\n' "
 cols() {
    [ -n "${cols_cache:-}" ] && { printf '%s' "$cols_cache"; return; }
    c=$({ stty size </dev/tty; } 2>/dev/null | cut -d' ' -f2)
-   case $c in '' | *[!0-9]*) c=80 ;; esac
+   # 0: a terminal with no size set (script(1), some ssh and CI ptys); below 20 the lines cut to
+   # the width (scan_fit) would have no room left.
+   case $c in '' | 0 | *[!0-9]*) c=80 ;; esac
    [ "$c" -gt 100 ] && c=100
+   [ "$c" -lt 20 ] && c=20
    printf '%s' "$c"
 }
 
