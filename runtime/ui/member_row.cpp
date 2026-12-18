@@ -25,6 +25,7 @@
 #include "core/symbols.h"
 
 extern void vp_log(const char* fmt, ...);
+uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 extern uint8_t* cinder_exe_base();
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
@@ -57,7 +58,7 @@ u64 owner_of(u64 guild) {
 }
 
 // ---- decorators: (guild, user) -> text, asked again after 3 s; kept while the JS thread is busy
-struct Deco { std::string text; ULONGLONG at; };
+struct Deco { std::string text; ULONGLONG at; uint32_t gen; };
 std::mutex g_deco_mu;
 std::unordered_map<u64, Deco> g_decos;
 u64 key_of(u64 guild, u64 user) { return guild * 1000003ull ^ user; }
@@ -68,9 +69,10 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
     {
         std::lock_guard<std::mutex> lk(g_deco_mu);
         auto it = g_decos.find(k);
-        if (it != g_decos.end() && now - it->second.at < 3000) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_member_decoration(guild, user, owner, text);
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
@@ -80,7 +82,7 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
         while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
         text.resize(cut);
     }
-    g_decos[k] = {text, now};
+    g_decos[k] = {text, now, gen};
     return text;
 }
 

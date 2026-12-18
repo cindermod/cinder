@@ -24,6 +24,7 @@
 #include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
+uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 extern uint8_t* cinder_exe_base();
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
 
@@ -43,7 +44,7 @@ Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
 
 // ---- (channel) -> text, asked again after 3 s; kept while the JS thread is busy
-struct Deco { std::string text; ULONGLONG at; };
+struct Deco { std::string text; ULONGLONG at; uint32_t gen; };
 std::mutex g_mu;
 std::unordered_map<u64, Deco> g_decos;
 
@@ -52,9 +53,10 @@ std::string decoration_for(u64 channel, u64 user) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_decos.find(channel);
-        if (it != g_decos.end() && now - it->second.at < 3000) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_dm_decoration(channel, user, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) { auto it = g_decos.find(channel); return it != g_decos.end() ? it->second.text : std::string(); }
@@ -64,7 +66,7 @@ std::string decoration_for(u64 channel, u64 user) {
         while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
         text.resize(cut);
     }
-    g_decos[channel] = {text, now};
+    g_decos[channel] = {text, now, gen};
     return text;
 }
 

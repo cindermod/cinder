@@ -29,6 +29,7 @@
 #include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
+uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 extern uint8_t* cinder_exe_base();
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
@@ -50,7 +51,7 @@ using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
 
-struct Entry { std::string text; ULONGLONG at = 0; };
+struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; };
 std::mutex g_mu;
 std::unordered_map<uint64_t, Entry> g_cache;
 
@@ -59,9 +60,10 @@ std::string decoration_for(uint64_t id) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_cache.find(id);
-        if (it != g_cache.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_cache.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_decoration(id, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
@@ -70,7 +72,7 @@ std::string decoration_for(uint64_t id) {
         return it != g_cache.end() ? it->second.text : std::string();
     }
     if (g_cache.size() >= kMaxCache) g_cache.clear();
-    g_cache[id] = {text, now};
+    g_cache[id] = {text, now, gen};
     return text;
 }
 
@@ -216,9 +218,10 @@ std::string author_name_for(uint64_t id, const std::string& name) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_names.find(key);
-        if (it != g_names.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_names.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_author_name(id, name, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_names.size() >= kMaxCache) g_names.clear();
@@ -229,7 +232,7 @@ std::string author_name_for(uint64_t id, const std::string& name) {
         auto it = g_names.find(key);
         return it != g_names.end() ? it->second.text : std::string();
     }
-    g_names[key] = {text, now};
+    g_names[key] = {text, now, gen};
     return text;
 }
 
