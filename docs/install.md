@@ -207,8 +207,13 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
-`CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step) only work
-together with a dry run.
+`CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),
+`CINDER_TEST_LOG` (where the dry run's log goes), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
+served as file:// URIs through the same web requests a real download makes, not read directly) and
+`CINDER_TEST_LNK=1` (shortcuts inside `-TestHome` written for real, so a test reads back their target,
+arguments and icon) only work together with a dry run. `run_windows.ps1` runs both (win-web,
+win-lnk): a plain dry run never reaches the https code or a real shortcut, and both broke the first
+real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
 real installs on Linux and macOS.
 
