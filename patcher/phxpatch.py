@@ -5550,7 +5550,37 @@ def symbols(img, progress=None, found=None):
                 todo.discard(name)
                 progress = True
     errors = [(n, e) for n, e in errors if n not in out]
+    # Functions found whose structs the runtime builds itself: dropped where the layout moved.
+    for name, check in LAYOUT_CHECKS.items():
+        if name in out:
+            try:
+                check(img, out[name]["rva"])
+            except PatchError as err:
+                del out[name]
+                errors.append((name, str(err)))
     return out, errors
+
+
+def _check_paint_image(img, rva):
+    """core/inline_icons.cpp builds the Arc<RenderImage> it hands to paint_image itself: RenderImage
+    (at ArcInner+0x10) with its ImageId at +0xf0, frame count at +0xf8 and Frame at +0x100.
+    paint_image reads RenderImage at +0xf0/+0xf4/+0xf8/+0x100 on 2.0.101321 and 2.0.101652; on
+    2.0.101989 every field it reads sits 8 bytes later (+0xf8/+0xfc/+0x100/+0x108), so Cinder's
+    image would be misread: refuse the function there."""
+    import re
+    begin, end = img.func_of(rva)
+    seen = {}
+    for ins in img.disasm(begin, end):
+        m = re.search(r"(dword|byte|qword) ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", ins.op_str)
+        if m and ins.mnemonic in ("mov", "movzx", "movss") and not ins.op_str.startswith(m.group(1)):
+            seen.setdefault(m.group(2), set()).add((m.group(1), int(m.group(3), 16)))
+    want = {("dword", 0xf4), ("byte", 0xf8), ("qword", 0x100)}
+    if not any(want <= fields for fields in seen.values()):
+        raise PatchError("paint_image: RenderImage is not read at the offsets Cinder builds it with "
+                         "(ImageId +0xf0, frames +0xf8, Frame +0x100), images in text off")
+
+
+LAYOUT_CHECKS = {"paint_image": _check_paint_image}
 
 
 def _load_anchors():
