@@ -101,7 +101,8 @@ std::filesystem::path g_dev_dir;
 int64_t g_dev_reload_mtime = 0;
 
 bool source_of(const std::string& path, std::string& out) {
-    if (!g_dev_dir.empty() && (read_file(g_dev_dir / upath(path), out) || read_file(g_dev_dir / "out" / "gen" / upath(path), out)))
+    // plugins/... only from out/gen: runtime/plugins/<name>/index.js is the unbundled source.
+    if (!g_dev_dir.empty() && read_file((path.rfind("plugins/", 0) == 0 ? g_dev_dir / "out" / "gen" : g_dev_dir) / upath(path), out))
         return true;
     const EmbeddedJs* e = embedded(path);
     if (!e) return false;
