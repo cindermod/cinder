@@ -383,14 +383,22 @@
     }
 
     // ---- plugins -----------------------------------------------------------------------------------
+    // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
+    // already taken replaces that plugin, stopped first, in its place in the load order.
+    let reloading = null;
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
-        if (byName.has(p.name)) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        const old = byName.get(p.name);
+        if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
-        plugins.push(p);
+        if (old) {
+            stopPlugin(old);
+            plugins[plugins.indexOf(old)] = p;
+        } else plugins.push(p);
         byName.set(p.name, p);
+        reloading?.push(p.name);
         return p;
     }
 
@@ -988,6 +996,11 @@
                     })),
             })));
         },
+
+        // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
+        // definePlugin() replaces the plugin of its name. endReload returns the names defined.
+        beginReload() { reloading = []; },
+        endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
