@@ -104,6 +104,9 @@ constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x
 uint8_t g_ws_type[16];
 bool g_ws_type_ok = false;
 bool g_ws_found = false;   // g_ws came from find_workspace (not yet confirmed by the lookup)
+// type_id returns the 16-byte TypeId through a hidden out pointer on both Windows and Linux (Linux
+// 2.0.101686, Workspace's: mov rax, rdi; movups xmm0, [TypeId]; movups [rdi], xmm0; ret), so the
+// out pointer comes first and self second.
 using TypeIdFn = void (*)(uint8_t* out16, const void* self);
 
 void find_ws_type(const uint8_t* lookup) {
@@ -142,7 +145,7 @@ bool find_workspace(uint8_t (&out)[0x20]) {
             if (size == 0 || size > (1u << 20) || align == 0 || align > 4096 || (align & (align - 1))) continue;
             uint8_t* f = (uint8_t*)vt[3];
             if (f < exe || f >= end) continue;
-            uint8_t tid[16];
+            uint8_t tid[16] = {};
             ((TypeIdFn)f)(tid, data);
             if (memcmp(tid, g_ws_type, 16) != 0) continue;
             const uint8_t* r = rslots + i * 16;
