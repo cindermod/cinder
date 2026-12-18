@@ -313,13 +313,14 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`
   (Cinder only; Vencord plugins add a `keydown` listener to `document` instead): the combos the
   plugin wants. While it runs, Cinder catches them in Phoenix's window and Phoenix never sees them
-  (Vencord's `preventDefault()`, done natively, so there is no way to let one through). `onKeyDown`
-  gets a KeyboardEvent-like object: `key`, `code`, `keyCode`, `ctrlKey`, `shiftKey`, `altKey`,
-  `repeat` (held down), and no-op `preventDefault()`/`stopPropagation()`. The match is exact: a
-  `ctrl` combo does not fire on Ctrl+Shift. `key` is a single letter or digit, `F1`-`F24`, or one
-  of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab` `Backspace` `Delete`
-  `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is reported when the plugin
-  starts. Windows only for now.
+  (Vencord's `preventDefault()`, done natively, so there is no way to let one through).
+  `onKeyDown` gets a KeyboardEvent-like object: `key`, `code`, `keyCode`, `ctrlKey`, `shiftKey`,
+  `altKey`, `repeat` (held down), and no-op `preventDefault()`/`stopPropagation()`. Starting a
+  reply or edit in `onKeyDown` runs Phoenix's Reply or Edit, as in `onMessageClick` above. The
+  match is exact: a `ctrl` combo does not fire on Ctrl+Shift. `key` is a single letter or digit,
+  `F1`-`F24`, or one of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab`
+  `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
+  reported when the plugin starts. Windows only for now.
   Messages Cinder has not seen (author unknown) are not reported.
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
   as Vencord's message decorations: return a string or an element and it is shown after the time

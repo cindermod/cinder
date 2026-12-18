@@ -481,18 +481,27 @@
         const named = VK_NAMES[vk] ?? (vk >= 112 && vk <= 135 ? `F${vk - 111}` : String.fromCharCode(vk));
         const key = /^[A-Z]$/.test(named) && !(mods & 2) ? named.toLowerCase() : named;
         const code = /^[A-Z]$/.test(named) ? `Key${named}` : /^[0-9]$/.test(named) ? `Digit${named}` : named === " " ? "Space" : named;
-        for (const p of plugins) {
-            if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
-            const e = {
-                type: "keydown", key, code, keyCode: vk, which: vk,
-                ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
-                repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
-            };
-            try {
-                const r = p.onKeyDown?.(e);
-                if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
-            } catch (err) { report(`${p.name} onKeyDown`, err); }
+        // Commands for Phoenix (reply/edit, see queueUiCommand) queued while the handlers run are
+        // returned as messageClick's are; "" = none.
+        const cmds = [];
+        uiQueue = cmds;
+        try {
+            for (const p of plugins) {
+                if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+                const e = {
+                    type: "keydown", key, code, keyCode: vk, which: vk,
+                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
+                    repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
+                };
+                try {
+                    const r = p.onKeyDown?.(e);
+                    if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
+                } catch (err) { report(`${p.name} onKeyDown`, err); }
+            }
+        } finally {
+            uiQueue = null;
         }
+        return cmds.length ? JSON.stringify({ cmds }) : "";
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -683,7 +692,7 @@
         ["copy-id"],
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
-    let uiQueue = null;          // commands for Phoenix while a message click is handled
+    let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
