@@ -4918,7 +4918,84 @@ LINUX_SYMBOLS = [
     ("crash_reports_gate_branch" + (f"_{i + 1}" if i else ""), (lambda i: lambda img: _lx_crash_gate_n(i)(img))(i)) for i in range(4)] + [
     (n, _ui_site(n)) for n in LINUX_UI_SITES] + [
     (n, (lambda n: lambda img: _lx_footer_text(img)[n])(n)) for n in LINUX_FOOTER_NAMES] + [
-    ("click_hitbox_is_hovered", lambda img: _lx_hitbox_is_hovered(img))]
+    ("click_hitbox_is_hovered", lambda img: _lx_hitbox_is_hovered(img)),
+    ("paint_line", lambda img: _lx_paint_line(img)),
+    ("text_align_x", lambda img: _lx_text_align_x(img)),
+    ("paint_svg", lambda img: _lx_paint_svg(img))]
+
+
+_LX_GPUI = _DESKTOP + "vendor/gpui/src/"
+
+
+def _lx_paint_line(img):
+    """gpui text_system/line.rs paint_line(rdi = Window*, rsi = &Args) on Linux, where Discord's
+    newer gpui passes the line in one struct (Windows: separate arguments) and WrappedLine::paint is
+    inlined into its callers, so every line of text reaches the screen here (core/inline_icons.cpp).
+    The line.rs function that reads the decoration runs' length from the struct and scales it by
+    their 0x5c-byte size (`imul r, [r + 0x18], 0x5c`); paint_background reads them at +8."""
+    import re
+    hits = set()
+    for f in _location_funcs_any(img, _LX_GPUI + "text_system/line.rs"):
+        b, e = img.func_of(f)
+        if any(x.mnemonic == "imul" and re.match(r"^\w+, qword ptr \[\w+ \+ 0x18\], 0x5c$", x.op_str)
+               for x in img.disasm(b, e)):
+            hits.add(f)
+    f = _one(hits, "paint_line")
+    if len({img.func_of(c)[0] for c in _call_sites(img, f)}) < 2:
+        raise PatchError("paint_line: fewer than 2 callers")
+    return f
+
+
+def _lx_text_align_x(img):
+    """gpui's aligned_origin_x(align: u8, &LineLayout, text, len, Option<&WrapBoundary>, origin_x,
+    align_width, row_start_x) -> f32 on Linux: where paint_line starts a row of centred or
+    right-aligned text. Discord's gpui leaves trailing whitespace out of the row's width, so Cinder
+    calls it rather than redo it. The call target of paint_line that divides by the 0x28-byte
+    shaped run (`movabs r, 0xcccccccccccccccd`) and tests characters for whitespace (`cmp r, 0x85`)."""
+    b, e = img.func_of(_lx_paint_line(img))
+    hits = set()
+    for t in {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}:
+        try:
+            tb, te = img.func_of(t)
+        except PatchError:
+            continue
+        body = img.disasm(tb, te)
+        if (any(x.mnemonic == "movabs" and x.op_str.endswith("0xcccccccccccccccd") for x in body) and
+                any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body)):
+            hits.add(tb)
+    return _one(hits, "text_align_x")
+
+
+def _lx_paint_svg(img):
+    """gpui Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) on Linux, the
+    8 arguments of the Windows one: Discord's gpui added a 9th, an Option (None: dword +8 = -1) that
+    this wrapper passes as None. The callee is the function svg.rs calls with the window's scale
+    factor read from rdi (`[rdi + 0x4xxx]`) and the option checked (`cmp dword [r + 8], -1`); the
+    wrapper is its small caller that stores that -1."""
+    import re, collections
+    calls = collections.Counter()
+    for f in _location_funcs_any(img, _LX_GPUI + "elements/svg.rs"):
+        b, e = img.func_of(f)
+        calls.update(int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x"))
+    inner = set()
+    for t, n in calls.items():
+        if n < 2:
+            continue
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        ins = img.disasm(b, e)
+        if (any(re.search(r"\[rdi \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
+                any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins)):
+            inner.add(b)
+    inner = _one(inner, "paint_svg (9 arguments)")
+    wrap = set()
+    for c in _call_sites(img, inner):
+        b, e = img.func_of(c)
+        if e - b <= 0x40 and any(x.mnemonic == "mov" and x.op_str.endswith("], 0xffffffff") for x in img.disasm(b, e)):
+            wrap.add(b)
+    return _one(wrap, "paint_svg")
 
 
 def _lx_scroll_handle_new(img):
