@@ -121,6 +121,14 @@ said = [];
 Plugin.settings.store.voice = "gone";
 check("a voice that's gone falls back to the default", (vs(BOB, null), [said.at(-1)?.voice, Plugin.settings.store.voice]), [VOICES[1].voiceURI, VOICES[1].voiceURI]);
 
+// A platform without the native side (macOS) gives an empty helper object: nothing is said, nothing throws.
+const realNative = globalThis.VencordNative;
+globalThis.VencordNative = { pluginHelpers: { VcNarrator: Object.freeze({}) } };
+let threw = null;
+try { Plugin.stop?.(); Plugin.start(); said = []; vs(BOB, VC1); sent(VC1, true, false); flushTimers(); } catch (e) { threw = String(e); }
+check("no native narrator: no error, nothing said", [threw, said.length], [null, 0]);
+globalThis.VencordNative = realNative;
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
