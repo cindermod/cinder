@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks commit titles (and PR titles) against Cinder's style: Conventional Commits, plus
-// "plugins(PluginName): ..." for plugin work. See CONTRIBUTING.md.
+// "plugin(PluginName): ..." for plugin work. See CONTRIBUTING.md.
 //
 //   node tools/commit-title.mjs "fix(mac): keep the symbol map"     check one title
 //   node tools/commit-title.mjs --file .git/COMMIT_EDITMSG           check a message file (commit-msg hook)
@@ -12,8 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The Conventional Commits types (as in @commitlint/config-conventional), plus Cinder's "plugins".
-export const TYPES = ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert", "plugins"];
+// The Conventional Commits types (as in @commitlint/config-conventional), plus Cinder's "plugin".
+// Older commits used "plugins"; tools/version.py still counts those, but new titles use "plugin".
+export const TYPES = ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert", "plugin"];
 const MAX_LENGTH = 100;
 
 // Plugin names as plugins declare them (definePlugin's name), for a hint on a misspelt scope.
@@ -53,12 +54,12 @@ export function checkTitle(title, known = null) {
         return { problems, warnings };
     }
     const [, type, scope, , subject] = m;
-    if (type === "plugin") problems.push('the type is "plugins": "plugins(PluginName): ..."');
+    if (type === "plugins") problems.push('the type is "plugin" (singular): "plugin(PluginName): ..."');
     else if (!TYPES.includes(type)) problems.push(`unknown type "${type}" (one of: ${TYPES.join(", ")})`);
-    if (type === "plugin") return { problems, warnings };
+    if (type === "plugins") return { problems, warnings };
     if (scope !== undefined && !scope.trim()) problems.push("empty scope: leave out the parentheses");
-    if (type === "plugins") {
-        if (scope === undefined) problems.push('plugins needs the plugin\'s name: "plugins(PluginName): ..."');
+    if (type === "plugin") {
+        if (scope === undefined) problems.push('plugin needs the plugin\'s name: "plugin(PluginName): ..."');
         else {
             const names = scope.split(",").map(s => s.trim());
             for (const n of names) {
@@ -67,7 +68,7 @@ export function checkTitle(title, known = null) {
             }
         }
     } else if (scope !== undefined && scope.trim() && !/^[a-z0-9][a-z0-9._/-]*(, ?[a-z0-9][a-z0-9._/-]*)*$/.test(scope)) {
-        problems.push(`scope "${scope}": lowercase, e.g. mac, linux, windows, core, installer, patcher, settings (plugin work: "plugins(PluginName)")`);
+        problems.push(`scope "${scope}": lowercase, e.g. mac, linux, windows, core, installer, patcher, settings (plugin work: "plugin(PluginName)")`);
     }
     if (!subject.trim()) problems.push("empty subject");
     else {
@@ -91,7 +92,7 @@ function report(label, title, known) {
 
 const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
   types: ${TYPES.join(", ")}
-  plugin work: plugins(PluginName): subject   e.g. plugins(ShowAllMessageButtons): show the delete button
+  plugin work: plugin(PluginName): subject   e.g. plugin(ShowAllMessageButtons): show the delete button
   other scopes are lowercase and optional: fix(mac): ..., feat(installer): ..., docs: ...
   breaking change: feat(core)!: ...
 See CONTRIBUTING.md.

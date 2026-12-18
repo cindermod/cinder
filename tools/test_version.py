@@ -13,8 +13,9 @@ def test_bump_of():
         "feat(installer): add a thing": v.MINOR,
         "fix(mac): keep the map": v.PATCH,
         "perf: faster": v.PATCH,
-        "plugins(NoTrack): block science": v.PATCH,
-        "plugins(A,B): share a helper": v.PATCH,
+        "plugin(NoTrack): block science": v.PATCH,
+        "plugins(NoTrack): block science": v.PATCH,   # older spelling, still counted
+        "plugin(A,B): share a helper": v.PATCH,
         'Revert "feat: add a thing"': v.PATCH,
         "revert: undo x": v.PATCH,
         "docs: explain": v.NONE,
@@ -65,7 +66,7 @@ def test_history(tmp_path):
     try:
         assert v.compute() == "0.2.1"
         _commit(repo, "chore: release", "Release-As: 1.0.0")        # 1.0.0
-        _commit(repo, "plugins(NoTrack): five")                      # 1.0.1
+        _commit(repo, "plugin(NoTrack): five")                      # 1.0.1
         assert v.compute() == "1.0.1"
         os.environ["CINDER_VERSION"] = "9.9.9"
         assert v.version() == "9.9.9"
