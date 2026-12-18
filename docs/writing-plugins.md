@@ -301,7 +301,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
   as Vencord's message decorations: return a string or an element and it is shown after the time
   in the message's header ("2:41 PM  ·  your text"), in the time's style. Of an element, its text
-  and its `<svg>` icons are shown (see "Icons in text" below); other styling and tooltips are not.
+  and its `<svg>` icons are shown (see "Icons in text" below); other styling is not. The text of a
+  `Tooltip` (or `TooltipContainer`) in it is added under the full date in the time's own tooltip
+  (Phoenix's tooltip when the time is hovered), one line per tooltip.
   Several plugins' texts are joined with `·`. It is asked while Phoenix draws, so keep it fast; answers are cached for 3 seconds per
   message. Messages that join the group above show no header, so no decoration (as in Vencord).
   Rows Phoenix draws from its own cache before Cinder has seen the message get their decoration

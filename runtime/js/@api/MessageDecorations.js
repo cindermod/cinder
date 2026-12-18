@@ -1,6 +1,6 @@
 // Vencord: src/api/MessageDecorations.tsx. On Phoenix a decoration is text shown after the time
-// in a message's header (strings, numbers and the text inside returned elements; no icons or
-// tooltips). A plugin can also define renderMessageDecoration(props) in definePlugin.
+// in a message's header (strings, numbers, the text inside returned elements and <svg> icons; a
+// Tooltip's text goes under the full date in the time's own tooltip). A plugin can also define renderMessageDecoration(props) in definePlugin.
 const C = globalThis.__cinder;
 
 export const decorationsFactories = C.decorationsFactories;

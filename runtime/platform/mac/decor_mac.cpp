@@ -147,6 +147,7 @@ std::string message_decoration(uint64_t id) {
     bool asked = cinder_js_message_decoration(id, text);
     std::lock_guard<std::mutex> lk(g_hdr_mu);
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
+    if (size_t sep = text.find('\x1e'); sep != std::string::npos) text.resize(sep);   // tooltips: not on macOS yet
     if (!asked) {
         auto it = g_hdr.find(id);
         return it != g_hdr.end() ? it->second.text : std::string();
