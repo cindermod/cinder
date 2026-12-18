@@ -180,6 +180,27 @@ def test_scan_report_reused_and_no_file(tmp_path):
     assert bad.path and blocked.path is None
 
 
+def test_linux_reused_scan_has_the_fresh_scans_totals(tmp_path):
+    """A --repair right after a scan said "Reusing 81" and "found 77 of 81" where the scan said 83:
+    the reuse counted only cached errors of declared functions. It reports the scan's own names now."""
+    import json
+    from unittest import mock
+    import linux
+    names = ["ui_div", "paint_line", "text_align_x", "rest_request"]
+    cache = str(tmp_path / "symbols-cache.json")
+    with open(cache, "w") as f:
+        json.dump({"e" * 64: {"patcher": linux.patcher_hash(), "names": names, "optional": ["paint_line", "text_align_x"],
+                              "map": {"symbols": {"ui_div": {"rva": 16}, "rest_request": {"rva": 32}}},
+                              "errors": [["paint_line", "no match"]]}}, f)
+    with mock.patch.object(linux, "sha256_file", lambda p: "e" * 64):
+        linux.symbol_map("phoenix", cache)
+    recs = [line.rstrip("\n").split("\t") for line in open(tmp_path / T.DETAIL_FILE, encoding="utf-8")]
+    assert recs[0][:2] == ["scan", "4"] and recs[0][3] == "1"
+    assert recs[-1][:3] == ["done", "2", "4"] and set(recs[-1][3].split(",")) == {"paint_line", "text_align_x"}
+    assert recs[-1][4] == "-"
+    assert ["missing", "text_align_x", "optional"] == [r for r in recs if r[0] == "missing"][1][:3]
+
+
 def test_records_are_ascii():
     """install.sh cuts list lines with `cut -c`, which counts bytes on some systems."""
     for name in [n for n, _, _ in C.DECLS]:
