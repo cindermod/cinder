@@ -29,6 +29,7 @@ bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
+#include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
 #include <thread>
@@ -451,11 +452,23 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
     if (h.is_object())
         for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
-    cinder_fetch(method, url, std::move(headers), arg_bytes(ctx, argv[4]), [id](FetchResult r) {
+    auto done = [id](FetchResult r) {
         post([id, r = std::move(r)] {
             call_cinder_bin("fetchDone", {id, std::to_string(r.status), r.error, r.headers}, r.body);
         });
-    });
+    };
+    // fetch's redirect: "manual" (6th argument): the 3xx itself, with its Location header.
+    if (argc > 5 && arg_str(ctx, argv[5]) == "manual") {
+#ifdef __APPLE__
+        FetchResult r;
+        r.error = "redirect: manual not supported on macOS";
+        done(std::move(r));
+#else
+        cinder_fetch_no_redirect(method, url, std::move(headers), arg_bytes(ctx, argv[4]), done);
+#endif
+        return JS_TRUE;
+    }
+    cinder_fetch(method, url, std::move(headers), arg_bytes(ctx, argv[4]), done);
     return JS_TRUE;
 }
 
@@ -502,7 +515,7 @@ JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
-    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return JS_FALSE;   // links only
+    if (!cinder_allowed_link(url)) return JS_FALSE;   // links and the app links in core/link_schemes.h
     cinder_open_url_direct(url);
     return JS_TRUE;
 }
@@ -538,7 +551,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"requestRedraw", n_request_redraw, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 5}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 4}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
     };

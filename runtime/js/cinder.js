@@ -157,7 +157,10 @@
         }
         const id = String(++fetchId);
         fetches.set(id, { resolve, reject, url });
-        if (!N.fetch(id, (init.method ?? "GET").toUpperCase(), url, JSON.stringify(headers), body)) {
+        // redirect: "manual" gives the 3xx itself (status and Location header; Windows and Linux,
+        // a rejection on macOS); anything else follows redirects, as before.
+        const redirect = init.redirect === "manual" ? "manual" : "follow";
+        if (!N.fetch(id, (init.method ?? "GET").toUpperCase(), url, JSON.stringify(headers), body, redirect)) {
             fetches.delete(id);
             reject(new TypeError("fetch failed"));
         }
@@ -176,7 +179,8 @@
         f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
     };
 
-    // window.open: links open in the default browser (http/https only)
+    // window.open: links open in the default browser; app links (spotify:, steam://, ... as in
+    // core/link_schemes.h) in their app. Anything else is refused.
     globalThis.open = (url) => { N.openUrl(String(url)); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
