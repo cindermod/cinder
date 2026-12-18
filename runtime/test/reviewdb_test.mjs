@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import "./quickjs_env.mjs";   // no Intl.DateTimeFormat, as in Cinder (#54 failed to load live)
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -122,7 +123,7 @@ check("modal: opens with the user's reviews and count", [!!modal, t().includes("
 const order = ["Spamming and writing", "nice person", "xxxxxxxxxx"].map(s => t().indexOf(s));
 check("modal: system review first, then the rest in order", order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), true);
 check("modal: blocked user's review left out (setting on)", t().includes("mean words"), false);
-check("modal: system tag, dates on user reviews only", [t().includes("SYSTEM"), (t().match(new RegExp(new Intl.DateTimeFormat().format(1765000000 * 1000).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"), "g")) ?? []).length], [true, 2]);
+check("modal: system tag, dates on user reviews only", [t().includes("SYSTEM"), (t().match(new RegExp(new Date(1765000000 * 1000).toLocaleDateString().replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"), "g")) ?? []).length], [true, 2]);
 check("modal: avatars and badges", images(modal), ["https://cdn.discordapp.com/avatars/9/a.png", "https://cdn.discordapp.com/avatars/7/a.png", "https://cdn.discordapp.com/avatars/10/a.png", "https://cdn.discordapp.com/badge.png"]);
 check("modal: a long review cut at 200 with Read more", [t().includes("x".repeat(200) + "..."), t().includes("x".repeat(201))], [true, false]);
 await click(modal, "Read more");
@@ -136,7 +137,7 @@ close(modal);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 modal = slotOf("modal:");
-check("blocked users shown when the setting is off; no dates when hidden", [t().includes("mean words"), t().includes(new Intl.DateTimeFormat().format(1765000000 * 1000))], [true, false]);
+check("blocked users shown when the setting is off; no dates when hidden", [t().includes("mean words"), t().includes(new Date(1765000000 * 1000).toLocaleDateString())], [true, false]);
 Plugin.settings.store.hideBlockedUsers = true;
 Plugin.settings.store.hideTimestamps = false;
 
