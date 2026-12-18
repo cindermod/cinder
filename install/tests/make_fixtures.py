@@ -240,6 +240,12 @@ def installed_homes(out):
                       "value": f'"{home}\\app\\Cinder.exe" -- "%1"'}]}, indent=2))
     write(os.path.join(home, "takeover", "shortcut-1.lnk"), b"backup")
     os.makedirs(os.path.join(h, "AppData", "Roaming"), exist_ok=True)
+    # Cinder's build started since: Discord registered discord:// (command and icon) to that exe
+    build_exe = os.path.join(home, "builds", f"phoenix-{PINNED}", "Discord.exe")
+    write(os.path.join(h, "registry.json"), json.dumps({
+        "HKCU:\\Software\\Classes\\discord\\shell\\open\\command|(default)": f'"{build_exe}" --url -- "%1"',
+        "HKCU:\\Software\\Classes\\discord\\DefaultIcon|(default)": f'"{build_exe}",-1',
+        "HKCU:\\Software\\Classes\\discord|URL Protocol": ""}, indent=2))
 
 
 if __name__ == "__main__":
