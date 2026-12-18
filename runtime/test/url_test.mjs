@@ -32,9 +32,15 @@ const GETTERS = ["href", "origin", "protocol", "username", "password", "host", "
 const tryNew = (Cls, a, b) => { try { return b === undefined ? new Cls(a) : new Cls(a, b); } catch { return null; } };
 const show = s => JSON.stringify(s);
 
+// Node 26 accepts a host label that is just "xn--"; node 25 and the standard (UTS 46: the label must
+// decode as punycode) reject it, as Cinder does. Counted and shown, not failed.
+let emptyXn = 0;
+const EMPTY_XN = /(^|\.)xn--(\.|$)/i;
+
 function compareURL(input, base, ops = []) {
     cases++;
     const w = tryNew(WebURL, input, base), c = tryNew(CURL, input, base);
+    if (w && !c && EMPTY_XN.test(w.hostname)) { emptyXn++; return; }
     if (!w || !c) {
         if (!!w !== !!c) fail(w ? "cinder throws, web parses" : "web throws, cinder parses", `${show(input)}${base !== undefined ? " base " + show(base) : ""} -> web ${w ? show(w.href) : "throws"}, cinder ${c ? show(c.href) : "throws"}`);
         return;
@@ -148,6 +154,22 @@ for (let i = 0; i < 3000; i++) {
     if (w.toString() !== c.toString() || w.has("a", "2") !== c.has("a", "2") || w.size !== c.size) fail("URLSearchParams delete/has with a value", w.toString() + " vs " + c.toString());
 }
 
+// ---- 4. Fixed cases: what the standard says, checked against Cinder alone ---------------------------
+for (const [input, want] of [
+    ["http:user:pass@xn--.de:/a??IM", null],                 // empty after "xn--": not punycode
+    ["http://xn--.example/", null],
+    ["http://xn--bcher-kva.de/", "http://xn--bcher-kva.de/"],
+    ["http://XN--BCHER-KVA.de/", "http://xn--bcher-kva.de/"],
+    ["http://b\u00fccher.de/", "http://xn--bcher-kva.de/"],
+    ["https://?a=1", null],
+    ["https://example.com:443/?utm_source=x", "https://example.com/?utm_source=x"],
+]) {
+    cases++;
+    const c = tryNew(CURL, input);
+    const got = c ? c.href : null;
+    if (got !== want) fail("fixed case", `${show(input)}: want ${want === null ? "throws" : show(want)}, cinder ${got === null ? "throws" : show(got)}`);
+}
+
 // ---- report ----------------------------------------------------------------------------------------
 let bad = 0;
 for (const [kind, ex] of failures) {
@@ -155,5 +177,6 @@ for (const [kind, ex] of failures) {
     if (!known) bad++;
     process.stdout.write(`${known ? "KNOWN" : "FAIL "} ${kind}${known ? " (" + known.why + ")" : ""}\n${ex.map(e => "    " + e).join("\n")}\n`);
 }
+if (emptyXn) process.stdout.write(`note: ${emptyXn} case(s) where this node (${process.version}) accepts an empty "xn--" label; node 25 and the standard reject it, as Cinder does\n`);
 process.stdout.write(`${cases} cases compared, ${failures.size} kinds of difference, ${bad} not known\n`);
 process.exit(bad ? 1 : 0);
