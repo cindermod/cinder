@@ -152,6 +152,9 @@ def main(out):
     for name, (data, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
         write(os.path.join(p, name), data, mode)
     os.makedirs(os.path.join(out, "home-macos-empty"), exist_ok=True)
+    # a regular Discord app (its menu entry), no Phoenix: install.sh picks alongside on its own
+    write(os.path.join(out, "home-linux-stock", ".local", "share", "applications", "discord.desktop"),
+          "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\n")
     installed_homes(out)
     scan_records(out)
     # installed some other way: by the GUI installer (macOS) or install-linux.sh (no install.conf)

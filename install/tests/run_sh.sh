@@ -20,7 +20,7 @@ run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
-run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside
+run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
 run linux-update          linux x86_64  home-linux-installed  0 --update
 run linux-repair-mode     linux x86_64  home-linux-installed  0 --repair --mode alongside
 run linux-check-update    linux x86_64  home-linux-installed  0 --check-update
@@ -42,16 +42,33 @@ lacks() {
    if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
    else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
 }
-has linux-no-phoenix "found $((total - 2)) of $total Discord functions"
-has linux-no-phoenix "optional missing: spotify_auto_pause_poll, rtc_status_label"
+# Plain by default: one line for the scan, the access gate said first, a short end box. The
+# counts and ids are --verbose detail (and always in install.log).
+has linux-no-phoenix "Cinder works with this version of Discord"
+lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
-has macos-no-phoenix "found $((total - 2)) of $total Discord functions"
+has linux-no-phoenix "Discord shows \"No Access\" after you log in"
+lacks linux-no-phoenix "DiscordPhoenixPatcher"
+has linux-no-phoenix "Open Discord from your app menu, as always."
+has linux-no-phoenix "Log in once in Discord's new app"
+lacks linux-no-phoenix "SHA-256"
+has macos-no-phoenix "Cinder works with this version of Discord"
+# A regular Discord app installed: Cinder becomes its own app, so that Discord opens as before.
+run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
+has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
+has linux-stock-discord "Open Cinder from your app menu."
+# Discord's new app already installed by the user: no gate note, Discord opens with Cinder.
+run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
+lacks linux-has-phoenix "No Access"
+has linux-has-phoenix "open whenever you open Discord"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
 has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
+has linux-verbose "found $((total - 2)) of $total Discord functions"
+has linux-verbose "optional missing: spotify_auto_pause_poll, rtc_status_label"
 CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
-has linux-required "required missing: settings_sidebar"
+has linux-required "Some of Cinder's features are off on this version of Discord"
 lacks linux-required "optional missing"
 
 # A Phoenix this script did not install shows its build id, not discord-packaging.json's format
@@ -60,16 +77,16 @@ lacks linux-required "optional missing"
 has linux-alongside "2.0.20261217224052.105 (build id; not installed by this script)"
 other_phx=$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
 run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
-has linux-repair-other "Remove the Phoenix Cinder no longer uses"
+has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
-lacks linux-repair-keep "Remove the Phoenix Cinder no longer uses"
+lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
-lacks linux-repair-same "Remove the Phoenix Cinder no longer uses"
+lacks linux-repair-same "Remove the copy of Discord's app Cinder no longer uses"
 
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
-run macos-gui             macos arm64   home-macos-gui        0 --yes
+run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
 has macos-gui "0.8.0 (not installed by this script)"
-run linux-gui             linux x86_64  home-linux-gui        0 --yes
+run linux-gui             linux x86_64  home-linux-gui        0 --yes --verbose
 has linux-gui "0.8.0 (not installed by this script)"
 has linux-verbose "CINDER_BASE_URL, for this run only (not saved)"
 has linux-verbose "base_url  discord_build"
@@ -95,6 +112,6 @@ fi
 PATH=$nd_path CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
 PATH=$nd_path
 has linux-no-decoder "with Python's brotli module"
-has linux-no-decoder "Unpack and install Phoenix"
+has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
 exit $fail
