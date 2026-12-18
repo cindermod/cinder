@@ -359,8 +359,36 @@ def stamp(phoenix, runtime):
     return f"{one(phoenix)}|{one(runtime)}"
 
 
+def runtime_load_problem(so):
+    """Why this system's dynamic loader would refuse the runtime (a library or symbol version it
+    lacks, e.g. a build for a newer glibc: `version `GLIBC_2.44' not found`), or None. Phoenix would
+    then not start at all, so the scan fails instead and the launcher starts Discord without Cinder.
+    ldd only maps the libraries; no code of the runtime runs. Without ldd nothing is checked."""
+    ldd = shutil.which("ldd")
+    if not ldd:
+        return None
+    try:
+        r = subprocess.run([ldd, so], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # "/path/libcinder.so: /usr/lib/.../libm.so.6: version `GLIBC_2.44' not found (required by ...)"
+    # or "libfoo.so.1 => not found": keep the library's name and what it lacks.
+    bad = []
+    for line in (r.stdout + r.stderr).splitlines():
+        if "not found" in line:
+            line = re.sub(r"\s*\(required by .*\)$", "", line.strip())
+            bad.append(os.path.basename(line.split(": ", 1)[1]) if line.startswith(so + ": ") else line)
+    return "; ".join(list(dict.fromkeys(bad))[:3]) or None
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
+    why = runtime_load_problem(runtime)
+    if why:
+        # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
+        # picked up without a reinstall).
+        sys.exit(f"cinder: this system cannot load Cinder's runtime ({why}); Discord starts without "
+                 "Cinder. A Cinder release built for this system fixes it (cinder --update).")
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
     m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan)
@@ -732,6 +760,11 @@ def status(root):
                 print(f"             off: {name}: {str(err)[:100]}")
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
+    so = conf.get("runtime", "")
+    why = runtime_load_problem(so) if os.path.isfile(so) else None
+    if why:
+        print(f"  runtime    CANNOT LOAD on this system, so Discord starts without Cinder: {why[:160]}")
+        print("             a Cinder release built for this system fixes it: cinder --update")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
