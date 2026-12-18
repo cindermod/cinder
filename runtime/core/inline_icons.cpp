@@ -622,6 +622,10 @@ std::string fetchable(std::string url) {
     size_t q = url.find('?');
     std::string path = url.substr(0, q), query = q == std::string::npos ? "" : url.substr(q);
     if (path.size() > 5 && path.compare(path.size() - 5, 5, ".webp") == 0) path.replace(path.size() - 5, 5, ".png");
+    // The media proxy answers with WebP whatever the extension, and Windows without the WebP
+    // extension (Windows Sandbox, LTSC, N editions) has no WIC decoder for it: ask for PNG.
+    if (url.find("media.discordapp.net/") != std::string::npos && query.find("format=") == std::string::npos)
+        query += query.empty() ? "?format=png" : "&format=png";
     return path + query;
 }
 
