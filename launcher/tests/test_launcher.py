@@ -893,6 +893,28 @@ def test_shortcut_stock_prefix_must_be_a_folder(tmp_path):
     assert _retake(tmp_path, rec, exe, fake) == []
 
 
+def test_shortcut_that_cannot_be_read_is_looked_at_again(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")
+    real = fake.read
+    fake.read = lambda p: None                                    # locked / PowerShell failed
+    assert _retake(tmp_path, rec, exe, fake) == []
+    fake.read = real
+    assert _retake(tmp_path, rec, exe, fake) == [path]            # not remembered as seen
+
+
+def test_shortcut_state_is_written_only_when_it_changed(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    _retake(tmp_path, rec, exe, fake)
+    calls = []
+    with mock.patch.object(cinder, "update_state", lambda fn, path=None: calls.append(path)):
+        _retake(tmp_path, rec, exe, fake)
+    assert calls == []
+
+
 # ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)
 
 def _brotli():

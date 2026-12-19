@@ -945,11 +945,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     if not isinstance(seen, dict):
         seen = {}
     done = []
+    before = dict(seen)
     for path, backup in entries:
         now = sha(path)
         if now is None or seen.get(path) == now:
             continue
         info = read(path)
+        if info is None:   # could not read it now (locked, PowerShell failed): look again next round
+            continue
         target = os.path.normcase(os.path.abspath(info["target"])) if info and info.get("target") else ""
         if target and any(target.startswith(d) for d in dirs):
             try:
@@ -966,7 +969,8 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
                 log.warning("watch: could not take %s back: %s", path, e)
                 continue
         seen[path] = now
-    update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)   # under the state lock
+    if seen != before:
+        update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)   # under the state lock
     return done
 
 
