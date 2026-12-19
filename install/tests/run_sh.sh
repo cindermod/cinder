@@ -210,6 +210,26 @@ TEOF
    else printf 'FAIL  %-26s exit %s, unpacked in %s, see %s\n' linux-real-phoenix "$rp_rc" "$rp_c" "$out/linux-real-phoenix.sh.txt"; fail=$((fail + 1)); fi
 fi
 
+# Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
+# group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
+if command -v pgrep >/dev/null 2>&1; then
+   # its own process group (pgrep -g), with SIGINT as at a terminal (a job of this script has it ignored)
+   CINDER_TEST_SLOW=1 CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$out/home-linux-empty" \
+      python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setpgid(0, 0); os.execvp("sh", ["sh"] + sys.argv[1:])' \
+      "$script" --dry-run --yes >"$out/linux-ctrl-c.sh.txt" 2>&1 &
+   cc_pid=$!
+   cc_i=0   # until the first download runs
+   while [ $cc_i -lt 300 ] && ! grep -q '^Installing' "$out/linux-ctrl-c.sh.txt"; do sleep 0.1; cc_i=$((cc_i + 1)); done
+   sleep 0.3
+   kill -s INT -- "-$cc_pid" 2>/dev/null
+   wait "$cc_pid"; cc_rc=$?
+   sleep 0.1
+   cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
+   if [ "$cc_rc" = 130 ] && [ -z "$cc_left" ]; then printf 'ok    %-26s exit 130, nothing left running\n' linux-ctrl-c
+   else printf 'FAIL  %-26s exit %s, still running: %s\n' linux-ctrl-c "$cc_rc" "$cc_left"; fail=$((fail + 1)); fi
+   [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
+fi
+
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
