@@ -1,8 +1,7 @@
 //! The Linux finders: phxpatch.py's LINUX_SYMBOLS and linux_fields, in the same order, so the map
 //! this writes is byte for byte the one the Python scan writes.
 //!
-//! One module per group of finders; each ports the Python named in its header. Groups that are not
-//! ported yet return "not ported" and the oracle check lists them.
+//! One module per group of finders; each ports the Python named in its header.
 pub mod footer;
 pub mod gateway;
 pub mod misc;
@@ -168,9 +167,4 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>) -> Found {
         }
     }
     found
-}
-
-/// For groups not ported yet.
-pub(crate) fn not_ported<T>(what: &str) -> R<T> {
-    Err(Miss::Error(format!("{what}: not ported to Rust yet")))
 }
