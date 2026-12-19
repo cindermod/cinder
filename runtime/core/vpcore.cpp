@@ -5,6 +5,7 @@
 // hooks with MinHook (platform/linux/minhook.cpp on Linux).
 #include <windows.h>
 #include "core/seh.h"
+#include "core/log.h"
 #ifdef _WIN32
 #include <shlobj.h>
 #include <intrin.h>
@@ -407,7 +408,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
-    vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
+    vp_log("vpcore loaded: pid=%lu exe_base=%p", (unsigned long)GetCurrentProcessId(), (void*)exe);
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.

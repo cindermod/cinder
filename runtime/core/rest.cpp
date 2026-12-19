@@ -23,7 +23,7 @@
 #include <string>
 #include "core/rest.h"
 #include "core/symbols.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
@@ -333,7 +333,7 @@ void rest_capture(const uint8_t* future) {
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         safe_try_current(&h);
-        if (h.tag > 1) { vp_log("rest: no tokio runtime on Phoenix's REST thread (tag %llu)", h.tag); return; }
+        if (h.tag > 1) { vp_log("rest: no tokio runtime on Phoenix's REST thread (tag %llu)", (unsigned long long)h.tag); return; }
         g_handle = h;   // try_current returned a clone: that reference is ours to keep
     }
     _InterlockedIncrement64((volatile LONG64*)inner);   // ArcInner strong count; never released

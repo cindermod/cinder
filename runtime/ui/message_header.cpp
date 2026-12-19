@@ -28,7 +28,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp

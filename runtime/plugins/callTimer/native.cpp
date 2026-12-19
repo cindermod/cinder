@@ -23,7 +23,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool cinder_js_voice_elapsed(long long& ms);   // core/js.cpp
 
 namespace {

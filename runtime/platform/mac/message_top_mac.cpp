@@ -25,7 +25,7 @@
 #include <memory>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui_inject_mac.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui_inject_mac.cpp
 bool ui_inject_message_top_wanted();                                              // ui_inject_mac.cpp

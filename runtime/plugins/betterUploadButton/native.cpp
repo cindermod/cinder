@@ -19,7 +19,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

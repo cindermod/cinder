@@ -14,7 +14,7 @@
 #include "MinHook.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp

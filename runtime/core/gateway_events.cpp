@@ -13,7 +13,7 @@
 #include <string>
 #include <unordered_map>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 std::unordered_map<std::string, unsigned> g_event_counts;

@@ -33,7 +33,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 constexpr int kMaxPages = 3;

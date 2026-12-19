@@ -42,7 +42,7 @@
 #include <mutex>
 #include <string>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")

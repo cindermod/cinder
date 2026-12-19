@@ -43,7 +43,7 @@
 #include "core/prehook.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* modal_app();   // ui/modal.cpp
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp: Cinder's folder
 

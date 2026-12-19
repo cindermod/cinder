@@ -8,6 +8,7 @@
 #include <string>
 #include "core/fetch.h"
 #include "core/link_schemes.h"
+#include "core/log.h"
 
 void vp_log(const char*, ...) {}   // core/vpcore.cpp's log
 

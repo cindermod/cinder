@@ -24,7 +24,7 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
@@ -131,7 +131,7 @@ void before(int which, u64 props) {
     if (!snowflake(guild) || !snowflake(user) || p[kIsOwner] > 1) return;
     if (which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
         static std::atomic<bool> seen[3];
-        if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], guild, user);
+        if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], (unsigned long long)guild, (unsigned long long)user);
         return;
     }
     if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
