@@ -65,7 +65,7 @@ Pure stdlib.
 ## `tools/patchmap.py`
 
 ```
-python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.36.0 [--status experimental|supported] [--checks '{"scans": "65/65"}'] [-o map.json]
+python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.36.0 [--status experimental|verified-static|supported] [--checks '{"scans": "65/65"}'] [-o map.json]
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
 python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
 python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
@@ -103,6 +103,35 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - `files`, `missing` and `checks`: a short note each.
 - The hand-written notes are in `patcher/map_notes.py`. A symbol or field with no note falls back to `used by: <runtime files>`, found by looking for its name as a string in `runtime/`.
 - `debug` writes the copy for an existing map, named after its Discord build; `--folder` adds the notes from that build's `build.json` and patched files.
+
+## Making maps: `tools/mappipeline.py`
+
+Maps are made on one of Inimi's machines, not in GitHub Actions. The script is plain Python and runs on any OS; the scan needs `patcher/requirements-scan.txt` and `fetch` needs `brotli`.
+
+```
+python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
+python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary]
+python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
+python tools/mappipeline.py index maps/
+```
+
+- **`build`** runs the patcher's scan (`patcher/update.py`, maps off, a placeholder runtime) on the stock folder into a temp folder, then makes the map and its `.debug.jsonc` with `build_map`.
+- **The static gate** then checks the map against the stock files, in memory:
+  - every stock hash and every symbol's `head` must match (`patchmap.verify`);
+  - every byte edit's `old` bytes must be in the stock file;
+  - the map applied to each stock file (`mapapply.apply_file`) must give its `patched_sha256`.
+  - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
+- **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
+- **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest Windows x64 build of each channel. For each build that has no map in `--out` yet, it:
+  - downloads the full `.distro` and checks its sha256;
+  - unpacks it (a brotli tar; the app is under `files/`) into `<work>/stock/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
+  - builds the map.
+- **`sign`** is Inimi's step and never automatic.
+  - It asks for the password of the Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", without echo. The seed is its SHA-256 and stays in memory.
+  - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
+  - It uses the pure-Python Ed25519 in `patcher/ed25519.py`, so it needs no PyNaCl.
+- Only Windows x64 builds can be scanned so far.
+- Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download.
 
 ## Installing from a map
 
