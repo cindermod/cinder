@@ -219,8 +219,10 @@ step with a progress bar, then size and SHA-256 are checked. A `.distro` is a br
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
 - Linux/macOS: `brotli`, else node's zlib; on Linux (python3 is required there anyway) else Python's
-  `brotli` module, python3's own or pip-installed into a venv in the temp folder (internet; removed
-  afterwards). Only that case needs `python3-venv`, and the Linux preflight asks for it only then.
+  `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
+  venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
+  would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
+  also before `--check-update` downloads a Discord update.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
@@ -319,6 +321,25 @@ target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) woul
 starting at all. Instead the scan fails, the launcher shows "Cinder could not start" and starts
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
+
+The scan itself is `cinder-scan`, a static binary in `<data>/app` (`scanner/`, Rust; a few seconds).
+How it can fail, and what happens then:
+- It does not finish in 120 s (`SCAN_TIMEOUT` in `linux.py`): it is killed and the scan fails as
+  above (Discord starts without Cinder; the reason is in `launcher.log`).
+- It cannot start, dies on a signal, or writes a map or error list that is cut short or of the wrong
+  shape: the scan fails with what went wrong.
+- A finder fails in itself ("internal error in cinder-scan", a bug rather than a Discord change):
+  Cinder starts with what the rest found, and the scan is never cached. It is not stamped the first
+  time, so the next start scans once more; a second scan that fails the same way is stamped, so
+  Discord does not wait for a scan at every start until Cinder or Discord changes.
+- `cinder-scan` is missing or cannot run: the cached scan of this Discord build is used, if there is
+  one (same patcher modules); otherwise the scan fails. `cinder --doctor` shows it.
+
+The release bundle is unpacked in the temp folder, where nothing may run (`/tmp` mounted `noexec`).
+So install.sh checks its `cinder-scan` by its ELF header, not its x bit, and `linux.py --install`
+copies it into `<data>/app`, makes the copy executable and checks it runs there before it replaces
+the app. `$CINDER_SCAN` (a scanner to use instead) is read by the scan, and by `--install` only with
+`--dev`.
 
 How Cinder survives Discord's updates and its own (crash fallback, self-update, rollback) is in
 `docs/updater.md`.
@@ -472,7 +493,10 @@ brotli module) only work together with a dry run. `run_windows.ps1` runs both (w
 win-lnk): a plain dry run never reaches the https code or a real shortcut, and both broke the first
 real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
-real installs on Linux and macOS.
+real installs on Linux and macOS. On Linux `run_sh.sh` does run install.sh's unpack and install steps
+for real once (the real patcher, a stand-in `cinder-scan` built with `cc`, a throwaway home), from a
+temp folder on a `noexec` tmpfs where unprivileged user namespaces allow one, and through a `tar`
+that drops the x bit.
 
 What several files need is kept in one place where they can share code:
 - `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.
