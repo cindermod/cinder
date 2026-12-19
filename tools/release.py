@@ -39,7 +39,7 @@ import version as cinder_version  # noqa: E402
 DOCS = os.path.join(REPO, "docs", "install.md")
 DOCS_TABLE = "## What each system gets today"
 GITHUB_REPO = "InimicalPart/cinder"
-API = os.environ.get("CINDER_GITHUB_API", "https://api.github.com").rstrip("/")   # tests point it at a fake
+API = "https://api.github.com"
 
 
 # ---- asset names ----------------------------------------------------------------------------
@@ -377,7 +377,8 @@ def draft_problems(plan, args, gh):
 
 def _tracked_changes():
     try:
-        return subprocess.run(["git", "-C", REPO, "diff", "--quiet", "HEAD"]).returncode != 0
+        return subprocess.run(["git", "-C", REPO, "diff", "--quiet", "HEAD"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode != 0
     except OSError:
         return False
 
@@ -415,7 +416,10 @@ def make_draft(plan, args, gh, out=sys.stdout):
     print(f"draft release created: {release.get('html_url')}", file=out)
     bad = []
     for row in plan["assets"]:
-        why = upload_and_verify(gh, release, row, out)
+        try:
+            why = upload_and_verify(gh, release, row, out)
+        except GitHubError as e:   # keep going: the draft exists now, so say what it holds
+            why = str(e)
         if why:
             bad.append(f"{row['name']}: {why}")
             print(f"  {row['name']:<38} FAILED: {why}", file=out)
