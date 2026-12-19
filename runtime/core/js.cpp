@@ -1377,6 +1377,14 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
 }
 
+// Text sent from Phoenix's message box, any text, from the UI thread (ui/composer.cpp), before
+// commands: true when a plugin's refuseSend kept it from being sent.
+bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
+}
+
 // Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
 // picker takes the Enter). From the UI thread; waits for JS as runCommand does.
 bool cinder_js_has_command(const std::string& text) {

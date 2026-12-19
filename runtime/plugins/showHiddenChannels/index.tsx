@@ -25,6 +25,7 @@
  * channel's context menu ("Hidden Channel Info", the only way for voice channels).
  */
 
+import { sendBotMessage } from "@api/Commands";
 import { definePluginSettings } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
@@ -671,6 +672,14 @@ export default definePlugin({
         const states = VoiceStateStore.getVoiceStates(g.id);
         const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
         return reveal(d, info, me, rolesFromStore(g.id, me), hasUsers) ? d : undefined;
+    },
+
+    // Vencord shows the lock screen in place of the chat, with no message box; Phoenix keeps its box,
+    // so what is sent there is refused (Discord would refuse it anyway, after showing it as failed).
+    refuseSend(channelId: string) {
+        if (!hidden.has(channelId)) return false;
+        sendBotMessage(channelId, { content: "You can't send messages in a hidden channel." });
+        return true;
     },
 
     channelListName(channel: any, name: string) {

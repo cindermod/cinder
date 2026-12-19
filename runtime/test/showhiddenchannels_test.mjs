@@ -27,7 +27,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
 });
-const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
+const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); C.tick?.(); };
@@ -401,6 +401,16 @@ enabled = true;
 C.syncOne("ShowHiddenChannels");
 await advance(500);
 
+// Phoenix keeps its message box in a revealed channel: what is sent there is refused, with a note
+// only you see; other channels send as before.
+const notes = [];
+const onCreate = a => notes.push(a);
+FluxDispatcher.subscribe("MESSAGE_CREATE", onCreate);
+check("send: refused in a revealed channel, with a note", [C.refuseSend("x", "200"), notes.length, notes[0]?.message?.content, notes[0]?.message?.flags],
+    [true, 1, "You can't send messages in a hidden channel.", 64]);
+check("send: other channels go through", [C.refuseSend("x", "100"), notes.length], [false, 1]);
+FluxDispatcher.unsubscribe("MESSAGE_CREATE", onCreate);
+
 // Turned off: the lock screen closes, nothing opens.
 enabled = false;
 C.syncOne("ShowHiddenChannels");
@@ -411,6 +421,7 @@ await settle();
 select("200");
 await settle();
 check("off: no lock screen", modal(), undefined);
+check("off: sending is not refused", C.refuseSend("x", "200"), false);
 
 check("durations", [formatDuration(4320, "minutes"), formatDuration(90, "seconds"), formatDuration(3600, "seconds")], ["3 days", "1 minute, 30 seconds", "1 hour"]);
 done();
