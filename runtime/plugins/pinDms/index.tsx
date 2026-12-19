@@ -8,7 +8,8 @@
 // the DM list is Phoenix's own, ordered natively (native.cpp): pinned DMs sit above the others in
 // the order sent from here, category by category as Vencord shows them (within a category by last
 // message, or in the custom order). Phoenix's list has no sections: a category's header is drawn
-// above its first DM, in that DM row's slot "dm-top:<channel>" (ui/dm_row.cpp). Clicking a header
+// above its first DM, in that DM row's slot "dm-top:<channel>" (ui/dm_row.cpp; not drawn for now:
+// Phoenix's list can't be made to leave room for it yet, see kListRoom there). Clicking a header
 // collapses it (the chevron turns) but still shows its DMs; right-clicking it opens Vencord's
 // category menu. A category with no DMs has no row to draw its header above.
 
