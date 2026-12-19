@@ -126,6 +126,11 @@ def _int(v):
 
 # --- build
 
+def _in_folder(folder, rel):
+    """A path from build.json (written on Windows: modules\\clips\\clips.exe) inside folder, on any OS."""
+    return os.path.join(folder, *rel.replace("\\", "/").split("/"))
+
+
 def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
     the patched files)."""
@@ -145,7 +150,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
 
     files = {}
     for rel, stock in sorted(info.get("sources", {}).items()):
-        path = os.path.join(folder, rel)
+        path = _in_folder(folder, rel)
         files[rel.replace("\\", "/")] = {"stock_sha256": stock,
                                          "patched_sha256": sha256_file(path) if os.path.isfile(path) else None}
 
@@ -157,7 +162,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
             edits.append({k: v for k, v in e.items() if k != "why"} | {"file": rel.replace("\\", "/")})
             continue
         if rel not in sections:
-            path = os.path.join(folder, rel)
+            path = _in_folder(folder, rel)
             sections[rel] = read_sections(path) if os.path.isfile(path) else None
         rva = _int(e["rva"])
         off = rva_to_offset(sections[rel], rva) if sections[rel] else None
