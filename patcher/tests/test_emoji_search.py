@@ -23,10 +23,12 @@ def call(at, target):
     return b"\xe8" + struct.pack("<i", target - (at + 5))
 
 
-def query(out_reg="rsi"):
-    keep = {"rsi": bytes.fromhex("4889ce"), "rdi": bytes.fromhex("4889cf")}[out_reg]   # mov out, rcx
-    code = bytes.fromhex("55") + keep + bytes.fromhex("4889f1")                        # mov rcx, rsi
-    return code + call(QUERY + len(code), SEARCH) + b"\xc3"
+def query(stack=0x58, tail=b""):
+    """push rbp; mov rsi, rcx; mov [rsp + stack], rax; mov rcx, rsi; call search; tail;
+    mov rax, rsi; ret (emoji_query's shape: the last stack argument, then the out Vec back)."""
+    code = bytes.fromhex("55" "4889ce" "48894424") + bytes([stack]) + bytes.fromhex("4889f1")
+    code += call(QUERY + len(code), SEARCH)
+    return code + tail + bytes.fromhex("4889f0") + b"\xc3"
 
 
 def caller(stride=0x130):
@@ -74,7 +76,7 @@ def _refused(fn, funcs, sites):
     return None
 
 
-SITES = {SEARCH: [QUERY + 7], QUERY: [CALLER + 11]}
+SITES = {SEARCH: [QUERY + 12], QUERY: [CALLER + 11]}
 
 
 def good(over=None):
@@ -92,6 +94,10 @@ def test_search_refusals():
     assert "more than emoji_query" in _refused(P.sym_emoji_search, good(), {SEARCH: [1, 2]})
     other = bytes.fromhex("55" "4889ce" "4889f9")                  # mov rcx, rdi: not the out Vec
     assert "expected 1, found 0" in _refused(P.sym_emoji_search, good({QUERY: other + call(QUERY + 7, SEARCH) + b"\xc3"}), SITES)
+    assert "more stack arguments" in _refused(P.sym_emoji_search, good({QUERY: query(stack=0x60)}), SITES)
+    assert "writes its out Vec" in _refused(P.sym_emoji_search, good({QUERY: query(tail=bytes.fromhex("48c7461000000000"))}), SITES)   # mov qword ptr [rsi + 0x10], 0
+    assert "return value" in _refused(P.sym_emoji_search, good({QUERY: query(tail=bytes.fromhex("4885c0"))}), SITES)                  # test rax, rax
+    assert _run(P.sym_emoji_search, good({QUERY: query(tail=call(QUERY + 17, ROW) + bytes.fromhex("4885c0"))}), SITES) == SEARCH   # rax of a later call
 
 
 def test_drop_refusals():
