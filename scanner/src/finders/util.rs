@@ -63,7 +63,7 @@ impl<'a> Scan<'a> {
     /// panic in `f` leaves the key unset (the finder that panicked reports it; the next asks again).
     pub fn memo<T: Send + Sync + 'static>(&self, key: &str, f: impl FnOnce() -> R<T>) -> R<Arc<T>> {
         let cell = self.memo.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().clone();
-        let v = cell.get_or_init(|| Arc::new(f().map(Arc::new)) as Arc<dyn Any + Send + Sync>);
+        let v = self.img.pool().once(&cell, || Arc::new(f().map(Arc::new)) as Arc<dyn Any + Send + Sync>);
         v.downcast_ref::<R<Arc<T>>>().expect("memo key used with two types").clone()
     }
 

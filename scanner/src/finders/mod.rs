@@ -216,11 +216,15 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
     }
 }
 
+/// The most threads a scan uses by default. More gain little (the native chain alone takes a
+/// third of the 1-thread time) and cost memory.
+pub const MAX_DEFAULT_THREADS: usize = 16;
+
 /// How many threads a scan uses by default: $CINDER_SCAN_THREADS, else the CPUs this process may
-/// run on.
+/// run on, at most MAX_DEFAULT_THREADS. A count given (--threads, the variable) is used as is.
 pub fn default_threads() -> usize {
     std::env::var("CINDER_SCAN_THREADS").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_DEFAULT_THREADS))
 }
 
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
@@ -279,12 +283,20 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
     } else {
         let queue = std::sync::Mutex::new(chains.into_iter());
         let (tx, rx) = std::sync::mpsc::channel();
+        // This thread only collects results: the workers hold the pool's threads, one each, and a
+        // worker with no chain left gives its thread back for the others' par_maps and sweeps.
+        let lent = img.pool().lend();
         std::thread::scope(|sc| {
             for _ in 0..threads {
+                let lease = img.pool().lease(1);
+                if lease.is_empty() { break; }
                 let (tx, queue, run) = (tx.clone(), &queue, &run);
-                sc.spawn(move || loop {
-                    let Some(chain) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else { break };
-                    for job in chain { if tx.send((job, run(job))).is_err() { return; } }
+                sc.spawn(move || {
+                    let _lease = lease;
+                    loop {
+                        let Some(chain) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else { break };
+                        for job in chain { if tx.send((job, run(job))).is_err() { return; } }
+                    }
                 });
             }
             drop(tx);
@@ -293,6 +305,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
                 report(&syms, &mut next);
             }
         });
+        drop(lent);
     }
     drop(store);
     let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), times };
