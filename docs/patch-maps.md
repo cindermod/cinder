@@ -2,7 +2,7 @@
 
 Part of [#173](https://github.com/InimicalPart/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
 
-This first step adds the map format and two tools. Signing, publishing, the verification gate and the client side come later (see the issue).
+So far this adds the map format, the two tools, the entry loader's edits in `build.json`, and Ed25519 signing. Publishing, the verification gate and the client side come later (see the issue).
 
 ## Format 1
 
@@ -36,10 +36,14 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   - The installer checks the build before and after patching, and after a restore.
 - `edits`: the exact bytes the patcher writes, at an RVA and its file offset.
   - `old` doubles as the unpatch and delta-restore record.
-  - Edits that aren't byte-for-byte will need entries of their own, for example `{"kind": "append_section", ...}` for `.vpload` and `{"kind": "strip_cert", "blob_sha256": ...}` for the Authenticode blob. These are still to come.
+  - Edits that aren't byte-for-byte have a `kind`. The patcher's entry loader (`add_entry_loader`) records them in `build.json`, and `build` copies them into the map:
+    - `{"kind": "strip_cert", "offset", "size", "file_size", "blob_sha256"}`: the Authenticode certificate (10,680 bytes on Discord.exe) is cut off the end of the file.
+    - `{"kind": "append_section", "name": ".vpload", "rva", "offset", "raw_size", "characteristics", "body"}`: the loader stub, written at `offset` and zero-padded to `raw_size`.
+  - The loader's PE header changes (NumberOfSections, SizeOfImage, CheckSum, the security directory and the new section header) and its entry tail `jmp` are ordinary byte edits with patch `entry-loader`. Header offsets equal their RVAs.
+  - `patchmap.apply_file(stock, edits)` is the reference for applying them: strip_cert first, then the byte edits (whose old bytes must match), then append_section. A test checks that it rebuilds `add_entry_loader`'s exact output from a real Discord.exe (`patcher/tests/test_entry_loader_record.py`, given `CINDER_TEST_PHOENIX`).
 - `symbols`: the RVA and the first 16 bytes (`head`) of each function. The runtime already refuses an address whose bytes don't match.
 - `fields`: the numbers `vp-symbols.json` carries.
-- `signature`: `null` for now. The signer will sign `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `patchmap.canonical_json`).
+- `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `patchmap.canonical_json`). It is `null` until signed.
 
 ## `tools/discord_manifests.py`
 
@@ -61,6 +65,8 @@ Pure stdlib.
 ```
 python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.36.0 [--status experimental|supported] [--checks '{"scans": "65/65"}'] [-o map.json]
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
+python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
+python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 ```
 
 - **`build`** reads a patcher output folder: its `build.json`, `vp-symbols.json` and the patched files.
@@ -74,4 +80,9 @@ python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
   - Every symbol's `head` must be at its RVA in the executable.
   - It exits 0 when everything matches.
 
-Both are pure stdlib, with small PE and ELF section readers of their own. Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
+- **`sign`** signs the map with Ed25519.
+  - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
+  - The real key hasn't been made yet. To make one: `python -c "import base64, nacl.signing as s; k = s.SigningKey.generate(); print(base64.b64encode(bytes(k)).decode(), base64.b64encode(bytes(k.verify_key)).decode())"` prints the private and the public key.
+- **`verify-signature`** checks the signature against `--pubkey` or `PUBLIC_KEY` in `tools/map_pubkey.py`, which stays empty until the key exists. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
+
+`build` and `verify` are pure stdlib, with small PE and ELF section readers of their own. Only signing needs PyNaCl (`tools/requirements-maps.txt`, also pulled in by `patcher/requirements-test.txt`). Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
