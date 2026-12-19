@@ -4197,7 +4197,7 @@ def _gif_picker(img):
         found = []
         for c in sites:
             f = img.func_of(c)[0]
-            ins = [x for x in img.disasm(max(f, c - 0x100), c + 5) if x.address <= c]
+            ins = [x for x in img.disasm(f, c + 5) if x.address <= c]
             if not ins or ins[-1].address != c or not any(x.op_str == "r8b, 1" for x in ins[-6:-1]):
                 continue
             k = next((i for i in range(len(ins) - 1, -1, -1)
@@ -4206,6 +4206,10 @@ def _gif_picker(img):
                 raise Refused(f"gif picker: the favourites load at {c:#x} sets no view")
             reg, view = store.fullmatch(ins[k].op_str).groups()
             view = int(view, 16)
+            # the picker it stores to is the self it hands load_favorites
+            rcx = next((x for x in reversed(ins[:-1]) if x.op_str.split(",")[0] in ("rcx", "ecx", "cx", "cl")), None)
+            if rcx is None or rcx.mnemonic != "mov" or rcx.op_str != f"rcx, {reg}":
+                raise Refused(f"gif picker: the favourites load at {c:#x} is not on the picker it sets ({reg})")
             nxt = [i for i in range(k + 1, len(ins))
                    if ins[i].op_str == f"byte ptr [{reg} + {view + 1:#x}], al"]
             if len(nxt) != 1 or ins[nxt[0] - 1].op_str != "al, 1":
@@ -4216,10 +4220,50 @@ def _gif_picker(img):
         at, view = found[0]
         if not 0x100 <= view <= 0x2000:
             raise Refused(f"gif picker: view offset {view:#x}")
+        _returns_struct(img, new, view + 2)
     except (ValueError, StopIteration, IndexError) as ex:
         raise Refused(f"gif picker: unexpected code ({ex})")
     cache["map"] = {"new": new, "view_store": at, "view": view}
     return cache["map"]
+
+
+def _returns_struct(img, fn, size):
+    """GifPicker::new returns the picker through its first argument: the prologue keeps rcx in a
+    frame slot, and before each `ret` the built struct (at least `size` bytes) is copied to that
+    pointer (`mov r8d, N; mov R, [rbp + slot]; mov rcx, R; call memcpy` or `mov ecx, N;
+    mov R, [rbp + slot]; mov rdi, R; rep movsb`), which `mov rax, R` returns."""
+    import re
+    b, e = img.func_of(fn)
+    ins = img.disasm(b, e)
+    slot = None
+    for x in ins[:60]:
+        m = re.fullmatch(r"qword ptr \[rbp \+ (0x[0-9a-f]+)\], rcx", x.op_str)
+        if x.mnemonic == "mov" and m:
+            slot = m.group(1)
+            break
+        if x.op_str.split(",")[0] in ("rcx", "ecx"):
+            break
+    if slot is None:
+        raise Refused("gif_picker_new does not keep its first argument")
+    rets = [k for k, x in enumerate(ins) if x.mnemonic == "ret"]
+    if not rets:
+        raise Refused("gif_picker_new does not return")
+    for k in rets:
+        win = ins[max(0, k - 30):k]
+        j = next((i for i in range(len(win) - 1, -1, -1) if win[i].op_str.split(",")[0] in ("rax", "eax")), None)
+        reg = win[j].op_str.split(", ")[1] if j is not None and win[j].mnemonic == "mov" else None
+        load = next((i for i in range(j - 1, -1, -1) if win[i].op_str.split(",")[0] == reg), None) if reg else None
+        if load is None or win[load].op_str != f"{reg}, qword ptr [rbp + {slot}]":
+            raise Refused(f"gif_picker_new does not return its first argument at {ins[k].address:#x}")
+        body = win[max(0, load - 4):j]
+        sizes = [int(x.op_str.split(", ")[1], 16) for x in body
+                 if x.mnemonic == "mov" and re.fullmatch(r"(r8d|ecx), 0x[0-9a-f]+", x.op_str)]
+        memcpy = any(x.op_str == f"rcx, {reg}" for x in body) and any(x.mnemonic == "call" for x in body)
+        movs = any(x.op_str == f"rdi, {reg}" for x in body) and any(x.mnemonic == "rep movsb" for x in body)
+        if len(sizes) != 1 or not (memcpy or movs):
+            raise Refused(f"gif_picker_new does not copy the picker out at {ins[k].address:#x}")
+        if sizes[0] < size:
+            raise Refused(f"gif_picker_new copies {sizes[0]:#x} bytes, less than the view at {size - 2:#x}")
 
 
 def _char_count_host_callers(img, path=None):
