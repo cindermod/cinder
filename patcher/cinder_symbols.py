@@ -268,6 +268,11 @@ GROUPS = [
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("gif_picker_new", "w", ""),                   # betterGifPicker
+        ("gif_picker_view_store", "w", ""),            # an instruction, not a function
+        ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_view_store", "w", ""),               # an instruction, not a function
+        ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles
         ("profile_roles_section", "wm", ""),
@@ -288,6 +293,12 @@ GROUPS = [
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
+        ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
+        ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
+        ("masked_link_download_warning", "w", ""),     # alwaysTrust
+        ("masked_link_download_ret", "w", ""),         # a return address, not a function
+        ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
     ]),
     ("Detections (patcher only): must stay a constant false", [
