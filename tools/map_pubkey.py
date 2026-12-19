@@ -1,6 +1,6 @@
 """The Ed25519 public key (base64, 32 bytes) that signs Cinder's prebuilt patch maps.
 
-Empty until the signing key is made: the private key never goes in the repo (CI reads it from the
-CINDER_MAP_SIGNING_KEY secret). See docs/patch-maps.md.
+The private half never goes in the repo: it is kept where maps are signed, and CI reads it
+from the CINDER_MAP_SIGNING_KEY secret. See docs/patch-maps.md.
 """
-PUBLIC_KEY = ""
+PUBLIC_KEY = "JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY="

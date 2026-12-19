@@ -251,7 +251,7 @@ def test_sign_and_verify_signature():
             else:
                 os.environ[pm.KEY_ENV] = old
         assert pm.check_signature(json.load(open(path)), pub)
-        assert pm.main(["verify-signature", path]) == 2       # tools/map_pubkey.py is empty for now
+        assert pm.main(["verify-signature", path]) == 1       # tools/map_pubkey.py's key didn't sign it
         write(os.path.join(d, "short.b64"), __import__("base64").b64encode(b"short"))
         for bad in (os.path.join(d, "short.b64"), os.path.join(d, "empty")):
             write(os.path.join(d, "empty"), b"")
@@ -260,6 +260,26 @@ def test_sign_and_verify_signature():
                 assert False, bad
             except ValueError:
                 pass
+
+
+def test_real_public_key():
+    """map_pubkey.PUBLIC_KEY is a 32-byte key, and verify-signature uses it by default: a map signed with
+    any other key is refused."""
+    import base64
+    import pytest
+    nacl_signing = pytest.importorskip("nacl.signing")
+    import map_pubkey
+    assert len(base64.b64decode(map_pubkey.PUBLIC_KEY, validate=True)) == 32
+    seed = bytes(nacl_signing.SigningKey.generate())
+    assert pm.public_key_of(seed) != map_pubkey.PUBLIC_KEY
+    with tempfile.TemporaryDirectory() as d:
+        patched_folder(d)
+        signed = pm.sign_map(pm.build_map(d, "win", "x64", "stable", "0.36.0"), seed)
+        path = os.path.join(d, "map.json")
+        write(path, json.dumps(signed).encode())
+        assert pm.main(["verify-signature", path, "--pubkey", pm.public_key_of(seed)]) == 0
+        assert pm.main(["verify-signature", path]) == 1
+        assert not pm.check_signature(signed, map_pubkey.PUBLIC_KEY)
 
 
 if __name__ == "__main__":
