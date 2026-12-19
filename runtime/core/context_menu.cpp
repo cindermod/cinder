@@ -417,11 +417,15 @@ void learn(uint8_t* out, uint8_t kind) {
         if (!g_layout_ok) return;
     }
     char id[24];
+    // Off for good: without g_items_seen < 0 the next item would run discover() again and could
+    // turn the patches back on with a layout this item just disproved.
     if (!read_inline_id(out, id)) {
+        g_items_seen = -1000000;
         if (g_layout_ok.exchange(false)) vp_log("menu: item id of kind %u is not an inline SmolStr, menu patches off", kind);
         return;
     }
     if (out[kLabel] != kSmolStatic) {
+        g_items_seen = -1000000;
         if (g_layout_ok.exchange(false)) vp_log("menu: label of kind %u (%s) is not a static SmolStr, menu patches off", kind, id);
         return;
     }
@@ -718,7 +722,9 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 bool context_menu_layout_known() { return kLabel && kId; }
 
 void context_menu_note_item_size(size_t size) {
-    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : 0;
+    // 2.0.101989 (0x220): the template's tail moved 8 bytes on, the flag's `mov word [item+0x1e3], 0`
+    // with it (+0x20 in the item: 0x203).
+    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : size == 0x220 ? 0x203 : 0;
     g_disabled_by_size = off;
     if (!off) vp_log("menu: item size %#zx unknown, disabled items keep the normal style", size);
 }
