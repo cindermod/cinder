@@ -680,6 +680,8 @@ export const ChannelStore = {
     getDMChannelFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid)),
     getSortedPrivateChannels: () => [...channels.values()].filter(c => c.type === 1 || c.type === 3),
     getMutableGuildChannelsForGuild: gid => Object.fromEntries([...channels.values()].filter(c => c.guild_id === gid).map(c => [c.id, c])),
+    // Every server channel (Discord's getMutableGuildChannels): one pass, for a scan of all servers.
+    getMutableGuildChannels: () => Object.fromEntries([...channels.values()].filter(c => c.guild_id).map(c => [c.id, c])),
 };
 
 export const GuildStore = {
