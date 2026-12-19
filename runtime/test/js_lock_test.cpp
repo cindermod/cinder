@@ -1,7 +1,7 @@
 // core/js_lock.h: the JS thread runs a burst of jobs while Phoenix's gateway thread waits for the
 // JS lock to rewrite a frame. The gateway must get the lock within the wait it is given (a dropped
 // or rewritten type: its 100 ms run budget), not after the whole burst; a wait that runs out must
-// end close to its limit and report the time it waited. Built and run by test/js_lock_test.sh.
+// end close to its limit and report the time it waited; READY waits without a bound. Built and run by test/js_lock_test.sh.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -94,6 +94,25 @@ int main() {
         CHECK(lock.waiting() == 0);
         done = true;
         holder.join();
+    }
+
+    // READY waits for the lock however long JS holds it (the plugins starting one by one at startup,
+    // longer than READY's 2 s run budget): it is never passed on without its rewrite.
+    {
+        JsLock lock;
+        std::atomic<bool> held{false};
+        std::thread starting([&] {
+            std::lock_guard<JsLock> lk(lock);
+            held = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(kGatewayReadyBudgetMs + 500));
+        });
+        while (!held) std::this_thread::yield();
+        uint32_t waited = 0;
+        bool ok = lock.lock_for(js_gateway_wait_ms(true, true), &waited);
+        printf("READY: %s after %.0f ms\n", ok ? "took the lock" : "gave up", waited / 1000.0);
+        CHECK(ok);
+        if (ok) lock.unlock();
+        starting.join();
     }
 
     // The lock stays recursive: a thread that holds it gets it again at once.
