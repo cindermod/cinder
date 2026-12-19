@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
@@ -387,6 +388,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
     loading_quotes_install();
+    asset_overrides_install();   // before the first frame draws Phoenix's icons
 }
 #endif
 
