@@ -3022,6 +3022,32 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
     return true;
 }
 
+// Like native_page_wrap (the element stays in the flow, in a plain column the size of its content),
+// plus a marker: a Div absolutely positioned at the wrapper's top left (inset top 0, left 0),
+// exactly `size` x `size`, added after the element. Absolute, it takes no place in the layout, and
+// its explicit size makes its hitbox a known one; it does not occlude, so the element keeps its own
+// hover and clicks. `decorate` gets the marker.
+bool native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !any || !decorate) return false;
+    DivBuf d, t, o;
+    column(o, 0);
+    uint8_t* oi = *(uint8_t**)(o.b + 8);
+    uint8_t* S = oi ? *(uint8_t**)(oi + kStyleBox) : nullptr;
+    if (!S) return false;   // before `any` is taken
+    column(d, 0);
+    fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
+    auto len = [&](size_t off, float v) { uint32_t tag = 0; memcpy(S + off, &tag, 4); memcpy(S + off + 4, &v, 4); };
+    S[kPosition] = 1;
+    len(kInset, 0);        // top
+    len(kInset + 24, 0);   // left
+    len(kWidth, size);
+    len(kHeight, size);
+    decorate(o.b, ctx);
+    add_div(t, o);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return true;
+}
+
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
 void* native_alloc(size_t align, size_t size) {
     if (!g_ready) return nullptr;
