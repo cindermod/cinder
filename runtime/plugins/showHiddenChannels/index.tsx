@@ -11,10 +11,13 @@
  * Discord sends every channel of a guild, including the ones you cannot see. Vencord patches the
  * client's permission checks; here each hidden channel gets a local overwrite letting you view it
  * (Phoenix only, nothing is sent to Discord), so it shows in the channel list. Opening one shows
- * no messages: Discord still refuses to send them.
+ * no messages: Discord still refuses to send them. Phoenix would act on the overwrite (join the
+ * voice channel on a click, send typing, messages and acks, fetch messages); those requests are
+ * changed or blocked here, so nothing goes to Discord for a hidden channel (gatewaySend, httpBlock).
  *
  * Turning the plugin (or a setting) on or off needs no restart: the hidden channels are handed to
- * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches.
+ * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches. A batch holds
+ * channel ids; each update is made when its batch goes, and a newer Discord event drops it.
  *
  * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
@@ -28,14 +31,21 @@ import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
 
 // Vencord's values, so a Vencord settings import carries the choice over.
 const enum ChannelFilter { All, VoiceChannels, VoiceChannelsWithUsers }
 const enum ShowMode { LockIcon, HiddenIconWithMutedStyle }
 
-// Changing a setting hands the hidden channels to Phoenix again with it applied.
-const reapplyOnChange = () => { if (running) reapply(); };
+// Changing a setting hands the hidden channels to Phoenix again with it applied, once the changes
+// stop for SETTLE_MS (the native settings page saves the prefix on every key).
+const SETTLE_MS = 600;
+let reapplyTimer: any;
+const reapplyOnChange = () => {
+    if (!running) return;
+    if (reapplyTimer) clearTimeout(reapplyTimer);
+    reapplyTimer = setTimeout(() => { reapplyTimer = undefined; if (running) reapply(); }, SETTLE_MS);
+};
 
 export const settings = definePluginSettings({
     channelFilter: {
@@ -121,16 +131,17 @@ export const hidden = new Map<string, any>();
 let running = false;
 let idleAt = 0;   // when the CHANNEL_UPDATEs handed out last have all gone
 
-// Gives `channel` the overwrite (in place); true if it was hidden and wanted. Keeps the original.
-function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUsers: (id: string) => boolean) {
+// Whether `channel` is one to reveal: hidden from you and wanted by the filter.
+function isHiddenFor(channel: any, guild: any, me: string, myRoles: string[], hasUsers: (id: string) => boolean) {
     if (!channel?.id || THREAD_TYPES.has(channel.type)) return false;
     if (channel.type === CATEGORY && settings.store.channelFilter !== ChannelFilter.All) return false;
-    if (canView(channel, guild, me, myRoles) || !wanted(channel, hasUsers)) {
-        hidden.delete(channel.id);   // visible now (or no longer wanted): Discord's own data stands
-        return false;
-    }
+    return !canView(channel, guild, me, myRoles) && wanted(channel, hasUsers);
+}
+
+// Gives `channel` (Discord's data, changed in place) the overwrite and the prefix; keeps the original.
+function addOverwrite(channel: any, guildId: string, me: string) {
     const original = clone(channel);
-    original.guild_id ??= guild.id;   // a GUILD_CREATE's channels carry none; a CHANNEL_UPDATE needs it
+    original.guild_id ??= guildId;   // a GUILD_CREATE's channels carry none; a CHANNEL_UPDATE needs it
     original.permission_overwrites ??= [];   // handed back, it must replace the overwrite in Cinder's stores too
     const ows = channel.permission_overwrites ??= [];
     const mine = ows.find((o: any) => o.type === 1 && o.id === me);
@@ -143,6 +154,17 @@ function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUser
     const prefix = prefixFor(channel);
     if (prefix && typeof channel.name === "string" && !channel.name.startsWith(prefix)) channel.name = prefix + channel.name;
     hidden.set(channel.id, original);
+}
+
+// Gives `channel` the overwrite (in place); true if it was hidden and wanted. Keeps the original.
+function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUsers: (id: string) => boolean) {
+    if (!channel?.id || THREAD_TYPES.has(channel.type)) return false;
+    if (channel.type === CATEGORY && settings.store.channelFilter !== ChannelFilter.All) return false;
+    if (!isHiddenFor(channel, guild, me, myRoles, hasUsers)) {
+        hidden.delete(channel.id);   // visible now (or no longer wanted): Discord's own data stands
+        return false;
+    }
+    addOverwrite(channel, guild.id, me);
     return true;
 }
 
@@ -164,6 +186,15 @@ function revealGuild(g: any, me: string, myRoles: string[]) {
 
 const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
 
+// Which of a guild's channels have someone connected, from the stores.
+function storeHasUsers(guildId: string) {
+    let ids: Set<string> | undefined;
+    return (id: string) => {
+        ids ??= new Set(Object.values(VoiceStateStore.getVoiceStates(guildId)).map((v: any) => v?.channelId).filter(Boolean));
+        return ids.has(id);
+    };
+}
+
 // A channel record from Cinder's ChannelStore as Discord sends it (no helpers, no Cinder fields).
 function rawChannel(ch: any) {
     const out: any = {};
@@ -171,71 +202,134 @@ function rawChannel(ch: any) {
     return clone(out);
 }
 
-// CHANNEL_UPDATEs not handed to Phoenix yet. Every batch's timer is set when the batch is made:
-// after stop() only timers stop() itself sets still run, and they can set no further ones.
-type Batch = { frames: any[]; restore: boolean; sent: boolean; };
-let outbox: Batch[] = [];
+// CHANNEL_UPDATEs not handed to Phoenix yet, by channel id. A batch holds ids only: each frame is
+// looked up when its batch goes. A newer event for the channel (the gateway handlers below) drops
+// it, and so does any change to the channel's overwrites in Cinder's stores since it was queued
+// (Discord's own update while the plugin is off, which no handler sees) or the channel's deletion.
+// Every batch's timer is set when the batch is made: after stop() only timers stop() itself sets
+// still run, and they can set no further ones.
+type Pending = { frame: any; restore: boolean; guild: string; expect: string; };
+const pending = new Map<string, Pending>();
+type Batch = { ids: string[]; sent: boolean; };
+let batches: Batch[] = [];
+const owsKey = (c: any) => JSON.stringify(c?.permission_overwrites ?? []);
 
-// Hands Phoenix CHANNEL_UPDATEs, BATCH per tick; the first batch right away.
-function send(frames: any[], restore: boolean) {
-    if (!frames.length) return;
-    console.info(`ShowHiddenChannels: ${restore ? "hiding" : "showing"} ${frames.length} hidden channel(s)`);
-    for (let i = 0; i < frames.length; i += BATCH) {
-        const b: Batch = { frames: frames.slice(i, i + BATCH), restore, sent: false };
-        const go = () => {
-            if (b.sent) return;
-            b.sent = true;
-            outbox = outbox.filter(x => x !== b);
-            for (const d of b.frames) FluxDispatcher.dispatch({ type: "CHANNEL_UPDATE", d });
-        };
-        outbox.push(b);
-        if (i === 0) go();
-        else setTimeout(go, (i / BATCH) * BATCH_MS);
+function go(b: Batch) {
+    if (b.sent) return;
+    b.sent = true;
+    batches = batches.filter(x => x !== b);
+    for (const id of b.ids) {
+        const p = pending.get(id);
+        if (!p) continue;
+        pending.delete(id);
+        const cur = ChannelStore.getChannel(id);
+        if (!cur || owsKey(cur) !== p.expect) {   // deleted, or changed since it was queued
+            if (!p.restore) hidden.delete(id);
+            continue;
+        }
+        FluxDispatcher.dispatch({ type: "CHANNEL_UPDATE", d: p.frame });
     }
-    idleAt = Math.max(idleAt, now() + Math.floor((frames.length - 1) / BATCH) * BATCH_MS);
+    // The last one: rows Phoenix built while JS was busy (they got no name from the plugin) are
+    // asked again.
+    if (!batches.length) requestRedraw();
 }
 
-// Every hidden channel Cinder's stores know, revealed (the plugin turned on after login).
+// Hands the queued ids to Phoenix BATCH per tick, after what is already waiting; right away if
+// nothing is.
+function schedule(ids: string[]) {
+    if (!ids.length) return;
+    const t = now();
+    const start = idleAt > t ? idleAt - t + BATCH_MS : 0;
+    const made: Batch[] = [];
+    for (let i = 0; i < ids.length; i += BATCH) made.push({ ids: ids.slice(i, i + BATCH), sent: false });
+    batches.push(...made);   // all of them first: go() redraws when none is left
+    made.forEach((b, n) => {
+        const at = start + n * BATCH_MS;
+        if (at === 0) go(b);
+        else setTimeout(() => go(b), at);
+    });
+    idleAt = t + start + Math.floor((ids.length - 1) / BATCH) * BATCH_MS;
+}
+
+function queue(frames: any[], restore: boolean) {
+    for (const d of frames) pending.set(d.id, { frame: d, restore, guild: d.guild_id, expect: owsKey(ChannelStore.getChannel(d.id)) });
+    schedule(frames.map(d => d.id));
+}
+
+// Drops what is queued for these channels (a newer event for them came).
+function unqueue(match: (id: string, p: Pending) => boolean) {
+    for (const [id, p] of [...pending]) if (match(id, p)) pending.delete(id);
+}
+
+// Every hidden channel Cinder's stores know, revealed (the plugin turned on after login). One pass
+// over the stores' channels, a slice per tick (SCAN_MS or SCAN_MAX channels); a channel is copied
+// only once it is known to be hidden.
+const SCAN_MS = 8, SCAN_MAX = 1500;
+let scan = 0;   // the current pass; a newer one, a reapply or a stop ends the one before
 function revealAll() {
     const me = UserStore.getCurrentUser()?.id;
     if (!me || !running) return;
-    const frames: any[] = [];
-    for (const g of Object.values(GuildStore.getGuilds()) as any[]) {
-        const info = guildInfo(g);
-        const roles = rolesFromStore(g.id, me);
-        const states = VoiceStateStore.getVoiceStates(g.id);
-        const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
-        for (const ch of Object.values(ChannelStore.getMutableGuildChannelsForGuild(g.id)) as any[]) {
-            if (hidden.has(ch.id)) continue;
+    const pass = ++scan;
+    const list = Object.values(ChannelStore.getMutableGuildChannels()) as any[];
+    const guilds = new Map<string, any>();
+    let i = 0, count = 0;
+    const step = () => {
+        if (pass !== scan || !running) return;
+        const t = now(), frames: any[] = [];
+        for (let n = 0; i < list.length && n < SCAN_MAX && now() - t < SCAN_MS; n++) {
+            const ch = list[i++];
+            const gid = ch?.guild_id;
+            if (!gid || hidden.has(ch.id) || pending.has(ch.id)) continue;
+            let g = guilds.get(gid);
+            if (g === undefined) {
+                const rec = GuildStore.getGuild(gid);
+                g = rec ? { info: guildInfo(rec), roles: rolesFromStore(gid, me), hasUsers: storeHasUsers(gid) } : null;
+                guilds.set(gid, g);
+            }
+            if (!g || !isHiddenFor(ch, g.info, me, g.roles, g.hasUsers)) continue;
             const d = rawChannel(ch);
-            d.guild_id ??= g.id;
-            if (reveal(d, info, me, roles, hasUsers)) frames.push(d);
+            d.guild_id ??= gid;
+            addOverwrite(d, gid, me);
+            frames.push(d);
         }
-    }
-    send(frames, false);
-    requestRedraw();
+        count += frames.length;
+        queue(frames, false);
+        if (i < list.length) setTimeout(step, 0);
+        else if (count) console.info(`ShowHiddenChannels: showing ${count} hidden channel(s)`);
+    };
+    step();
 }
 
-// Every revealed channel handed back as Discord sent it. On stop() also the hand-backs still
-// waiting (their timers go with the stop): sent again from here. Reveals still waiting are dropped
-// (their channels are handed back anyway, which changes nothing).
+// Every revealed channel handed back as Discord sent it; reveals still waiting are dropped (Phoenix
+// still has Discord's data for those). On stop() also the hand-backs still waiting (their timers go
+// with the stop): scheduled again from here.
 function restoreAll(stopping = false) {
-    const frames = stopping ? outbox.filter(b => b.restore && !b.sent).flatMap(b => b.frames) : [];
-    if (stopping) {
-        for (const b of outbox) b.sent = true;
-        outbox = [];
-    }
-    frames.push(...hidden.values());
+    scan++;
+    const dropped = new Set<string>();
+    for (const [id, p] of [...pending]) if (!p.restore) { pending.delete(id); dropped.add(id); }
+    const frames = [...hidden.values()].filter(c => !dropped.has(c.id));
     hidden.clear();
-    send(frames, true);
-    requestRedraw();
+    for (const d of frames) pending.set(d.id, { frame: d, restore: true, guild: d.guild_id, expect: owsKey(ChannelStore.getChannel(d.id)) });
+    let ids = frames.map(d => d.id);
+    if (stopping) {
+        const waiting = [...pending.keys()].filter(id => !ids.includes(id));
+        ids = [...waiting, ...ids];
+        for (const b of batches) b.sent = true;
+        batches = [];
+        idleAt = 0;
+    }
+    if (ids.length) console.info(`ShowHiddenChannels: hiding ${ids.length} hidden channel(s)`);
+    schedule(ids);
 }
 
 // Settings changed: back to Discord's data, then revealed again once those updates have gone.
+let revealTimer: any;
 function reapply() {
     restoreAll();
+    if (revealTimer) clearTimeout(revealTimer);
+    revealTimer = undefined;
     const wait = Math.max(0, idleAt - now());
-    if (wait) setTimeout(revealAll, wait + BATCH_MS);
+    if (wait) revealTimer = setTimeout(() => { revealTimer = undefined; revealAll(); }, wait + BATCH_MS);
     else revealAll();
 }
 
@@ -373,6 +467,8 @@ function Details({ c }: { c: any; }) {
 let lockKey: string | undefined;
 
 export function openLockScreen(channelId: string) {
+    const key = `shc-lock-${channelId}`;
+    if (lockKey === key) return;   // already showing it
     if (lockKey) closeModal(lockKey);
     lockKey = openModal(props => {
         // Drawn from the stores each time: who is connected stays current.
@@ -386,8 +482,11 @@ export function openLockScreen(channelId: string) {
                 </div>
             </Modal>
         );
-    }, { modalKey: `shc-lock-${channelId}`, onCloseCallback: () => { lockKey = undefined; } });
+    }, { modalKey: key, onCloseCallback: () => { if (lockKey === key) lockKey = undefined; } });
 }
+
+const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
+const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
 // The lock screen opens once per selection of a hidden channel.
 let selected = { id: null as string | null, at: 0, opened: false };
@@ -405,10 +504,11 @@ export default definePlugin({
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
         selected = { id: null, at: 0, opened: false };
+        reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
         // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
         // before) must finish first.
         const wait = Math.max(0, idleAt - now());
-        if (wait) setTimeout(revealAll, wait + BATCH_MS);
+        if (wait) revealTimer = setTimeout(() => { revealTimer = undefined; revealAll(); }, wait + BATCH_MS);
         else revealAll();
     },
 
@@ -423,6 +523,8 @@ export default definePlugin({
             const me = d?.user?.id;
             if (!me) return;
             hidden.clear();   // a new session: Phoenix gets all channels afresh
+            pending.clear();
+            scan++;
             let any = false;
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
@@ -435,7 +537,43 @@ export default definePlugin({
         INITIAL_GUILD(d: any) { return this.onGuild(d); },
         CHANNEL_CREATE(d: any) { return this.onChannel(d); },
         CHANNEL_UPDATE(d: any) { return this.onChannel(d); },
-        CHANNEL_DELETE(d: any) { hidden.delete(d?.id); },
+        CHANNEL_DELETE(d: any) { hidden.delete(d?.id); pending.delete(d?.id); },
+        GUILD_DELETE(d: any) {
+            if (!d?.id || d.unavailable) return;   // an outage: the guild comes back with a GUILD_CREATE
+            for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
+            unqueue((_, p) => p.guild === d.id);
+        },
+    },
+
+    // Nothing is sent to Discord for a hidden channel. A click on a hidden voice or stage channel's
+    // row would join it: the request goes back to the channel you are in (or none). One an admin
+    // moved you into is the one you are in, so it stays.
+    gatewaySend: {
+        VOICE_STATE_UPDATE(d: any) {
+            const id = d?.channel_id;
+            if (!id || !hidden.has(id)) return;
+            const cur = SelectedChannelStore.getVoiceChannelId() ?? null;
+            if (cur === id) return;
+            console.info("ShowHiddenChannels: not joining a hidden voice channel");
+            const ch = cur && ChannelStore.getChannel(cur);
+            return { ...d, channel_id: cur, guild_id: ch ? ch.guild_id ?? null : d.guild_id };   // a call: no guild
+        },
+    },
+
+    // Typing, sending, acking and new forum posts in a hidden channel, and (as Vencord) fetching its
+    // messages. A blocked request is never started: Phoenix waits on it. One fetch still goes out:
+    // that of the channel just selected while the plugin didn't know it as hidden yet (no lock
+    // screen from the select), whose refusal opens the lock screen (httpResponse below).
+    httpBlock: {
+        "GET /channels/:id/messages"({ path }: { path: string; }) {
+            const id = channelOf(path);
+            if (!id || !hidden.has(id)) return false;
+            return !(id === selected.id && !selected.opened && now() - selected.at <= SELECT_WINDOW_MS);
+        },
+        "POST /channels/:id/messages": ({ path }: { path: string; }) => inHidden(path),
+        "POST /channels/:id/typing": ({ path }: { path: string; }) => inHidden(path),
+        "POST /channels/:id/messages/:id/ack": ({ path }: { path: string; }) => inHidden(path),
+        "POST /channels/:id/threads": ({ path }: { path: string; }) => inHidden(path),
     },
 
     onGuild(d: any) {
@@ -444,6 +582,7 @@ export default definePlugin({
         const self = (d.members ?? []).find((m: any) => m.user?.id === me);
         // The guild's channels come afresh: what was revealed before is replaced.
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
+        unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
         if (!revealGuild(d, me, self?.roles ?? rolesFromStore(d.id, me))) return;
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in ${d.id}`);
@@ -451,6 +590,7 @@ export default definePlugin({
     },
 
     onChannel(d: any) {
+        if (d?.id) pending.delete(d.id);   // Discord's newer data replaces what was queued
         const me = UserStore.getCurrentUser()?.id;
         const g = d?.guild_id && GuildStore.getGuild(d.guild_id);
         if (!me || !g) return;

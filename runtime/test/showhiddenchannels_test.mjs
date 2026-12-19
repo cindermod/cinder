@@ -1,8 +1,9 @@
 // Node test: ShowHiddenChannels. Hidden channels get a local VIEW_CHANNEL overwrite in READY,
 // GUILD_CREATE and CHANNEL_* (the filter applied); the name gets the lock icon in the channel list
 // where Cinder draws plugin names there, else a "🔒 " prefix; turning the plugin off and on (and
-// changing a setting) hands the channels to Phoenix again as CHANNEL_UPDATEs, 50 per tick, with no
-// restart; the lock screen modal opens once per selection of a hidden channel, after a refused
+// changing a setting, once the changes settle) hands the channels to Phoenix again as
+// CHANNEL_UPDATEs, 50 per tick, with no restart; queued updates are looked up when they go, so a
+// newer Discord event wins; nothing is sent to Discord for a hidden channel; the lock screen modal opens once per selection of a hidden channel, after a refused
 // message fetch only right after a select, and from the channel menu.
 // Run: node runtime/test/showhiddenchannels_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
@@ -13,7 +14,10 @@ const uiSlots = new Map();
 let now = 1000;
 let rows = 3;   // __native.channelListRows(): voice and text rows
 let enabled = true;
+let redraws = 0;
+const closed = [];
 const C = bootCinder({
+    requestRedraw: () => { redraws++; },
     now: () => now, pluginEnabled: name => name !== "ShowHiddenChannels" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },
@@ -21,13 +25,14 @@ const C = bootCinder({
     channelListRows: () => rows,
     iconMarker: (path, svg) => `[${path || "svg"}]`,
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    modalOpen: () => true, modalClose: () => true,
+    modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
 });
 const [{ default: Plugin, settings, formatDuration }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); C.tick?.(); };
 const advance = async ms => { now += ms; await settle(); };
+const drain = async () => { for (let i = 0; i < 30; i++) await advance(50); };
 const gw = (t, d) => {
     const frame = JSON.stringify({ op: 0, t, d });
     const r = C.intercept(t, frame);
@@ -105,19 +110,27 @@ check("start: the icon is back", C.channelListName("200", "staff"), "[icons/Lock
 // ---- a setting changes: back to Discord's data, then revealed again with it
 injected.length = 0;
 settings.store.channelFilter = 1;   // voice channels only
-await settle();
+await advance(600);
 const ups = injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, !!mine(f.d)]);
 check("filter change: all handed back, then only voice revealed", ups, [["200", false], ["300", false], ["400", false], ["500", false], ["300", true]]);
 check("filter change: text channel no longer marked", C.channelListName("200", "staff"), "");
 settings.store.channelFilter = 0;
-await settle();
+await advance(600);
 injected.length = 0;
+settings.store.namePrefix = "[";
+await advance(100);
+settings.store.namePrefix = "[h";
+await advance(100);
+check("prefix typed: nothing handed back while the changes go on", injected.length, 0);
 settings.store.namePrefix = "[h] ";
-await settle();
+await advance(599);
+check("...nor just before they settle", injected.length, 0);
+await advance(1);
 const named = injected.filter(f => f.t === "CHANNEL_UPDATE" && mine(f.d)).map(f => f.d.name);
 check("prefix set: added on top of the icon", named, ["[h] staff", "[h] staff-vc", "[h] Secret", "[h] secret-chat"]);
+check("prefix set: one hand-back and one reveal for the three changes", injected.length, 8);
 settings.store.namePrefix = "";
-await settle();
+await advance(600);
 
 // ---- many channels: 50 per tick, the next ones later
 const many = Array.from({ length: 120 }, (_, i) => ({ id: String(1000 + i), type: 0, name: `c${i}`, permission_overwrites: [hide] }));
@@ -138,7 +151,8 @@ check("then the rest", injected.length, 124);
 // stop sends them (and nothing is revealed again).
 injected.length = 0;
 settings.store.namePrefix = "x ";
-check("setting change: first hand-back batch right away", injected.length, 50);
+await advance(600);
+check("setting change, settled: first hand-back batch right away", injected.length, 50);
 enabled = false;
 C.syncOne("ShowHiddenChannels");
 await advance(50); await advance(50); await advance(50); await advance(200);
@@ -153,6 +167,70 @@ enabled = true;
 C.syncOne("ShowHiddenChannels");
 await advance(50); await advance(50);
 check("on again: all 124 revealed", new Set(injected.filter(f => mine(f.d)).map(f => f.d.id)).size, 124);
+
+// ---- a newer Discord event while updates wait: it wins, no queued frame goes over it
+await advance(500);
+injected.length = 0;
+settings.store.namePrefix = "y ";
+await advance(600);   // the hand-back starts: 50 now, the rest in two ticks
+check("hand-back started", injected.length, 50);
+gw("CHANNEL_UPDATE", { ...many[110], guild_id: G, topic: "fresh" });
+gw("CHANNEL_UPDATE", { ...many[115], guild_id: G, permission_overwrites: [] });   // access granted
+await drain();
+check("newer update during the hand-back: Discord's topic kept, still revealed",
+    [ChannelStore.getChannel("1110").topic, mine(ChannelStore.getChannel("1110"))?.allow], ["fresh", VIEW]);
+check("...and no queued frame for it went out", injected.filter(f => f.d.id === "1110").length, 0);
+check("access granted during the hand-back: Discord's data stands",
+    [mine(ChannelStore.getChannel("1115")), C.channelListName("1115", "c115")], [null, ""]);
+check("the others handed back and revealed again", new Set(injected.filter(f => mine(f.d)).map(f => f.d.id)).size, 122);
+settings.store.namePrefix = "";
+await advance(600); await drain();
+
+// Stopped, then a channel deleted (the plugin's handlers are off) while its hand-back waits.
+injected.length = 0;
+enabled = false;
+redraws = 0;
+C.syncOne("ShowHiddenChannels");
+check("stop: first hand-back batch right away", injected.length, 50);
+check("no redraw while batches wait", redraws, 0);
+gw("CHANNEL_DELETE", { id: "1119", guild_id: G, type: 0 });
+await advance(50); await advance(50);
+check("deleted during the hand-back: no update for it", injected.some(f => f.d.id === "1119"), false);
+check("...nor back in the stores", ChannelStore.getChannel("1119"), undefined);
+check("the others handed back", injected.length, 122);
+check("redraw once the last batch went", redraws, 1);
+
+// Leaving a server: its channels are forgotten (nothing handed back for them later).
+enabled = true;
+C.syncOne("ShowHiddenChannels");
+await advance(50); await advance(50); await advance(50);
+gw("GUILD_CREATE", { ...guild(), id: "2", channels: [{ id: "2200", type: 0, name: "g2-staff", guild_id: "2", permission_overwrites: [{ ...hide, id: "2" }] }], roles: [{ id: "2", permissions: VIEW }] });
+check("second server: hidden channel revealed", C.channelListName("2200", "g2-staff"), "[icons/Lock.svg] g2-staff");
+gw("GUILD_DELETE", { id: "2" });
+check("left the server: no longer marked", C.channelListName("2200", "g2-staff"), "");
+injected.length = 0;
+enabled = false;
+C.syncOne("ShowHiddenChannels");
+await advance(50); await advance(50); await advance(50);
+check("stop after leaving: nothing handed back for that server", injected.some(f => f.d.guild_id === "2"), false);
+enabled = true;
+C.syncOne("ShowHiddenChannels");
+await advance(50); await advance(50); await advance(50);
+
+// ---- the store scan: a slice per tick
+enabled = false;
+C.syncOne("ShowHiddenChannels");
+await advance(500);
+const lots = Array.from({ length: 1600 }, (_, i) => ({ id: String(5000 + i), type: 0, name: `v${i}`, permission_overwrites: i >= 1590 ? [{ ...hide, id: "3" }] : [] }));
+gw("GUILD_CREATE", { ...guild(), id: "3", channels: lots, roles: [{ id: "3", permissions: VIEW }] });
+injected.length = 0;
+enabled = true;
+C.syncOne("ShowHiddenChannels");
+check("start: channels past the first slice not looked at yet", C.channelListName("6595", "v1595"), "");
+await advance(0);
+check("next tick: the rest of the scan", C.channelListName("6595", "v1595"), "[icons/Lock.svg] v1595");
+await drain();
+check("...and revealed", injected.filter(f => f.d.guild_id === "3" && mine(f.d)).length, 10);
 
 // ---- the lock screen
 const modal = () => [...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([k]) => k).pop();
@@ -224,6 +302,61 @@ check("menu item opens the lock screen", modal(), "modal:shc-lock-300");
 gw("VOICE_STATE_UPDATE", { user_id: "77", channel_id: "300", guild_id: G, session_id: "s", member: { user: { id: "77", username: "vcuser" }, nick: "Voicey", roles: [] } });
 await advance(500);
 check("voice lock screen: who is connected, by nick", ["Connected - 1", "Voicey"].every(s => modalText().includes(s)), true);
+
+// ---- nothing is sent to Discord for a hidden channel
+const join = channel_id => { const r = C.intercept("send:4", JSON.stringify({ op: 4, d: { guild_id: G, channel_id, self_mute: true, self_deaf: false } })); return r ? JSON.parse(r).d : "same"; };
+check("joining a hidden voice channel: sent as staying out of voice", [join("300").channel_id, join("300").self_mute], [null, true]);
+check("joining a visible channel: unchanged", join("100"), "same");
+check("leaving voice: unchanged", join(null), "same");
+gw("CHANNEL_CREATE", { id: "700", type: 2, name: "lounge", guild_id: G, permission_overwrites: [] });
+gw("VOICE_STATE_UPDATE", { user_id: ME, channel_id: "700", guild_id: G, session_id: "s1" });
+check("in voice elsewhere: the join stays in that channel", [join("300").channel_id, join("300").guild_id], ["700", G]);
+gw("VOICE_STATE_UPDATE", { user_id: ME, channel_id: "300", guild_id: G, session_id: "s1" });
+check("moved into the hidden channel by an admin: its updates go through", join("300"), "same");
+gw("VOICE_STATE_UPDATE", { user_id: ME, channel_id: null, guild_id: G, session_id: "s1" });
+
+const blocks = (route, path) => C.http("block:" + route, path, 0, "") === "BLOCK";
+check("typing, sending, acking, posting in a hidden channel: blocked", [
+    blocks("POST /channels/:id/typing", "/api/v9/channels/200/typing"),
+    blocks("POST /channels/:id/messages", "/api/v9/channels/200/messages"),
+    blocks("POST /channels/:id/messages/:id/ack", "/api/v9/channels/200/messages/9/ack"),
+    blocks("POST /channels/:id/threads", "/api/v9/channels/200/threads")], [true, true, true, true]);
+check("...in a visible channel: not", blocks("POST /channels/:id/messages", "/api/v9/channels/100/messages"), false);
+const fetchBlocked = id => blocks("GET /channels/:id/messages", `/api/v9/channels/${id}/messages?limit=50`);
+C.modalClosed("shc-lock-300");
+select("100");
+await settle();
+select("200");
+await settle();
+C.modalClosed("shc-lock-200");
+check("messages of a hidden channel (its lock screen shown): not fetched", fetchBlocked("200"), true);
+check("...of one not selected: not fetched", fetchBlocked("300"), true);
+check("...of a visible channel: fetched", fetchBlocked("100"), false);
+select("100");
+await settle();
+gw("CHANNEL_CREATE", { id: "650", type: 0, name: "racy", guild_id: G, permission_overwrites: [] });
+select("650");
+await settle();
+gw("CHANNEL_UPDATE", { id: "650", type: 0, name: "racy", guild_id: G, permission_overwrites: [hide] });
+check("selected before it was known hidden: fetched (its refusal opens the lock screen)", fetchBlocked("650"), false);
+refused("650");
+check("...refused: lock screen", modal(), "modal:shc-lock-650");
+check("...then not fetched again", fetchBlocked("650"), true);
+C.modalClosed("shc-lock-650");
+uiSlots.clear();
+
+// Another lock screen opened before the first one's close came back: turning off still closes it.
+menu("300")[0].props.action();
+menu("200")[0].props.action();
+C.modalClosed("shc-lock-300");
+closed.length = 0;
+enabled = false;
+C.syncOne("ShowHiddenChannels");
+check("off: the open lock screen is closed", closed, ["shc-lock-200"]);
+C.modalClosed("shc-lock-200");
+enabled = true;
+C.syncOne("ShowHiddenChannels");
+await advance(500);
 
 // Turned off: the lock screen closes, nothing opens.
 enabled = false;
