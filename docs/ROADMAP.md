@@ -1,6 +1,6 @@
 # Road to Cinder v1
 
-Proposal, 2026-12-18 (Cinder 0.17). Based on three read-only studies: Cinder's own feature × platform
+Proposal, 2026-12-18 (Cinder 0.17); status updated 2026-12-19 (Cinder 0.21.5). Based on three read-only studies: Cinder's own feature × platform
 audit, Vencord's API and product against Cinder's, and Sunbird (facts and ideas only, EUPL). The
 studies were shared with the team when this file was added (comms, Cinder group); numbers marked ≈ are their estimates.
 
@@ -12,7 +12,7 @@ v1 ships when these gates hold, measured, on Windows, macOS and Linux:
 | Gate | Today | v1 |
 |---|---|---|
 | Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 | ≥ 48 on every OS; any row still off says why, in the app |
-| A new Phoenix build, from download to "every locator checked" | manual, Windows-only procedure; 40–56% of symbols unresolved on each of the last two updates before fixes | one command per OS, run against every supported build; a supported build is pinned within days |
+| A new Phoenix build, from download to "every locator checked" | manual, Windows-only procedure; 40–56% of symbols unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) and its scan finds 87 of the 89 Linux symbols. | one command per OS, run against every supported build; a supported build is pinned within days |
 | What a user sees when something is off | log lines; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
 | A Vencord plugin, unedited, loads in Cinder | ≈ 92 of 188 | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
@@ -40,11 +40,16 @@ plugins. Milestones overlap; within each, items are in priority order.
 
 1. **`cinder-scan check <binary>`**: one CLI over the patcher's existing index for PE, ELF and Mach-O.
    It runs every locator for that OS, checks struct layouts, prints one report, and exits non-zero
-   on a required miss. It also has `strings`, `refs`, `callers` and `dis` subcommands, which replace
-   the 54 one-off `tools/q*.py`. Sunbird's `sigscan check` is the model.
+   on a required miss. It also has `strings`, `refs`, `callers` and `dis` subcommands. Sunbird's
+   `sigscan check` is the model.
+   *Status:* the Linux scan is being ported to Rust as `cinder-scan` (#113: 9× faster, 3.4× less
+   memory, output byte-identical to the Python scan; #117 uses it in the launcher; #125 makes it
+   multithreaded, 4.5 s → 1.5 s). That binary is the natural home for `check`. The 54 one-off
+   `tools/q*.py` are removed in #110.
 2. **Reference builds**: a manifest of supported builds per OS, with their hashes and Discord's
    public URLs, so anyone can fetch one and run `check`. `install/compat.json` already holds the
-   pins. Each Phoenix port is "green" only when `check` passes for that OS.
+   pins (all three OSes now have one). Each Phoenix port is "green" only when `check` passes for
+   that OS.
 3. **No fixed offsets that can misbehave**: move the remaining constants to patcher-read fields or
    layout checks. The two macOS constants that 2.0.101989 already broke come first
    (`gateway_mac.cpp` message tag 26, `rest_mac.cpp` RequestOpts 0x2a0). Retire the baseline gate:
@@ -53,15 +58,23 @@ plugins. Milestones overlap; within each, items are in priority order.
    with the same log text; a macro at the ≈38 log sites. Compare against the declared set
    per OS, so "Linux lacks 113 of Windows' symbols by design" is visible. Add a status command on
    Windows and macOS.
-5. **CI** (none today): `run_all`, `qjs_smoke`, `test_symbol_decls` and later `tsc` on every PR.
+5. **CI**: `run_all`, `qjs_smoke`, `test_symbol_decls` and later `tsc` on every PR.
    `check` runs on stored builds where licensing and size allow.
+   *Status:* #110 adds the first workflow: the JS, Python and installer tests, the commit-title
+   check, the Linux runtime build with every C++ test, and a second build under ASan and UBSan.
 6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
    `cinder --safe`.
+   *Status:* #93 (in review) falls back to plain Discord after a crash loop or a known-failed
+   build; plugins-off safe mode is still to do.
 
 ### M2. Platform parity (the largest block)
 
-- **Linux** (Ray's AI): the runtime is there and the finders are missing. 113 of Windows' 184
-  symbols have no Linux finder. Order by how many plugins each group unblocks:
+- **Linux** (Ray's AI): the runtime is there and the finders are missing. 115 of Windows' 186
+  symbols have no Linux finder (Linux declares 89, macOS 132). The largest gaps, by
+  `cinder_symbols.GROUPS`, are: navigation menus 27, native plugins 20, inline decorations 11,
+  notices 7, plugin element sites 6, plugin element clicks 5, REST 5, message menu 3. Navigation
+  itself works on Linux through Phoenix's discord:// handler (#98). Order by how many plugins each
+  group unblocks:
   1. message and other context menus;
   2. toasts and notices;
   3. message and member decorations, header and accessories;
@@ -75,8 +88,8 @@ plugins. Milestones overlap; within each, items are in priority order.
 - **macOS** (Inimi's AI): first, a **decision** (below) on twins versus shared files. Then port what
   is off: modals, themes, the user, channel and server menus, drafts, slash commands, clicks,
   keybinds and native plugins. About 22 found mac symbols have no consumer yet.
-- **Windows**: toasts show nothing on 2.0.101652 (PROGRESS.md); then the 2.0.101989 port, now in
-  flight.
+- **Windows**: toasts show nothing on 2.0.101652 (PROGRESS.md). The 2.0.101989 port is
+  live-tested (100 plugins load) and listed as partial in `compat.json`.
 - **Native plugins on every OS**: 12 `plugins/*/native.cpp` run on Windows only. Making that
   pipeline cross-platform is the shared capability behind 17 blocked per-plugin hooks.
 
@@ -110,7 +123,8 @@ Build on `docs/render-hooks-plan.md` and #16 (element trees); don't restart:
    improves 9.
 2. Scoped paint: the element id path, then recolour, swap or hide. 6 blocked, improves 4.
 3. Picker and autocomplete hooks (GIF, sticker, emoji, search). 5 blocked.
-4. Phoenix actions: navigate, jump to message, open settings or the image viewer.
+4. Phoenix actions: open settings or the image viewer. Navigate and jump to message are done
+   (#98, through Phoenix's discord:// handler).
 5. Overlays with hit regions (tooltips).
 6. Hover-bar buttons (`@api/MessagePopover`) and Cinder commands in Phoenix's command picker.
 
@@ -120,6 +134,7 @@ works on one OS is marked so in PROGRESS.md.
 ### M5. User trust and polish
 
 - In-app updater (decision 942ffc): check, notes, update on restart, Discord pin alongside.
+  *Status:* the design is #90; the launcher's self-update with rollback is #108 (in review).
 - Health in the UI: the Cinder page shows what's off on this build, and the plugin list marks
   plugins that can't work here, with the reason.
 - Plugin list: search on tags and search terms, New, User plugins and Favourites filters, more info.
