@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <thread>
 #include <vector>
 #include "core/js_lock.h"
@@ -113,6 +114,24 @@ int main() {
         CHECK(ok);
         if (ok) lock.unlock();
         starting.join();
+    }
+
+    // JS off (cinder.js failed): the queue is closed. What was queued is dropped and freed, and
+    // later jobs are refused, so nothing piles up with no thread to run it.
+    {
+        JsQueue q;
+        auto held = std::make_shared<int>(1);
+        CHECK(js_post(q, [held] {}));
+        js_queue_close(q);
+        int refused = 0;
+        for (int i = 0; i < 1000; i++) refused += !js_post(q, [held] {});
+        size_t left;
+        { std::lock_guard<std::mutex> lk(q.mu); left = q.jobs.size(); }
+        printf("JS off: %zu job(s) left queued, %d of 1000 later posts refused, %ld reference(s) to their data\n", left,
+               refused, (long)held.use_count());
+        CHECK(left == 0);
+        CHECK(refused == 1000);
+        CHECK(held.use_count() == 1);
     }
 
     // The lock stays recursive: a thread that holds it gets it again at once.

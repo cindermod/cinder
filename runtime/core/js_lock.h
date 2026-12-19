@@ -66,7 +66,29 @@ struct JsQueue {
     std::condition_variable cv;
     std::deque<std::function<void()>> jobs;
     bool wake = false;
+    bool closed = false;   // JS is off (cinder.js failed): no thread will ever run a job
 };
+
+// Queues a job for the JS thread. False (the job is dropped) once the queue is closed.
+inline bool js_post(JsQueue& q, std::function<void()> fn) {
+    {
+        std::lock_guard<std::mutex> lk(q.mu);
+        if (q.closed) return false;
+        q.jobs.push_back(std::move(fn));
+        q.wake = true;
+    }
+    q.cv.notify_one();
+    return true;
+}
+
+// JS is off for good: the jobs queued so far are dropped (and what they hold freed) and later ones
+// refused, so nothing piles up with no thread to run it.
+inline void js_queue_close(JsQueue& q) {
+    std::deque<std::function<void()>> dropped;
+    std::lock_guard<std::mutex> lk(q.mu);
+    q.closed = true;
+    dropped.swap(q.jobs);
+}
 
 // Runs the queued jobs one by one, each under the JS lock of its own: in_scope(job) enters JS (a
 // JsScope with the job's budget), calls job() and leaves. A job is taken from the queue only once

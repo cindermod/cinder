@@ -112,10 +112,8 @@ bool source_of(const std::string& path, std::string& out) {
     return true;
 }
 
-void post(std::function<void()> fn) {
-    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().jobs.push_back(std::move(fn)); jsq().wake = true; }
-    jsq().cv.notify_one();
-}
+// Refused (dropped) when JS is off: see js_off.
+void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
 void log_exception(const char* where) {
@@ -1135,6 +1133,27 @@ void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }
 
+// cinder.js failed: JS stays off for this session. Every entry point sees g_ctx null; the context is
+// freed with what cinder.js made before it failed, and the job queue is closed (a listener installed
+// meanwhile, or a native caller such as cinder_message_top_set, posts no more). The runtime itself is
+// kept: QuickJS asserts (aborts) in JS_FreeRuntime if any value is still referenced, and what is left
+// of it after the GC is small. Runs before the hooks and the JS thread start.
+static void js_off() {
+    {
+        std::lock_guard<JsLock> lk(g_mu);
+        JSContext* ctx = g_ctx;
+        for (auto& [promise, reason] : g_rejected) { JS_FreeValue(ctx, promise); JS_FreeValue(ctx, reason); }
+        g_rejected.clear();   // (normally empty: the scope that ran cinder.js reported them)
+        g_ctx = nullptr;
+        JS_FreeContext(ctx);
+        JS_RunGC(g_rt);
+        JSMemoryUsage u{};
+        JS_ComputeMemoryUsage(g_rt, &u);
+        vp_log("js: cinder.js failed, JS plugins off; context freed (%lld bytes left in the runtime)", (long long)u.memory_used_size);
+    }
+    js_queue_close(jsq());
+}
+
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
     g_rt = JS_NewRuntime();
@@ -1145,7 +1164,12 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JS_SetHostPromiseRejectionTracker(g_rt, on_rejection, nullptr);
     JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);
     g_ctx = JS_NewContext(g_rt);
-    if (!g_ctx) return false;
+    if (!g_ctx) {
+        JS_FreeRuntime(g_rt);   // nothing in it yet
+        g_rt = nullptr;
+        js_queue_close(jsq());
+        return false;
+    }
 
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
@@ -1167,7 +1191,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
             JS_FreeValue(g_ctx, r);
         }
     }
-    if (!core_ok) { g_ctx = nullptr; return false; }
+    if (!core_ok) { js_off(); return false; }
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
@@ -1209,7 +1233,10 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
 }
 
 void cinder_js_start() {
-    if (!g_ctx) return;
+    if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
+        js_queue_close(jsq());
+        return;
+    }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
     ui_inject_set_channel_listener([](uint64_t id) {
         std::string s = std::to_string(id);
