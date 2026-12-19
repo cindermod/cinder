@@ -39,7 +39,7 @@ jobs:
           command -v clang++ >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q clang; }
           clang++ --version | head -1
           npm ci --prefix runtime/tools
-          # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
+          # The Python scanner's packages (requirements-scan.txt: phxpatch.py's tests), pytest, brotli
           python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
       - name: JS plugin tests
         run: node runtime/test/run_all.mjs

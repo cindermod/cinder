@@ -241,7 +241,7 @@ def phoenix_release(phoenix):
         return ""
 
 
-# ------------------------------------------------------------------ the scanner's Python
+# ------------------------------------------------------------------ the system, its packages and the scanner
 
 def distro():
     """(id, ids it is like) from /etc/os-release."""
