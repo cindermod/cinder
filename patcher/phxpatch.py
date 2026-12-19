@@ -4395,8 +4395,10 @@ def sym_msg_image_link_hide(img):
     """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
     made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
     isEmbedInline(embed)`, which Vencord's ImageLink turns off). 0xf2cf090 on 2.0.101321, 0xbf9d150
-    on 2.0.101652, 0xe83e700 on 2.0.101989; three callers, each storing None (-2) as the content to
-    draw when it answers true. hide(content, content_len, embeds, embeds_len, ..) -> bool in al:
+    on 2.0.101652, 0xe83e700 on 2.0.101989. Three callers: two store None (-2) as the text to draw
+    when it answers true; the third (the reply preview's, with "[Original Message Deleted]") shows
+    its stand-in for a message without text instead of the link.
+    hide(content, content_len, embeds, embeds_len, ..) -> bool in al:
         there is exactly one embed,
         its type (a &str, "rich" when absent) is "gifv" or "image",
         inline(embed, ..) is true,
