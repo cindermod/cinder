@@ -524,6 +524,15 @@ JSValue n_loading_quotes(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, loading_quotes_active());
     return JS_NewBool(ctx, loading_quotes_set(arg_str(ctx, argv[0])));
 }
+// loadingQuotesPlatform(): whether this platform's Cinder can show them at all (Windows only for
+// now: the patcher finds loading_tip_text only in the Windows build).
+JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) {
+#ifdef _WIN32
+    return JS_TRUE;
+#else
+    return JS_FALSE;
+#endif
+}
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
     if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
@@ -806,6 +815,7 @@ void install_native() {
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"loadingQuotes", n_loading_quotes, 1},
+        {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
     };

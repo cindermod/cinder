@@ -1217,7 +1217,17 @@ def sym_loading_tip_text(img):
         if i.mnemonic == "movups" and i.op_str == f"xmmword ptr [{out} + 8], xmm0":
             nxt = ins[k + 1] if k + 1 < len(ins) else None
             # tag 0: `mov qword ptr [out], 0` (2.0.101989) or `and qword ptr [out], 0` (2.0.101321)
-            if nxt is not None and nxt.mnemonic in ("mov", "and") and nxt.op_str == f"qword ptr [{out}], 0":
+            if nxt is None or nxt.mnemonic not in ("mov", "and") or nxt.op_str != f"qword ptr [{out}], 0":
+                continue
+            # The text is a whole 24-byte SmolStr, copied from a call's result: `call f` (Phoenix's
+            # intl formatter; the function never calls SmolStr::new itself), then
+            # `mov rax, [buf + 0x10]; mov [out + 0x18], rax; movups xmm0, [buf]` before the store.
+            # core/loading_quotes.cpp writes the same 24 bytes, from SmolStr::new.
+            before = ins[max(0, k - 6):k]
+            ok_hi = any(j.mnemonic == "mov" and j.op_str == f"qword ptr [{out} + 0x18], rax" for j in before)
+            ok_lo = k > 0 and ins[k - 1].mnemonic == "movups" and ins[k - 1].op_str.startswith("xmm0, xmmword ptr [")
+            ok_call = any(j.mnemonic == "call" for j in before)
+            if ok_hi and ok_lo and ok_call:
                 stores += 1
     if stores < 2:
         raise PatchError(f"loading_tip_text: {stores} `out = {{0, SmolStr}}` stores, expected the shared ones")

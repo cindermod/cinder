@@ -1,7 +1,8 @@
 """phxpatch.sym_loading_tip_text (LoadingQuotes' hook target, runtime/core/loading_quotes.cpp).
 
 On code made up here: the checks it makes before core writes the tip itself (one caller, the
-bounds check on idx in rdx, `out = {0, SmolStr}` stores through the register holding rcx). On the
+bounds check on idx in rdx, `out = {0, SmolStr}` stores through the register holding rcx, each
+copying a whole 24-byte SmolStr a call returned). On the
 Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, the installed 101989, or
 PHX_EXE_<build>): that it finds the function read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_loading_tip.py`.
@@ -15,9 +16,12 @@ import phxpatch as P  # noqa: E402
 
 TIP, RENDER = 0x1000, 0x2000
 HEAD = bytes.fromhex("55" "4889ce" "4883fa39" "7710")      # push rbp; mov rsi, rcx; cmp rdx, 0x39; ja
-STORE_MOV = bytes.fromhex("0f114608" "48c70600000000")     # movups [rsi+8], xmm0; mov qword [rsi], 0
-STORE_AND = bytes.fromhex("0f114608" "48832600")           # movups [rsi+8], xmm0; and qword [rsi], 0
-STORE_ONE = bytes.fromhex("0f114608" "48c70601000000")     # tag 1
+# call f; mov rax, [rbp+0x50]; mov [rsi+0x18], rax; movups xmm0, [rbp+0x40]: a SmolStr from a call
+COPY = bytes.fromhex("e800000000" "488b4550" "48894618" "0f104540")
+BARE_MOV = bytes.fromhex("0f114608" "48c70600000000")      # movups [rsi+8], xmm0; mov qword [rsi], 0
+STORE_MOV = COPY + BARE_MOV
+STORE_AND = COPY + bytes.fromhex("0f114608" "48832600")    # movups [rsi+8], xmm0; and qword [rsi], 0
+STORE_ONE = COPY + bytes.fromhex("0f114608" "48c70601000000")   # tag 1
 RET = bytes.fromhex("c3")
 
 
@@ -70,6 +74,14 @@ def test_stores_through_another_register_or_other_tags_are_refused():
     assert "stores" in _refused(HEAD + STORE_ONE + STORE_ONE + RET)
     via_rdi = bytes.fromhex("0f114708" "48c70700000000")   # [rdi], not the register holding out
     assert "stores" in _refused(HEAD + via_rdi + via_rdi + RET)
+
+
+def test_stores_not_copying_a_whole_smolstr_from_a_call_are_refused():
+    assert "stores" in _refused(HEAD + BARE_MOV + BARE_MOV + RET)
+    no_call = COPY[5:] + BARE_MOV                              # the 24-byte copy, but no call before it
+    assert "stores" in _refused(HEAD + no_call + no_call + RET)
+    no_hi = COPY[:9] + COPY[13:] + BARE_MOV                    # only 16 of the 24 bytes
+    assert "stores" in _refused(HEAD + no_hi + no_hi + RET)
 
 
 # Read by hand (docs: the strings research) on each build; the finder must land on the same.

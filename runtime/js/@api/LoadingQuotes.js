@@ -13,6 +13,7 @@
 //                                              True when this build shows them.
 //   removeLoadingQuotes(id)                    takes them away again (in your plugin's stop()).
 //   loadingQuotesSupported()                   whether this build shows them at all.
+//   loadingQuotesPlatformSupported()           whether this platform can (Windows only for now).
 //
 // The screen picks one quote out of every source's together (and Discord's tips, if a source keeps
 // them). The quotes are saved in settings.json, so the next start shows them before the plugins
@@ -42,4 +43,8 @@ export function removeLoadingQuotes(id) {
 
 export function loadingQuotesSupported() {
     return !!N.loadingQuotes?.();
+}
+
+export function loadingQuotesPlatformSupported() {
+    return !!N.loadingQuotesPlatform?.();
 }
