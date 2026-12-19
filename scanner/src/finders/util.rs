@@ -132,10 +132,8 @@ impl<'a> Scan<'a> {
     pub fn rel32_index(&self, opcode: u8) -> Arc<(Vec<i64>, Vec<u32>)> {
         self.memo(&format!("_rel32_index/{opcode}"), || {
             if opcode == 0xE8 {
-                // the call index without its GOT calls (their sites start with 0xFF), in its order
-                let idx = self.lx_call_index();
-                let (b, t0) = (self.img.text_bytes(), self.img.text.0);
-                return Ok(idx.0.iter().zip(&idx.1).filter(|p| b[(*p.1 as u64 - t0) as usize] == 0xE8).map(|(&t, &s)| (t, s)).unzip());
+                // the call index's rel32 part: the same calls, in the same order
+                return Ok((*self.lx_call_index()).clone());
             }
             let v = self.rel32_sweep(opcode, None);
             let n = v.len();
@@ -155,11 +153,8 @@ impl<'a> Scan<'a> {
         } else {
             self.rel32_sweep(opcode, Some(target)).into_iter().map(|p| p.1 as u64).collect()
         };
-        let g = self.img.got_calls();
         let want = if opcode == 0xE8 { 0x15 } else { 0x25 };
-        for i in 0..g.sites.len() {
-            if g.targets[i] as u64 == target && g.ops[i] == want { out.push(g.sites[i] as u64); }
-        }
+        out.extend(self.img.got_index().sites(want, target).iter().map(|&x| x as u64));
         out.sort();
         out
     }
@@ -195,38 +190,49 @@ impl<'a> Scan<'a> {
     /// `_call_sites(img, target)`.
     pub fn call_sites(&self, target: u64) -> Vec<u64> { self.rel32_sites(0xE8, target) }
 
-    /// `_lx_call_index`: every `call rel32` and `call [rip + GOT]` as (targets, sites), sorted by
-    /// target (stable; rel32 calls first, then GOT calls, in site order).
+    /// The rel32 part of `_lx_call_index`: every `call rel32` to .text as (targets, sites), sorted
+    /// by target (stable). phxpatch's index also holds the `call [rip + GOT]`s, after the rel32
+    /// calls, in site order: they come from img.got_index() (lx_callers puts them after these),
+    /// which groups them by target without sorting millions of entries.
     pub fn lx_call_index(&self) -> Arc<(Vec<i64>, Vec<u32>)> {
-        self.memo("_lx_calls", || Ok(self.lx_calls(None))).unwrap()
-    }
-
-    /// lx_call_index's entries: those to .text, or (`Some(target)`) all those to `target`.
-    fn lx_calls(&self, target: Option<u64>) -> (Vec<i64>, Vec<u32>) {
-        let mut v = self.rel32_sweep(0xE8, target);
-        let split = v.len();
-        let g = self.img.got_calls();
-        for i in 0..g.sites.len() {
-            let keep = match target { Some(x) => g.targets[i] as u64 == x, None => self.in_text(g.targets[i] as u64) };
-            if g.ops[i] == 0x15 && keep { v.push((g.targets[i] as i64, g.sites[i])); }
-        }
-        crate::image::sort_by_target(self.img.pool(), v, self.img.text, split)
+        self.memo("_lx_calls", || {
+            let v = self.rel32_sweep(0xE8, None);
+            let n = v.len();
+            Ok(crate::image::sort_by_target(self.img.pool(), v, self.img.text, n))
+        }).unwrap()
     }
 
     /// `_lx_callers(img, target)`: call sites (rel32 and GOT) of target, in index order.
     pub fn lx_callers(&self, target: u64) -> Vec<u64> {
-        if !self.in_text(target) { return self.lx_calls(Some(target)).1.into_iter().map(|x| x as u64).collect(); }
-        let idx = self.lx_call_index();
-        let lo = idx.0.partition_point(|&x| x < target as i64);
-        let hi = idx.0.partition_point(|&x| x <= target as i64);
-        idx.1[lo..hi].iter().map(|&x| x as u64).collect()
+        let mut out: Vec<u64> = if self.in_text(target) {
+            let idx = self.lx_call_index();
+            let lo = idx.0.partition_point(|&x| x < target as i64);
+            let hi = idx.0.partition_point(|&x| x <= target as i64);
+            idx.1[lo..hi].iter().map(|&x| x as u64).collect()
+        } else {
+            self.rel32_sites_outside(target).iter().map(|&x| x as u64).collect()
+        };
+        out.extend(self.img.got_index().sites(0x15, target).iter().map(|&x| x as u64));
+        out
     }
 
     /// `_lx_ncallers(img, target)`.
     pub fn lx_ncallers(&self, target: u64) -> usize {
-        if !self.in_text(target) { return self.lx_calls(Some(target)).0.len(); }
-        let idx = self.lx_call_index();
-        idx.0.partition_point(|&x| x <= target as i64) - idx.0.partition_point(|&x| x < target as i64)
+        let rel = if self.in_text(target) {
+            let idx = self.lx_call_index();
+            idx.0.partition_point(|&x| x <= target as i64) - idx.0.partition_point(|&x| x < target as i64)
+        } else {
+            self.rel32_sites_outside(target).len()
+        };
+        rel + self.img.got_index().sites(0x15, target).len()
+    }
+
+    /// The `call rel32` sites to a target outside .text (not in the index): one sweep of .text
+    /// per target, kept (the native search asks for the same one twice).
+    fn rel32_sites_outside(&self, target: u64) -> Arc<Vec<u32>> {
+        self.memo(&format!("_lx_calls_to/{target}"), || {
+            Ok(self.rel32_sweep(0xE8, Some(target)).into_iter().map(|p| p.1).collect())
+        }).unwrap()
     }
 
     /// `_lx_direct(img, ins)`: call targets in order, `call 0x..` and `call [rip + GOT]` (the
@@ -278,20 +284,45 @@ impl<'a> Scan<'a> {
     pub fn qword_index(&self) -> Arc<Vec<(u64, u8, u64)>> {
         self.memo("_qword_index", || {
             let mut v = Vec::new();
+            let (t, ro) = (self.img.text, self.img.rodata);
+            let low = t.0 + t.1 <= 1 << 32 && ro.0 + ro.1 <= 1 << 32;   // every indexed value below 4 GiB
             for (k, (sec, size)) in self.qword_sections().into_iter().enumerate() {
                 let end = sec + size;
                 for (prva, piece) in self.img.file_pieces(sec, size) {
                     let first = prva + (8 - (prva - sec) % 8) % 8;   // the first 8-aligned rva in the piece
-                    let mut at = first;
-                    while at + 8 <= prva + piece.len() as u64 && at + 8 <= end {
-                        let o = (at - prva) as usize;
-                        let q = u64::from_le_bytes(piece[o..o + 8].try_into().unwrap());
-                        if q != 0 && self.indexed(q) { v.push((q, k as u8, at)); }
-                        at += 8;
-                    }
+                    let last = (prva + piece.len() as u64).min(end);   // qwords end at or before it
+                    if first + 8 > last { continue; }
+                    let n = ((last - first) / 8) as usize;
+                    let o0 = (first - prva) as usize;
+                    let q = |j: usize| u64::from_le_bytes(piece[o0 + 8 * j..o0 + 8 * j + 8].try_into().unwrap());
+                    // in pieces on the pool's threads; 4 qwords at a time skipped whole when none
+                    // has a zero high half (none can then be `indexed`, below 4 GiB)
+                    v.extend(crate::image::sweep(self.img.pool(), n, |r| {
+                        let mut out = Vec::new();
+                        let mut j = r.start;
+                        while j < r.end {
+                            if low && j + 4 <= r.end && (0..4).all(|x| q(j + x) >> 32 != 0) { j += 4; continue; }
+                            let x = q(j);
+                            if x != 0 && self.indexed(x) { out.push((x, k as u8, first + 8 * j as u64)); }
+                            j += 1;
+                        }
+                        out
+                    }));
                 }
             }
-            crate::image::par_sort_by_key(self.img.pool(), &mut v, |e| (e.0, e.1, e.2));
+            // (value, section, rva) order is (value, rva) order: the sections are in address order.
+            // Values and rvas fit 32 bits (indexed values lie in .text or .rodata), so each entry
+            // packs into one u64, all different, and an unstable sort gives the order.
+            let secs = self.qword_sections();
+            let in_order = secs.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0);
+            if in_order && v.iter().all(|e| e.0 >> 32 == 0 && e.2 >> 32 == 0) {
+                let mut k: Vec<u64> = v.iter().map(|e| e.0 << 32 | e.2).collect();
+                crate::image::par_sort_unique(self.img.pool(), &mut k);
+                let sec_of = |rva: u64| secs.iter().position(|&(a, n)| (a..a + n).contains(&rva)).unwrap() as u8;
+                v = k.into_iter().map(|x| (x >> 32, sec_of(x & 0xffff_ffff), x & 0xffff_ffff)).collect();
+            } else {
+                crate::image::par_sort_by_key(self.img.pool(), &mut v, |e| (e.0, e.1, e.2));
+            }
             Ok(v)
         }).unwrap()
     }

@@ -240,7 +240,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
 /// a full scan's queue, beside the native chain: each on a thread of its own from the start, and a
 /// thread that waits for one helps build it (`image::sweep_by`).
 const INDEXES: &[(&str, fn(&Scan))] = &[
-    ("calls", |s| { s.lx_call_index(); }),   // and the GOT calls it holds
+    ("calls", |s| { s.lx_call_index(); s.img.got_index(); }),   // rel32, then the GOT calls by target
     ("rip-relative lea/mov", |s| { s.img.rip_index(); }),
     ("pointers", |s| { s.qword_index(); }),
     ("jumps", |s| { s.rel32_index(0xE9); }),
@@ -300,6 +300,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
         time("funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
         time("rip-relative lea/mov", &|| { img.rip_index(); });
         time("GOT calls", &|| { img.got_calls(); });
+        time("GOT calls by target", &|| { img.got_index(); });
         time("calls", &|| { s.lx_call_index(); });
         time("jumps", &|| { s.rel32_index(0xE9); });
         time("pointers", &|| { s.qword_index(); });

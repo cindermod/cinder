@@ -210,12 +210,37 @@ pub struct Elf {
     funcs: OnceLock<(Vec<u32>, Vec<u32>)>,
     rip: OnceLock<(Vec<i64>, Vec<u32>)>,
     got_calls: OnceLock<GotCalls>,
+    got_index: OnceLock<GotIndex>,
+    /// `strings` results by text: several finders look up the same string.
+    strings: std::sync::Mutex<HashMap<String, Vec<u64>>>,
     pool: Pool,
 }
 
 /// Every `call/jmp qword ptr [rip + slot]` (ff 15 / ff 25) whose .got slot holds a function of
-/// this image, in site order.
-pub struct GotCalls { pub sites: Vec<u32>, pub targets: Vec<u32>, pub ops: Vec<u8> }
+/// this image, in site order. `slots` holds each one's slot as its offset in .got, times 2, plus
+/// 1 for a jmp; `Elf::got_call` gives its target and op.
+pub struct GotCalls { pub sites: Vec<u32>, slots: Vec<u32> }
+
+impl GotCalls {
+    pub fn len(&self) -> usize { self.sites.len() }
+    pub fn is_empty(&self) -> bool { self.sites.is_empty() }
+}
+
+/// GotCalls' sites by (op, target), each in site order: `sites` holds them grouped, the group of
+/// `keys[k]` (op << 32 | target, rising) at `starts[k]..starts[k + 1]`.
+pub struct GotIndex { keys: Vec<u64>, starts: Vec<u32>, sites: Vec<u32> }
+
+impl GotIndex {
+    /// The sites of `ff <op>` (0x15 call, 0x25 jmp) whose slot holds `target`, in site order.
+    pub fn sites(&self, op: u8, target: u64) -> &[u32] {
+        let key = (op as u64) << 32 | target;
+        if target >> 32 != 0 { return &[]; }
+        match self.keys.binary_search(&key) {
+            Ok(k) => &self.sites[self.starts[k] as usize..self.starts[k + 1] as usize],
+            Err(_) => &[],
+        }
+    }
+}
 
 fn u16le(b: &[u8], at: usize) -> u16 { u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) }
 fn u32le(b: &[u8], at: usize) -> u32 { u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
@@ -332,7 +357,7 @@ impl Elf {
         let got = sections.get(".got").copied().unwrap_or((0, 0));
         Ok(Elf {
             map, loads, size_of_image: top, sections, text, rodata, rdata: (rodata.0, ro_end - rodata.0), got,
-            funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(), pool: Pool::new(threads),
+            funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(), got_index: OnceLock::new(), strings: Default::default(), pool: Pool::new(threads),
         })
     }
 
@@ -386,6 +411,13 @@ impl Elf {
     /// RVAs of every occurrence (overlapping too) of a literal in .rodata. Source paths given the
     /// Windows way ("<crate>/src\\dir\\file.rs") are searched with "/".
     pub fn strings(&self, text: &str) -> Vec<u64> {
+        if let Some(v) = self.strings.lock().unwrap().get(text) { return v.clone(); }
+        let out = self.strings_uncached(text);
+        self.strings.lock().unwrap().insert(text.to_string(), out.clone());
+        out
+    }
+
+    fn strings_uncached(&self, text: &str) -> Vec<u64> {
         let t = if text.ends_with(".rs") { text.replace('\\', "/") } else { text.to_string() };
         let (blob, needle) = (self.rodata_bytes(), t.as_bytes());
         let finder = memchr::memmem::Finder::new(needle);
@@ -449,16 +481,10 @@ impl Elf {
             let t0 = self.text.0 as i64;
             let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
                 let mut v = Vec::new();
-                if r.is_empty() { return v; }   // a .text of 7 bytes or fewer
-                // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
-                for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
-                    let i = r.start + j;
-                    let (rex, modrm) = (b[i], b[i + 2]);
-                    if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
-                        let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
-                        v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
-                    }
-                }
+                scan3(b, r, Pat3::Rip, |i| {
+                    let site = t0 + i as i64;
+                    v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
+                });
                 v
             });
             let n = v.len();
@@ -479,38 +505,100 @@ impl Elf {
             let b = self.text_bytes();
             let (t0, tn) = (self.text.0 as i64, self.text.1 as i64);
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
-            let hits: Vec<(u32, u32, u8)> = sweep(&self.pool, b.len().saturating_sub(6), |r| {
+            // .got's bytes, read in place (u64_at looks up the segment for every call)
+            let got = self.bytes(self.got.0, self.got.1);
+            let hits: Vec<(u32, u32)> = sweep(&self.pool, b.len().saturating_sub(6), |r| {
                 let mut v = Vec::new();
-                if r.is_empty() { return v; }   // a .text of 6 bytes or fewer
-                // `ff 15` and `ff 25` found by memmem (vectorised), merged back into site order
-                let w = &b[r.start..r.end + 1];
-                let mut calls = memchr::memmem::find_iter(w, b"\xff\x15").peekable();
-                let mut jumps = memchr::memmem::find_iter(w, b"\xff\x25").peekable();
-                while let Some(j) = match (calls.peek(), jumps.peek()) {
-                    (Some(&c), Some(&g)) => if c < g { calls.next() } else { jumps.next() },
-                    (Some(_), None) => calls.next(),
-                    (None, _) => jumps.next(),
-                } {
-                    let i = r.start + j;
+                scan3(b, r, Pat3::Got, |i| {
                     let site = t0 + i as i64;
                     let slot = site + 6 + i32le(b, i + 2) as i64;
-                    if slot < g0 || slot + 8 > g0 + gn { continue; }
-                    let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
-                    // both in .text, so in the image: they fit in u32 (open)
-                    if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, tgt as u32, b[i + 1])); }
-                }
+                    if slot < g0 || slot + 8 > g0 + gn { return; }
+                    let tgt = match got {
+                        Some(gb) => u64le(gb, (slot - g0) as usize),
+                        None => self.u64_at(slot as u64).unwrap_or(0),
+                    } as i64;
+                    if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, ((slot - g0) as u32) << 1 | (b[i + 1] == 0x25) as u32)); }
+                });
                 v
             });
-            GotCalls { sites: hits.iter().map(|h| h.0).collect(), targets: hits.iter().map(|h| h.1).collect(),
-                       ops: hits.iter().map(|h| h.2).collect() }
+            let (sites, slots) = hits.into_iter().unzip();
+            GotCalls { sites, slots }
         })
     }
 
-    /// Target of the GOT call/jmp at `site`.
-    pub fn got_target(&self, site: u64) -> Option<u64> {
+    /// got_calls grouped by (op, target), each group in site order. A counting sort by slot (a
+    /// slot holds one target), the slots then ordered by (op, target); the few targets that two
+    /// slots hold have their sites put back in site order.
+    pub fn got_index(&self) -> &GotIndex {
+        self.pool.once(&self.got_index, || {
+            let g = self.got_calls();
+            let nb = (self.got.1 as usize + 1) * 2;
+            let mut count = vec![0u32; nb];
+            for &k in &g.slots { count[k as usize] += 1; }
+            // the slots used, by (op, target), then slot: their sites' places in `sites`
+            let mut used: Vec<(u64, u32)> = Vec::new();
+            for (k, &n) in count.iter().enumerate() {
+                if n > 0 { used.push((self.got_key(k as u32), k as u32)); }
+            }
+            used.sort_unstable();
+            let (mut keys, mut starts) = (Vec::new(), Vec::new());
+            let mut at = vec![0u32; nb];
+            let mut pos = 0u32;
+            for &(key, k) in &used {
+                if keys.last() != Some(&key) { keys.push(key); starts.push(pos); }
+                at[k as usize] = pos;
+                pos += count[k as usize];
+            }
+            starts.push(pos);
+            drop(count);
+            let mut sites = vec![0u32; g.sites.len()];
+            for (&site, &k) in g.sites.iter().zip(&g.slots) {
+                let p = &mut at[k as usize];
+                sites[*p as usize] = site;
+                *p += 1;
+            }
+            // a target in two slots or more: its groups' sites merged back into site order
+            for w in starts.windows(2) {
+                let r = &mut sites[w[0] as usize..w[1] as usize];
+                if !r.windows(2).all(|x| x[0] < x[1]) { r.sort_unstable(); }
+            }
+            GotIndex { keys, starts, sites }
+        })
+    }
+
+    /// (op << 32 | target) of a got_calls slot code (`GotCalls::slots`).
+    fn got_key(&self, code: u32) -> u64 {
+        let op = if code & 1 == 1 { 0x25u64 } else { 0x15 };
+        let slot = self.got.0 + (code >> 1) as u64;
+        let tgt = match self.bytes(self.got.0, self.got.1) {
+            Some(gb) => u64le(gb, (code >> 1) as usize),
+            None => self.u64_at(slot).unwrap_or(0),
+        };
+        op << 32 | tgt
+    }
+
+    /// The i-th of got_calls as (site, target, op).
+    pub fn got_call(&self, i: usize) -> (u32, u32, u8) {
         let g = self.got_calls();
-        let site = u32::try_from(site).ok()?;   // past 4 GiB: not in the image
-        g.sites.binary_search(&site).ok().map(|i| g.targets[i] as u64)
+        let k = self.got_key(g.slots[i]);
+        (g.sites[i], k as u32, (k >> 32) as u8)
+    }
+
+    /// The test got_calls makes at each position, made at `site` alone (disasm asks it of every
+    /// instruction it decodes, so it reads the bytes, not the millions of got_calls).
+    pub fn got_target(&self, site: u64) -> Option<u64> {
+        let b = self.text_bytes();
+        let (t0, tn) = (self.text.0, self.text.1);
+        let i = site.checked_sub(t0)? as usize;
+        if i >= b.len().saturating_sub(6) || !Pat3::Got.at(b[i], b[i + 1], b[i + 2]) { return None; }
+        let slot = site as i64 + 6 + i32le(b, i + 2) as i64;
+        let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
+        if slot < g0 || slot + 8 > g0 + gn { return None; }
+        let tgt = match self.bytes(self.got.0, self.got.1) {
+            Some(gb) => u64le(gb, (slot - g0) as usize),
+            None => self.u64_at(slot as u64).unwrap_or(0),
+        };
+        (tgt >= t0 && tgt < t0 + tn).then_some(tgt)
     }
 }
 
@@ -519,6 +607,74 @@ impl Elf {
 fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
     let end = va.checked_add(len)?;
     loads.iter().find(|l| va >= l.vaddr && end <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
+}
+
+/// The 3-byte shapes the rip and GOT indexes look for at each position.
+#[derive(Clone, Copy)]
+pub enum Pat3 {
+    /// `call/jmp qword ptr [rip + disp32]`: ff 15 / ff 25.
+    Got,
+    /// `lea/mov r64, [rip + disp32]`: REX.W (48-4f), 8d or 8b, a modrm of the rip form.
+    Rip,
+    /// The opcode of a rip-relative lea, movups or movaps (no REX): 8d, or 0f 10 / 0f 28, then a
+    /// modrm of the rip form.
+    RipLoad,
+}
+
+impl Pat3 {
+    fn at(self, x: u8, y: u8, z: u8) -> bool {
+        match self {
+            Pat3::Got => x == 0xFF && (y == 0x15 || y == 0x25),
+            Pat3::Rip => x & 0xF8 == 0x48 && (y == 0x8B || y == 0x8D) && z & 0xC7 == 0x05,
+            Pat3::RipLoad => (x == 0x8D && y & 0xC7 == 0x05) || (x == 0x0F && (y == 0x10 || y == 0x28) && z & 0xC7 == 0x05),
+        }
+    }
+}
+
+/// Calls `f(i)` for each i in `r`, in order, where `p` holds at b[i], b[i + 1], b[i + 2] (all in
+/// `b`). On x86-64, 16 positions at a time with SSE2: the bytes these look for are common (8b is
+/// one byte in 25 of x86 code), so memchr on one of them stops at every few bytes.
+pub fn scan3(b: &[u8], r: std::ops::Range<usize>, p: Pat3, mut f: impl FnMut(usize)) {
+    let mut i = r.start;
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is part of x86-64; each load reads 16 bytes at i, i + 1 or i + 2, all
+        // inside `b` while i + 18 <= b.len().
+        unsafe {
+            let c = |x: u8| _mm_set1_epi8(x as i8);
+            while i + 16 <= r.end && i + 18 <= b.len() {
+                let at = |k: usize| _mm_loadu_si128(b.as_ptr().add(i + k) as *const __m128i);
+                let (v0, v1) = (at(0), at(1));
+                let m = match p {
+                    Pat3::Got => _mm_and_si128(_mm_cmpeq_epi8(v0, c(0xFF)),
+                        _mm_or_si128(_mm_cmpeq_epi8(v1, c(0x15)), _mm_cmpeq_epi8(v1, c(0x25)))),
+                    Pat3::Rip => _mm_and_si128(
+                        _mm_and_si128(_mm_cmpeq_epi8(_mm_and_si128(v0, c(0xF8)), c(0x48)),
+                                      _mm_or_si128(_mm_cmpeq_epi8(v1, c(0x8B)), _mm_cmpeq_epi8(v1, c(0x8D)))),
+                        _mm_cmpeq_epi8(_mm_and_si128(at(2), c(0xC7)), c(0x05))),
+                    Pat3::RipLoad => {
+                        let rm1 = _mm_cmpeq_epi8(_mm_and_si128(v1, c(0xC7)), c(0x05));
+                        let rm2 = _mm_cmpeq_epi8(_mm_and_si128(at(2), c(0xC7)), c(0x05));
+                        let lea = _mm_and_si128(_mm_cmpeq_epi8(v0, c(0x8D)), rm1);
+                        let mov = _mm_and_si128(_mm_and_si128(_mm_cmpeq_epi8(v0, c(0x0F)), rm2),
+                            _mm_or_si128(_mm_cmpeq_epi8(v1, c(0x10)), _mm_cmpeq_epi8(v1, c(0x28))));
+                        _mm_or_si128(lea, mov)
+                    }
+                };
+                let mut bits = _mm_movemask_epi8(m) as u32;
+                while bits != 0 {
+                    f(i + bits.trailing_zeros() as usize);
+                    bits &= bits - 1;
+                }
+                i += 16;
+            }
+        }
+    }
+    while i < r.end {
+        if i + 2 < b.len() && p.at(b[i], b[i + 1], b[i + 2]) { f(i); }
+        i += 1;
+    }
 }
 
 /// A stable sort of `v` by `key` on the pool's threads: pieces sorted at once, then merged pairwise
@@ -687,6 +843,23 @@ mod tests {
         assert_eq!(*pool.once(&cell, || 7), 7);
         assert_eq!(*pool.once(&cell, || 8), 7);
         assert_eq!(pool.spare.load(Ordering::SeqCst), 2);
+    }
+
+    /// scan3 finds what the plain test finds at every position, for any range and alignment.
+    #[test]
+    fn scan3_is_the_byte_test() {
+        let mut x = 0x2545F4914F6CDD1Du64;
+        let alpha = [0x48u8, 0x4c, 0x4f, 0x8b, 0x8d, 0x05, 0x15, 0x25, 0x3d, 0xff, 0x00, 0x45, 0x0f, 0x10, 0x28];
+        let b: Vec<u8> = (0..5000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; alpha[(x >> 40) as usize % alpha.len()] }).collect();
+        for p in [Pat3::Got, Pat3::Rip, Pat3::RipLoad] {
+            for (lo, hi) in [(0, 4998), (1, 4998), (7, 4000), (13, 29), (4980, 4998), (5, 5)] {
+                let want: Vec<usize> = (lo..hi).filter(|&i| p.at(b[i], b[i + 1], b[i + 2])).collect();
+                let mut got = Vec::new();
+                scan3(&b, lo..hi, p, |i| got.push(i));
+                assert_eq!(got, want, "{lo}..{hi}");
+                assert!(!want.is_empty() || hi - lo < 100);
+            }
+        }
     }
 
     #[test]

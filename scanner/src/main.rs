@@ -53,8 +53,8 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     out.insert("rip".into(), serde_json::json!([rt.len(), hex(h.finalize())]));
     let g = img.got_calls();
     let mut h = Sha256::new();
-    for i in 0..g.sites.len() { h.update(format!("{},{},{}\n", g.sites[i], g.targets[i], g.ops[i])); }
-    out.insert("got".into(), serde_json::json!([g.sites.len(), hex(h.finalize())]));
+    for i in 0..g.len() { let (site, t, op) = img.got_call(i); h.update(format!("{site},{t},{op}\n")); }
+    out.insert("got".into(), serde_json::json!([g.len(), hex(h.finalize())]));
     let mut strings = serde_json::Map::new();
     for n in needles { strings.insert(n.clone(), serde_json::json!(img.strings(n))); }
     out.insert("strings".into(), strings.into());
