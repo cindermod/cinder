@@ -18,6 +18,9 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
   changed: the esbuild version or options, the content of a file it read, or a file added to or
   removed from a folder it read from (a new file can change what an import resolves to). It keeps
   that in `out/gen/plugin-stamps/<name>.json`, and removes the bundles of plugins that are gone.
+  The syntax it lowers in plugin code (async/await, see `docs/writing-plugins.md` "Timers belong
+  to their plugin") is in `tools/plugin_syntax.mjs`, which the test harness uses too; it is part
+  of the options, so changing it rebundles every plugin.
   `tools/embed_js.py` rewrites `out/gen/js_bundle.cpp` only when its content changed (the version
   and commit it embeds are part of it, so a new commit recompiles that one file).
 - **C and C++.** Each object has a dependency file (`-MMD -MP`) and is recompiled when its source

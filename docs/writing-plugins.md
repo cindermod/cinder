@@ -110,8 +110,9 @@ are what Vencord's plugin gives for the same input.
 
 `runtime/test/harness.mjs` has the shared parts, so a test is only its fakes and its checks:
 `bootCinder` (the fake native side plus `js/cinder.js`), `bundle` (bundles and imports a plugin as
-the build does), `check` / `ok` and `done` (the pass/fail lines and the exit code) and `fakeNative`;
-the test `new-plugin.mjs` writes uses them. Its fake native side throws when something calls a
+the build does, its `async`/`await` lowered with `tools/plugin_syntax.mjs`), `check` / `ok` and
+`done` (the pass/fail lines and the exit code) and `fakeNative`; the test `new-plugin.mjs` writes
+uses them. Its fake native side throws when something calls a
 `__native` function `core/js.cpp` doesn't have, and an error logged (a plugin's start, stop or
 handler threw) fails the test unless the test expects it (`allowErrors`).
 `runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
@@ -239,7 +240,8 @@ Code counts as the plugin's when Cinder runs it for the plugin:
 
 A timer's callback runs as the timer's plugin. So do `.then`, `.catch` and `.finally` callbacks
 added while the plugin's code runs, and the code after an `await`. For `await`,
-`tools/build_plugins.mjs` compiles the plugins' `async` functions to generators driven by `.then`.
+`tools/build_plugins.mjs` compiles the plugins' `async` functions to generators driven by `.then`
+(the esbuild `supported` options in `tools/plugin_syntax.mjs`).
 `sleep()` from `@utils/misc` is the caller's timer: a plugin turned off while it sleeps does not wake
 up again.
 
@@ -257,9 +259,10 @@ Timers made in these places belong to no plugin and are not cleared, so clear th
 - code that runs at import time, outside `start()`, and callbacks registered there;
 - code after a native `await`, which `.then` never sees. This applies to user plugins loaded as plain
   JS from the `userplugins` folder, which are not run through `build_plugins.mjs`. It also applies
-  inside Cinder's own `js/` modules, which keep native `async`. A node test that checks this for a
-  built-in plugin should compile the plugin's code the way `build_plugins.mjs` does, as
-  `runtime/test/plugintimers_test.mjs` shows.
+  inside Cinder's own `js/` modules, which keep native `async`. The test harness's `bundle()`
+  compiles plugin code the way `build_plugins.mjs` does (files under `runtime/plugins/` and a test's
+  own `{ ts }` plugins, with `tools/plugin_syntax.mjs`) and leaves the `js/` modules native, so a
+  node test sees the same owners as Discord; `runtime/test/plugintimers_test.mjs` checks them.
 
 Cinder's own modules (`js/cinder/*`, `js/@api/*`, `js/@utils/*`) are kept out of this. Their timers
 come from `cinder/timers` and belong to no plugin. A store's debounce or a DataStore save that a
