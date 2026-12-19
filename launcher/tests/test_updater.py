@@ -459,7 +459,7 @@ def test_an_applier_that_dies_at_once_keeps_the_watcher():
     assert updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: Dead(), my_pid=1,
                         opener=w.open, procs={}, now=t, handoff_wait=0.01) is None
     st = h.state()
-    assert st["last"]["result"] == "rolled-back" and "tries" in st["error"]
+    assert st["last"]["result"] == "not-installed" and "tries" in st["error"]   # never in: no "could not patch"
 
 
 def test_restart_with_a_staged_release_does_not_wait_for_the_network():
@@ -710,6 +710,85 @@ def test_a_restart_without_a_stage_is_dropped():
     assert "restart" not in h.state()
 
 
+def test_a_rollback_done_but_not_recorded_is_recorded():
+    """Killed after the old release was back in app\\ and before update.json said so: no app.prev,
+    so roll_back cannot run again; app\\ holding applying.from means it is done."""
+    h, w = _staged_home()
+    applying = {"version": "0.15.0", "from": "0.14.0+abc", "swapped": True}
+    st = h.state()
+    st.update(state="applying", applying=dict(applying))
+    updater.save_state(h.paths, st)
+    assert not os.path.exists(h.paths.prev)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    st = h.state()
+    assert st["state"] == "staged" and "applying" not in st and st["last"]["result"] == "retry"
+    st.update(state="applying", applying=dict(applying))             # the same, found by the watcher
+    st.pop("retry_after")
+    updater.save_state(h.paths, st)
+    h.started.clear()
+    h.tick(w, now=10 ** 9)
+    assert h.state()["state"] != "applying" and not any("--roll-back" in a for e, a in h.started)
+
+
+def test_a_swap_not_yet_recorded_is_rolled_back():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": False})
+    updater.save_state(h.paths, st)
+    updater.swap_in(h.paths, "0.15.0")                               # killed before "swapped" was saved
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.state()["state"] == "staged"
+
+
+def test_a_pending_rollback_without_its_stage_stays_pending():
+    h, w = _staged_home()
+    _pending(h)
+    shutil.rmtree(h.paths.stage("0.15.0"))
+    h.started.clear()
+    asked = len(w.asked)
+    h.tick(w, now=10 ** 9)
+    st = h.state()
+    assert st["state"] == "rollback-pending" and "installer" in st["error"] and os.path.isdir(h.paths.prev)
+    assert h.started == [] and len(w.asked) == asked                 # no hand-off, no check
+
+
+def test_a_restart_whose_copy_dies_starts_discord_and_waits():
+    h, w = _staged_home()
+
+    class Dead:
+        def poll(self):
+            return 1
+    started = []
+    st = h.state()
+    st["restart"] = True
+    updater.save_state(h.paths, st)
+    tick = lambda now: updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: started.append((e, a)) or Dead(),
+                                    my_pid=1, opener=w.open, procs={}, now=now, handoff_wait=0.01)
+    tick(10 ** 9)
+    assert started[-1] == (os.path.join(h.paths.app, "Cinder.exe"), []) and "restart" not in h.state()
+    n = len(started)
+    for t in (5, 10, 15, 20):
+        tick(10 ** 9 + t)
+    assert len(started) == n and h.state()["state"] == "staged"      # not retried, not given up, in seconds
+
+
+def test_no_applier_turns_a_pending_rollback_into_failed():
+    h, w = _staged_home()
+    _pending(h)
+    updater.apply_update(h.paths, "0.16.0", run=lambda c: 0, start=h.start, procs={})
+    assert h.state()["state"] == "rollback-pending"
+
+
+def test_odd_versions_are_refused():
+    for bad in ("0.15.0+..", "0.15.0-.", "0.15.0+a.", " 0.15.0x"):
+        assert updater.parse_version(bad) is None, bad
+    assert updater.parse_version("0.15.0+a.b-dirty") == (0, 15, 0)
+    h = Home()
+    w = Web(version=" 0.15.0")
+    h.tick(w, now=10 ** 9)
+    assert h.state()["state"] == "failed" and "version" in h.state()["error"]
+
+
 def test_a_version_that_is_a_path_is_refused():
     h = Home()
     for bad in ("0.15.0+/../../..", "../x", "0.15.0+a\\..\\..", "", None, "0.15"):
@@ -768,10 +847,8 @@ def test_a_failed_hand_off_waits_and_a_given_up_restart_starts_discord():
     tick = lambda now: updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: started.append((e, a)) or Dead(),
                                     my_pid=1, opener=w.open, procs={}, now=now, handoff_wait=0.01)
     tick(10 ** 9)
-    st = h.state()
-    st.pop("restart")
-    updater.save_state(h.paths, st)
-    assert tick(10 ** 9 + 60) is None and len(started) == 1           # not again within RETRY_EVERY
+    assert "restart" not in h.state()                                 # dropped; Discord started again
+    assert tick(10 ** 9 + 60) is None and len(started) == 2           # not again within RETRY_EVERY
     for i in range(1, updater.APPLY_TRIES + 1):
         st = h.state()
         st["restart"] = True

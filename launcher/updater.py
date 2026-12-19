@@ -156,7 +156,8 @@ def now_iso(t=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
 
-VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z.-]+)?")   # "0.3.1+1a2b3c4-dirty"; no / or \\
+# "0.3.1+1a2b3c4-dirty"; no / or \, and no dot at the end (Windows drops it from a folder name)
+VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
 
 def parse_version(v):
@@ -279,7 +280,7 @@ def read_manifest(base, opener=open_url):
         raise ValueError(f"the manifest is not JSON ({e})")
     if not isinstance(m, dict) or m.get("schema") != 1 or m.get("name") != "cinder":
         raise ValueError("that is not a Cinder manifest (schema 1)")
-    if not parse_version(m.get("version")):
+    if not parse_version(m.get("version")) or m["version"] != m["version"].strip():
         raise ValueError(f"the manifest's version is not a.b.c: {m.get('version')!r}")
     return m, files_base(final)
 
@@ -385,7 +386,8 @@ def given_up(st, version, discord_build):
     """True when this release was given up for this Discord build: its own patcher reported the
     build as failed, or it failed APPLY_TRIES times. A new Discord build offers it again."""
     last = st.get("last") or {}
-    return last.get("result") == "rolled-back" and last.get("version") == version and last.get("discord") == discord_build
+    return last.get("result") in ("rolled-back", "not-installed") and last.get("version") == version \
+        and last.get("discord") == discord_build
 
 
 def attempts(st, version):
@@ -617,7 +619,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     n = attempts(st, version)
     if n >= APPLY_TRIES:
         restart = st.get("restart")
-        give_up(paths, st, version, discord_build, f"Cinder {version} could not be installed after {n} tries; see launcher.log")
+        give_up(paths, st, version, discord_build, f"Cinder {version} could not be installed after {n} tries; see launcher.log",
+                "not-installed")
         if restart:   # the user closed Discord for this: start it again, with the Cinder there is
             start(os.path.join(paths.app, "Cinder.exe"), [])
         return None
@@ -629,7 +632,16 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     if discord_build:
         args += ["--discord-build", discord_build]
     _log("Discord is closed: installing Cinder %s (%s %s)", version, exe, " ".join(args))
-    return "exit" if handed_off(start(exe, args), handoff_wait) else None
+    if handed_off(start(exe, args), handoff_wait):
+        return "exit"
+    if st.get("restart"):
+        # The user closed Discord for this: start it again now and try the install after retry_after
+        # (a copy that dies at once must not be retried every few seconds and given up in seconds).
+        st = load_state(paths)
+        st.pop("restart", None)
+        save_state(paths, st)
+        start(os.path.join(paths.app, "Cinder.exe"), [])
+    return None
 
 
 def handed_off(proc, wait):
@@ -647,10 +659,11 @@ def handed_off(proc, wait):
     return proc.poll() is None
 
 
-def give_up(paths, st, version, discord_build, why):
-    """This release is not tried again for this Discord build (a new build offers it again)."""
+def give_up(paths, st, version, discord_build, why, result="rolled-back"):
+    """This release is not tried again for this Discord build (a new build offers it again).
+    result: "rolled-back" (it was in and could not patch) or "not-installed" (it never got in)."""
     st.update(state="idle", error=why, last={"version": version, "from": installed_build(paths), "at": now_iso(),
-                                             "result": "rolled-back", "discord": discord_build, "why": why})
+                                             "result": result, "discord": discord_build, "why": why})
     for k in ("attempts", "retry_after", "restart", "wanted", "applying"):
         st.pop(k, None)
     save_state(paths, st)
@@ -667,12 +680,24 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
     if st.get("state") not in ("applying", "rollback-pending") or lock_held(paths.lock):
         return False
     version = a.get("version")
+    if already_back(paths, a):   # rolled back (or never swapped) and cut short before it was recorded
+        rolled_back(paths, st, version, a)
+        return False
     try:
         exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     except ValueError:
         version, exe = None, ""
     if not version or not os.path.isfile(exe):
         recover(paths)
+        if os.path.isdir(paths.prev) and os.path.isdir(paths.app):
+            # The release that failed is still in app\ and this watcher runs from it: only an
+            # installer can put app.prev back. Stay unfinished (no install over it) and say so.
+            if not str(st.get("error") or "").startswith("could not finish"):
+                st["error"] = ("could not finish rolling back an update (its files are gone): run the Cinder "
+                               "installer to repair; the previous release is in app.prev")
+                save_state(paths, st)
+                _warn("%s", st["error"])
+            return False
         st.update(state="idle", error="an update was cut short; its files are gone")
         st.pop("applying", None)
         save_state(paths, st)
@@ -867,14 +892,14 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
 def _apply(paths, version, run, procs, discord_build):
     """apply_update under update.lock. Returns (exit code, whether Discord was open)."""
     st = load_state(paths)
+    if st.get("state") in UNFINISHED:   # app.prev may be the only good release: never swapped over
+        _warn("an earlier install of Cinder is not finished (%s); Cinder %s waits", st["state"], version)
+        return 1, False
     s = staged(paths, version)
     if not s:
         st.update(state="failed", error=f"Cinder {version} is not staged completely")
         st.pop("restart", None)
         save_state(paths, st)
-        return 1, False
-    if st.get("state") in UNFINISHED:   # app.prev may be the only good release: never swapped over
-        _warn("an earlier install of Cinder is not finished (%s); Cinder %s waits", st["state"], version)
         return 1, False
     old = installed_build(paths)
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -961,12 +986,21 @@ def _apply(paths, version, run, procs, discord_build):
     return (0 if rc == 0 else 1), False
 
 
+def already_back(paths, a):
+    """app\\ holds the release the install started from: rolled back already (or never swapped),
+    and only the record is missing. Unknown "from": not decided here (False)."""
+    was = a.get("from")
+    return bool(was) and parse_version(was) is not None and installed_build(paths) == was
+
+
 def _finish_rollback(paths, version):
     """An install that was cut short: the previous release back, the release tried again later."""
     st = load_state(paths)
     a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
     recover(paths)
-    if st.get("state") == "rollback-pending" or a.get("swapped"):
+    if not already_back(paths, a) and (st.get("state") == "rollback-pending" or a.get("swapped")
+                                       or os.path.isdir(paths.prev)):
+        # (also when "swapped" was not saved yet: app.prev there and app\ not the old release)
         try:
             if not roll_back(paths):
                 _warn("the previous release could not be put back yet")
@@ -974,6 +1008,12 @@ def _finish_rollback(paths, version):
         except OSError as e:
             _warn("rollback failed: %s", e)
             return 1
+    rolled_back(paths, st, version, a)
+    return 1
+
+
+def rolled_back(paths, st, version, a):
+    """Record a cut-short install as rolled back: tried again after RETRY_EVERY."""
     repause(paths, a.get("paused"))
     why = f"installing Cinder {version} was cut short; the previous release is back"
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
@@ -983,7 +1023,6 @@ def _finish_rollback(paths, version):
         st.pop(k, None)
     save_state(paths, st)
     _warn("%s", why)
-    return 1
 
 
 def clean_stages(paths):
