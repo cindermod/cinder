@@ -14,6 +14,7 @@
 #include <cstdint>
 #include "MinHook.h"
 #include "core/plugins.h"
+#include "core/settings.h"
 #include "core/symbols.h"
 #include "core/log.h"
 
