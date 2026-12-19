@@ -4815,6 +4815,56 @@ def sym_masked_link_download_warning(img):
     return _one(hits, "suspicious download check")
 
 
+def _download_call_ret(img, fn, dl):
+    """The return address of fn's one `call dl`, when the caller then tests the Option it got for
+    None within 8 instructions (`cmp qword ptr [..], -1`, or on 2.0.101321's attachment classifier
+    its first qword loaded into a register, the Option dropped, then `cmp reg, -1`); else None."""
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    sites = [k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == f"{dl:#x}"]
+    if len(sites) != 1:
+        return None
+    k = sites[0]
+    after = [(i.mnemonic, i.op_str) for i in ins[k + 1:k + 9]]
+    if not any(m == "cmp" and o.endswith(", -1") for m, o in after):
+        return None
+    return ins[k].address + ins[k].size
+
+
+def _masked_link_download_rets(img):
+    """AlwaysTrust: the two calls of the suspicious download check (sym_masked_link_download_warning)
+    that a user's click makes, whose warning `file` skips. Its other callers (Activities' RPC link
+    requests, the video player's link action, the workspace's link opening) keep the warning: an
+    embedded app opening an .exe link without one is a risk that Vencord parity is not worth.
+    - "click": getOnClick's own call (0xf1258eb on 2.0.101321, 0x109ac24a on 2.0.101652,
+      0x10c2bd1a on 2.0.101989): chat links, embeds, link buttons and menus.
+    - "attachment": the attachment link classifier's call (0xf1262d8 / 0x109acec2 / 0x10c2b79b),
+      used by the attachment link's click and by markup's attachment link rule. The classifier is
+      the one function that a function referencing "attachment link: URL refresh failed" calls
+      and that itself calls the download check.
+    Each is a return address, tested by the hook; a build where one is not found keeps the
+    warning on that path."""
+    dl = sym_masked_link_download_warning(img)
+    out = {"click": _download_call_ret(img, _get_on_click(img), dl)}
+    classifiers = set()
+    for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
+        for x in img.disasm(b, e):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                continue
+            t = int(x.op_str, 16)
+            try:
+                tb, te = img.func_of(t)
+            except PatchError:
+                continue
+            if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
+                classifiers.add(t)
+    out["attachment"] = _download_call_ret(img, _one(classifiers, "attachment link classifier"), dl)
+    for k, v in out.items():
+        if v is None:
+            raise PatchError(f"the {k} call of the suspicious download check is not in its expected shape")
+    return out
+
+
 def _masked_link_trusted(img):
     """AlwaysTrust: the masked link store's trusted-domain check (web `isTrustedDomain`, which
     Vencord's AlwaysTrust makes answer true), trusted(ctx, url, url_len) -> bool in al: it takes the
@@ -5522,6 +5572,8 @@ SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 SYMBOLS.append(("masked_link_trusted", sym_masked_link_trusted, "discord.exe"))
 SYMBOLS.append(("masked_link_trusted_ret", lambda img: _masked_link_trusted(img)["ret"], "discord.exe"))
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
+SYMBOLS.append(("masked_link_download_ret", lambda img: _masked_link_download_rets(img)["click"], "discord.exe"))
+SYMBOLS.append(("masked_link_download_attachment_ret", lambda img: _masked_link_download_rets(img)["attachment"], "discord.exe"))
 
 
 def _workspace_hooks(img):

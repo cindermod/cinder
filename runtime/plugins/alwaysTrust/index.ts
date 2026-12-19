@@ -12,7 +12,9 @@
  * Vencord's makes `isTrustedDomain` answer true and the suspicious download check answer null.
  * Both checks are native code in Phoenix, so the work is in this plugin's native.cpp (Cinder's
  * counterpart of a Vencord plugin's patches). It reads both settings on each link click, so unlike
- * Vencord's they take effect without a restart. Windows only for now.
+ * Vencord's they take effect without a restart. Unlike Vencord's, `file` skips the warning only for
+ * links a user clicks (chat links, embeds, link buttons, menus, attachment links): Activities asking
+ * to open a link, and the video player's link action, still warn. Windows only for now.
  */
 
 import { definePluginSettings } from "@api/Settings";

@@ -204,6 +204,8 @@ DESCRIPTIONS = {
     "masked_link_trusted": "the trusted link domains check",
     "masked_link_trusted_ret": "where a link asks if it's trusted",
     "masked_link_download_warning": "the suspicious download warning",
+    "masked_link_download_ret": "a link's download warning call",
+    "masked_link_download_attachment_ret": "an attachment's download warning",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
