@@ -206,6 +206,7 @@ DESCRIPTIONS = {
     "masked_link_domain_trusted_ret2": "where a link asks again if trusted",
     "masked_link_download_warning": "the suspicious download warning",
     "masked_link_download_ret": "a link's download warning call",
+    "masked_link_download_attachment_ret": "an attachment's download warning",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus

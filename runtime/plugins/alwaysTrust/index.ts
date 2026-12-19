@@ -13,9 +13,9 @@
  * Both checks are native code in Phoenix, so the work is in this plugin's native.cpp (Cinder's
  * counterpart of a Vencord plugin's patches). It reads both settings again when they change, so unlike
  * Vencord's they take effect without a restart. Both answer Phoenix's link opener (getOnClick: chat
- * links, embeds, link buttons, menus), as Vencord's do; the download check's callers outside it
- * (attachment links, the video player's link action, Activities asking to open a link) keep
- * Phoenix's own answer. Windows only for now.
+ * links, embeds, link buttons, menus), and `file` the attachment link classifier too, as Vencord's
+ * do; the download check's other callers (the video player's link action, Activities asking to open
+ * a link) keep Phoenix's own answer. Windows only for now.
  */
 
 import { definePluginSettings } from "@api/Settings";

@@ -39,15 +39,17 @@ check("domain: only getOnClick's calls of the domain check are answered",
         decls.includes(`("masked_link_domain_trusted_ret", "w", "")`), decls.includes(`("masked_link_domain_trusted_ret2", "w", "")`),
         native.includes(`return g_orig_trusted(ctx, url, url_len, key);`), /cinder_hook\("masked_link_trusted"/.test(native)],
     [true, true, true, true, true, true, false]);
-// file: as in Vencord, getOnClick's call of the download check is answered with no warning, with no
-// check of how the link was reached (no stack walk); the check's other callers keep Phoenix's answer.
-// Without the return address the hook is not installed.
-check("file: getOnClick's call of the download check is answered, nothing else",
+// file: as in Vencord, getOnClick's and the attachment classifier's calls of the download check are
+// answered with no warning, with no check of how the link was reached (no stack walk); the check's
+// other callers keep Phoenix's answer. Without either return address the hook is not installed.
+check("file: getOnClick's and the attachment classifier's calls of the download check are answered, nothing else",
     [native.includes(`g_download_ret = cinder_symbol_opt("masked_link_download_ret");`),
-        decls.includes(`("masked_link_download_ret", "w", "")`),
-        /if \(from == g_download_ret\) \{\s*if \(settings\(\) & kFile\) \{\s*log_once\(g_logged_file, [\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;\s*return out;/.test(native),
-        /if \(g_download_ret\)\s*cinder_hook\("masked_link_download_warning"/.test(native),
-        /RtlCaptureStackBackTrace|frame_above|click_classify_ret|attachment_click_ret|download_attachment_ret/.test(native + decls)],
+        decls.includes(`("masked_link_download_ret", "w", "")`)
+            && native.includes(`g_download_attachment_ret = cinder_symbol_opt("masked_link_download_attachment_ret");`)
+            && decls.includes(`("masked_link_download_attachment_ret", "w", "")`),
+        /bool attachment = g_download_attachment_ret && from == g_download_attachment_ret;\s*if \(from == g_download_ret \|\| attachment\) \{\s*if \(settings\(\) & kFile\) \{[\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;\s*return out;/.test(native),
+        /if \(g_download_ret \|\| g_download_attachment_ret\)\s*cinder_hook\("masked_link_download_warning"/.test(native),
+        /RtlCaptureStackBackTrace|frame_above|click_classify_ret|attachment_click_ret/.test(native + decls)],
     [true, true, true, true, false]);
 check("off: Phoenix's own answers",
     [/return g_orig_trusted\(ctx, url, url_len, key\);/.test(native), /return g_orig_download\(out, url, url_len\);/.test(native)],

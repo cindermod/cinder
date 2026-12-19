@@ -24,9 +24,11 @@
 //   classifier), and then, for the open, through deferred closures, the open-URL handler and
 //   0x8d2bae3 (the function holding "MALFORMED_LINK_BODY"), which asks the classifier again; that
 //   second call is the one that checks downloads, with no click on the stack (integ16). So
-//   0x8d2bae3 is on the normal click path. The check's callers that don't go through getOnClick
-//   keep Phoenix's answer: the attachment link classifier, the workspace's open-URL predicate, the
-//   video player's tile action (0xe40bc03) and Activities' RPC link requests (0x123b5c93).
+//   0x8d2bae3 is on the normal click path. The attachment link classifier calls the check itself
+//   (masked_link_download_attachment_ret, 0x10c2b79b on 2.0.101989) and is answered the same way,
+//   as Vencord drops the warning for attachments too. The check's other callers keep Phoenix's
+//   answer: the workspace's open-URL predicate, the video player's tile action (0xe40bc03) and
+//   Activities' RPC link requests (0x123b5c93).
 // Neither hook skips anything that records state: trusting a domain from the dialog, and its
 // analytics, are in the dialog's own handlers, which keep Phoenix's answers.
 #include <windows.h>
@@ -49,8 +51,9 @@ download_t g_orig_download = nullptr;
 uint8_t* g_domain_ret = nullptr;               // getOnClick's call of the domain check
 uint8_t* g_domain_ret2 = nullptr;              // its second call (2.0.101989), or none
 uint8_t* g_download_ret = nullptr;             // getOnClick's call of the download check
+uint8_t* g_download_attachment_ret = nullptr;  // the attachment link classifier's
 std::atomic<bool> g_logged_domain{false}, g_logged_domain_off{false}, g_logged_other{false};
-std::atomic<bool> g_logged_file{false}, g_logged_file_off{false};
+std::atomic<bool> g_logged_file{false}, g_logged_file_off{false}, g_logged_attachment{false};
 
 // One log line per session for each of these events, so a live check can see what happened.
 void log_once(std::atomic<bool>& done, const char* fmt, uint8_t* at) {
@@ -95,17 +98,23 @@ bool __fastcall trusted_hook(void* ctx, const char* url, uintptr_t url_len, void
 
 void* __fastcall download_hook(void* out, const char* url, uintptr_t url_len) {
     uint8_t* from = (uint8_t*)_ReturnAddress();
-    if (from == g_download_ret) {
+    bool attachment = g_download_attachment_ret && from == g_download_attachment_ret;
+    if (from == g_download_ret || attachment) {
         if (settings() & kFile) {
-            log_once(g_logged_file, "AlwaysTrust: file: getOnClick's download check answered no warning (+%#llx; once)",
-                     from);
+            if (attachment)
+                log_once(g_logged_attachment,
+                         "AlwaysTrust: file: the attachment classifier's download check answered no warning (+%#llx; once)",
+                         from);
+            else
+                log_once(g_logged_file, "AlwaysTrust: file: getOnClick's download check answered no warning (+%#llx; once)",
+                         from);
             uint64_t* o = (uint64_t*)out;  // a full None: -1, and no stale pointer or length after it
             o[0] = ~0ull;
             o[1] = 0;
             o[2] = 0;
             return out;
         }
-        log_once(g_logged_file_off, "AlwaysTrust: file: getOnClick asked (+%#llx), file or the plugin off", from);
+        log_once(g_logged_file_off, "AlwaysTrust: file: asked from +%#llx, file or the plugin off", from);
     }
     return g_orig_download(out, url, url_len);
 }
@@ -119,10 +128,13 @@ void start() {
     else
         vp_log("AlwaysTrust: where a link asks if its domain is trusted is not found on this build");
     g_download_ret = cinder_symbol_opt("masked_link_download_ret");
-    if (g_download_ret)
-        cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
-    else
+    g_download_attachment_ret = cinder_symbol_opt("masked_link_download_attachment_ret");
+    if (!g_download_ret)
         vp_log("AlwaysTrust: getOnClick's download warning call is not found on this build; links keep the warning");
+    if (!g_download_attachment_ret)
+        vp_log("AlwaysTrust: the attachment classifier's download warning call is not found; attachments keep the warning");
+    if (g_download_ret || g_download_attachment_ret)
+        cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
 }
 #else
 void start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
