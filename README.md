@@ -2,7 +2,7 @@
 
 Client mod runtime for Discord's native desktop client (Phoenix, the Rust/GPUI rewrite).
 
-Private, work in progress. Where every plugin and part stands: [PROGRESS.md](PROGRESS.md).
+Cinder is free software under the GNU GPL v3 or later (GPL-3.0-or-later, see [LICENSE](LICENSE)). It is based on [Vencord](https://github.com/Vendicated/Vencord) and ports many of its plugins; third-party code and its licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Where every plugin and part stands: [PROGRESS.md](PROGRESS.md).
 
 ## Layout
 - `launcher/` – `cinder.py` day-to-day launcher: picks the current Phoenix install, rebuilds the patched copy when it is missing, failed or stale, starts it. `Cinder.cmd` runs it without a console.
