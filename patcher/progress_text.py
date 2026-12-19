@@ -257,6 +257,7 @@ DESCRIPTIONS = {
     "hover_bar_render": "the message hover buttons",
     "gif_picker_new": "the GIF picker",
     "gif_picker_view_store": "the GIF picker's Favorites view",
+    "gif_picker_chat_pick": "picking a GIF for the chat box",
     "gif_tab_new": "the GIF tab",
     "gif_tab_view_store": "the GIF tab's Favorites view",
     "gif_tab_load_favorites": "the GIF tab's favourites",
