@@ -3,17 +3,18 @@
 // the header time (a message decoration) and the sentence into the time's tooltip (after U+001E).
 // Icons in text have one colour: the icon's is Vencord's first bar's, and the bars Vencord greys out
 // are drawn faded. Below the threshold, bots, messages without a nonce and (ignoreSelf) your own
-// get nothing.
+// get nothing. Where the icon can't be drawn (iconMarker gives ""), its short text is shown instead.
 // Run: node runtime/test/messagelatency_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const icons = [];
+let iconsOn = true;
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     // The marker names the icon: its colour and size, and the markup is kept for the checks.
-    iconMarker: (path, svg, rgba, size) => { icons.push(svg); return `[icon ${rgba.toString(16)} ${size}]`; },
+    iconMarker: (path, svg, rgba, size) => { if (!iconsOn) return ""; icons.push(svg); return `[icon ${rgba.toString(16)} ${size}]`; },
 });
 const { default: Plugin } = await bundle("plugins/messageLatency/index.tsx");
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, users: [] } }));
@@ -65,5 +66,17 @@ check("the threshold setting", [decoration(msg(5000)), text(decoration(msg(12000
 Plugin.settings.store.latency = 2;
 Plugin.settings.store.detectDiscordKotlin = false;
 check("detectDiscordKotlin off: the old client's delay is not flagged", decoration(msg(-1471228928)), "");
+
+// No icons in text (or every slot used): the short text, and the sentence still in the tooltip.
+iconsOn = false;
+Plugin.settings.store.detectDiscordKotlin = true;
+check("no icon: the delay as text, the sentence in the tooltip",
+    decoration(msg(3000)), "delay of 3 seconds\x1eThis message was sent with a delay of 3 seconds.");
+check("no icon: clock ahead and old Android client as text",
+    [text(decoration(msg(-4000))), text(decoration(msg(-1471228928)))], ["clock 4 seconds ahead", "old Discord Android client"]);
+check("no icon: below the threshold still nothing", decoration(msg(1000)), "");
+check("no icon: an aria-hidden icon shows nothing, others their aria-label",
+    [C.iconOf({ type: "svg", props: { "aria-label": "x", "aria-hidden": "true" } }), C.iconOf({ type: "svg", props: { "aria-label": "Desktop", "aria-hidden": false } })], ["", "Desktop"]);
+iconsOn = true;
 
 done();

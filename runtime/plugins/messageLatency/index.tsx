@@ -15,6 +15,8 @@
  * - Icons in text are drawn in one colour, so the bars Vencord greys out ("text-muted") are drawn
  *   faded in the icon's colour instead; the colour is that of Vencord's first bar, which tells the
  *   four states apart (warning, danger, too long or clock ahead, old Android client).
+ * - Where the icon can't be drawn (no icons in text on the build, or all icon slots used), Cinder
+ *   shows its aria-label instead: a short text ("delay of 3 seconds"), set after the Tooltip's props.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -152,19 +154,25 @@ export default definePlugin({
                 text = (d.ahead ? `This user's clock is ${d.delta} ahead.` : `This message was sent with a delay of ${d.delta}.`) + (d.isDiscordKotlin ? " User is suspected to be on an old Discord Android client." : "");
             }
 
+            // Cinder: the icon's text where it can't be drawn.
+            const label = !d.delta
+                ? "old Discord Android client"
+                : (d.ahead ? `clock ${d.delta} ahead` : `delay of ${d.delta}`) + (d.isDiscordKotlin ? ", old Discord Android client" : "");
+
             return <Tooltip
                 text={text}
                 position="top"
             >
-                {props => <this.Icon delta={d.delta} fill={d.fill} props={props} />}
+                {props => <this.Icon delta={d.delta} fill={d.fill} props={props} label={label} />}
             </Tooltip>;
         }, { noop: true });
     },
 
-    Icon({ delta, fill, props }: {
+    Icon({ delta, fill, props, label }: {
         delta: string | null;
         fill: Fill,
         props: Record<string, any>;
+        label?: string;
     }) {
         // Cinder: the icon's colour is the root's fill; a bar in another colour is drawn faded.
         const bar = (i: number) => fill[i] === fill[0] ? {} : { opacity: UNLIT_OPACITY };
@@ -179,6 +187,7 @@ export default definePlugin({
             aria-label={delta ?? "Old Discord Android client"}
             aria-hidden="false"
             {...props}
+            {...(label ? { "aria-label": label } : {})}
         >
             <path
                 fill={`var(--${fill[0]})`}
