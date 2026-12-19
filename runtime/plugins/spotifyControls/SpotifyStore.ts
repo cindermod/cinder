@@ -32,9 +32,10 @@ type Repeat = "off" | "track" | "context";
 
 const API_BASE = "https://api.spotify.com/v1/me/player";
 const POLL_MS = 2000;
-// Nothing playing (no device, or paused): the player is asked this often instead, ~2,900 requests a
-// day rather than ~43,000. A command (play, next, ...) asks again right after it.
-const IDLE_POLL_MS = 30_000;
+// Nothing playing (no device, or paused): the player is asked this often instead, ~8,600 requests a
+// day rather than ~43,000, and music started on another device still shows within 10 s. A command
+// (play, next, ...) asks again right after it.
+const IDLE_POLL_MS = 10_000;
 // After a command Spotify may still answer with the state from before it for a moment: polled every
 // 2 s for this long, even when an answer says nothing plays.
 const AFTER_COMMAND_MS = 10_000;

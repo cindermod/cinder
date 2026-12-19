@@ -1,7 +1,7 @@
 // Node test: SpotifyControls' player store (plugins/spotifyControls/SpotifyStore.ts), which polls
 // Spotify's Web API with the Spotify connection's token. A poll answered after stop() or after a
 // command (play/pause) is dropped instead of bringing back the old state, and while nothing plays
-// the player is asked every 30 s instead of every 2 s.
+// the player is asked every 10 s instead of every 2 s.
 // Run: node runtime/test/spotifycontrols_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import os from "node:os";
@@ -86,16 +86,16 @@ await after(500);
 await answerPoll(player(false));
 check("and the poll after the command shows the new state", S.isPlaying, false);
 
-// Nothing playing: asked every 30 s, not every 2 s (once 10 s have passed since the last command).
+// Nothing playing: asked every 10 s, not every 2 s (once 10 s have passed since the last command).
 for (let i = 0; i < 6; i++) { await after(2000); await answerPoll(player(false)); }
 fetches.length = 0;
-await after(20_000);
-check("paused: no poll for 20 s", polls(), 0);
-await after(12_000);
-check("then one by 32 s", polls(), 1);
+await after(8_000);
+check("paused: no poll for 8 s", polls(), 0);
+await after(4_000);
+check("then one by 12 s", polls(), 1);
 await answerPoll(204);
 check("nothing on any device: cleared", [S.track, S.device], [null, null]);
-await after(20_000);
+await after(8_000);
 check("still idle: no poll", polls(), 0);
 S.setPlaying(true);
 await answerCommands();
@@ -104,7 +104,7 @@ check("a command: asked again at once", polls(), 1);
 await answerPoll(player(false));   // Spotify still answers from before the command
 check("the first answer after play still says paused: shown", S.isPlaying, false);
 await after(2000);
-check("but asked again 2 s later (not 30 s)", polls(), 1);
+check("but asked again 2 s later (not 10 s)", polls(), 1);
 await answerPoll(player(true));
 check("then playing", S.isPlaying, true);
 await after(2000);
