@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive   # sehlint_test parses the runtime, which includes MinHook.h and QuickJS
       - uses: actions/setup-node@v4
         with:
           node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
@@ -35,6 +37,9 @@ jobs:
           python-version: "3.12"
       - name: Install packages
         run: |
+          # clang++ for sehlint_test (tools/seh_lint.mjs), which fails rather than skips in CI without it
+          command -v clang++ >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q clang; }
+          clang++ --version | head -1
           npm ci --prefix runtime/tools
           # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
           python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
