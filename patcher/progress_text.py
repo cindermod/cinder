@@ -198,6 +198,8 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "typing_dots_anim": "the typing dots",
+    "typing_dots_anim_ret": "the typing dots' animation check",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",
