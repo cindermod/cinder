@@ -36,7 +36,7 @@ import map_notes  # noqa: E402
 
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
-STATUSES = ("supported", "experimental")
+STATUSES = ("supported", "verified-static", "experimental")
 
 
 # --- executable sections
