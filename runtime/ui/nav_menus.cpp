@@ -188,12 +188,45 @@ static_assert(sizeof(ProfileRequest) == 0x48);
 const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
 const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
 
+// The request size user_profile_open expects, in qwords: it copies the request with
+// `mov ecx, N` + `rep movsq` near its start. 9 (0x48) is the layout above; 2.0.101652 and 989 copy
+// 13 (0x68) and renumbered the kinds, so the old request is not handed to those (it would read
+// past it). -1: the copy wasn't found.
+int profile_request_words() {
+    static int words = -2;
+    if (words != -2) return words;
+    words = -1;
+    uint8_t code[0x80];
+    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return words; }
+    for (size_t i = 0; i + 5 <= sizeof code; i++) {
+        if (code[i] != 0xB9) continue;
+        uint32_t n;
+        memcpy(&n, code + i + 1, 4);
+        for (size_t j = i + 5; j + 3 <= sizeof code && j < i + 17; j++)
+            if (code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == 0xA5) { words = (int)n; return words; }
+    }
+    return words;
+}
+// Whether Cinder's 0x48-byte request fits this build's opener (logged once when it doesn't).
+bool profile_request_fits() {
+    int w = profile_request_words();
+    if (w == (int)(sizeof(ProfileRequest) / 8)) return true;
+    static bool told = false;
+    if (!told) {
+        told = true;
+        vp_log("menus: Phoenix's profile request is %d qwords on this build, not Cinder's %d: opening profiles is off",
+               w, (int)(sizeof(ProfileRequest) / 8));
+    }
+    return false;
+}
+
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = j.is_object() ? j.value("type", "") : "";
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
     if (type == "openUserProfile" && g_fn[PROFILE_OPEN]) {
+        if (!profile_request_fits()) return;
         u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
         if (!user) return;
         ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
@@ -794,9 +827,9 @@ bool nav_menus_install() {
 // Phoenix's full profile of a user, as the user menu's "Profile" item opens it, from a click
 // handler of Cinder's own (a settings page button: its event, window and app, the same three
 // arguments a menu item's click gets). ui/native_page.cpp's credits use it.
-bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr; }
+bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr && profile_request_fits(); }
 bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
-    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app) return false;
+    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app || !profile_request_fits()) return false;
     ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
     // A menu item's closure gets a Context (its first field the App*), not the App itself:
     // user_profile_open starts with `mov r14, [r9]` (2.0.101652). A Button's click gets App*, so
