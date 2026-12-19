@@ -1129,13 +1129,23 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
         vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
     }
+    // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
+    // promise jobs may still log through it), so every entry point sees JS plugins as off.
+    bool core_ok = false;
+    {
+        JsScope js(10000);
+        install_native();
+        std::string core;
+        if (!source_of("js/cinder.js", core)) vp_log("js: cinder.js missing from the bundle");
+        else {
+            JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(r)) log_exception("js/cinder.js");
+            else core_ok = true;
+            JS_FreeValue(g_ctx, r);
+        }
+    }
+    if (!core_ok) { g_ctx = nullptr; return false; }
     JsScope js(10000);
-    install_native();
-    std::string core;
-    if (!source_of("js/cinder.js", core)) { vp_log("js: cinder.js missing from the bundle"); return false; }
-    JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(r)) { log_exception("js/cinder.js"); return false; }
-    JS_FreeValue(g_ctx, r);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
     const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
