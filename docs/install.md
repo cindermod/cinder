@@ -416,6 +416,18 @@ real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
 real installs on Linux and macOS.
 
+What several files need is kept in one place where they can share code:
+- `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.
+- `patcher_hash` is one hasher in `buildinfo.py` over two file lists, because each list keys its own
+  cache. `linux.py` hashes every patcher module for `symbols-cache.json`. The Windows and macOS
+  builds hash `buildinfo.PATCHER_FILES` for `build.json`: the modules their scan runs, which the frozen
+  `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
+  `test_pkg_hints.py` pins both digests.
+- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table. `install.sh` (`pkg_names`, `pkg_cmd`)
+  and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
+  copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
+  compares the results.
+
 ### A real install from local files (testing only)
 
 `CINDER_ALLOW_LOCAL=1` lets a real (not dry) run take `CINDER_BASE_URL` as a local folder, or a

@@ -1,0 +1,100 @@
+"""The helpers several files share: one copy where Python can import it, and the same package
+hints where it cannot (install/install.sh and install-linux.sh are standalone shell).
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
+"""
+import glob, hashlib, os, re, subprocess, sys, tempfile
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(PATCHER)
+sys.path.insert(0, PATCHER)
+sys.path.insert(0, os.path.join(REPO, "install"))
+import buildinfo, linux, make_manifest  # noqa: E402
+
+PM_EXE = {"apt": "apt-get", "pacman": "pacman", "dnf": "dnf", "zypper": "zypper"}
+
+
+def stub_path(t, pm):
+    """A PATH with only this package manager on it (a stand-in that does nothing)."""
+    d = os.path.join(t, pm)
+    os.makedirs(d)
+    exe = os.path.join(d, PM_EXE[pm])
+    with open(exe, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(exe, 0o755)
+    return d
+
+
+def install_sh(path, script):
+    """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
+    with open(os.path.join(REPO, "install", "install.sh")) as f:
+        lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
+    return subprocess.run(["/bin/sh", "-c", lib + "\n" + script], capture_output=True, text=True,
+                          env={"PATH": path}).stdout
+
+
+def install_linux_sh(path):
+    """install-linux.sh's pkgs_for, on its own (the script itself builds and installs)."""
+    with open(os.path.join(REPO, "install-linux.sh")) as f:
+        fn = re.search(r"^pkgs_for\(\) \{.*?^\}", f.read(), re.M | re.S).group(0)
+    return subprocess.run(["/bin/sh", "-c", fn + "\npkgs_for"], capture_output=True, text=True,
+                          env={"PATH": path}).stdout.strip()
+
+
+def test_package_hints_agree():
+    """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
+    name the same packages and the same command for each package manager."""
+    saved = os.environ.get("PATH", "")
+    with tempfile.TemporaryDirectory() as t:
+        for pm in PM_EXE:
+            path = stub_path(t, pm)
+            os.environ["PATH"] = path
+            try:
+                assert linux.package_manager() == pm
+                for feature in ("dialog", "brotli"):
+                    assert install_sh(path, f"pkg_hint {feature}") == linux.install_hint([feature]), (pm, feature)
+                for miss, features in ((" python3-venv", ["python", "venv"]),
+                                       (" python3 tar", ["python", "venv", "tar"])):
+                    got = install_sh(path, f"miss='{miss}'; preflight_cmds; printf '%s|%s' \"$h\" \"$pf_cmd\"")
+                    hint, cmd = got.split("|")
+                    want = linux.install_hint(features)
+                    assert hint == want, (pm, hint, want)
+                    # what sudo runs installs the same packages, without questions
+                    packages = want[len(linux.INSTALL_CMD[pm]):].split()
+                    assert cmd.split()[-len(packages):] == packages, (pm, cmd)
+                assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "venv", "git"]), pm
+            finally:
+                os.environ["PATH"] = saved
+
+
+def test_one_sha256_file():
+    """One copy: buildinfo's, which linux.py and make_manifest.py (and make_fixtures.py) use."""
+    assert linux.sha256_file is buildinfo.sha256_file
+    assert make_manifest.sha256_file is buildinfo.sha256_file
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(os.urandom(5_000_000))
+        f.flush()
+        assert buildinfo.sha256_file(f.name) == hashlib.sha256(open(f.name, "rb").read()).hexdigest()
+
+
+def test_patcher_hashes_keep_their_values():
+    """One hasher, two file lists, each keying its own cache (symbols-cache.json; build.json): the
+    digests are what they were before the hasher was shared, so no install rescans or rebuilds."""
+    h = hashlib.sha256()
+    for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
+        with open(path, "rb") as f:
+            h.update(os.path.basename(path).encode() + b"\0" + f.read())
+    assert linux.patcher_hash() == h.hexdigest()
+    h = hashlib.sha256()
+    for name in buildinfo.PATCHER_FILES:
+        h.update(name.encode() + b"\0")
+        with open(os.path.join(PATCHER, name), "rb") as f:
+            h.update(f.read())
+    assert buildinfo.patcher_hash() == h.hexdigest()
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

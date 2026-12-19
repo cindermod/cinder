@@ -28,10 +28,12 @@ an os-arch without files is listed as missing and the installers say "not availa
 Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
 listed with its size and SHA-256; the installers refuse anything that does not match.
 """
-import argparse, datetime, glob, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "patcher"))
+from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -46,14 +48,6 @@ ROLES = {
 SCRIPTS = ("install.sh", "install.ps1")
 DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def cinder_version():

@@ -41,10 +41,13 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
+from buildinfo import sha256_file  # noqa: E402
 SCAN_PACKAGES = ["numpy", "capstone", "pefile", "pyelftools"]
 SCAN_IMPORTS = "import numpy, capstone, pefile, elftools"
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
@@ -249,16 +252,27 @@ def distro():
     return info.get("ID", ""), info.get("ID_LIKE", "").split()
 
 
-# What to install per package manager: feature -> package (None: the program comes with the base).
+# What to install per package manager: feature -> package (None: the program comes with the base;
+# python's venv module comes with python3 except on Debian/Ubuntu). install/install.sh (pkg_names,
+# pkg_cmd: python, venv, tar, dialog, brotli) and install-linux.sh (pkgs_for: the build's cxx, node,
+# npm, python, venv, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
 PKGS = {
-    "apt":    {"venv": "python3-venv", "notify": "libnotify-bin", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl4"},
-    "pacman": {"venv": None, "notify": "libnotify", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "curl"},
-    "dnf":    {"venv": None, "notify": "libnotify", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl"},
-    "zypper": {"venv": "python3-virtualenv", "notify": "libnotify-tools", "wayland-clip": "wl-clipboard",
-               "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl4"},
+    "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-bin",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl4"},
+    "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "curl"},
+    "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl"},
+    "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-tools",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl4"},
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
                "zypper": "sudo zypper install"}
@@ -300,21 +314,14 @@ def ensure_scan_python(root):
 
 # ------------------------------------------------------------------ the symbol map
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
 
 def patcher_hash():
     """Every patcher module: a finder change anywhere rescans."""
-    h = hashlib.sha256()
-    for path in sorted(glob.glob(os.path.join(HERE, "*.py"))):
-        with open(path, "rb") as f:
-            h.update(os.path.basename(path).encode() + b"\0" + f.read())
-    return h.hexdigest()
+    # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
+    # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
+    # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
+    # install once for nothing.
+    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
 
 
 def symbol_map(phoenix, cache_path, rescan=False):
