@@ -1238,7 +1238,7 @@ function Cinder-Processes {
     foreach ($p in Get-Process -Name Discord, Cinder -ErrorAction SilentlyContinue) {
         $path = $null; try { $path = $p.Path } catch { }
         if (-not $path) { continue }
-        if ($path.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $exe) { $out += $p }
+        if ($path.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $exe -or $path.StartsWith((Join-Path $script:CinderHome 'updates\'), [StringComparison]::OrdinalIgnoreCase)) { $out += $p }
     }
     return $out
 }
@@ -1566,10 +1566,10 @@ function Remove-Cinder {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'))) {
+    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
         if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
+    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
@@ -1623,11 +1623,10 @@ function Do-CheckUpdate {
         $cfg = $script:LCfg; $cfg.Remove('paused'); $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
         if ($script:InstalledVersion -ne $script:ReleaseBuild -or ($script:PhxOwned -and $offered -ne $current)) {
-            # From the watcher (-Gui): never close a Discord the user has open. The watcher's own
-            # updater (launcher/updater.py) installs the release once Discord with Cinder is closed.
-            $open = @(Cinder-Processes | Where-Object { $_.Name -ne 'Cinder' })
-            if ($Gui -and $open.Count) {
-                Say "Cinder $($script:Release) is out; Discord with Cinder is open, so it is installed once Discord closes."
+            # From the watcher (-Gui): never install here (no rollback, and it would race the
+            # watcher's own updater, launcher/updater.py, which honours "updates" and rolls back).
+            if ($Gui) {
+                Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")."
                 return
             }
             Say 'Updating Cinder and patching Discord...'
