@@ -282,6 +282,7 @@ GROUPS = [
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("tray_icon_load", "w", ""),                   # noSystemBadge
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
