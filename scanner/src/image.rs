@@ -1,0 +1,266 @@
+//! A Linux Phoenix ELF, as patcher/phxpatch.py's ElfImage sees it: addressed by RVA (load base 0),
+//! with R_X86_64_RELATIVE relocations applied, functions from .eh_frame_hdr, and the indexes the
+//! finders query (rip-relative references, GOT calls).
+//!
+//! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
+//! relocations write become private memory; everything else stays file-backed, shared with the page
+//! cache and dropped by the kernel under pressure. Indexes hold u32 RVAs (Phoenix is < 4 GiB).
+use memmap2::{MmapMut, MmapOptions};
+use std::collections::HashMap;
+use std::fs::File;
+use std::sync::OnceLock;
+
+#[derive(Debug)]
+pub struct Error(pub String);
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Error {}
+pub type Result<T> = std::result::Result<T, Error>;
+macro_rules! bail { ($($t:tt)*) => { return Err(Error(format!($($t)*))) } }
+#[allow(unused_imports)]
+pub(crate) use bail;
+
+#[derive(Clone, Copy, Debug)]
+struct Load { vaddr: u64, off: u64, filesz: u64 }
+
+/// A section's (RVA, size).
+pub type Span = (u64, u64);
+
+pub struct Elf {
+    map: MmapMut,
+    loads: Vec<Load>,
+    pub size_of_image: u64,
+    pub sections: HashMap<String, Span>,
+    pub text: Span,
+    /// .rodata: where strings() searches (phxpatch: str_sec).
+    pub rodata: Span,
+    /// .rodata up to the end of .data.rel.ro / .got (phxpatch: secs[".rdata"]).
+    pub rdata: Span,
+    pub got: Span,
+    funcs: OnceLock<(Vec<u32>, Vec<u32>)>,
+    rip: OnceLock<(Vec<i64>, Vec<u32>)>,
+    got_calls: OnceLock<GotCalls>,
+}
+
+/// Every `call/jmp qword ptr [rip + slot]` (ff 15 / ff 25) whose .got slot holds a function of
+/// this image, in site order.
+pub struct GotCalls { pub sites: Vec<u32>, pub targets: Vec<u32>, pub ops: Vec<u8> }
+
+fn u16le(b: &[u8], at: usize) -> u16 { u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) }
+fn u32le(b: &[u8], at: usize) -> u32 { u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
+fn u64le(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) }
+fn i32le(b: &[u8], at: usize) -> i32 { i32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
+
+impl Elf {
+    pub fn open(path: &str) -> Result<Elf> {
+        let f = File::open(path).map_err(|e| Error(format!("{path}: {e}")))?;
+        // SAFETY: a private (copy-on-write) mapping; Phoenix is not rewritten while it is scanned
+        // (the launcher scans before it starts Discord, and updates replace the file).
+        let mut map = unsafe { MmapOptions::new().map_copy(&f) }.map_err(|e| Error(format!("{path}: {e}")))?;
+        let raw: &[u8] = &map;
+        if raw.len() < 64 || &raw[..4] != b"\x7fELF" || raw[4] != 2 || u16le(raw, 18) != 0x3E {
+            bail!("{path}: not an x86-64 ELF64");
+        }
+        let (phoff, shoff) = (u64le(raw, 0x20) as usize, u64le(raw, 0x28) as usize);
+        let (phentsize, phnum) = (u16le(raw, 0x36) as usize, u16le(raw, 0x38) as usize);
+        let (shentsize, shnum, shstrndx) = (u16le(raw, 0x3A) as usize, u16le(raw, 0x3C) as usize, u16le(raw, 0x3E) as usize);
+        let (mut loads, mut top) = (Vec::new(), 0u64);
+        for i in 0..phnum {
+            let p = phoff + i * phentsize;
+            if u32le(raw, p) == 1 {
+                let (off, vaddr, filesz, memsz) = (u64le(raw, p + 8), u64le(raw, p + 16), u64le(raw, p + 32), u64le(raw, p + 40));
+                loads.push(Load { vaddr, off, filesz });
+                top = top.max(vaddr + memsz);
+            }
+        }
+        // Section headers: (name, type, flags, addr, offset, size, ...).
+        let sh = |i: usize| -> (u32, u64, u64, u64) {
+            let h = shoff + i * shentsize;
+            (u32le(raw, h), u64le(raw, h + 16), u64le(raw, h + 24), u64le(raw, h + 32))
+        };
+        let names_off = sh(shstrndx).2 as usize;
+        let mut by_name: HashMap<String, (u64, u64, u64)> = HashMap::new(); // name -> (addr, offset, size)
+        for i in 0..shnum {
+            let (name, addr, off, size) = sh(i);
+            let s = names_off + name as usize;
+            let e = s + memchr::memchr(0, &raw[s..]).unwrap_or(0);
+            by_name.insert(String::from_utf8_lossy(&raw[s..e]).into_owned(), (addr, off, size));
+        }
+        let sections: HashMap<String, Span> = by_name.iter().filter(|(_, v)| v.0 != 0).map(|(k, v)| (k.clone(), (v.0, v.2))).collect();
+        // R_X86_64_RELATIVE: write addend at r_offset (base 0). Same order as phxpatch (later wins).
+        if let Some(&(_, off, size)) = by_name.get(".rela.dyn") {
+            let rel: Vec<(u64, u64)> = (0..size as usize / 24)
+                .map(|i| off as usize + i * 24)
+                .filter(|&r| u64le(&map, r + 8) & 0xFFFF_FFFF == 8)
+                .map(|r| (u64le(&map, r), u64le(&map, r + 16)))
+                .collect();
+            for (va, val) in rel {
+                if let Some(o) = va_to_off(&loads, va, 8) {
+                    map[o..o + 8].copy_from_slice(&val.to_le_bytes());
+                }
+            }
+        }
+        let get = |n: &str| sections.get(n).copied().ok_or_else(|| Error(format!("no {n} section")));
+        let text = get(".text")?;
+        let rodata = get(".rodata")?;
+        let ro_end = [".rodata", ".data.rel.ro", ".got"].iter().filter_map(|n| sections.get(*n)).map(|(a, n)| a + n).max().unwrap();
+        let got = sections.get(".got").copied().unwrap_or((0, 0));
+        Ok(Elf {
+            map, loads, size_of_image: top, sections, text, rodata, rdata: (rodata.0, ro_end - rodata.0), got,
+            funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(),
+        })
+    }
+
+    /// `len` bytes at `rva` if they lie in one segment's file data (phxpatch reads zeros past it).
+    pub fn bytes(&self, rva: u64, len: u64) -> Option<&[u8]> {
+        va_to_off(&self.loads, rva, len).map(|o| &self.map[o..o + len as usize])
+    }
+
+    /// A byte as phxpatch's `data[rva]`: zero in the image's bss, None outside it.
+    pub fn byte(&self, rva: u64) -> Option<u8> {
+        if rva >= self.size_of_image { return None; }
+        Some(self.bytes(rva, 1).map_or(0, |b| b[0]))
+    }
+
+    /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
+    pub fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> {
+        let end = rva + len;
+        let mut v: Vec<(u64, &[u8])> = self.loads.iter().filter_map(|l| {
+            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
+            (lo < hi).then(|| { let o = (lo - l.vaddr + l.off) as usize; (lo, &self.map[o..o + (hi - lo) as usize]) })
+        }).collect();
+        v.sort_by_key(|p| p.0);
+        v
+    }
+
+    pub fn u64_at(&self, rva: u64) -> Option<u64> { self.bytes(rva, 8).map(|b| u64le(b, 0)) }
+
+    /// `len` bytes at `rva` as phxpatch's `bytes(img.data[rva:rva + len])`: zeros where no file
+    /// data backs the image (bss, gaps between segments), cut short at the end of the image.
+    pub fn read(&self, rva: u64, len: u64) -> std::borrow::Cow<'_, [u8]> {
+        if let Some(b) = self.bytes(rva, len) { return std::borrow::Cow::Borrowed(b); }
+        let end = (rva.saturating_add(len)).min(self.size_of_image);
+        let mut out = vec![0u8; end.saturating_sub(rva) as usize];
+        for l in &self.loads {
+            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
+            if lo < hi {
+                let o = (lo - l.vaddr + l.off) as usize;
+                out[(lo - rva) as usize..(hi - rva) as usize].copy_from_slice(&self.map[o..o + (hi - lo) as usize]);
+            }
+        }
+        std::borrow::Cow::Owned(out)
+    }
+
+    pub fn text_bytes(&self) -> &[u8] { self.bytes(self.text.0, self.text.1).expect(".text in the file") }
+    pub fn rodata_bytes(&self) -> &[u8] { self.bytes(self.rodata.0, self.rodata.1).expect(".rodata in the file") }
+
+    /// RVAs of every occurrence (overlapping too) of a literal in .rodata. Source paths given the
+    /// Windows way ("<crate>/src\\dir\\file.rs") are searched with "/".
+    pub fn strings(&self, text: &str) -> Vec<u64> {
+        let t = if text.ends_with(".rs") { text.replace('\\', "/") } else { text.to_string() };
+        let (blob, needle) = (self.rodata_bytes(), t.as_bytes());
+        let finder = memchr::memmem::Finder::new(needle);
+        let (mut out, mut i) = (Vec::new(), 0);
+        while let Some(p) = finder.find(&blob[i..]) {
+            out.push(self.rodata.0 + (i + p) as u64);
+            i += p + 1;
+        }
+        out
+    }
+
+    /// Functions from .eh_frame_hdr: (starts, ends), sorted by start.
+    pub fn funcs(&self) -> Result<&(Vec<u32>, Vec<u32>)> {
+        if let Some(f) = self.funcs.get() { return Ok(f); }
+        let (hdr, _) = *self.sections.get(".eh_frame_hdr").ok_or_else(|| Error("no .eh_frame_hdr".into()))?;
+        let h = self.bytes(hdr, 12).ok_or_else(|| Error(".eh_frame_hdr not in the file".into()))?;
+        if h[..4] != [1, 0x1B, 0x03, 0x3B] {
+            bail!(".eh_frame_hdr encoding {:02x?} not supported", &h[..4]);
+        }
+        let count = u32le(h, 8) as u64;
+        let tab = self.bytes(hdr + 12, count * 8).ok_or_else(|| Error("eh_frame_hdr table".into()))?;
+        let mut pairs = Vec::with_capacity(count as usize);
+        let mut bad = 0;
+        for i in 0..count as usize {
+            let start = (hdr as i64 + i32le(tab, i * 8) as i64) as u64;
+            let fde = (hdr as i64 + i32le(tab, i * 8 + 4) as i64) as u64;
+            let b = self.bytes(fde + 8, 8).ok_or_else(|| Error("FDE outside the file".into()))?;
+            if (fde as i64 + 8 + i32le(b, 0) as i64) as u64 != start { bad += 1; }
+            pairs.push((start as u32, (start + u32le(b, 4) as u64) as u32));
+        }
+        if bad > 0 { bail!("{bad} FDEs do not use the pcrel sdata4 encoding"); }
+        pairs.sort_by_key(|p| p.0); // stable, like numpy's kind="stable"
+        let _ = self.funcs.set(pairs.into_iter().unzip());
+        Ok(self.funcs.get().unwrap())
+    }
+
+    /// (start, end) of the function covering `rva`.
+    pub fn func_of(&self, rva: u64) -> Result<(u64, u64)> {
+        let (b, e) = self.funcs()?;
+        let i = b.partition_point(|&s| s as u64 <= rva);
+        if i == 0 || !(rva < e[i - 1] as u64) { bail!("no function covers {rva:#x}"); }
+        Ok((b[i - 1] as u64, e[i - 1] as u64))
+    }
+
+    /// `lea/mov r64, [rip + disp32]` (REX.W 8d/8b, modrm rip): (targets, sites), sorted by target.
+    /// Targets stay i64: bytes that only look like such an instruction can point below 0 or past
+    /// 4 GiB, and they must sort where phxpatch sorts them.
+    pub fn rip_index(&self) -> &(Vec<i64>, Vec<u32>) {
+        self.rip.get_or_init(|| {
+            let b = self.text_bytes();
+            let t0 = self.text.0 as i64;
+            let mut v: Vec<(i64, u32)> = Vec::new();
+            for i in 0..b.len().saturating_sub(7) {
+                let (rex, op, modrm) = (b[i], b[i + 1], b[i + 2]);
+                if rex & 0xF8 == 0x48 && (op == 0x8D || op == 0x8B) && modrm & 0xC7 == 0x05 {
+                    let site = t0 + i as i64;
+                    v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
+                }
+            }
+            v.sort_by_key(|p| p.0);
+            v.into_iter().unzip()
+        })
+    }
+
+    /// Sites of rip-relative lea/mov referring to `rva`.
+    pub fn refs(&self, rva: u64) -> Vec<u64> {
+        let (t, s) = self.rip_index();
+        let lo = t.partition_point(|&x| x < rva as i64);
+        let hi = t.partition_point(|&x| x <= rva as i64);
+        s[lo..hi].iter().map(|&x| x as u64).collect()
+    }
+
+    pub fn got_calls(&self) -> &GotCalls {
+        self.got_calls.get_or_init(|| {
+            let b = self.text_bytes();
+            let (t0, tn) = (self.text.0 as i64, self.text.1 as i64);
+            let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
+            let mut gc = GotCalls { sites: Vec::new(), targets: Vec::new(), ops: Vec::new() };
+            for i in 0..b.len().saturating_sub(6) {
+                if b[i] != 0xFF || (b[i + 1] != 0x15 && b[i + 1] != 0x25) { continue; }
+                let site = t0 + i as i64;
+                let slot = site + 6 + i32le(b, i + 2) as i64;
+                if slot < g0 || slot + 8 > g0 + gn { continue; }
+                let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
+                if tgt >= t0 && tgt < t0 + tn {
+                    gc.sites.push(site as u32);
+                    gc.targets.push(tgt as u32);
+                    gc.ops.push(b[i + 1]);
+                }
+            }
+            gc
+        })
+    }
+
+    /// Target of the GOT call/jmp at `site`.
+    pub fn got_target(&self, site: u64) -> Option<u64> {
+        let g = self.got_calls();
+        g.sites.binary_search(&(site as u32)).ok().map(|i| g.targets[i] as u64)
+    }
+}
+
+fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
+    loads.iter().find(|l| va >= l.vaddr && va + len <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
+}
