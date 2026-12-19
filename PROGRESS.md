@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 31 · 🚧 0 · ⌛ 17 · ❌ 22 · 🏠 5 · 🚫 30 · ➖ 5
+✅ 77 · 🧩 9 · ⚠️ 32 · 🚧 0 · ⌛ 17 · ❌ 21 · 🏠 5 · 🚫 30 · ➖ 5
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -133,7 +133,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoBlockedMessages | ⚠️ |  | Hides all blocked/ignored messages from chat completely | Drops live messages and filters history pages; whether a shortened full page stops scrolling up is not checked live yet |
 | NoDevtoolsWarning | 🚫 | ⭐ | Disables the 'HOLD UP' banner in the console. As a side effect, also prevents Discord from hiding your token, which prevents random logouts. | JS devtools only |
 | NoF1 | ✅ | ⭐ | Disables F1 help bind. | Ported |
-| NoMaskedUrlPaste | ❌ |  | Pasting a link while having text selected will not paste as masked URL | Triage: composer paste behaviour |
+| NoMaskedUrlPaste | ⚠️ |  | Pasting a link while having text selected will not paste as masked URL | Pasting a link over selected text pastes the link: the rich text editors' paste-a-link hook answers "not a link", so no `[text](link)` is made. Windows only. Not checked live yet |
 | NoMiddleClickPaste | 🚫 |  | Disable Linux middle-click paste - Linux only | Linux DOM only |
 | NoMosaic | ❌ |  | Removes Discord image mosaic | Triage: image layout |
 | NoOnboardingDelay | ⌛ | ⭐ | Skips the slow and annoying onboarding delay | Needs a server with onboarding to test; delay not located |
