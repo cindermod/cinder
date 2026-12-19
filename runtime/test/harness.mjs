@@ -38,7 +38,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { supported as pluginSyntax } from "../tools/plugin_syntax.mjs";
+import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
 
 export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -107,18 +107,22 @@ export function tempDir() {
     return dir;
 }
 
-const JSX = { jsx: "transform", jsxFactory: "__cinder.h", jsxFragment: "__cinder.Fragment" };
-const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js", ".jsx": "jsx" };
+// Cinder's build options for a plugin (tools/plugin_syntax.mjs). The test bundle takes their JSX,
+// platform and main fields; the plugin code in it also their target and lowering (pluginLowering),
+// which must not touch Cinder's js/ modules.
+const P = pluginBuildOptions(R, "", "");
+const JSX = { jsx: P.jsx, jsxFactory: P.jsxFactory, jsxFragment: P.jsxFragment };
+const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
 
 // An esbuild plugin that lowers plugin sources (isPlugin(path)) as tools/build_plugins.mjs does.
 // esbuild's `supported` applies to a whole bundle, so each plugin file is transformed on its own.
 // wrap(p): p with its onLoad results for plugin sources lowered too (the first onLoad wins).
 function pluginLowering(transform, isPlugin) {
     const lower = async (contents, loader, file) => ({
-        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, supported: pluginSyntax })).code,
+        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, target: P.target, supported: P.supported })).code,
         loader: "js", resolveDir: path.dirname(file),
     });
-    const filter = /\.(tsx?|jsx?)$/;
+    const filter = /\.[cm]?[jt]sx?$/;
     return {
         lowering: { name: "cinder-plugin-syntax", setup(b) {
             b.onLoad({ filter }, a => isPlugin(a.path) ? lower(fs.readFileSync(a.path), LOADERS[path.extname(a.path)], a.path) : undefined);
@@ -151,9 +155,9 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
             ...list.map((s, i) => `export * as m${i} from ${JSON.stringify(source(s, i))};`),
         ].join("\n"));
         await build({
-            // platform and mainFields as tools/build_plugins.mjs: an npm library (gifenc, ...) resolves to
-            // the same file in tests as in Cinder's build.
-            entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: "neutral", mainFields: ["module", "main"],
+            // platform and mainFields as Cinder's build: an npm library (gifenc, ...) resolves to the same
+            // file in tests as in the plugin bundles.
+            entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: P.platform, mainFields: P.mainFields,
             ...JSX, alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
             nodePaths: [path.join(R, "tools", "node_modules")],
             plugins: [...plugins.map(wrap), lowering, {   // js/cinder/version.js is written by tools/embed_js.py at build time

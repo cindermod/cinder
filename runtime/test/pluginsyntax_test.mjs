@@ -4,7 +4,9 @@
 // Run: node runtime/test/pluginsyntax_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
-import { bootCinder, bundle, check, done, tempDir } from "./harness.mjs";
+import { createRequire } from "node:module";
+import { R, bootCinder, bundle, check, done, tempDir } from "./harness.mjs";
+import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
 
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => true });
 const [{ firstMessageId }, { popNotice }, { owners }] = await bundle([
@@ -38,6 +40,18 @@ const lib = path.join(tempDir(), "lib.js");
 fs.writeFileSync(lib, "export const fromLib = async () => { await null; };\n");
 const { fromLib } = await bundle({ ts: `export { fromLib } from ${JSON.stringify(lib)};` });
 check("a library a plugin bundles (outside plugins/ and js/): lowered too", native(fromLib), false);
+
+// Cinder's build itself (tools/build_plugins.mjs bundles each plugin with pluginBuildOptions): a
+// plugin's bundle has no native async/await left, and Cinder's js/ modules stay imports.
+const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+// jumpToTop's own source has async functions and awaits.
+const prod = pluginBuildOptions(R, path.join(R, "plugins/jumpToTop/index.tsx"), path.join(tempDir(), "index.js"));
+const nativeAsync = code => [/\basync\s+(function|\(|[\w$]+\s*=>)/.test(code), /\bawait\b/.test(code)];
+const code = (await build({ ...prod, write: false, logLevel: "error" })).outputFiles[0].text;
+check("Cinder's build: the plugin bundle has no native async/await", nativeAsync(code), [false, false]);
+const unlowered = (await build({ ...prod, supported: {}, write: false, logLevel: "error" })).outputFiles[0].text;
+check("Cinder's build without the lowering: native async/await found (the check above can fail)", nativeAsync(unlowered), [true, true]);
+check("Cinder's build: js/ modules stay imports", /from\s*"@api\//.test(code) || /from\s*"@webpack/.test(code) || /from\s*"cinder\//.test(code), true);
 
 C.sync();
 await new Promise(r => setImmediate(r));
