@@ -1,5 +1,5 @@
 """phxpatch._masked_link_trusted (masked_link_trusted and masked_link_trusted_ret),
-sym_masked_link_download_warning and _masked_link_download_rets (masked_link_download_ret and
+sym_masked_link_download_warning and _masked_link_download_ret_of (masked_link_download_ret and
 masked_link_download_attachment_ret) (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp).
 
 On code made up here in the shape of 2.0.101989's:
@@ -123,6 +123,14 @@ def refused(find, funcs, **kw):
     return None
 
 
+def click(img):
+    return P._masked_link_download_ret_of(img, "click")
+
+
+def attachment(img):
+    return P._masked_link_download_ret_of(img, "attachment")
+
+
 REAL = {GOC: get_on_click(), TRUSTED: trusted(), DIALOG: dialog(), DOWNLOAD: download(), CLASSIFIER: classifier(),
         ATTACH: attach_click()}
 
@@ -153,21 +161,25 @@ def test_found():
     assert got == {"fn": TRUSTED, "ret": GOC + 0x15}                    # the address after getOnClick's call
     assert run(P.sym_masked_link_trusted, REAL) == TRUSTED
     assert run(P.sym_masked_link_download_warning, REAL) == DOWNLOAD
-    assert run(P._masked_link_download_rets, REAL) == {"click": GOC + 0x1e, "attachment": CLASSIFIER + 0x9}
-    got = run(P._masked_link_download_rets, {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)})
-    assert got["attachment"] == CLASSIFIER + 0x9                           # 2.0.101321's shape
+    assert run(click, REAL) == GOC + 0x1e
+    assert run(attachment, REAL) == CLASSIFIER + 0x9
+    assert run(attachment, {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)}) == CLASSIFIER + 0x9  # 2.0.101321's
 
 
 def test_download_rets_refusals():
-    find = P._masked_link_download_rets
-    assert "click call" in refused(find, {**REAL, GOC: get_on_click(none="90")})            # getOnClick: no None test
-    assert "attachment call" in refused(find, {**REAL, CLASSIFIER: classifier(after=("90",))})  # classifier: none
-    assert "attachment call" in refused(find, {**REAL, CLASSIFIER: classifier(calls=2)})     # two calls of it
-    assert "found 0" in refused(find, {**REAL, ATTACH: attach_click(())})                      # no classifier called
-    assert "found 0" in refused(find, REAL, attach=())                                         # no attachment click
-    assert "found 2" in refused(find, {**REAL, EXTRA: classifier(EXTRA), ATTACH: attach_click((CLASSIFIER, EXTRA))})
+    # Each fails alone: the other path's return address is still found.
+    no_none = {**REAL, GOC: get_on_click(none="90")}                                     # getOnClick: no None test
+    assert "click call" in refused(click, no_none)
+    assert run(attachment, no_none) == CLASSIFIER + 0x9
+    for funcs, kw, why in (({**REAL, CLASSIFIER: classifier(after=("90",))}, {}, "attachment call"),  # no None test
+                           ({**REAL, CLASSIFIER: classifier(calls=2)}, {}, "attachment call"),     # two calls of it
+                           ({**REAL, ATTACH: attach_click(())}, {}, "found 0"),                     # no classifier called
+                           (REAL, {"attach": ()}, "found 0"),                                       # no attachment click
+                           ({**REAL, EXTRA: classifier(EXTRA), ATTACH: attach_click((CLASSIFIER, EXTRA))}, {}, "found 2")):
+        assert why in refused(attachment, funcs, **kw)
+        assert run(click, funcs, **kw) == GOC + 0x1e
     # the attachment click's other callees that don't call the download check don't count
-    assert run(find, {**REAL, ATTACH: attach_click((STUB, CLASSIFIER))})["attachment"] == CLASSIFIER + 0x9
+    assert run(attachment, {**REAL, ATTACH: attach_click((STUB, CLASSIFIER))}) == CLASSIFIER + 0x9
 
 
 def test_trusted_refusals():

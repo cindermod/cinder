@@ -17,11 +17,14 @@
 //   that first qword for None. While `file` is on, the hook writes None only for the two a user's
 //   click makes: getOnClick's (masked_link_download_ret: chat links, embeds, link buttons, menus)
 //   and the attachment link classifier's (masked_link_download_attachment_ret: the attachment
-//   link's click and markup's attachment link rule). The others keep Phoenix's warning: Activities'
-//   RPC link requests, the video player's link action and the workspace's link opening. This is a
-//   deliberate difference from Vencord's, which drops the warning everywhere: an embedded app
-//   opening an .exe link without a warning is not worth the parity. A return address not found on
-//   a build leaves the warning on that path; with neither, the hook is not installed.
+//   link's click and markup's attachment link rule). The others get Phoenix's own answer and act
+//   on it themselves: Activities' RPC link requests (0x123b5c93 on 2.0.101989) take their own
+//   suspicious-link branch, the video player's tile action (0xe40bc03) declines the link, and the
+//   workspace's link opening keeps its own handling. Neither of the first two reaches getOnClick or
+//   the classifier through direct calls. This is a deliberate difference from Vencord's, which drops the check
+//   everywhere: an embedded app opening an .exe link without a warning is not worth the parity. A
+//   return address not found on a build leaves the check on that path; with neither, the hook is
+//   not installed.
 // Neither hook skips anything that records state: trusting a domain from the dialog, and its
 // analytics, are in the dialog's own handlers, which keep Phoenix's answers.
 #include <windows.h>
