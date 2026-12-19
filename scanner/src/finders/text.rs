@@ -29,7 +29,7 @@ fn hex_calls(s: &Scan, b: u64, e: u64) -> R<Vec<u64>> {
 }
 
 /// `_lx_crash_gate(img)`, once per scan (Python recomputes it for each of the four branches).
-fn crash_gate(s: &Scan) -> R<std::rc::Rc<Vec<u64>>> {
+fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
     s.memo("_lx_crash_gate", || {
         let nodsn: BTreeSet<u64> = s.strings("no DSN in this build").into_iter().collect();
         if nodsn.is_empty() { miss!("crash gate: no 'no DSN in this build' string"); }

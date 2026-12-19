@@ -3,7 +3,7 @@
 use super::util::{esc, one, rip_target, rmatch, rsearch, Miss, Scan, R};
 use crate::miss;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Modal {
     pub modal_open: u64,
@@ -27,7 +27,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     })
 }
 
-pub fn find(s: &Scan) -> R<Rc<Modal>> {
+pub fn find(s: &Scan) -> R<Arc<Modal>> {
     s.memo("_linux_modal", || search(s))
 }
 
