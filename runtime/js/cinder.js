@@ -1167,13 +1167,16 @@
         for (const _ of fluxSteps(type, d)) { }
     }
     // Its steps: the stores (READY in many steps: cinder/stores.js storeSteps), then each handler.
-    function* fluxSteps(type, d) {
+    // fed: the stores have had it already (feedEarly), with what they knew before.
+    function* fluxSteps(type, d, fed) {
         // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
         // user was in before (oldChannelId), which the stores no longer know once they are fed.
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-        const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
-        const feed = globalThis.__cinder.storeSteps?.(type, d);
-        if (feed) yield* feed;
+        const oldVoiceChannel = fed ? fed.oldVoiceChannel : voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
+        if (!fed) {
+            const feed = globalThis.__cinder.storeSteps?.(type, d);
+            if (feed) yield* feed;
+        }
         yield;
         yield* runFluxSteps(type, () => fluxAction(type, d));
         if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
@@ -1183,6 +1186,19 @@
         globalThis.__cinder.uiSchedule?.();
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
         if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+    }
+
+    // Gateway events whose store update a gateway rewrite ran ahead of their flux job (core/js_lock.h
+    // js_feed_ahead), by the id core/js.cpp gave the job: { d, oldVoiceChannel }, or { bad } when
+    // the frame did not parse (reported then).
+    const fedEarly = new Map();
+    function feedEarly(id, type, frameText) {
+        let d;
+        try { d = JSON.parse(frameText).d; } catch (e) { fedEarly.set(id, { bad: true }); return report(`flux ${type}: bad frame`, e); }
+        const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
+        const fed = { d, oldVoiceChannel: voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined };
+        fedEarly.set(id, fed);
+        globalThis.__cinder.storeFeed?.(type, d);
     }
 
     // A big gateway event handed over in slices by core/js.cpp (core/flux_slices.h): the frame comes
@@ -1302,7 +1318,15 @@
 
         // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
         // each handler and listener under its own owner.
-        flux(type, frameText) { runAs(null, fluxIn, undefined, type, frameText); },
+        // id (core/js.cpp's gateway events): the stores may have had it already (feedEarly).
+        flux(type, frameText, id) {
+            const fed = id ? fedEarly.get(id) : undefined;
+            if (!fed) return runAs(null, fluxIn, undefined, type, frameText);
+            fedEarly.delete(id);
+            if (!fed.bad) runAs(null, () => { for (const _ of fluxSteps(type, fed.d, fed)) { } });
+        },
+        // From a gateway rewrite: the store update of a gateway event queued ahead of it.
+        feedEarly(id, type, frameText) { runAs(null, feedEarly, undefined, id, type, frameText); },
         // A big gateway event in slices (core/js.cpp, core/flux_slices.h): fluxBegin, the pieces of
         // its frame, then fluxStep until it returns "" (each a call of its own). fluxAbort: the frame
         // did not cut; native hands it over whole (flux).
