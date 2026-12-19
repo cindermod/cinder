@@ -5,7 +5,7 @@ Whether the real cinder-scan finds the same as the Python finders is scanner/tes
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_scan.py`.
 """
-import json, os, sys, tempfile
+import json, os, sys, tempfile, time
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -26,6 +26,9 @@ if FAIL:
     sys.exit(3)
 names = ["a", "b", "c", "d"]
 print(json.dumps({"names": names}), flush=True)
+if HANG:   # a hung scanner (bounded, so a launcher without a timeout only waits, not forever)
+    import time
+    time.sleep(HANG)
 print("not json: ignored")
 for i, n in enumerate(names):
     print(json.dumps({"look": [i, len(names), n]}))
@@ -37,14 +40,14 @@ json.dump([["c", "no match"], ["fields", "g: no match"]], open(errs, "w"))
 '''
 
 
-def setup(t, fail=False):
+def setup(t, fail=False, hang=0):
     phoenix = os.path.join(t, "discord-phoenix")
     with open(phoenix, "wb") as f:
         f.write(b"\x7fELF" + b"\0" * 60)
     scanner = os.path.join(t, "cinder-scan")
     with open(scanner, "w") as f:
         f.write(FAKE.replace("PYTHON", sys.executable).replace("PHOENIX", repr(phoenix))
-                .replace("COUNT", repr(os.path.join(t, "runs"))).replace("FAIL", repr(fail)))
+                .replace("COUNT", repr(os.path.join(t, "runs"))).replace("FAIL", repr(fail)).replace("HANG", repr(hang)))
     os.chmod(scanner, 0o755)
     os.environ["CINDER_SCAN"] = scanner
     return phoenix, os.path.join(t, "data", "symbols-cache.json")
@@ -99,6 +102,28 @@ def test_a_failed_scan_stops_without_a_cache():
                 assert "scan failed" in str(e.code) and "exited with 3" in str(e.code)
             assert not os.path.exists(cache)
     finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def test_a_hung_scan_is_stopped():
+    """A scanner that hangs is killed after SCAN_TIMEOUT: the scan fails as any other (the launcher
+    then starts Discord without Cinder, the reason in launcher.log), nothing is cached."""
+    saved, timeout = dict(os.environ), getattr(linux, "SCAN_TIMEOUT", 120)
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            phoenix, cache = setup(t, hang=20)
+            linux.SCAN_TIMEOUT = 1
+            t0 = time.time()
+            try:
+                linux.symbol_map(phoenix, cache)
+                raise AssertionError("no exit")
+            except SystemExit as e:
+                assert "took over 1 s" in str(e.code) and "without Cinder" in str(e.code), e.code
+            assert time.time() - t0 < 10
+            assert not os.path.exists(cache)
+    finally:
+        linux.SCAN_TIMEOUT = timeout
         os.environ.clear()
         os.environ.update(saved)
 
