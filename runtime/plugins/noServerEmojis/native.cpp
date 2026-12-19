@@ -117,7 +117,9 @@ void filter(RVec* v, Shown shown, u64 search_guild, size_t limit) {
     } catch (const std::bad_alloc&) {
         return truncate(v, len, ptr, limit);   // no memory to filter in: at least the limit
     }
-    if (!read_rows(ptr, len, kinds.data(), ids.data())) return;   // not the rows this expects: untouched
+    // Not the rows this expects: not filtered, only cut to the limit with Phoenix's own drop, as
+    // the search would have.
+    if (!read_rows(ptr, len, kinds.data(), ids.data())) return truncate(v, len, ptr, limit);
     {
         std::lock_guard<std::mutex> lk(g_mu);
         const auto* guild = nse::current(g_guilds, search_guild);
@@ -147,23 +149,25 @@ u64 parse_id(const nlohmann::json& id) {
     return id.is_string() ? std::strtoull(id.get<std::string>().c_str(), nullptr, 10) : 0;
 }
 
-// setGuilds({ selected, guilds: { "<guild id>": ["<emoji id>", ...] } }): every server's custom
-// emoji and the selected server, for "currentServer".
+// setGuilds({ selected, guilds?: { "<guild id>": ["<emoji id>", ...] } }): the selected server
+// and every server's custom emoji, for "currentServer". Without guilds only the selected server
+// changes (a channel switch).
 nlohmann::json set_guilds(const nlohmann::json& args) {
-    nse::Guilds g;
     const nlohmann::json& a = args.is_array() && !args.empty() ? args[0] : nlohmann::json();
-    if (a.is_object()) {
-        g.selected = parse_id(a.value("selected", nlohmann::json()));
-        auto it = a.find("guilds");
-        if (it != a.end() && it->is_object())
-            for (auto& [gid, list] : it->items()) {
-                auto& set = g.emojis[std::strtoull(gid.c_str(), nullptr, 10)];
-                if (list.is_array())
-                    for (auto& id : list) if (u64 n = parse_id(id)) set.insert(n);
-            }
-    }
+    if (!a.is_object()) return nullptr;
+    u64 selected = parse_id(a.value("selected", nlohmann::json()));
+    auto it = a.find("guilds");
+    bool has_guilds = it != a.end() && it->is_object();
+    std::unordered_map<u64, std::unordered_set<u64>> emojis;
+    if (has_guilds)
+        for (auto& [gid, list] : it->items()) {
+            auto& set = emojis[std::strtoull(gid.c_str(), nullptr, 10)];
+            if (list.is_array())
+                for (auto& id : list) if (u64 n = parse_id(id)) set.insert(n);
+        }
     std::lock_guard<std::mutex> lk(g_mu);
-    g_guilds = std::move(g);
+    g_guilds.selected = selected;
+    if (has_guilds) g_guilds.emojis = std::move(emojis);
     return nullptr;
 }
 

@@ -19,7 +19,7 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { EmojiStore, GuildStore, SelectedGuildStore } from "@webpack/common";
 
-type Guilds = { selected: string | null; guilds: Record<string, string[]>; };
+type Guilds = { selected: string | null; guilds?: Record<string, string[]>; };
 
 // Absent where the native side is not built (macOS): the plugin then does nothing.
 const Native = VencordNative.pluginHelpers.NoServerEmojis as { setGuilds?(guilds: Guilds): void; } | undefined;
@@ -51,6 +51,11 @@ function sync() {
     Native?.setGuilds?.(guildEmojis());
 }
 
+// A channel switch changes only the selected server.
+function selectChannel() {
+    Native?.setGuilds?.({ selected: SelectedGuildStore.getGuildId() ?? null });
+}
+
 export default definePlugin({
     name: "NoServerEmojis",
     authors: [Devs.UlyssesZhan],
@@ -63,7 +68,7 @@ export default definePlugin({
         Native?.setGuilds?.({ selected: null, guilds: {} });
     },
     flux: {
-        CHANNEL_SELECT: sync,
+        CHANNEL_SELECT: selectChannel,
         GUILD_EMOJIS_UPDATE: sync,
         GUILD_CREATE: sync,
         GUILD_DELETE: sync,
