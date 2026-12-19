@@ -57,6 +57,11 @@ check("deleted (MessageLogger): nothing", labels(join({ deleted: true })), []);
 check("no Send Messages: nothing", labels(join({ channel_id: "c1r" })), []);
 check("unknown channel: shown", labels(join({ channel_id: "c404", guild_id: undefined })).length, 8);
 
+// As the native side may hand it over: MessageLogger's copy without the type; the store has it.
+C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: join({ id: "60" }) }));
+check("type taken from the store", labels({ id: "60", channel_id: "c1", content: "", author: { id: "8" } }).length, 8);
+check("unknown message without a type: nothing", labels({ id: "61", channel_id: "c1", content: "" }), []);
+
 // Greet mode: Discord's greet route, replying to the join message and mentioning.
 await click(join(), "Greet Stickers: Clyde");
 check("greet: POST /channels/c1/greet", sent.at(-1)?.slice(0, 2), ["POST", "/channels/c1/greet"]);

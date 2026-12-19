@@ -35,7 +35,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, Menu, MessageActions, PermissionsBits, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, Menu, MessageActions, MessageStore, PermissionsBits, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 enum GreetMode {
     Greet = "Greet",
@@ -184,7 +184,14 @@ export default definePlugin({
     settings,
 
     contextMenus: {
-        message(children, { message }) {
+        message(children, props) {
+            // The menu's message is MessageLogger's cached copy; when that lacks the type (or the
+            // author), Cinder's MessageStore has the message as Discord sent it.
+            let { message } = props;
+            if (message?.type === undefined || !message.author) {
+                const stored = MessageStore.getMessage(message?.channel_id, message?.id);
+                if (stored) message = { ...stored, ...message, type: message?.type ?? stored.type, author: message?.author ?? stored.author };
+            }
             const channel = ChannelStore.getChannel(message?.channel_id) ?? { id: message?.channel_id, guild_id: message?.guild_id };
             if (!channel.id || !canGreet(message, channel)) return;
             children.push(<Menu.MenuGroup>{GreetMenu({ channel, message })}</Menu.MenuGroup>);
