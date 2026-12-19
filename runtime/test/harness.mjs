@@ -22,10 +22,12 @@
 // array: an array of their modules, in one bundle (so they share the js/ modules).
 // imports: modules imported first for their side effects (BOOT_IMPORTS: what core/js.cpp loads at
 // startup). plugins: extra esbuild plugins. Each call is a fresh bundle, so a fresh plugin module.
-// Plugin code is compiled as tools/build_plugins.mjs compiles it: the files under runtime/plugins/
-// and the { ts } sources (a test's own plugins) get tools/plugin_syntax.mjs's lowering (async/await
-// as .then, so code after an await keeps its owner plugin; js/cinder.js "owners"), also when an
-// onLoad of `plugins` gave their contents. Cinder's js/ modules keep native async, as embedded.
+// Plugin code is compiled as tools/build_plugins.mjs compiles it: everything but Cinder's js/
+// modules (the plugins, the { ts } sources a test passes in, the npm libraries a plugin bundles)
+// gets tools/plugin_syntax.mjs's lowering (async/await as .then, so code after an await keeps its
+// owner plugin; js/cinder.js "owners"), also when an onLoad of `plugins` gave their contents. The
+// js/ modules keep native async: production embeds them as they are and plugin bundles leave them
+// external.
 //
 // check(name, got, want, key = JSON.stringify): passes when key(got) === key(want).
 // ok(name, pass, extra): passes when pass is truthy; extra is printed when it fails.
@@ -136,13 +138,13 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
         const alias = { cinder: path.join(R, "js/cinder") };
         for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
         const list = Array.isArray(specs) ? specs : [specs];
-        const inline = new Set();   // the { ts } sources' files
         const source = (s, i) => {
-            if (typeof s === "object") { const f = path.join(tmp, `m${i}.ts`); fs.writeFileSync(f, s.ts); inline.add(f); return f; }
+            if (typeof s === "object") { const f = path.join(tmp, `m${i}.ts`); fs.writeFileSync(f, s.ts); return f; }
             return /^(plugins|js)\//.test(s) ? path.join(R, s) : s;
         };
-        const pluginsDir = path.join(R, "plugins") + path.sep;
-        const { lowering, wrap } = pluginLowering(transform, f => f.startsWith(pluginsDir) || inline.has(f));
+        // What production bundles into a plugin is lowered; Cinder's js/ modules are not.
+        const jsDir = path.join(R, "js") + path.sep;
+        const { lowering, wrap } = pluginLowering(transform, f => !f.startsWith(jsDir));
         const entry = path.join(tmp, "entry.js"), out = path.join(tmp, "bundle.mjs");
         fs.writeFileSync(entry, [
             ...imports.map(m => `import ${JSON.stringify(m)};`),
