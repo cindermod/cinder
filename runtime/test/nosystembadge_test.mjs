@@ -10,7 +10,7 @@ import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 let cleared = 0;
 bootCinder({ now: () => 1000, pluginEnabled: () => true });
-globalThis.VencordNative = { ...(globalThis.VencordNative ?? {}), pluginHelpers: { NoSystemBadge: { clearOverlay: () => { cleared++; return true; } } } };
+globalThis.VencordNative = { ...(globalThis.VencordNative ?? {}), pluginHelpers: { NoSystemBadge: { clearOverlay: () => { cleared++; return null; } } } };
 const { default: Plugin } = await bundle("plugins/noSystemBadge/index.ts");
 
 check("Vencord's definition", [Plugin.name, Plugin.description, Plugin.authors.map(a => a.name), Plugin.tags],
@@ -32,12 +32,18 @@ check("tray_icon_load: looked up by the plugin and declared for the patcher",
 check("SetOverlayIcon is slot 18 of ITaskbarList3", /constexpr size_t kSetOverlayIconSlot = 18;/.test(native), true);
 check("the TaskbarList is released and its apartment left",
     [/tb->Release\(\);/.test(native), /if \(SUCCEEDED\(init\)\) CoUninitialize\(\);/.test(native)], [true, true]);
+// The COM work only for users who turn the plugin on, and startup never waits long for it.
+check("hooked when first on: at startup (at most 2 s) or from start()",
+    [/if \(cinder_plugin_enabled\(kPlugin, false\)\) run_taskbar\(false, kHookWaitMs\);/.test(native), /constexpr DWORD kHookWaitMs = 2000;/.test(native),
+     /run_taskbar\(true, 0\);/.test(native), /if \(!g_hook_tried\) \{\s*g_hook_tried = true;\s*hook_from\(tb\);/.test(native), /INFINITE/.test(native)],
+    [true, true, true, true, false]);
 check("only an overlay with an icon is changed, to none, while the plugin is on",
     /if \(icon && cinder_plugin_enabled\(kPlugin, false\)\) \{[^}]*return g_overlay_orig\(self, hwnd, nullptr, nullptr\);/.test(native), true);
 check("an apartment-threaded TaskbarList (the object, not a COM proxy), its method in explorerframe.dll and pinned",
     [/CoInitializeEx\(nullptr, COINIT_APARTMENTTHREADED\)/.test(native), !/COINIT_MULTITHREADED/.test(native),
      /_wcsicmp\(base, L"explorerframe\.dll"\) != 0/.test(native), /GET_MODULE_HANDLE_EX_FLAG_PIN/.test(native)], [true, true, true, true]);
-check("clearing sets the last window's overlay to none", /tb->SetOverlayIcon\(hwnd, nullptr, nullptr\)/.test(native), true);
+check("clearing sets the overlay of Phoenix's windows to none",
+    [/EnumWindows\(&clear_window, \(LPARAM\)tb\)/.test(native), /->SetOverlayIcon\(h, nullptr, nullptr\);/.test(native), /wcscmp\(cls, L"Zed::Window"\) == 0/.test(native)], [true, true, true]);
 
 // Tray: state 1 (unread) -> 0 (plain) in the stub's saved rdx (core/prehook.cpp: entry_rsp - 0x10).
 check("only state 1 changes, to 0",

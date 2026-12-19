@@ -4704,6 +4704,9 @@ def _masked_link_paste(img):
 _TRAY_NAMES = (b"tray.png", b"tray-unread.png", b"tray-connected.png", b"tray-speaking.png",
                b"tray-muted.png", b"tray-deafened.png")
 _RDX_ANY = re.compile(r"\b(dl|dh|dx|edx|rdx)\b")
+# Instructions that read or write rdx without naming it (mul/imul only in their one-operand form).
+_RDX_IMPLICIT = {"div", "idiv", "mulx", "cqo", "cdq", "cwd", "cmpxchg8b", "cmpxchg16b", "rdtsc", "rdtscp",
+                 "cpuid", "syscall", "rdmsr", "wrmsr", "xgetbv", "xsetbv", "rdpid", "rdpkru", "wrpkru"}
 _RIP_REL = re.compile(r"\[rip ([+-]) (0x[0-9a-f]+|\d+)\]")
 
 
@@ -4753,25 +4756,21 @@ def _tray_icon_load(img):
     beg, end = img.func_of(fn)
     ins = list(img.disasm(beg, end))
     ops = [(i.mnemonic, i.op_str) for i in ins]
-    # The table: every name loaded (lea of its address); the two the runtime swaps (0 plain,
-    # 1 unread) with their lengths stored as immediates (the others' may come from a register).
-    for k, (rva, ln) in enumerate(names):
+    # The table: every name loaded (lea of its address).
+    for rva, ln in names:
         if not any(i.mnemonic == "lea" and _rip_target(i) == rva for i in ins):
             raise PatchError(f"tray_icon_load: {fn:#x} does not load the name at {rva:#x}")
-        if k < 2 and not any(m == "mov" and o.startswith("qword ptr [") and o.endswith(f", {ln:#x}" if ln > 9 else f", {ln}")
-                             for m, o in ops):
-            raise PatchError(f"tray_icon_load: {fn:#x} does not store the length {ln}")
     picks = [k for k in range(len(ops) - 1) if ops[k] == ("movzx", "eax, dl") and ops[k + 1] == ("shl", "eax, 4")]
     if len(picks) != 1:
         raise PatchError(f"tray_icon_load: {fn:#x} does not pick a 16-byte entry by dl once")
     pick = ins[picks[0]].address
     # Entry 0 is tray.png and entry 1 tray-unread.png: the names' pointers are stored at the table
     # base the pick reads from (`mov reg, qword ptr [base + rax + D]`) and 16 bytes on.
-    read = next((re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+)\]", o) for m, o in ops[picks[0] + 2:picks[0] + 4]
-                 if m == "mov" and re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+)\]", o)), None)
+    read = next((re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+|\d+)\]", o) for m, o in ops[picks[0] + 2:picks[0] + 4]
+                 if m == "mov" and re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+|\d+)\]", o)), None)
     if not read:
         raise PatchError(f"tray_icon_load: {fn:#x} does not read the picked entry from its table")
-    table = (read.group(1), int(read.group(2), 16))
+    table = (read.group(1), int(read.group(2), 0))
     for k in (0, 1):
         rva = names[k][0]
         stored = set()
@@ -4779,11 +4778,16 @@ def _tray_icon_load(img):
             if i.mnemonic == "lea" and _rip_target(i) == rva:
                 reg = i.op_str.split(",")[0]
                 for x in ins[j + 1:j + 4]:
-                    w = re.fullmatch(r"qword ptr \[(\w+) \+ (0x[0-9a-f]+)\], (\w+)", x.op_str)
+                    w = re.fullmatch(r"qword ptr \[(\w+) \+ (0x[0-9a-f]+|\d+)\], (\w+)", x.op_str)
                     if x.mnemonic == "mov" and w and w.group(3) == reg:
-                        stored.add((w.group(1), int(w.group(2), 16)))
+                        stored.add((w.group(1), int(w.group(2), 0)))
         if (table[0], table[1] + 16 * k) not in stored:
             raise PatchError(f"tray_icon_load: {fn:#x} does not keep {_TRAY_NAMES[k].decode()} as table entry {k}")
+        # ... with its length at +8 (the others' may come from a register)
+        want = (table[0], table[1] + 16 * k + 8, names[k][1])
+        if not any(m == "mov" and (w := re.fullmatch(r"qword ptr \[(\w+) \+ (0x[0-9a-f]+|\d+)\], (0x[0-9a-f]+|\d+)", o)) and
+                   (w.group(1), int(w.group(2), 0), int(w.group(3), 0)) == want for m, o in ops):
+            raise PatchError(f"tray_icon_load: {fn:#x} does not store the length of table entry {k}")
     # The state register on every path from entry: read only by the pick, then overwritten.
     by_addr = {i.address: k for k, i in enumerate(ins)}
     todo, seen = [0], set()
@@ -4793,10 +4797,12 @@ def _tray_icon_load(img):
             seen.add(k)
             i = ins[k]
             m, o = i.mnemonic, i.op_str
-            dst = o.split(",")[0].strip() if "," in o else ""
+            dst = o.split(",")[0].strip() if "," in o else (o.strip() if m == "pop" else "")
+            if m in _RDX_IMPLICIT or (m in ("mul", "imul") and "," not in o):
+                raise PatchError(f"tray_icon_load: {fn:#x} uses the state register at {i.address:#x} ({m} {o}, implicitly)")
             kills = m in ("mov", "lea", "movzx", "movsx", "movsxd", "pop") and dst in ("rdx", "edx") or \
                 (m == "xor" and o in ("edx, edx", "rdx, rdx"))
-            src = "" if m == "xor" and kills else (o.split(",", 1)[1] if "," in o else o)   # xor edx, edx reads nothing
+            src = "" if kills and (m == "xor" or m == "pop") else (o.split(",", 1)[1] if "," in o else o)   # reads nothing of it
             if i.address != pick and (_RDX_ANY.search(src) or (not kills and _RDX_ANY.search(o))):
                 raise PatchError(f"tray_icon_load: {fn:#x} uses the state register at {i.address:#x} ({m} {o})")
             if kills:

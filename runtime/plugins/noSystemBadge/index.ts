@@ -19,7 +19,7 @@ import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 // Absent where the native side is not built (macOS): the plugin then does nothing.
-const Native = VencordNative.pluginHelpers.NoSystemBadge as { clearOverlay?(): boolean; } | undefined;
+const Native = VencordNative.pluginHelpers.NoSystemBadge as { clearOverlay?(): void; } | undefined;
 
 export default definePlugin({
     name: "NoSystemBadge",
