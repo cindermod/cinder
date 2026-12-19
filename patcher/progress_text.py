@@ -200,6 +200,8 @@ DESCRIPTIONS = {
     "autocomplete_enter": "Enter in the autocomplete list",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
+    "idle_threshold": "the time before going idle",
+    "idle_threshold_ret": "the status update's idle check",
     "loading_tip_text": "the connecting screen's tip",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
@@ -322,6 +324,7 @@ GROUPS = [
     ("lists", ("member_row_", "dm_", "channel_list_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
+    ("status", ("idle_",)),
 ]
 OTHER = "helpers"
 

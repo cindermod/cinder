@@ -1,7 +1,12 @@
-// Node test: CustomIdle (partial). With the timeout at 0, Phoenix's automatic idle (status "idle"
-// with afk/since) goes out as online; a status the user picked is never changed; other timeouts
-// leave Phoenix's idle alone. Run: node runtime/test/customidle_test.mjs (needs npm install in runtime/tools).
-import { bootCinder, bundle, check, done } from "./harness.mjs";
+// Node test: CustomIdle (partial). The timeout itself is native (plugins/customIdle/native.cpp: the
+// presence update's call to Phoenix's idle threshold answers the plugin's minutes; checked here by
+// its source, the finder by patcher/tests/test_idle_threshold.py). With the timeout at 0, Phoenix's
+// automatic idle (status "idle" with afk/since) also goes out as online; a status the user picked
+// is never changed; other timeouts leave the gateway alone.
+// Run: node runtime/test/customidle_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import path from "node:path";
+import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const C = bootCinder({
@@ -38,7 +43,20 @@ check("back to online: auto-idle rewritten again", [op3("online"), op3("idle", A
 check("IDENTIFY while away (reconnect): sent as online", identify("idle", AWAY, true), "online");
 check("IDENTIFY with a picked idle: left", [identify("idle"), op3("idle", AWAY, true)], ["same", "same"]);
 Plugin.settings.store.idleTimeout = 5;
-check("another timeout: Phoenix's idle left (not on Cinder)", [op3("online"), op3("idle", AWAY, true)], ["same", "same"]);
+check("another timeout: the gateway left alone (the native threshold does it)", [op3("online"), op3("idle", AWAY, true)], ["same", "same"]);
 check("getIdleTimeout as Vencord's", [Plugin.getIdleTimeout(), (Plugin.settings.store.idleTimeout = 0, Plugin.getIdleTimeout())], [300000, null]);
+
+const native = fs.readFileSync(path.join(R, "plugins/customIdle/native.cpp"), "utf8");
+check("native side registered and gated under the plugin's name",
+    [/static NativePatch reg\{"CustomIdle", start, true\}/.test(native), /cinder_plugin_enabled\("CustomIdle", false\)/.test(native)],
+    [true, true]);
+const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
+for (const sym of ["idle_threshold", "idle_threshold_ret"])
+    check(`${sym}: looked up by the plugin and declared for the patcher`,
+        [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+// Only the presence update's call is changed (the AFK side keeps Phoenix's value), by return address.
+check("changes only the presence update's call", /if \(\(uint8_t\*\)_ReturnAddress\(\) == g_ret\) \{/.test(native), true);
+check("reads idleTimeout in minutes, Vencord's default 10", /cinder_setting\("CustomIdle", "idleTimeout"\)[\s\S]*: 10\.0;[\s\S]*min \* 60000\.0/.test(native), true);
+check("0 never goes idle (the largest threshold)", /if \(ms == 0\) return UINT64_MAX;/.test(native), true);
 
 done();

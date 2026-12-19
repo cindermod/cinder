@@ -5,12 +5,14 @@
  *
  * Cinder port of Vencord's CustomIdle (Devs.newwares), partial. Vencord patches Discord's idle
  * timer: a timeout of its own (0 never goes idle), and on coming back, a notice to go online.
- * Phoenix's idle timer is native, so here only "0" (no auto-idle) works: when Phoenix goes idle by
- * itself, the presence update it sends (status "idle" with `since`/`afk` set, which a status you
- * picked never has) goes out with the status you picked instead (online), as if you had not left.
- * A status you picked yourself (idle, do not disturb, invisible) is never changed.
- * Not on Cinder: another timeout than Phoenix's 10 minutes, and "remain in idle" (Phoenix goes
- * online again by itself when you come back).
+ * Phoenix's idle timer is native: native.cpp hands Phoenix's presence update this plugin's timeout
+ * instead of its 10 minutes (capped AFK timeout), leaving the AFK side (push notifications to
+ * mobile) as it was, as Vencord decouples idle from AFK. With 0 Phoenix never goes idle by the
+ * timer, and should it go idle by itself anyway, the presence update it sends (status "idle" with
+ * `since`/`afk` set, which a status you picked never has) goes out with the status you picked
+ * instead (online), as if you had not left. A status you picked yourself (idle, do not disturb,
+ * invisible) is never changed.
+ * Not on Cinder: "remain in idle" (Phoenix goes online again by itself when you come back).
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -19,7 +21,7 @@ import definePlugin, { makeRange, OptionType } from "@utils/types";
 
 const settings = definePluginSettings({
     idleTimeout: {
-        description: "Minutes before Discord goes idle (0 to disable auto-idle; on Cinder only 0 works, other values keep Phoenix's 10 minutes)",
+        description: "Minutes before Discord goes idle (0 to disable auto-idle)",
         type: OptionType.SLIDER,
         markers: makeRange(0, 60, 5),
         default: 10,
