@@ -110,6 +110,10 @@ has linux-checkout-update "0.9.1+abc (dev) (not installed by this script)"
 run linux-checkout-check  linux x86_64  home-linux-checkout   0 --check-update
 has linux-checkout-check "not installed by this script"
 
+# --phoenix naming no Phoenix stops the install (it would otherwise download one or take another).
+run linux-bad-phoenix     linux x86_64  home-linux-phoenix    1 --yes --phoenix "$out/no-such-phoenix"
+has linux-bad-phoenix "no Phoenix executable in $out/no-such-phoenix (--phoenix)"
+
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
 has macos-gui "0.8.0 (not installed by this script)"
