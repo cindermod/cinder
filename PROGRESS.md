@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 36 · 🚧 0 · ⌛ 16 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 5
+✅ 77 · 🧩 9 · ⚠️ 37 · 🚧 0 · ⌛ 15 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 5
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -37,7 +37,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | AddAttachments | ✅ | ⭐ | Allows you to add new attachments while editing messages | Message menu item with a file picker (no hover bar or paste) |
 | AlwaysAnimate | ❌ |  | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | ⭐ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |
-| AlwaysTrust | ⌛ |  | Removes the annoying untrusted domain and suspicious file popup | Needs a hook on Phoenix's link-trust check |
+| AlwaysTrust | ⚠️ |  | Removes the annoying untrusted domain and suspicious file popup | Links open without the "Leaving Discord" dialog (domain) and without the "Potential Dangerous Download" warning (file), as in Vencord: Phoenix's link opener (getOnClick) gets "trusted" from its trusted-domain check, and it and the attachment link classifier get "no warning" from the suspicious download check, however the link was reached. The trusted-protocol check for non-web links keeps Phoenix's answer, as in Vencord, and so do the download check's other callers (the video player's link action, Activities' link requests). Both settings apply on the next click, without a restart. |
 | AnonymiseFileNames | ✅ |  | Anonymise uploaded file names | Renames uploads; no per-file toggle, the default setting decides |
 | AutoDNDWhilePlaying | ⚠️ |  | Automatically updates your online status (online, idle, dnd) when launching games | Changes the synced status setting while Phoenix's presence has a detected game, puts it back after (as Vencord). Not checked live yet |
 | BadgeAPI | ✅ | ⭐ | API to add badges to users | Badges via the profile response. Phoenix limits: it only loads badge images from Discord's CDN and draws badges itself, so no images from other hosts, `component` badges or `onClick` |
