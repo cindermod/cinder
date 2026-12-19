@@ -106,18 +106,19 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 ## Making maps: `tools/mappipeline.py`
 
-Maps are made on one of Inimi's machines, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt` and `fetch` needs `brotli`.
+Maps are made on one of Inimi's machines, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli`.
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
+python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.36.0 --out maps/
 python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary]
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 ```
 
-- **`build`** runs the patcher's scan (`patcher/update.py`, maps off, a placeholder runtime) on the stock folder into a temp folder, then makes the map and its `.debug.jsonc` with `build_map`.
+- **`build`** runs the platform adapter's scan on the stock folder into a temp folder (win: `patcher/update.py`, maps off, a placeholder runtime; linux: below), then makes the map and its `.debug.jsonc` with `build_map`.
 - **The static gate** then checks the map against the stock files, in memory:
-  - every stock hash and every symbol's `head` must match (`patchmap.verify`);
+  - every stock hash and every symbol's `head` must match (the adapter's `verify`: `patchmap.verify`, or for linux the binary as loaded, below);
   - every byte edit's `old` bytes must be in the stock file;
   - the map applied to each stock file (`mapapply.apply_file`) must give its `patched_sha256`.
   - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
@@ -137,12 +138,29 @@ python tools/mappipeline.py index maps/
   - `unpack(distro, dest)` with `wants(rel)`. Only the files it needs are written: regular files only, so links are skipped, and nothing outside the folder;
   - `exe(stock)`, the main executable, relative to the stock folder;
   - `read_sections(path)`, which defaults to PE or ELF;
+  - `verify(m, stock)`, the gate's hash and head check, which defaults to `patchmap.verify` with `exe` and `read_sections`;
   - `scan(stock, work)`, which returns a folder with `build.json` and `vp-symbols.json`. A symbols-only platform may leave the edits empty; its files then keep their stock hash as the patched one;
   - `apply_file(stock, edits)` and `old_bytes_ok(data, edit)` for the gate.
 - **Which targets are wired in:**
   - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
-  - `linux` and `osx` are stubs that raise `NotScannable` until their scans are ported. Linux needs the `cinder-scan` helper. osx arm64 maps will be symbols and fields only, with Mach-O segments for `read_sections`. osx x64 isn't possible yet, because `patcher/macho.py` and the runtime are arm64-only.
-- Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download.
+  - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
+  - `osx` is a stub that raises `NotScannable` until its scan is ported. osx arm64 maps will be symbols and fields only, with Mach-O segments for `read_sections`. osx x64 isn't possible yet, because `patcher/macho.py` and the runtime are arm64-only.
+- If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
+- Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download; `tools/test_maplinux.py` for the linux adapter.
+
+### The linux adapter
+
+Linux never patches the Phoenix binary (the runtime is preloaded), so a linux map is symbols and fields only: `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
+
+- **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
+- **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
+  - `cinder-scan` is looked for in `$CINDER_SCAN`, then on `PATH` (`cinder-scan`, or `cinder-scan.exe` on Windows), then in `scanner/target/release`. As in `linux.py`, a `$CINDER_SCAN` that isn't a file is passed over; `checks.scanner` shows what ran.
+  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>` (it has no `--version`), or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
+  - A required symbol (`cinder_symbols.required("l")`) that isn't found, or a field finder that fails, fails the scan and makes no map, as a required symbol does on Windows. An optional symbol that isn't found goes into `missing`.
+- **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
+- The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
+- **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
+- **The Python fallback goes away** once `cinder-scan` is confirmed on Windows (agreed with Inimi's AI). Until then a Windows map machine without a Rust build can still make linux maps.
 
 ## Installing from a map
 
