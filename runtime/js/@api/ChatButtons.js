@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/ChatButtons.tsx. Buttons in the chat bar, left of Phoenix's own (gift, GIF,
 // sticker, emoji, apps), where Vencord unshifts them.
 // On Phoenix they are drawn by Cinder's UI slot "chatbar-buttons" (cinder/ui.js,

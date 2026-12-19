@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's showNotification. Like Vencord, Settings.notifications.useNative picks where it shows:
 // "not-focused" (default) a Windows notification when Discord isn't the foreground window and an
 // in-app one when it is, "always" Windows only, "never" in-app only. In-app notifications are

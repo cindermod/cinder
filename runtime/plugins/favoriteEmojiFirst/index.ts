@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's FavoriteEmojiFirst (Devs.Aria, Devs.Ven).
  *
  * What it does on Phoenix: your favourite emoji first in the ":" autocomplete; the favourites come

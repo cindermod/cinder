@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and Megumin
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's Settings plugin (src/plugins/_core/settings.tsx, Devs.Ven,
  * Devs.Megu): its info rows. Vencord adds "Vencord <hash>" (and the Electron and Chromium
  * versions) under Discord's build info at the bottom of the User Settings sidebar; Cinder adds

@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ShowTimeoutDuration (Devs.Ven, Devs.Sqaaakoi).
  *
  * Phoenix has no slot next to the timeout icon of a message, so the remaining time is shown as a

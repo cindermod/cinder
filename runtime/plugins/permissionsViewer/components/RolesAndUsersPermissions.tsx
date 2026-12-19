@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Vencord: src/plugins/permissionsViewer/components/RolesAndUsersPermissions.tsx, on Cinder's
  * element trees: the list (roles, members, the owner) on the left, the selected one's allowed and
  * denied permissions on the right.
