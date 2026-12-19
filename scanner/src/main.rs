@@ -36,8 +36,7 @@ fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02
 /// patcher/tests/dump_index.py's output for the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
-    cinder_scan::image::SWEEP_THREADS.store(cinder_scan::finders::default_threads(), std::sync::atomic::Ordering::Relaxed);
-    let img = Elf::open(path)?;
+    let img = Elf::open(path, cinder_scan::finders::default_threads())?;
     let t_open = t.elapsed().as_secs_f64();
     let mut out = serde_json::Map::new();
     let (b, e) = img.funcs()?;
@@ -115,13 +114,13 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // given, or read on a thread of its own while the finders run.
     let given_sha = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
     let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
-    let img = Elf::open(path)?;
+    let img = Elf::open(path, threads)?;
     let t_open = t.elapsed().as_secs_f64();
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
     let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
-    let found = cinder_scan::finders::scan(&img, only.as_deref(), threads, profile, &mut |p| match p {
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), profile, &mut |p| match p {
         cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
         cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
     });

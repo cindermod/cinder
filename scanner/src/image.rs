@@ -8,21 +8,26 @@
 use memmap2::{MmapMut, MmapOptions};
 use std::collections::HashMap;
 use std::fs::File;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// Threads an index sweep may use (finders::scan sets it; 1 until then).
-pub static SWEEP_THREADS: AtomicUsize = AtomicUsize::new(1);
+/// The threads one scan may use: every sweep, parallel sort and par_map takes its thread count
+/// from the Pool it is given (an image's is `Elf::pool`), never from a global.
+pub struct Pool { threads: usize }
+
+impl Pool {
+    pub fn new(threads: usize) -> Pool { Pool { threads: threads.max(1) } }
+    pub fn threads(&self) -> usize { self.threads }
+}
 
 /// Runs `f` over 0..n split into one contiguous range per thread and joins the results in range
 /// order, so the output is exactly what `f(0..n)` gives on one thread.
-pub fn sweep<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    sweep_by(n, 1 << 20, f)
+pub fn sweep<T: Send>(pool: &Pool, n: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
+    sweep_by(pool, n, 1 << 20, f)
 }
 
 /// `sweep`, with at least `min` items per thread (fewer items, fewer threads).
-pub fn sweep_by<T: Send>(n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let ps = pieces(n, min, SWEEP_THREADS.load(Ordering::Relaxed));
+pub fn sweep_by<T: Send>(pool: &Pool, n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
+    let ps = pieces(n, min, pool.threads());
     if ps.len() == 1 { return f(0..n); }
     let parts: Vec<Vec<T>> = std::thread::scope(|sc| {
         let hs: Vec<_> = ps.into_iter().map(|r| { let f = &f; sc.spawn(move || f(r)) }).collect();
@@ -87,6 +92,7 @@ pub struct Elf {
     funcs: OnceLock<(Vec<u32>, Vec<u32>)>,
     rip: OnceLock<(Vec<i64>, Vec<u32>)>,
     got_calls: OnceLock<GotCalls>,
+    pool: Pool,
 }
 
 /// Every `call/jmp qword ptr [rip + slot]` (ff 15 / ff 25) whose .got slot holds a function of
@@ -99,7 +105,8 @@ fn u64le(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into
 fn i32le(b: &[u8], at: usize) -> i32 { i32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
 
 impl Elf {
-    pub fn open(path: &str) -> Result<Elf> {
+    /// The image at `path`; its indexes, and the scan of it, use `threads` threads.
+    pub fn open(path: &str, threads: usize) -> Result<Elf> {
         let f = File::open(path).map_err(|e| Error(format!("{path}: {e}")))?;
         // SAFETY: a private (copy-on-write) mapping; Phoenix is not rewritten while it is scanned
         // (the launcher scans before it starts Discord, and updates replace the file).
@@ -154,9 +161,12 @@ impl Elf {
         let got = sections.get(".got").copied().unwrap_or((0, 0));
         Ok(Elf {
             map, loads, size_of_image: top, sections, text, rodata, rdata: (rodata.0, ro_end - rodata.0), got,
-            funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(),
+            funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(), pool: Pool::new(threads),
         })
     }
+
+    /// The threads this image's indexes and scan use.
+    pub fn pool(&self) -> &Pool { &self.pool }
 
     /// `len` bytes at `rva` if they lie in one segment's file data (phxpatch reads zeros past it).
     pub fn bytes(&self, rva: u64, len: u64) -> Option<&[u8]> {
@@ -255,7 +265,7 @@ impl Elf {
         self.rip.get_or_init(|| {
             let b = self.text_bytes();
             let t0 = self.text.0 as i64;
-            let v: Vec<(i64, u32)> = sweep(b.len().saturating_sub(7), |r| {
+            let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
                 let mut v = Vec::new();
                 // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
                 for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
@@ -269,7 +279,7 @@ impl Elf {
                 v
             });
             let n = v.len();
-            sort_by_target(v, self.text, n)
+            sort_by_target(&self.pool, v, self.text, n)
         })
     }
 
@@ -286,7 +296,7 @@ impl Elf {
             let b = self.text_bytes();
             let (t0, tn) = (self.text.0 as i64, self.text.1 as i64);
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
-            let hits: Vec<(u32, u32, u8)> = sweep(b.len().saturating_sub(6), |r| {
+            let hits: Vec<(u32, u32, u8)> = sweep(&self.pool, b.len().saturating_sub(6), |r| {
                 let mut v = Vec::new();
                 // `ff 15` and `ff 25` found by memmem (vectorised), merged back into site order
                 let w = &b[r.start..r.end + 1];
@@ -324,8 +334,8 @@ fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
 
 /// A stable sort of `v` by `key` on the sweep threads: chunks sorted at once, then merged pairwise
 /// with ties taken from the earlier chunk, so the order is exactly `v.sort_by_key(key)`'s.
-pub fn par_sort_by_key<T: Send + Copy, K: Ord>(v: &mut Vec<T>, key: impl Fn(&T) -> K + Sync) {
-    let ps = pieces(v.len(), 1 << 16, SWEEP_THREADS.load(Ordering::Relaxed));
+pub fn par_sort_by_key<T: Send + Copy, K: Ord>(pool: &Pool, v: &mut Vec<T>, key: impl Fn(&T) -> K + Sync) {
+    let ps = pieces(v.len(), 1 << 16, pool.threads());
     if ps.len() == 1 { v.sort_by_key(|x| key(x)); return; }
     std::thread::scope(|sc| {
         for c in split_at_pieces(v, &ps) { let key = &key; sc.spawn(move || c.sort_by_key(|x| key(x))); }
@@ -361,7 +371,7 @@ pub fn par_sort_by_key<T: Send + Copy, K: Ord>(v: &mut Vec<T>, key: impl Fn(&T) 
 /// rel32 ones). Each pair packs into a u64 ordered as (target, run, site), all unique, so an
 /// unstable sort gives the stable order, several times faster. A `v` that does not fit (sites not
 /// rising, a target or site too far from .text) takes the stable sort.
-pub fn sort_by_target(mut v: Vec<(i64, u32)>, text: Span, split: usize) -> (Vec<i64>, Vec<u32>) {
+pub fn sort_by_target(pool: &Pool, mut v: Vec<(i64, u32)>, text: Span, split: usize) -> (Vec<i64>, Vec<u32>) {
     let t0 = text.0 as i64;
     let sbits = 64 - text.1.max(1).leading_zeros();          // bits for site - t0
     let base = t0 - (1i64 << 31);                          // the lowest target a rel32 reaches
@@ -373,24 +383,24 @@ pub fn sort_by_target(mut v: Vec<(i64, u32)>, text: Span, split: usize) -> (Vec<
         rising && (0..text.1 as i64).contains(&s) && t >= 0 && (t as u64) >> tbits == 0
     });
     if !fits {
-        par_sort_by_key(&mut v, |p| p.0);
+        par_sort_by_key(pool, &mut v, |p| p.0);
         return v.into_iter().unzip();
     }
     let mut k: Vec<u64> = v.iter().enumerate()
         .map(|(i, p)| ((p.0 - base) as u64) << (sbits + 1) | ((i >= split) as u64) << sbits | (p.1 as i64 - t0) as u64)
         .collect();
     drop(v);
-    par_sort_unique(&mut k);
+    par_sort_unique(pool, &mut k);
     let mask = (1u64 << sbits) - 1;
     k.iter().map(|&x| (((x >> (sbits + 1)) as i64) + base, ((x & mask) as i64 + t0) as u32)).unzip()
 }
 
 /// Sorts `v`, whose items are all different (so any sort gives the one order), on the sweep threads.
-pub fn par_sort_unique<T: Send + Copy + Ord>(v: &mut Vec<T>) {
-    let ps = pieces(v.len(), 1 << 16, SWEEP_THREADS.load(Ordering::Relaxed));
+pub fn par_sort_unique<T: Send + Copy + Ord>(pool: &Pool, v: &mut Vec<T>) {
+    let ps = pieces(v.len(), 1 << 16, pool.threads());
     if ps.len() == 1 { v.sort_unstable(); return; }
     std::thread::scope(|sc| { for c in split_at_pieces(v, &ps) { sc.spawn(move || c.sort_unstable()); } });
-    par_sort_by_key(v, |x| *x);   // the same pieces are sorted: only the merges are left
+    par_sort_by_key(pool, v, |x| *x);   // the same pieces are sorted: only the merges are left
 }
 
 #[cfg(test)]
@@ -434,13 +444,10 @@ mod tests {
     fn a_split_sweep_joins_in_order() {
         let f = |r: std::ops::Range<usize>| r.filter(|i| i % 7 == 3).collect::<Vec<_>>();
         let n = 5 << 20;
-        SWEEP_THREADS.store(1, Ordering::Relaxed);
-        let one = sweep(n, f);
-        for k in [2, 3, 4, 8] {
-            SWEEP_THREADS.store(k, Ordering::Relaxed);
-            assert_eq!(sweep(n, f), one, "{k} threads");
+        let one = sweep(&Pool::new(1), n, f);
+        for k in [2, 3, 4, 8, 19] {
+            assert_eq!(sweep(&Pool::new(k), n, f), one, "{k} threads");
         }
-        SWEEP_THREADS.store(1, Ordering::Relaxed);
     }
 
     #[test]
@@ -450,12 +457,10 @@ mod tests {
         let mut want = v.clone();
         want.sort_by_key(|p| p.0);
         for k in [2, 3, 4, 7] {
-            SWEEP_THREADS.store(k, Ordering::Relaxed);
             let mut got = v.clone();
-            par_sort_by_key(&mut got, |p| p.0);
+            par_sort_by_key(&Pool::new(k), &mut got, |p| p.0);
             assert!(got == want, "{k} threads");
         }
-        SWEEP_THREADS.store(1, Ordering::Relaxed);
     }
 
     #[test]
@@ -479,10 +484,8 @@ mod tests {
             want.sort_by_key(|p| p.0);
             let want: (Vec<i64>, Vec<u32>) = want.into_iter().unzip();
             for k in [1, 4] {
-                SWEEP_THREADS.store(k, Ordering::Relaxed);
-                assert!(sort_by_target(c.clone(), text, split) == want, "{k} threads");
+                assert!(sort_by_target(&Pool::new(k), c.clone(), text, split) == want, "{k} threads");
             }
         }
-        SWEEP_THREADS.store(1, Ordering::Relaxed);
     }
 }
