@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
 import { Clipboard, RestAPI, showToast } from "@webpack/common";
 import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";

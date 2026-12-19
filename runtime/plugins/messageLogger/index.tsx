@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder's MessageLogger (after Vencord's MessageLogger): temporarily logs deleted and edited
  * messages. Deleted messages stay in chat marked in red, each message's earlier versions are drawn
  * with it, dimmed, each with a small "(edited)" (Vencord's look), and both can be written to

@@ -7,7 +7,9 @@
 // Cinder: Vencord's SpotifyControls. The player is drawn above Phoenix's account panel (Cinder's
 // "accountpanel-above" slot, where Vencord's PanelWrapper puts it); the state and commands go to
 // Spotify's Web API with your Spotify connection (SpotifyStore.ts). "Show controls on hover" uses
-// the player's onMouseEnter / onMouseLeave (Vencord does it with CSS :hover).
+// the player's onMouseEnter / onMouseLeave (Vencord does it with CSS :hover). Phoenix limit: its
+// menus have no slider row, so the cover menu's volume slider is "Volume: N" with Lower / Raise
+// items a tenth apart.
 
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -26,7 +28,7 @@ export const settings = definePluginSettings({
     },
     useSpotifyUris: {
         type: OptionType.BOOLEAN,
-        description: "Open Spotify URIs instead of Spotify URLs. Will only work if you have Spotify installed and might not work on all platforms (not on Cinder yet)",
+        description: "Open Spotify URIs instead of Spotify URLs. Will only work if you have Spotify installed and might not work on all platforms",
         default: false
     },
     previousButtonRestartsTrack: {

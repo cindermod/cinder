@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/components/ErrorBoundary.tsx. Cinder's elements are rendered once, eagerly (function
 // components are called by Cinder.h), so the boundary is a try/catch around rendering its
 // children: an error is reported and nothing (noop) or a short error text is shown instead.

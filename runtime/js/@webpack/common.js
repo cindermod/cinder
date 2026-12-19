@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/webpack/common. Phoenix has no webpack; these are Cinder's native equivalents.
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -70,6 +76,17 @@ export function showToast(message, type) {
 
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
+// Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
+// (__native.navigate, core/js.cpp: only /channels/... paths with numeric ids). No history here,
+// so back and forward do nothing.
+export const NavigationRouter = {
+    transitionTo: path => N.navigate(String(path)),
+    transitionToGuild: (guildId, channelId, messageId) =>
+        N.navigate(`/channels/${guildId ?? "@me"}${channelId ? `/${channelId}` : ""}${messageId ? `/${messageId}` : ""}`),
+    back() { },
+    forward() { },
+    getHistory: () => ({ location: { pathname: "" } }),
+};
 
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
@@ -168,6 +185,13 @@ export const MessageActions = {
         if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click or keybind");
     },
     endEditMessage() { },
+    // Opens the channel at that message through Phoenix's discord:// handler (__native.navigate).
+    // Any snowflake works as messageId: JumpToTop passes the channel's own id for its first message.
+    jumpToMessage({ channelId, messageId }) {
+        if (!channelId) return;
+        const guildId = C.channelGuild?.(channelId);
+        N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
+    },
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },

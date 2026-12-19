@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ShikiCodeblocks (Devs.Vap).
  *
  * Phoenix highlights code blocks itself, with Discord's highlight.js classes (keyword, title,

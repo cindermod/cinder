@@ -137,6 +137,7 @@ const char* const kFns[F_COUNT] = {
 
 void* g_fn[F_COUNT] = {};
 bool g_ready = false;
+bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
 
@@ -2677,12 +2678,50 @@ bool lx_dims() {
 #endif
 }  // namespace
 
+#ifdef _WIN32
+// Stand-ins where 2.0.101989 inlined gpui's helpers into every caller. Div::flex / flex_col write
+// StyleRefinement's display (+0x277, Flex = 1) and flex_direction (+0x278, Column = 1), the bytes
+// their own copies write on 2.0.101321 and 2.0.101652; the patcher checked the StyleRefinement
+// layout is unchanged on 2.0.101989 (the same offsets written by every style() caller), and
+// alloc_or_oom(align, size) is __rust_alloc(size, align) (field ui_style_box gives the box).
+namespace {
+using RustAlloc = void* (*)(size_t size, size_t align);
+RustAlloc g_rust_alloc = nullptr;
+void* win_alloc(size_t align, size_t size) { return size ? g_rust_alloc(size, align) : (void*)align; }
+void* div_style_byte(void* out, void* self, size_t off, uint8_t v) {
+    memcpy(out, self, kDiv);
+    uint8_t* inter = *(uint8_t**)((uint8_t*)out + 8);
+    if (uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr) S[off] = v;
+    return out;
+}
+void* div_flex(void* out, void* self) { return div_style_byte(out, self, 0x277, 1); }
+void* div_flex_col(void* out, void* self) { return div_style_byte(out, self, 0x278, 1); }
+
+// The Interactivity layout: the style box from the map (field ui_style_box; 0x410 on 2.0.101321
+// and 2.0.101652). Where it moved, gpui reordered Interactivity, so the element id offset (0x390,
+// checked on 2.0.101321) is not used: no scrolling in element trees there.
+bool win_dims() {
+    int64_t box = cinder_field("ui_style_box", 0x410);
+    if (box < 0x100 || box >= 0x1000 || box % 8) {
+        vp_log("native page: the Div style box is unknown on this build, native pages off");
+        return false;
+    }
+    kStyleBox = (size_t)box;
+    if (kStyleBox != 0x410) kElementId = 0;
+    return true;
+}
+}  // namespace
+#endif
+
 // Each function is taken from vp-symbols.json ("ui_<name>", found by the patcher for this build);
 // Cinder's stand-ins fill the few a build inlines or does not have.
 #ifndef __APPLE__
 bool native_page_init(uint8_t* exe) {
+    if (g_ready) return true;   // settings_entry and ui_inject both ask
 #ifndef _WIN32
     if (!lx_dims()) return false;
+#else
+    if (!win_dims()) return false;
 #endif
     int from_map = 0;
     for (int i = 0; i < F_COUNT; i++) {
@@ -2698,6 +2737,13 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&lx_sel_opt_new;
         } else if (i == F_WNDPROC) {
             // No window procedure on Linux; redraws come from Phoenix's own refreshes.
+#else
+        } else if (i == F_FLEX) {
+            p = (uint8_t*)&div_flex;
+        } else if (i == F_FLEX_COL) {
+            p = (uint8_t*)&div_flex_col;
+        } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
+            p = (uint8_t*)&win_alloc;
 #endif
         } else if (i == F_SW_LABEL && (g_sw_inner_label = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_label"))) {
             p = (uint8_t*)&sw_label_inlined;
@@ -2712,6 +2758,14 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+#ifdef _WIN32
+        } else if (i == F_SW_NEW || i == F_SW_LABEL || i == F_SW_DESC || i == F_SW_ROW || i == F_BTN_NEW ||
+                   i == F_CHILD_BTN || i == F_SEL_NEW || i == F_SEL_LABEL || i == F_SEL_OPT_NEW ||
+                   i == F_SEL_OPTIONS || i == F_SEL_VALUE || i == F_SEL_INTO_ANY) {
+            // Widgets: only the settings pages and plugin modals use them; plugin elements go on.
+            if (g_widgets) vp_log("native page: %s not found on this build, settings pages and plugin modals off", kFns[i]);
+            g_widgets = false;
+#endif
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
             return false;
@@ -2730,7 +2784,7 @@ bool native_page_init(uint8_t* exe) {
     g_set_value_vtable = find_set_value_vtable(exe);
     if (!g_set_value_vtable) vp_log("native page: set_value closure vtable not found, text options read-only");
 #ifdef _WIN32
-    probe_button_styles();
+    if (g_widgets) probe_button_styles();
 #endif
     g_token_off = g_fn[F_WNDPROC] ? find_token_offset((const uint8_t*)g_fn[F_WNDPROC]) : 0;
     vp_log("native page: ready (redraw token at +%#x)", g_token_off);
@@ -2889,7 +2943,7 @@ void* native_alloc(size_t align, size_t size) {
 }
 
 bool native_page_build(int page, void* out, void* window, void* cx) {
-    if (!g_ready || !cx) return false;
+    if (!g_ready || !g_widgets || !cx) return false;
     g_app = *(void**)cx;
     g_window = window;
 #ifdef __APPLE__
@@ -2999,7 +3053,7 @@ bool native_page_hover(uint64_t id, bool on) {
 
 // A native modal body for key (ui/modal.cpp's render): "plugin:<name>" is that plugin's settings.
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app) {
-    if (!g_ready || !app || !window) return false;
+    if (!g_ready || !g_widgets || !app || !window) return false;
     g_app = app;
     g_window = window;
     DWORD code = 0;
