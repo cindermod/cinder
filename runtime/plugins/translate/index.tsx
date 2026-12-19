@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's Translate (Devs.Ven, Devs.AshtonMemer, Devs.koish1).
  * "Translate" in the message menu shows the translation under the message (Vencord's
  * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it.

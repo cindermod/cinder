@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's iLoveSpam (Devs.botato, Devs.Nyako): clears the "likely spammer"
  * user flag on message authors, so Phoenix does not hide their messages. Vencord makes
  * User.hasFlag(SPAMMER) false everywhere; Cinder clears the flag in the messages Phoenix gets:

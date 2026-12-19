@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's CopyFileContents (Devs.Obsidian, Devs.Nuckyz).
  *
  * Phoenix has no button slot on text file previews, so messages with text attachments get a

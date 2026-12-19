@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's GameActivityToggle (Devs.Nuckyz, Devs.RuukuLada).
  * Vencord adds a button by the mic/deafen buttons that flips Discord's "Share your detected
  * activities" setting. Phoenix has no spot for that button, so the toggle is the

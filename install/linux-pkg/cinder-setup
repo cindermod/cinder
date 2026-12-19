@@ -1,0 +1,27 @@
+#!/bin/sh
+# Cinder's menu entry, from the cinder-setup package. Cinder itself is installed per user, without
+# root: once this user has it, the entry starts Discord with Cinder; until then it runs the
+# installer in windows (install.sh --window), which downloads the newest Cinder release.
+#
+# Installed means a finished install, not just the launcher: the installer writes the launcher
+# before the scan and install.conf last (save_record), so an install that stopped halfway runs the
+# installer again, which repairs it. An install from a source checkout (linux.py --install, no
+# install.conf) records its checkout as "source" in linux.json.
+data=${XDG_DATA_HOME:-$HOME/.local/share}/cinder
+launcher=$HOME/.local/bin/cinder
+if [ -x "$launcher" ] && { [ -f "$data/install.conf" ] || grep -q '"source"' "$data/linux.json" 2>/dev/null; }; then
+   exec "$launcher" "$@"
+fi
+# One installer at a time: a second click while it runs (nothing shows while the release list is
+# fetched) would start another one on the same files. The lock is fd 9, held until install.sh exits
+# (it closes fd 9 for the Discord it starts at the end).
+if command -v flock >/dev/null 2>&1; then
+   lockdir=${XDG_RUNTIME_DIR:-$data}
+   mkdir -p "$lockdir"
+   exec 9>>"$lockdir/cinder-setup.lock"
+   if ! flock -n 9; then
+      zenity --info --title=Cinder --width=420 --text="Cinder is already being installed." >/dev/null 2>&1
+      exit 0
+   fi
+fi
+CINDER_SETUP_VERSION=@VERSION@ exec sh /usr/share/cinder-setup/install.sh --window

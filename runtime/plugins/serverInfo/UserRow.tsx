@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Vencord: src/plugins/serverInfo/UserRow.tsx. Discord's UserInfo (avatar, name, account name,
  * activity) is drawn as the avatar, the status dot, the display name and the username; a click opens the
  * profile.

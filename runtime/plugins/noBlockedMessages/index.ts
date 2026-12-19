@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's NoBlockedMessages (Devs.rushii, Devs.Samu, Devs.jamesbt365).
  * Phoenix has no "N blocked messages" collapse row to hide, so blocked/ignored users' messages are
  * taken out instead: from history loaded over HTTP (Vencord always hides them in chat), and as they

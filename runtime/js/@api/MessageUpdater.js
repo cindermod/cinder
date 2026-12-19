@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's MessageUpdater: re-render a message with changed fields. On Phoenix this hands it a
 // MESSAGE_UPDATE built from the message as Discord sent it.
 import { FluxDispatcher } from "@webpack/common";

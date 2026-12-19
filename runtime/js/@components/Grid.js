@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/components/Grid.tsx. Cinder has no CSS grid: the children are laid out in rows of
 // `columns`.
 const C = globalThis.__cinder;
