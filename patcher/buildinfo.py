@@ -48,6 +48,7 @@ def installed_versions(source):
 
 def committed_version(source):
     """Version the official updater considers current (install-state/phoenix.toml `next`), or None.
+    The same file on Linux (~/.config/discord), where linux.py reads it through here.
 
     Discord's updater installs a new phoenix-<ver> folder next to the old one and
     then records it here, so a folder that exists but is not (yet) recorded may
@@ -55,7 +56,8 @@ def committed_version(source):
     """
     path = os.path.join(source, "install-state", "phoenix.toml")
     try:
-        text = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8", errors="replace") as f:   # a garbled file is no answer, not a crash
+            text = f.read()
     except OSError:
         return None
     m = re.search(r'^\s*next\s*=\s*"([^"]+)"', text, re.M)
