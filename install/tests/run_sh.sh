@@ -115,6 +115,20 @@ has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
 
+# tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
+# decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after
+# writing what it could (here: all of it, so only tar's status tells).
+mkdir -p "$out/tarbin"
+cat >"$out/tarbin/tar" <<TEOF
+#!/bin/sh
+case "\$*" in *--strip-components*) $(command -v tar) "\$@"; echo "tar: write error: No space left on device" >&2; exit 2 ;; esac
+exec $(command -v tar) "\$@"
+TEOF
+chmod +x "$out/tarbin/tar"
+PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
+has linux-tar-fails "Set up Discord's new app failed"
+lacks linux-tar-fails "no Phoenix binary in the package"
+
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
