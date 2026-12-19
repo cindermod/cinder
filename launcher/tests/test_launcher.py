@@ -820,6 +820,79 @@ def test_url_handler_taken_back_from_stock_discord_cinder_started():
     assert done == [] and reg["shell\\open\\command"] == ptb            # Discord PTB's own stays
 
 
+# ---------------------------------------------------------------- Discord.lnk (Replace mode)
+
+def _lnks(tmp_path, n=2):
+    """A Replace install's record with n taken-over shortcuts; each .lnk is a small fake file whose
+    content stands for its target (read back by a fake reader)."""
+    rec = {"mode": "Replace", "takeover": [{"kind": "protocol"}]}
+    exe = str(tmp_path / "Cinder" / "app" / "Cinder.exe")
+    for i in range(n):
+        path = write(str(tmp_path / f"menu{i}" / "Discord.lnk"), exe)
+        rec["takeover"].append({"kind": "shortcut", "path": path, "backup": str(tmp_path / "Cinder" / "takeover" / f"shortcut-{i + 1}.lnk")})
+    return rec, exe
+
+
+class FakeLnk:
+    def __init__(self):
+        self.reads, self.writes = [], []
+
+    def read(self, path):
+        self.reads.append(path)
+        return {"target": open(path).read(), "args": "", "icon": r"C:\Users\u\AppData\Local\Discord\app.ico,0"}
+
+    def write(self, path, target, workdir, icon):
+        self.writes.append((path, target, workdir, icon))
+        with open(path, "w") as f:
+            f.write(target)
+
+
+STOCK = r"C:\Users\u\AppData\Local\Discord"
+
+
+def _retake(tmp_path, rec, exe, fake):
+    return cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
+                                   state_path=str(tmp_path / "launcher-state.json"))
+
+
+def test_shortcut_discord_rewrote_is_taken_back(tmp_path):
+    rec, exe = _lnks(tmp_path)
+    fake = FakeLnk()
+    assert _retake(tmp_path, rec, exe, fake) == []              # first look: both point at Cinder
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")                          # Discord's updater wrote it again
+    assert _retake(tmp_path, rec, exe, fake) == [path]
+    assert open(path).read() == exe and fake.writes[0][3].startswith(STOCK)    # Discord's icon kept
+    assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # uninstall puts it back
+    fake.reads.clear()
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == []          # unchanged files: not read
+
+
+def test_shortcut_the_user_changed_is_left_alone(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, r"C:\Games\Other.exe")
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
+    assert open(path).read() == r"C:\Games\Other.exe"
+
+
+def test_shortcuts_left_alone_in_alongside_mode_and_when_missing(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    write(rec["takeover"][1]["path"], STOCK + r"\Update.exe")
+    assert _retake(tmp_path, dict(rec, mode="Alongside"), exe, fake) == [] and fake.reads == []
+    os.remove(rec["takeover"][1]["path"])
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
+
+
+def test_shortcut_stock_prefix_must_be_a_folder(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    write(rec["takeover"][1]["path"], STOCK + r"PTB\Update.exe")   # Discord PTB is not stock Discord
+    assert _retake(tmp_path, rec, exe, fake) == []
+
+
 # ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)
 
 def _brotli():
