@@ -682,22 +682,31 @@ void themes_set_enabled(const std::string& file, bool on) {
 
 // Token names and the dark theme's default colours (0xRRGGBBAA), as JSON {names, dark}; "" before
 // themes are ready.
+// Fault-guarded helpers for light_defaults (MSVC: no __try in a function with C++ objects).
+uint8_t* builtin_def_guarded(uint32_t id) {
+    uint8_t* def = nullptr;
+    SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(id); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
+    return def;
+}
+bool copy_guarded(void* dst, const void* src, size_t n) {
+    bool ok = true;
+    SEH_TRY { memcpy(dst, src, n); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    return ok;
+}
+
 // The light theme's default colours: Phoenix's built-in light table, with what Cinder wrote into it
 // put back (its saved originals, newest first). Only once Phoenix has made its themes (the first
 // resolve); empty until then or on a fault (g_mu held).
 const std::vector<uint32_t>& light_defaults() {
     if (!g_light.empty() || !g_builtins_done) return g_light;
     size_t n = g_tokens.size();
-    uint8_t* def = nullptr;
-    SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(1); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
+    uint8_t* def = builtin_def_guarded(1);
     if (!def) return g_light;
     uint32_t* t = (uint32_t*)(def + kTableOff);
     MEMORY_BASIC_INFORMATION mi;
     if (!VirtualQuery(t, &mi, sizeof mi) || mi.State != MEM_COMMIT || (uint8_t*)(t + n) > (uint8_t*)mi.BaseAddress + mi.RegionSize) return g_light;
     std::vector<uint32_t> v(n);
-    bool ok = true;
-    SEH_TRY { memcpy(v.data(), t, n * 4); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-    if (!ok) return g_light;
+    if (!copy_guarded(v.data(), t, n * 4)) return g_light;
     auto it = g_tables.find(t);
     if (it != g_tables.end())
         for (auto r = it->second.old.rbegin(); r != it->second.old.rend(); ++r) v[r->first] = r->second;
