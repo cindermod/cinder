@@ -4,16 +4,31 @@
 const N = globalThis.__native;
 
 let data = null;
+let readOnly = false;   // the file could not be read nor set aside: never written this session
 function db() {
-    if (!data) {
-        try { data = JSON.parse(N.dataLoad() ?? "{}", revive) ?? {}; } catch { data = {}; }
+    if (data) return data;
+    let error = null;
+    try {
+        data = JSON.parse(N.dataLoad() ?? "{}", revive) ?? {};
+        if (typeof data !== "object" || Array.isArray(data)) error = "not an object";
+    } catch (e) { error = e; }
+    if (error) {
+        // Every plugin's data is in this one file: an unreadable one is set aside (renamed to
+        // datastore.json.bad-<time>) before anything is saved over it; if that fails, nothing is.
+        const kept = N.dataKeepBad?.();
+        if (typeof kept === "string" && kept) console.error(`[DataStore] datastore.json could not be read (${error}); kept as ${kept}, starting empty`);
+        else {
+            readOnly = true;
+            console.error(`[DataStore] datastore.json could not be read (${error}) nor set aside: changes are not saved this session, so it is not overwritten`);
+        }
+        data = {};
     }
     return data;
 }
 
 let saveTimer = null;
 function save() {
-    if (saveTimer) return;
+    if (saveTimer || readOnly) return;
     saveTimer = setTimeout(() => {
         saveTimer = null;
         N.dataSave(encode(data));

@@ -521,8 +521,28 @@ JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s;
-    if (!read_file(g_user_dir.parent_path() / "datastore.json", s)) return JS_NULL;
+    std::filesystem::path path = g_user_dir.parent_path() / "datastore.json";
+    if (!read_file(path, s)) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && !ec) return JS_NULL;   // none yet
+        return JS_ThrowInternalError(ctx, "datastore.json exists but cannot be read");
+    }
     return JS_NewStringLen(ctx, s.data(), s.size());
+}
+// dataKeepBad(): datastore.json could not be read or parsed; renames it to
+// datastore.json.bad-<unix time> so the next save does not write over it. The new name, or false.
+JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    std::filesystem::path path = g_user_dir.parent_path() / "datastore.json";
+    auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string name = "datastore.json.bad-" + std::to_string(secs);
+    std::error_code ec;
+    std::filesystem::rename(path, path.parent_path() / name, ec);
+    if (ec) {
+        vp_log("js: datastore.json: cannot rename it to %s: %s", name.c_str(), ec.message().c_str());
+        return JS_FALSE;
+    }
+    vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
+    return JS_NewStringLen(ctx, name.data(), name.size());
 }
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
@@ -726,6 +746,7 @@ void install_native() {
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"dataKeepBad", n_data_keep_bad, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
