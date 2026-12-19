@@ -28,6 +28,7 @@ import make_manifest  # noqa: E402
 
 PINNED = "2.0.101652"
 LATEST = "2.0.101700"   # newer than anything the fake release supports
+PAUSED_BUILD = "2.0.20261218000000"   # a Phoenix of the user's own, paused for, that this release supports
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
@@ -115,6 +116,8 @@ def main(out):
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
+        if osarch == "linux-x86_64":   # the Phoenix of home-linux-paused (its release id)
+            compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):
             lurl, lsha, _ = pins[LATEST]
             v = [int(x) for x in LATEST.split(".")]
@@ -156,6 +159,9 @@ def main(out):
     write(os.path.join(out, "home-linux-stock", ".local", "share", "applications", "discord.desktop"),
           "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\n")
     installed_homes(out)
+    for name, how in (("home-linux-several", None), ("home-linux-several-owned", "owned"),
+                      ("home-linux-several-last", "last")):
+        several_phoenix(os.path.join(out, name), how)
     scan_records(out)
     # installed some other way: by the GUI installer (macOS) or install-linux.sh (no install.conf)
     write(os.path.join(out, "home-macos-gui", "Applications", "Cinder.app", "Contents", "Info.plist"),
@@ -218,6 +224,49 @@ def scan_records(out):
         r.done()
 
 
+# Binary mtimes of several_phoenix's installs: far in the future, so no Phoenix of the machine's own
+# (/opt is searched too) is newer.
+SEVERAL_OLD, SEVERAL_NEW = 4_000_000_000, 4_000_100_000
+
+
+def several_phoenix(h, how=None):
+    """A home with several Phoenix installs, for how install.sh find_phoenix and linux.py
+    choose_phoenix pick one (install/tests/run_sh.sh and patcher/tests/test_linux_install.py both
+    use it). Returns the path, relative to h, of the binary both must pick:
+      None     a search: the newest binary by whole seconds, ties by path. ~/opt/phoenix-x and
+               ~/Downloads/phoenix-y tie (x is half a second newer, which does not count), and
+               ~/Downloads sorts first; ~/Applications/discord-phoenix is older, though found first.
+      "owned"  also ~/.local/opt/cinder-phoenix, the folder the installer downloads to (marker),
+               older than all: it comes before the search.
+      "last"   also the last install: linux.json names ~/Applications/discord-phoenix, install.conf
+               ~/.local/share/phoenix-z; linux.json's comes first (linux.py writes it on every
+               install, the checkout's too)."""
+    h = h.replace("\\", "/")
+    def phoenix(rel, mtime):
+        for name, (data, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
+            write(os.path.join(h, rel, name), data, mode)
+        exe = os.path.join(h, rel, "bin", "discord-phoenix")
+        os.utime(exe, (mtime, mtime))
+        return os.path.join(rel, "bin", "discord-phoenix")
+    phoenix("Applications/discord-phoenix", SEVERAL_OLD)
+    phoenix("opt/phoenix-x", SEVERAL_NEW + 0.5)
+    newest = phoenix("Downloads/phoenix-y", SEVERAL_NEW)
+    phoenix(".local/share/phoenix-z", SEVERAL_NEW - 1)
+    if how == "owned":
+        owned = phoenix(".local/opt/cinder-phoenix", SEVERAL_OLD - 1)
+        write(os.path.join(h, ".local/opt/cinder-phoenix/.cinder-phoenix"), "2.0.101321\nstable\n")
+        return owned
+    if how == "last":
+        data = os.path.join(h, ".local", "share", "cinder")
+        write(os.path.join(data, "linux.json"), json.dumps(
+            {"phoenix": os.path.join(h, "Applications/discord-phoenix/bin/discord-phoenix")}, indent=2))
+        write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+            ("version", "0.8.1+old"), ("mode", "replace"),
+            ("phoenix", os.path.join(h, ".local/share/phoenix-z/bin/discord-phoenix")))))
+        return "Applications/discord-phoenix/bin/discord-phoenix"
+    return newest
+
+
 def installed_homes(out):
     """Homes where Cinder 0.8.1 is installed with a Phoenix this script downloaded (2.0.101652,
     stable): for --update, --check-update (Discord offers 2.0.101700, which no release supports)
@@ -236,6 +285,29 @@ def installed_homes(out):
     write(os.path.join(data, "installer-undo"), f"remove\t{h}/.local/bin/discord\tcinder-install\n")
     write(os.path.join(h, ".local", "bin", "cinder"), "#!/bin/sh\n", 0o755)
     write(os.path.join(h, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+    # Linux: Cinder 0.8.1 paused for the user's own Phoenix, whose build this release supports: the
+    # update check installs the release, and the pause goes only with that install. The pause is the
+    # data folder's `paused` file; home-linux-paused also has the install.conf line older scripts
+    # wrote next to it, home-linux-paused-file only the file
+    for name_, legacy in (("home-linux-paused", True), ("home-linux-paused-file", False)):
+        h = os.path.join(out, name_).replace("\\", "/")
+        px = h + "/Applications/discord-phoenix"
+        for name, (data_, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
+            if name == "bin/discord-phoenix":
+                data_ = ELF_X64 + f"\0discord-desktop-phoenix@{PAUSED_BUILD}+gabcdef0\0".encode()
+            write(os.path.join(px, name), data_, mode)
+        data = os.path.join(h, ".local", "share", "cinder")
+        write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+            ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", px + "/bin/discord-phoenix"))
+            + ((("paused", PAUSED_BUILD),) if legacy else ()) + (("discord_build", PAUSED_BUILD),)))
+        write(os.path.join(data, "paused"), f"{PAUSED_BUILD}\n1 2 3\n")
+    # Linux: this release installed by the script, then a checkout installed over it (install-linux.sh;
+    # linux.json names the checkout): install.conf is still there, but it is not what is installed
+    h = os.path.join(out, "home-linux-checkout").replace("\\", "/")
+    data = os.path.join(h, ".local", "share", "cinder")
+    write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+        ("version", "0.9.0+fake"), ("mode", "replace"), ("discord_build", PINNED))))
+    write(os.path.join(data, "linux.json"), json.dumps({"source": "/src/cinder", "version": "0.9.1+abc (dev)"}, indent=2))
     # macOS
     h = os.path.join(out, "home-macos-installed").replace("\\", "/")
     apps = h + "/Applications"
