@@ -1,5 +1,5 @@
-"""phxpatch._masked_link_trusted (masked_link_trusted and masked_link_trusted_ret),
-sym_masked_link_download_warning, _masked_link_download_ret_of (masked_link_download_ret and
+"""phxpatch._masked_link_trusted (the trusted-protocol check, an anchor), _masked_link_domain
+(masked_link_domain_trusted, masked_link_domain_trusted_ret and _ret2), sym_masked_link_download_warning, _masked_link_download_ret_of (masked_link_download_ret and
 masked_link_download_attachment_ret), _masked_link_click_classify_ret and
 _masked_link_attachment_click_ret (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp).
 
@@ -8,7 +8,10 @@ On code made up here in the shape of 2.0.101989's:
   mov r15d, eax`, and `lea rcx, [out]; call download; nop; cmp qword ptr [out], -1`;
 - the download check: `mov rsi, rcx; mov qword ptr [rsi], -1; mov rax, rsi`;
 - the trusted check: four pushes, three calls, `nop; mov bl, al`, a fourth call, `mov eax, ebx`;
-- its other caller, the dialog's "trust this domain": `call trusted; test al, al; jne`;
+- its other caller, the protocol dialog's save: `call trusted; test al, al; jne`;
+- the trusted-domain check, called by getOnClick (`call; nop; test al, al; jne`, or 2.0.101989's
+  two calls, the first `nop; jmp` to the second's test) and by the domain dialog's save, which has
+  the same callers (the dialogs' confirm handlers) as the protocol one;
 - the attachment link's click (the "attachment link: URL refresh failed" string) calling the
   attachment classifier, whose call of the download check is tested for None (-1), as getOnClick's,
   and markup's layout as its other caller;
@@ -27,7 +30,7 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
 (GOC, TRUSTED, DIALOG, DOWNLOAD, STUB, TRUSTED2, EXTRA, OTHER, CLASSIFIER, ATTACH, LAYOUT, CLASSIFY, CHATCLICK,
- MODAL) = (0x1000 * n for n in range(1, 15))
+ MODAL, DOMAIN, DSAVE, CONFIRM, CONFIRM2, DOMAIN2) = (0x1000 * n for n in range(1, 20))
 OUT = "488d4d58"                                 # lea rcx, [rbp + 0x58]
 NONE_TEST = "48837d58ff"                         # cmp qword ptr [rbp + 0x58], -1
 EXTERNAL = STUB
@@ -49,15 +52,21 @@ def code(at, parts):
 
 
 def get_on_click(trusted=TRUSTED, test="84c0", jcc="74", result="4189c7", second=None, downloads=(DOWNLOAD,),
-                 none=NONE_TEST):
+                 none=NONE_TEST, domain=(DOMAIN,), dtest="84c0"):
     """call external; nop; mov r12d, eax; test al, al; je SKIP; mov rcx, rdi; call trusted; nop;
     mov r15d, eax; SKIP: [the same again for `second`]; for each of `downloads`: lea rcx, [rbp + 0x58];
-    call it; nop; `none`. ret."""
+    call it; nop; `none`. Then the domain check: one call, `call; nop; dtest; jne +1; nop`, or two
+    (2.0.101989's), `call; nop; jmp L; call; nop; L: dtest; jne +1; nop`; three: three of the first. ret."""
     def ask(t):
         tail = [("call", t), "90", result]
         skip = len(code(0, tail)) + 3                                  # + mov rcx, rdi
         return [("call", EXTERNAL), "90", "4189c4", test, jcc + f"{skip:02x}", "4889f9"] + tail
-    parts = ask(trusted) + (ask(second) if second else []) + sum(([OUT, ("call", d), "90", none] for d in downloads), []) + ["c3"]
+    if len(domain) == 2:
+        dom = [("call", domain[0]), "90", "eb06", ("call", domain[1]), "90", dtest, "7501", "90"]
+    else:
+        dom = sum(([("call", d), "90", dtest, "7501", "90"] for d in domain), [])
+    parts = (ask(trusted) + (ask(second) if second else []) + sum(([OUT, ("call", d), "90", none] for d in downloads), [])
+             + dom + ["c3"])
     return lambda: code(GOC, parts)
 
 
@@ -71,6 +80,10 @@ def trusted(at=TRUSTED, calls_before=3, keep="88c3", ret="89d8"):
 def dialog(target=TRUSTED, at=DIALOG, jcc="75"):
     """call trusted; test al, al; jne DONE; ret (it would add the domain here); DONE: ret."""
     return lambda: code(at, [("call", target), "84c0", jcc + "01", "c3", "c3"])
+
+
+def confirm(at, saves=(DIALOG, DSAVE)):
+    return lambda: code(at, [("call", t) for t in saves] + ["c3"])
 
 
 def download(at=DOWNLOAD, ret="4889f0"):
@@ -144,7 +157,11 @@ def attachment(img):
 REAL = {GOC: get_on_click(), TRUSTED: trusted(), DIALOG: dialog(), DOWNLOAD: download(), CLASSIFIER: classifier(),
         ATTACH: attach_click(), LAYOUT: lambda: code(LAYOUT, [("call", CLASSIFIER), "c3"]),
         CLASSIFY: lambda: code(CLASSIFY, [("call", GOC), "c3"]), CHATCLICK: lambda: code(CHATCLICK, ["90", ("call", CLASSIFY), "c3"]),
-        MODAL: lambda: code(MODAL, [("call", CLASSIFY), "c3"])}
+        MODAL: lambda: code(MODAL, [("call", CLASSIFY), "c3"]),
+        DOMAIN: lambda: code(DOMAIN, ["31c0" "c3"]), DSAVE: dialog(DOMAIN, DSAVE), CONFIRM: confirm(CONFIRM),
+        CONFIRM2: confirm(CONFIRM2)}
+DOMAIN_RET = GOC + 0x2d                          # after getOnClick's call of the domain check
+TWO = {**REAL, GOC: get_on_click(domain=(DOMAIN, DOMAIN))}   # 2.0.101989's: rets GOC + 0x2d and GOC + 0x35
 CLASSIFIER_321_OUT = "488d4dd8"                  # lea rcx, [rbp - 0x28]
 
 
@@ -176,7 +193,6 @@ def test_made_up_code_decodes_as_meant():
 def test_found():
     got = run(P._masked_link_trusted, REAL)
     assert got == {"fn": TRUSTED, "ret": GOC + 0x15}                    # the address after getOnClick's call
-    assert run(P.sym_masked_link_trusted, REAL) == TRUSTED
     assert run(P.sym_masked_link_download_warning, REAL) == DOWNLOAD
     assert run(click, REAL) == GOC + 0x22
     assert run(attachment, REAL) == CLASSIFIER + 0x9
@@ -187,6 +203,42 @@ def test_found():
     assert run(P._masked_link_attachment_click_ret, REAL) == ATTACH + 0x5
     # markup's layout calling the classifier too doesn't matter: the click is the anchored one
     assert run(P._masked_link_attachment_click_ret, {**REAL, EXTRA: lambda: code(EXTRA, [("call", CLASSIFIER), "c3"])}) == ATTACH + 0x5
+
+
+def test_domain_found():
+    img = FakeImage(TWO)
+    ops = [(i.mnemonic, i.op_str) for i in img.disasm(*img.func_of(GOC))]
+    assert ops[13:20] == [("call", f"{DOMAIN:#x}"), ("nop", ""), ("jmp", f"{GOC + 0x36:#x}"), ("call", f"{DOMAIN:#x}"),
+                          ("nop", ""), ("test", "al, al"), ("jne", f"{GOC + 0x3b:#x}")]
+    assert run(P._masked_link_domain, REAL) == {"fn": DOMAIN, "rets": [DOMAIN_RET]}
+    assert run(P._masked_link_domain, TWO) == {"fn": DOMAIN, "rets": [DOMAIN_RET, GOC + 0x35]}
+    assert run(P._masked_link_domain_ret2, TWO) == GOC + 0x35
+    try:
+        run(P._masked_link_domain_ret2, REAL)
+        assert False, "a second return address on a build with one call"
+    except P.Absent as e:
+        assert "once" in str(e)
+    # the protocol check is not the domain one: the hooked function is the one both the domain
+    # save and getOnClick call, and getOnClick's call of the protocol check is not a return address
+    got = run(P._masked_link_domain, REAL)
+    assert TRUSTED != got["fn"] and GOC + 0x15 not in got["rets"]
+
+
+def test_domain_refusals():
+    find = P._masked_link_domain
+    assert "found 0" in refused(find, {**REAL, CONFIRM: confirm(CONFIRM, (DIALOG,)),
+                                       CONFIRM2: confirm(CONFIRM2, (DIALOG,))})            # no domain save
+    assert "found 0" in refused(find, {**REAL, EXTRA: confirm(EXTRA, (DSAVE,))})          # the save: other callers
+    assert "found 0" in refused(find, {**REAL, DSAVE: dialog(DOMAIN, DSAVE, jcc="74")})  # the save: je
+    assert "found 0" in refused(find, {**REAL, GOC: get_on_click(domain=())})            # getOnClick doesn't ask it
+    assert "has no callers" in refused(find, {k: v for k, v in REAL.items() if k not in (CONFIRM, CONFIRM2)})
+    assert "expected shape (1)" in refused(find, {**REAL, GOC: get_on_click(dtest="85c0")})  # not `test al, al`
+    assert "expected shape (2)" in refused(find, {**TWO, GOC: get_on_click(domain=(DOMAIN, DOMAIN), dtest="85c0")})
+    assert "expected shape (3)" in refused(find, {**REAL, GOC: get_on_click(domain=(DOMAIN,) * 3)})
+    two_saves = {**REAL, GOC: get_on_click(domain=(DOMAIN, DOMAIN2)), DOMAIN2: lambda: code(DOMAIN2, ["31c0" "c3"]),
+                 EXTRA: dialog(DOMAIN2, EXTRA), CONFIRM: confirm(CONFIRM, (DIALOG, DSAVE, EXTRA)),
+                 CONFIRM2: confirm(CONFIRM2, (DIALOG, DSAVE, EXTRA))}
+    assert "found 2" in refused(find, two_saves)                                          # two such checks
 
 
 def test_download_rets_refusals():

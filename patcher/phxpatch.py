@@ -4960,17 +4960,16 @@ def _masked_link_attachment_click_ret(img):
 
 
 def _masked_link_trusted(img):
-    """AlwaysTrust: the masked link store's trusted-domain check (web `isTrustedDomain`, which
-    Vencord's AlwaysTrust makes answer true), trusted(ctx, url, url_len) -> bool in al: it takes the
-    MaskedLinkStore (the only caller of its getter besides the protocol check's), makes the url's
-    domain key and looks it up in the store's trusted set; it records nothing. 0xf132af3 on
-    2.0.101321, 0x109ba8f2 on 2.0.101652, 0x1121867c on 2.0.101989. Two callers:
-    - getOnClick, which asks it right after asking whether the link leaves Discord
+    """AlwaysTrust's anchor: the masked link store's trusted-PROTOCOL check, trusted(ctx, url,
+    url_len) -> bool in al. 0xf132af3 on 2.0.101321, 0x109ba8f2 on 2.0.101652, 0x1121867c on
+    2.0.101989. It is not hooked: getOnClick asks it only for a link whose scheme isn't http(s)
+    (`external`, 0xe81d510 on 2.0.101989, is "the scheme is not http: or https:"), which is what
+    Vencord's AlwaysTrust leaves alone (a live click of an https masked link on 2.0.101989 never
+    reached it). _masked_link_domain finds the domain check from its other caller. Two callers:
+    - getOnClick, which asks it right after that scheme test
           call external; [nop]; mov r, eax; test al, al; je ..   ...   call trusted; [nop]; mov r, eax
-      (the return address after that call is masked_link_trusted_ret, the one caller to answer);
-    - the dialog's "trust this domain" (989 0x1121840b, from the confirm handler when its tick is
-      set): `call trusted; test al, al; jne done`, else it adds the domain to the trusted set. Its
-      answer must stay Phoenix's, or the domain is never saved.
+    - the protocol dialog's save (989 0x1121840b, from the confirm handler when its tick is set):
+      `call trusted; test al, al; jne done`, else it adds the protocol to the trusted set.
     Found as the first call after that `external` test in getOnClick, checked for its shape: a small
     function of three calls before `mov bl, al` and `mov eax, ebx`, with exactly those two callers.
     Returns {"fn", "ret"}."""
@@ -4998,11 +4997,69 @@ def _masked_link_trusted(img):
         fn = int(ops[t][1], 16)
         if _masked_link_trusted_shape(img, fn, goc):
             hits[fn] = {"fn": fn, "ret": ins[t].address + ins[t].size}
-    return hits[_one(set(hits), "trusted link domain check")]
+    return hits[_one(set(hits), "trusted link protocol check")]
 
 
-def sym_masked_link_trusted(img):
-    return _masked_link_trusted(img)["fn"]
+def _masked_link_domain(img):
+    """AlwaysTrust: the trusted-domain check, what Vencord's AlwaysTrust makes answer true, and
+    getOnClick's calls of it. Returns {"fn", "rets"}.
+    getOnClick asks it for an http(s) link: no means the "Leaving Discord" dialog for the domain.
+    It is not _masked_link_trusted's check, which getOnClick asks only for a link whose scheme is
+    not http(s) (0xe81d510 on 2.0.101989 is "not http: or https:"): that one is the trusted-protocol
+    check, which Vencord leaves alone. The two dialogs save their choice through two sibling
+    functions with the same callers (the dialogs' confirm handlers): the protocol one asks
+    _masked_link_trusted's check first, the domain one this check (`call it; test al, al; jne`).
+    So this check is the one function both the domain save and getOnClick call.
+    - 0xf132833 on 2.0.101321, 0x109ba5a8 on 2.0.101652, check(ctx, url, url_len) -> al; getOnClick
+      calls it once (`call; nop; test al, al; jne`).
+    - 0x10c2b619 on 2.0.101989, check(ctx, url, url_len, key) -> al, a lookup taking the function
+      that makes the key; getOnClick calls it twice, with two key functions (the second through
+      `nop; jmp` to a shared `test al, al; jne`).
+    Each getOnClick call's return address is one the hook answers; the save keeps Phoenix's answer,
+    so a domain trusted from the dialog is still saved."""
+    goc = _get_on_click(img)
+    prot = _masked_link_trusted(img)["fn"]
+    psave = _one(set(_callers(img, prot)) - {goc}, "trusted protocol save")
+    confirm = set(_callers(img, psave))
+    if not confirm:
+        raise PatchError("the trusted protocol save has no callers")
+    gb, ge = img.func_of(goc)
+    gins = list(img.disasm(gb, ge))
+    gcalls = {int(i.op_str, 16) for i in gins if i.mnemonic == "call" and i.op_str.startswith("0x")}
+    by_addr = {i.address: k for k, i in enumerate(gins)}
+
+    def tested(ins, k):     # after the call at k: (nop) (jmp to) `test al, al; jne` (yes skips the dialog/save)
+        k += 1
+        if k < len(ins) and ins[k].mnemonic == "nop":
+            k += 1
+        if k < len(ins) and ins[k].mnemonic == "jmp" and ins is gins and ins[k].op_str.startswith("0x"):
+            k = by_addr.get(int(ins[k].op_str, 16), len(ins))
+        return k + 1 < len(ins) and (ins[k].mnemonic, ins[k].op_str) == ("test", "al, al") and ins[k + 1].mnemonic == "jne"
+
+    found = set()
+    for f in set.intersection(*[set(_calls_in(img, *img.func_of(c))) for c in confirm]) - {psave}:
+        try:
+            fb, fe = img.func_of(f)
+        except PatchError:
+            continue
+        if fb != f or fe - fb > 0x80 or set(_callers(img, f)) != confirm:
+            continue
+        fins = list(img.disasm(fb, fe))
+        for k, i in enumerate(fins):
+            if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in gcalls and tested(fins, k):
+                found.add(int(i.op_str, 16))
+    fn = _one(found, "trusted domain check")
+    sites = [k for k, i in enumerate(gins) if i.mnemonic == "call" and i.op_str == f"{fn:#x}"]
+    if not 1 <= len(sites) <= 2 or not all(tested(gins, k) for k in sites):
+        raise PatchError(f"getOnClick's calls of the trusted domain check are not in their expected shape ({len(sites)})")
+    return {"fn": fn, "rets": [gins[k].address + gins[k].size for k in sites]}
+
+
+def _masked_link_domain_ret2(img):
+    rets = _masked_link_domain(img)["rets"]
+    if len(rets) < 2:
+        raise Absent("getOnClick calls the trusted domain check once on this build")
+    return rets[1]
 
 
 def _masked_link_trusted_shape(img, fn, goc):
@@ -5664,8 +5721,9 @@ SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"
 SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
-SYMBOLS.append(("masked_link_trusted", sym_masked_link_trusted, "discord.exe"))
-SYMBOLS.append(("masked_link_trusted_ret", lambda img: _masked_link_trusted(img)["ret"], "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted", lambda img: _masked_link_domain(img)["fn"], "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted_ret", lambda img: _masked_link_domain(img)["rets"][0], "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted_ret2", _masked_link_domain_ret2, "discord.exe"))
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
 SYMBOLS.append(("masked_link_download_ret", lambda img: _masked_link_download_ret_of(img, "click"), "discord.exe"))
 SYMBOLS.append(("masked_link_download_attachment_ret", lambda img: _masked_link_download_ret_of(img, "attachment"), "discord.exe"))
