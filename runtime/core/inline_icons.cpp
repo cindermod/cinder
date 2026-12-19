@@ -264,8 +264,8 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
 float left_x(const LineView&, size_t, float, void* ctx) { return *(const float*)ctx; }
 
 int collect(uint8_t* st, Draw* out, int cap) {
-    int got = 0;
     SEH_TRY {
+        int got = 0;   // inside the guard (core/seh.h): not valid after a fault
         if (!(*(uint8_t*)(st + 0x7c) & 1)) return 0;
         float x = *(float*)(st + 0x80), y = *(float*)(st + 0x84), lh = *(float*)(st + 0x90);
         if (!(lh > 1 && lh < 500)) return 0;
@@ -296,11 +296,11 @@ int collect(uint8_t* st, Draw* out, int cap) {
             if (wl) { size_t c = *(size_t*)(wl + 0x30); wraps = c < 2 ? c : *(size_t*)(wl + 0x28); }
             y += (float)(wraps + 1) * lh;
         }
+        return got;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a text layout (ignored)");
         return 0;
     }
-    return got;
 }
 
 #ifdef __linux__
@@ -459,6 +459,47 @@ Ret2 span_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, 
 PaintLine g_line_orig = nullptr;
 volatile LONG g_line_logged = 0;
 
+// The icons of the line paint_line was given (a: its arguments; t0/n0: its text), into draws;
+// 0 on a fault. A function of its own so that no local of paint_line_icons lives across the
+// guard (core/seh.h).
+int line_draws(const uint8_t* a, const uint8_t* t0, size_t n0, Draw* draws) {
+    SEH_TRY {
+        LineView v{};
+        v.t = t0;
+        v.n = n0;
+        v.ll = *(uint8_t* const*)(a + 0x08);
+        if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
+            const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
+            if (!arc || arc + 0x10 != v.ll || !smolstr(g_span + 0x28, &v.t, &v.n)) return 0;
+        }
+        if (!v.t || v.n < 7 || v.n > 100000 || !memchr(v.t, 0xE2, v.n)) return 0;
+        const float* lhp = *(const float* const*)(a + 0x00);
+        const float* org = *(const float* const*)(a + 0x30);
+        const uint8_t* aw = *(const uint8_t* const*)(a + 0x38);
+        const uint8_t* al = *(const uint8_t* const*)(a + 0x40);
+        if (!lhp || !org || !aw || !al || !v.ll) return 0;
+        float lh = *lhp;
+        if (!(lh > 1 && lh < 500)) return 0;
+        v.run_size = g_run_size;
+        v.druns = *(uint8_t* const*)(a + 0x10);
+        v.ndruns = *(const size_t*)(a + 0x18);
+        v.wraps = *(const uint64_t* const*)(a + 0x20);
+        v.nwraps = *(const size_t*)(a + 0x28);
+        LineArgs la{org[0], aw[0] ? *(const float*)(aw + 4) : *(const float*)(v.ll + 0x24), *al};
+        if (la.align != 0 && !g_align_x) return 0;   // not left-aligned, and no way to place it
+        v.row_x = aligned_x;
+        v.ctx = &la;
+        int n = collect_line(v, org[1], lh, draws, 16);
+        if (n && InterlockedIncrement(&g_line_logged) == 1)
+            vp_log("inline icons: line with icons: n=%zu lh=%.1f origin=(%.1f, %.1f) align=%u width=%.1f wraps=%zu, first at (%.1f, %.1f) %.1fpx",
+                   v.n, lh, org[0], org[1], la.align, la.align_width, v.nwraps, draws[0].b[0], draws[0].b[1], draws[0].b[2]);
+        return n;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a line (ignored)");
+        return 0;
+    }
+}
+
 void paint_line_icons(void* window, const uint8_t* a) {
     void* app = g_app_hint.load(std::memory_order_relaxed);
     if (!app) {
@@ -471,42 +512,7 @@ void paint_line_icons(void* window, const uint8_t* a) {
     size_t n0 = *(const size_t*)(a + 0x50);
     if (n0 == 0 ? !g_span : n0 < 7 || n0 > 100000 || !memchr(t0, 0xE2, n0)) return;
     Draw draws[16];
-    int n = 0;
-    SEH_TRY {
-        LineView v{};
-        v.t = t0;
-        v.n = n0;
-        v.ll = *(uint8_t* const*)(a + 0x08);
-        if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
-            const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
-            if (!arc || arc + 0x10 != v.ll || !smolstr(g_span + 0x28, &v.t, &v.n)) return;
-        }
-        if (!v.t || v.n < 7 || v.n > 100000 || !memchr(v.t, 0xE2, v.n)) return;
-        const float* lhp = *(const float* const*)(a + 0x00);
-        const float* org = *(const float* const*)(a + 0x30);
-        const uint8_t* aw = *(const uint8_t* const*)(a + 0x38);
-        const uint8_t* al = *(const uint8_t* const*)(a + 0x40);
-        if (!lhp || !org || !aw || !al || !v.ll) return;
-        float lh = *lhp;
-        if (!(lh > 1 && lh < 500)) return;
-        v.run_size = g_run_size;
-        v.druns = *(uint8_t* const*)(a + 0x10);
-        v.ndruns = *(const size_t*)(a + 0x18);
-        v.wraps = *(const uint64_t* const*)(a + 0x20);
-        v.nwraps = *(const size_t*)(a + 0x28);
-        LineArgs la{org[0], aw[0] ? *(const float*)(aw + 4) : *(const float*)(v.ll + 0x24), *al};
-        if (la.align != 0 && !g_align_x) return;   // not left-aligned, and no way to place it
-        v.row_x = aligned_x;
-        v.ctx = &la;
-        n = collect_line(v, org[1], lh, draws, 16);
-        if (n && InterlockedIncrement(&g_line_logged) == 1)
-            vp_log("inline icons: line with icons: n=%zu lh=%.1f origin=(%.1f, %.1f) align=%u width=%.1f wraps=%zu, first at (%.1f, %.1f) %.1fpx",
-                   v.n, lh, org[0], org[1], la.align, la.align_width, v.nwraps, draws[0].b[0], draws[0].b[1], draws[0].b[2]);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a line (ignored)");
-        return;
-    }
-    if (n) paint_draws(draws, n, window, app);
+    if (int n = line_draws(a, t0, n0, draws)) paint_draws(draws, n, window, app);
 }
 
 // CINDER_DIAG: time the hook adds per paint_line call (UI thread), logged every 10 s.

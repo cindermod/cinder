@@ -287,3 +287,6 @@ inline short GetAsyncKeyState(int) { return 0; }
 // Base address and mapped size of Phoenix's executable (the PIE the runtime was preloaded into).
 uint8_t* cinder_exe_lo();
 uint8_t* cinder_exe_hi();
+// Whether [p, p + n) lies inside one readable segment of it (PT_LOAD: the gaps between segments are
+// not mapped).
+bool cinder_exe_readable(const void* p, size_t n);

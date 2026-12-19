@@ -136,7 +136,7 @@ const char* const kFns[F_COUNT] = {
 };
 
 void* g_fn[F_COUNT] = {};
-bool g_ready = false;
+std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
@@ -3070,8 +3070,8 @@ bool native_page_build_modal(const std::string& key, void* out, void* window, vo
 // repaint on a scroll by themselves, so the caller then refreshes the windows.
 bool native_page_modal_scroll_stale() {
     if (!g_ready) return false;
-    bool stale = false;
     SEH_TRY {
+        bool stale = false;   // inside the guard (core/seh.h): not valid after a fault
         for (auto& [k, s] : g_scrolls) {
             float v[3];
             if (s.live && scroll_read(s.h, v) &&
@@ -3081,8 +3081,8 @@ bool native_page_modal_scroll_stale() {
                 stale = true;
             }
         }
+        return stale;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    return stale;
 }
 
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).

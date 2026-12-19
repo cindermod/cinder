@@ -542,12 +542,15 @@ int base_of_theme(uint8_t* theme) {
     }
 }
 
+// Built-in theme b's definition; null on a fault. A function of its own so that the loop in
+// patch_builtins does not run across the guard (core/seh.h).
+uint8_t* builtin_def(int b) {
+    SEH_TRY { return ((Builtin)g_fn[T_BUILTIN])(b); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
 void patch_builtins() {
-    for (int b = 0; b < kBases; b++) {
-        uint8_t* def = nullptr;
-        SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(b); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
-        if (def) patch_table((uint32_t*)(def + kTableOff), b);
-    }
+    for (int b = 0; b < kBases; b++)
+        if (uint8_t* def = builtin_def(b)) patch_table((uint32_t*)(def + kTableOff), b);
 }
 
 // Phoenix resolves a theme into its live table on every theme change (base, gradient, contrast,
