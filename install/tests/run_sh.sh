@@ -166,8 +166,8 @@ lacks linux-no-decoder "could not be unpacked"
 mkdir -p "$out/tarbin"
 cat >"$out/tarbin/tar" <<TEOF
 #!/bin/sh
-case "\$*" in *--strip-components*) $(command -v tar) "\$@"; echo "tar: write error: No space left on device" >&2; exit 2 ;; esac
-exec $(command -v tar) "\$@"
+case "\$*" in *--strip-components*) "$(command -v tar)" "\$@"; echo "tar: write error: No space left on device" >&2; exit 2 ;; esac
+exec "$(command -v tar)" "\$@"
 TEOF
 chmod +x "$out/tarbin/tar"
 PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
@@ -199,7 +199,7 @@ if [ "$(uname -s)" = Linux ]; then
    cat >"$out/ctarbin/tar" <<TEOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$out/unit-work/tar-args"
-exec $(command -v tar) "\$@"
+exec "$(command -v tar)" "\$@"
 TEOF
    chmod +x "$out/ctarbin/tar"
    sed '$d' "$script" >"$out/install-lib.sh"
