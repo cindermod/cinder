@@ -3,6 +3,32 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::time::Instant;
 
+// The release binary is static musl, whose allocator takes one lock: there the finder threads
+// spend their time waiting on each other's allocations, and 4 threads add CPU rather than speed.
+// mimalloc keeps a heap per thread (musl, 4 threads: 1.34 s and 3.7 s of CPU with it). Only
+// there: other builds keep the system allocator (Cargo.toml has the same cfg).
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// `mi_option_purge_delay` in mimalloc.h (15 in both 2.x and the 3.x built here; the Rust
+/// bindings do not name it).
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+
+/// Freed memory goes back to the system at once rather than after a delay: peak RSS 700 instead
+/// of 905 MiB at 4 threads, and no slower (the scan frees large index buffers as it builds them).
+/// Set only if the option there has its default (10 ms in 2.x, 1000 in 3.x), so another mimalloc
+/// cannot get a different option changed.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+fn purge_at_once() {
+    unsafe {
+        if matches!(libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY), 10 | 1000) {
+            libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+        }
+    }
+}
+
 fn status_kib(key: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines()
         .find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -14,7 +40,7 @@ fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02
 /// patcher/tests/dump_index.py's output for the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
-    let img = Elf::open(path)?;
+    let img = Elf::open(path, cinder_scan::finders::default_threads())?;
     let t_open = t.elapsed().as_secs_f64();
     let mut out = serde_json::Map::new();
     let (b, e) = img.funcs()?;
@@ -51,17 +77,32 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+fn sha256_file(path: &str) -> std::io::Result<String> {
+    use std::io::Read;
+    let (mut f, mut h, mut buf) = (std::fs::File::open(path)?, Sha256::new(), vec![0u8; 1 << 20]);
+    loop { let n = f.read(&mut buf)?; if n == 0 { break; } h.update(&buf[..n]); }
+    Ok(hex(h.finalize()))
+}
+
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
 /// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
-/// {"names": [...]} first, then {"look": [i, n, name]} before and {"hit": [name, rva]} after each
-/// symbol found, for linux.py's progress_text.ScanReport.
+/// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
+/// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
+/// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
+/// hits come as finders end, after their look.
+/// --threads N: how many threads the scan uses, all told (default $CINDER_SCAN_THREADS, else the
+/// usable CPUs, at most 16; a number given is used as is). The finder chains and the sweeps and
+/// par_maps inside them share that budget rather than each starting N. The output is the same
+/// for any N; 1 uses least memory. --profile: index, finder and regex times on stderr.
 fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = &args[0];
     let (mut only, mut out, mut errs, mut progress, mut given_sha) = (None, None, None, false, None::<String>);
+    let (mut profile, mut threads) = (false, cinder_scan::finders::default_threads());
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--progress" { progress = true; i += 1; continue; }
+        if args[i] == "--profile" { profile = true; i += 1; continue; }
         let v = args.get(i + 1).cloned().ok_or("missing value")?;
         match args[i].as_str() {
             "--only" => only = Some(v.split(',').map(str::to_string).collect::<Vec<_>>()),
@@ -69,28 +110,33 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "--errors" => errs = Some(v),
             // the binary's sha256 when the caller already has it (linux.py keeps it cached)
             "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
+            // how many threads the scan uses (default: the CPUs this process may use, at most 16)
+            "--threads" => threads = v.parse().map_err(|_| "--threads needs a number")?,
             a => return Err(format!("unknown option {a}").into()),
         }
         i += 2;
     }
     if progress && out.is_none() { return Err("--progress needs --out".into()); }
     let t = Instant::now();
-    let img = Elf::open(path)?;
+    // The file's own hash (the mapping has the relocations applied), as linux.py names the build:
+    // given, or read on a thread of its own while the finders run.
+    let given_sha = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
+    let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
+    let img = Elf::open(path, threads)?;
+    let t_open = t.elapsed().as_secs_f64();
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
     let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
-    let found = cinder_scan::finders::scan(&img, only.as_deref(), &mut |p| match p {
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), profile, &mut |p| match p {
         cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
         cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
     });
     let t_scan = t.elapsed().as_secs_f64();
-    // The file's own hash (the mapping has the relocations applied), as linux.py names the build.
-    let sha = if let Some(h) = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())) { h } else {
-        use std::io::Read;
-        let (mut f, mut h, mut buf) = (std::fs::File::open(path)?, Sha256::new(), vec![0u8; 1 << 20]);
-        loop { let n = f.read(&mut buf)?; if n == 0 { break; } h.update(&buf[..n]); }
-        hex(h.finalize())
+    let sha = match (given_sha, hasher) {
+        (Some(h), _) => h,
+        (None, Some(t)) => t.join().map_err(|_| "hashing the binary failed")??,
+        (None, None) => sha256_file(path)?,
     };
     let mut syms = serde_json::Map::new();
     for (n, rva, head) in &found.symbols {
@@ -103,6 +149,21 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
+    if profile {
+        // Each line: start and length in seconds from the start of the scan (indexes: before it).
+        let mut all: Vec<(String, f64, f64)> = found.times.clone();
+        let sum: f64 = all.iter().map(|x| x.2).sum();
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+        eprintln!("cinder-scan profile: open {t_open:.3} s, scan {t_scan:.3} s wall, {sum:.3} s in finders and indexes");
+        for (n, at, d) in all.iter().take(40) {
+            let at = if *at < 0.0 { "   before".to_string() } else { format!("at {at:6.3}") };
+            eprintln!("  {d:7.3} s  {at}  {:5.1}%  {n}", 100.0 * d / sum);
+        }
+        let st = cinder_scan::finders::util::SCAN_STATS.lock().unwrap().clone();
+        let (re, tot): (f64, f64) = st.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2));
+        eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
+        for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
+    }
     eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
         found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
         status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024);
@@ -110,12 +171,14 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    purge_at_once();
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]\n       cinder-scan dump-index <phoenix binary> [strings...]");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]");
             std::process::exit(2)
         }
     };

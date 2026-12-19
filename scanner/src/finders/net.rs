@@ -4,7 +4,7 @@
 use super::util::{one, Fields, Miss, Scan, R};
 use crate::miss;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
@@ -50,7 +50,7 @@ fn jmp_sites(s: &Scan, target: u64) -> Vec<u64> { s.rel32_sites(0xE9, target) }
 
 /// `_ws_buffer_frames`: tungstenite WebSocketContext::buffer_frame, both copies, sorted: the one
 /// caller of each FrameCodec::buffer_frame ("Bug: can't write to vector").
-fn ws_buffer_frames(s: &Scan) -> R<Rc<Vec<u64>>> {
+fn ws_buffer_frames(s: &Scan) -> R<Arc<Vec<u64>>> {
     s.memo("_ws_buffer_frames", || {
         let codecs = s.funcs_referencing("Bug: can't write to vector")?;
         if codecs.len() != 2 {
@@ -105,7 +105,7 @@ pub struct RestFuture {
 }
 
 /// `_rest_future`: libdiscord http client.rs's boxed request future vtable {drop, size, align, poll}.
-fn rest_future(s: &Scan) -> R<Rc<RestFuture>> {
+fn rest_future(s: &Scan) -> R<Arc<RestFuture>> {
     s.memo("_rest_future", || {
         let exe = one(s.funcs_referencing("rest gate: waiting out the route's pause")?.into_iter().map(|f| f.0), "rest executor")?;
         let captcha: BTreeSet<u64> = s.funcs_referencing("captcha: retry answered")?.into_iter().map(|f| f.0).collect();

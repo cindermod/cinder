@@ -3,7 +3,7 @@
 use super::util::{one, rmatch, Miss, Scan, DESKTOP, R};
 use crate::miss;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Themes {
     pub theme_current: u64,
@@ -27,7 +27,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     })
 }
 
-pub fn find(s: &Scan) -> R<Rc<Themes>> {
+pub fn find(s: &Scan) -> R<Arc<Themes>> {
     s.memo("_linux_themes", || search(s))
 }
 

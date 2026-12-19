@@ -4,10 +4,8 @@ use crate::dis::{Dis, Ins};
 use crate::image::Elf;
 use regex::Regex;
 use std::any::Any;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Why a finder found nothing. `Error` is phxpatch's PatchError (the scan lists it), `Absent` its
 /// Absent (an optional symbol this build does not have: not listed).
@@ -39,32 +37,38 @@ pub use miss;
 /// Ordered (name, value) pairs: a Python dict of fields, in insertion order.
 pub type Fields = Vec<(String, i64)>;
 
-/// What every finder gets: the image, a disassembler, and a memo for values phxpatch caches on
-/// the image (`img.__dict__`), so one group search serves every symbol it names.
+type MemoCell = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
+
+/// What every finder gets: the image and a memo for values phxpatch caches on the image
+/// (`img.__dict__`), so one group search serves every symbol it names. Shared by the scan's
+/// threads: each memo key is computed once, and a thread that needs a key another one is
+/// computing waits for it.
 pub struct Scan<'a> {
     pub img: &'a Elf,
-    pub dis: Dis,
-    memo: RefCell<HashMap<String, Rc<dyn Any>>>,
+    memo: Mutex<HashMap<String, MemoCell>>,
+}
+
+thread_local! {
+    /// A capstone handle per thread (one is not safe to share).
+    static DIS: Dis = Dis::new();
 }
 
 impl<'a> Scan<'a> {
     pub fn new(img: &'a Elf) -> Scan<'a> {
-        Scan { img, dis: Dis::new(), memo: RefCell::new(HashMap::new()) }
+        Scan { img, memo: Mutex::new(HashMap::new()) }
     }
 
     /// The value (or the miss) `f` computes, once per scan and key. Like phxpatch's group finders
-    /// (`_linux_modal` and the others), a miss is remembered too: the inputs do not change.
-    pub fn memo<T: 'static>(&self, key: &str, f: impl FnOnce() -> R<T>) -> R<Rc<T>> {
-        if let Some(v) = self.memo.borrow().get(key) {
-            return v.clone().downcast::<R<Rc<T>>>().map(|r| (*r).clone()).expect("memo key used with two types");
-        }
-        let v: R<Rc<T>> = f().map(Rc::new);
-        self.memo.borrow_mut().insert(key.to_string(), Rc::new(v.clone()));
-        v
+    /// (`_linux_modal` and the others), a miss is remembered too: the inputs do not change. A
+    /// panic in `f` leaves the key unset (the finder that panicked reports it; the next asks again).
+    pub fn memo<T: Send + Sync + 'static>(&self, key: &str, f: impl FnOnce() -> R<T>) -> R<Arc<T>> {
+        let cell = self.memo.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().clone();
+        let v = self.img.pool().once(&cell, || Arc::new(f().map(Arc::new)) as Arc<dyn Any + Send + Sync>);
+        v.downcast_ref::<R<Arc<T>>>().expect("memo key used with two types").clone()
     }
 
     /// `img.disasm(beg, end)` (GOT calls shown as `call 0x<target>`).
-    pub fn disasm(&self, beg: u64, end: u64) -> R<Vec<Ins>> { Ok(self.dis.disasm(self.img, beg, end)?) }
+    pub fn disasm(&self, beg: u64, end: u64) -> R<Vec<Ins>> { Ok(DIS.with(|d| d.disasm(self.img, beg, end))?) }
 
     /// `img.func_of(rva)`.
     pub fn func_of(&self, rva: u64) -> R<(u64, u64)> { Ok(self.img.func_of(rva)?) }
@@ -110,31 +114,32 @@ impl<'a> Scan<'a> {
 
     /// `_rel32_index(img, opcode)`: every `opcode rel32` in .text as (targets, sites), sorted by
     /// target (stable).
-    pub fn rel32_index(&self, opcode: u8) -> Rc<(Vec<i64>, Vec<u32>)> {
+    pub fn rel32_index(&self, opcode: u8) -> Arc<(Vec<i64>, Vec<u32>)> {
         self.memo(&format!("_rel32_index/{opcode}"), || {
-            let b = self.img.text_bytes();
-            let t0 = self.img.text.0 as i64;
-            let mut v: Vec<(i64, u32)> = Vec::new();
-            for i in 0..b.len().saturating_sub(5) {
-                if b[i] == opcode {
-                    let site = t0 + i as i64;
-                    let rel = i32::from_le_bytes(b[i + 1..i + 5].try_into().unwrap()) as i64;
-                    v.push((site + 5 + rel, site as u32));
-                }
+            if opcode == 0xE8 {
+                // the call index without its GOT calls (their sites start with 0xFF), in its order
+                let idx = self.lx_call_index();
+                let (b, t0) = (self.img.text_bytes(), self.img.text.0);
+                return Ok(idx.0.iter().zip(&idx.1).filter(|p| b[(*p.1 as u64 - t0) as usize] == 0xE8).map(|(&t, &s)| (t, s)).unzip());
             }
-            v.sort_by_key(|p| p.0);
-            Ok(v.into_iter().unzip())
+            let v = self.rel32_sweep(opcode, None);
+            let n = v.len();
+            Ok(crate::image::sort_by_target(self.img.pool(), v, self.img.text, n))
         }).unwrap()
     }
 
     /// `_rel32_sites(img, opcode, target)`: sites of `opcode rel32` to target, plus (ELF) the GOT
     /// calls (0xE8 -> ff 15) or jumps (0xE9 -> ff 25) to it; sorted.
     pub fn rel32_sites(&self, opcode: u8, target: u64) -> Vec<u64> {
-        let idx = self.rel32_index(opcode);
-        let (t, s) = (&idx.0, &idx.1);
-        let lo = t.partition_point(|&x| x < target as i64);
-        let hi = t.partition_point(|&x| x <= target as i64);
-        let mut out: Vec<u64> = s[lo..hi].iter().map(|&x| x as u64).collect();
+        let mut out: Vec<u64> = if self.in_text(target) {
+            let idx = self.rel32_index(opcode);
+            let (t, s) = (&idx.0, &idx.1);
+            let lo = t.partition_point(|&x| x < target as i64);
+            let hi = t.partition_point(|&x| x <= target as i64);
+            s[lo..hi].iter().map(|&x| x as u64).collect()
+        } else {
+            self.rel32_sweep(opcode, Some(target)).into_iter().map(|p| p.1 as u64).collect()
+        };
         let g = self.img.got_calls();
         let want = if opcode == 0xE8 { 0x15 } else { 0x25 };
         for i in 0..g.sites.len() {
@@ -144,34 +149,57 @@ impl<'a> Scan<'a> {
         out
     }
 
+    /// Every `opcode rel32` in .text as (target, site), in site order: those to `target` when
+    /// given, else those to .text (the index; `in_text` sends the other lookups here). A third of
+    /// the 0xE8 bytes in .text are not calls and point outside it (2.7M bytes, 1.76M kept).
+    fn rel32_sweep(&self, opcode: u8, target: Option<u64>) -> Vec<(i64, u32)> {
+        let b = self.img.text_bytes();
+        let t0 = self.img.text.0 as i64;
+        let (lo, hi) = match target {
+            Some(x) => (x as i64, x as i64 + 1),
+            None => (t0, t0 + self.img.text.1 as i64),
+        };
+        crate::image::sweep(self.img.pool(), b.len().saturating_sub(5), |r| {
+            let mut v = Vec::new();
+            for i in memchr::memchr_iter(opcode, &b[r.clone()]) {
+                let i = r.start + i;
+                let site = t0 + i as i64;
+                let to = site + 5 + i32::from_le_bytes(b[i + 1..i + 5].try_into().unwrap()) as i64;
+                if (lo..hi).contains(&to) { v.push((to, site as u32)); }
+            }
+            v
+        })
+    }
+
+    /// Whether the rel32 indexes hold the calls to `target` (see rel32_sweep).
+    fn in_text(&self, target: u64) -> bool {
+        (self.img.text.0..self.img.text.0 + self.img.text.1).contains(&target)
+    }
+
     /// `_call_sites(img, target)`.
     pub fn call_sites(&self, target: u64) -> Vec<u64> { self.rel32_sites(0xE8, target) }
 
     /// `_lx_call_index`: every `call rel32` and `call [rip + GOT]` as (targets, sites), sorted by
     /// target (stable; rel32 calls first, then GOT calls, in site order).
-    pub fn lx_call_index(&self) -> Rc<(Vec<i64>, Vec<u32>)> {
-        self.memo("_lx_calls", || {
-            let b = self.img.text_bytes();
-            let t0 = self.img.text.0 as i64;
-            let mut v: Vec<(i64, u32)> = Vec::new();
-            for i in 0..b.len().saturating_sub(5) {
-                if b[i] == 0xE8 {
-                    let site = t0 + i as i64;
-                    let rel = i32::from_le_bytes(b[i + 1..i + 5].try_into().unwrap()) as i64;
-                    v.push((site + 5 + rel, site as u32));
-                }
-            }
-            let g = self.img.got_calls();
-            for i in 0..g.sites.len() {
-                if g.ops[i] == 0x15 { v.push((g.targets[i] as i64, g.sites[i])); }
-            }
-            v.sort_by_key(|p| p.0);
-            Ok(v.into_iter().unzip())
-        }).unwrap()
+    pub fn lx_call_index(&self) -> Arc<(Vec<i64>, Vec<u32>)> {
+        self.memo("_lx_calls", || Ok(self.lx_calls(None))).unwrap()
+    }
+
+    /// lx_call_index's entries: those to .text, or (`Some(target)`) all those to `target`.
+    fn lx_calls(&self, target: Option<u64>) -> (Vec<i64>, Vec<u32>) {
+        let mut v = self.rel32_sweep(0xE8, target);
+        let split = v.len();
+        let g = self.img.got_calls();
+        for i in 0..g.sites.len() {
+            let keep = match target { Some(x) => g.targets[i] as u64 == x, None => self.in_text(g.targets[i] as u64) };
+            if g.ops[i] == 0x15 && keep { v.push((g.targets[i] as i64, g.sites[i])); }
+        }
+        crate::image::sort_by_target(self.img.pool(), v, self.img.text, split)
     }
 
     /// `_lx_callers(img, target)`: call sites (rel32 and GOT) of target, in index order.
     pub fn lx_callers(&self, target: u64) -> Vec<u64> {
+        if !self.in_text(target) { return self.lx_calls(Some(target)).1.into_iter().map(|x| x as u64).collect(); }
         let idx = self.lx_call_index();
         let lo = idx.0.partition_point(|&x| x < target as i64);
         let hi = idx.0.partition_point(|&x| x <= target as i64);
@@ -180,6 +208,7 @@ impl<'a> Scan<'a> {
 
     /// `_lx_ncallers(img, target)`.
     pub fn lx_ncallers(&self, target: u64) -> usize {
+        if !self.in_text(target) { return self.lx_calls(Some(target)).0.len(); }
         let idx = self.lx_call_index();
         idx.0.partition_point(|&x| x <= target as i64) - idx.0.partition_point(|&x| x < target as i64)
     }
@@ -202,15 +231,53 @@ impl<'a> Scan<'a> {
         let d = self.img.text_bytes();
         let t0 = self.img.text.0;
         let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-        for m in bre(pattern).find_iter(d) {
-            let rva = t0 + m.start() as u64;
+        let t = std::time::Instant::now();
+        let ms: Vec<usize> = bre(pattern).find_iter(d).map(|m| m.start()).collect();
+        let t_re = t.elapsed().as_secs_f64();
+        let n = ms.len();
+        for start in ms {
+            let rva0 = start;
+            let rva = t0 + rva0 as u64;
             let Some((b, e)) = self.lx_fn(rva) else { continue };
             if max_size.is_some_and(|x| x != 0 && e - b > x) || max_into.is_some_and(|x| x != 0 && rva - b > x) {
                 continue;
             }
             out.entry(b).or_default().push(rva);
         }
+        SCAN_STATS.lock().unwrap_or_else(|e| e.into_inner()).push((pattern.to_string(), t_re, t.elapsed().as_secs_f64(), n));
         out
+    }
+
+    /// Whether qword_index holds every hit of `value`: pointers into .text or .rodata (functions
+    /// and strings, what the finders look up).
+    fn indexed(&self, value: u64) -> bool {
+        let (t, r) = (self.img.text, self.img.rodata);
+        (t.0..t.0 + t.1).contains(&value) || (r.0..r.0 + r.1).contains(&value)
+    }
+
+    /// Every qword of `_qwords(img)` that `indexed` covers, as (value, section index, rva), sorted:
+    /// a value's hits are then in qword_hits' order (section by section, by address). A qword is
+    /// one when memmem in qword_hits would find it: 8-aligned in its section, inside it, in one
+    /// file piece.
+    pub fn qword_index(&self) -> Arc<Vec<(u64, u8, u64)>> {
+        self.memo("_qword_index", || {
+            let mut v = Vec::new();
+            for (k, (sec, size)) in self.qword_sections().into_iter().enumerate() {
+                let end = sec + size;
+                for (prva, piece) in self.img.file_pieces(sec, size) {
+                    let first = prva + (8 - (prva - sec) % 8) % 8;   // the first 8-aligned rva in the piece
+                    let mut at = first;
+                    while at + 8 <= prva + piece.len() as u64 && at + 8 <= end {
+                        let o = (at - prva) as usize;
+                        let q = u64::from_le_bytes(piece[o..o + 8].try_into().unwrap());
+                        if q != 0 && self.indexed(q) { v.push((q, k as u8, at)); }
+                        at += 8;
+                    }
+                }
+            }
+            crate::image::par_sort_by_key(self.img.pool(), &mut v, |e| (e.0, e.1, e.2));
+            Ok(v)
+        }).unwrap()
     }
 
     /// The sections phxpatch's `_qwords(img)` reads as qwords, in its order: ".rdata" (.rodata up
@@ -223,7 +290,14 @@ impl<'a> Scan<'a> {
     /// RVAs of the qwords equal to `value` in `_qwords(img)`, in its order: what Python gets from
     /// `for sec_rva, q in _qwords(img): for i in np.nonzero(q == value)[0]: sec_rva + i * 8`.
     /// Searched in the mapped file, with no copy of the sections.
+    /// Pointers into .text or .rodata come from qword_index; other values (and 0) are searched.
     pub fn qword_hits(&self, value: u64) -> Vec<u64> {
+        if self.indexed(value) {
+            let idx = self.qword_index();
+            let lo = idx.partition_point(|e| e.0 < value);
+            let hi = idx.partition_point(|e| e.0 <= value);
+            return idx[lo..hi].iter().map(|e| e.2).collect();
+        }
         let needle = value.to_le_bytes();
         let finder = memchr::memmem::Finder::new(&needle);
         let mut out = Vec::new();
@@ -344,6 +418,17 @@ fn cache<T: Clone>(m: &'static OnceLock<Mutex<HashMap<String, T>>>, key: &str, m
     g.entry(key.to_string()).or_insert_with(make).clone()
 }
 
+/// Every lx_scan of this process: (pattern, regex seconds, total seconds, matches), for --profile.
+pub static SCAN_STATS: Mutex<Vec<(String, f64, f64, usize)>> = Mutex::new(Vec::new());
+
+/// `f` over `items` on `pool`'s threads (a scan's: `s.img.pool()`), the results in item order:
+/// exactly `items.iter().map(f)`, for loops whose items each cost a disassembly. `f` must not
+/// depend on the order items run in (a loop's tally or `?` stays in the caller, over the results
+/// in order).
+pub fn par_map<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    crate::image::sweep_by(pool, items.len(), 16, |r| items[r].iter().map(&f).collect())
+}
+
 /// A compiled byte regex, Rust syntax, in `(?s-u)` mode (phxpatch: `re.finditer(rb"...", d, re.S)`):
 /// `.` matches any byte, `\xHH` is that byte. Translate Python's `rb"\x48\x8b(..)"` as
 /// `r"\x48\x8b(..)"`; `re.escape(b)` as `esc(b)`.
@@ -369,4 +454,24 @@ pub fn rmatch<'t>(pattern: &str, s: &'t str) -> Option<regex::Captures<'t>> {
 /// Python `re.search(pattern, s)`.
 pub fn rsearch<'t>(pattern: &str, s: &'t str) -> Option<regex::Captures<'t>> {
     tre(pattern).captures(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::Pool;
+
+    /// par_map on real threads, at the item counts where a split once ran past the end (305 over
+    /// 19 threads, 1025 over 64) and around them; image::tests checks every split.
+    #[test]
+    fn par_map_is_the_sequential_map() {
+        let f = |x: &u64| x * x + 1;
+        for n in [0, 1, 15, 16, 17, 304, 305, 306, 385, 513, 1025, 4999] {
+            let items: Vec<u64> = (0..n).collect();
+            let want: Vec<u64> = items.iter().map(f).collect();
+            for k in [1, 2, 3, 19, 24, 32, 64] {
+                assert_eq!(par_map(&Pool::new(k), &items, f), want, "n={n} k={k}");
+            }
+        }
+    }
 }
