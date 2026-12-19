@@ -29,6 +29,7 @@ await build({
 const stored = new Map();
 const uiSlots = new Map();
 const calls = [];
+const shown = [];
 let info = null;
 globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
@@ -38,6 +39,7 @@ globalThis.__native = new Proxy({
     updateQuit: () => { calls.push(["quit"]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
+    noticeShow: (id, text) => { shown.push(text); return true; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
@@ -73,6 +75,19 @@ const notes = U.describe(mk({ state: "staged", latest: "0.5.0", notes: "## Fixes
 check("changelog and link", [notes.notes, notes.notesUrl], ["## Fixes\n- one", "https://github.com/x/releases/tag/v0.5.0"]);
 check("a non-https changelog link is dropped", U.describe(mk({ state: "staged", latest: "0.5.0", notes_url: "http://x" })).notesUrl, undefined);
 
+const detail = (i) => U.describe(i).detail;
+check("staged, notify without a request: Restart installs it", detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Restart to install it now.");
+check("staged, notify and asked for: installs on close", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "notify" })), "It installs when you close Discord, or now with Restart.");
+check("off: a staged release offers no Restart", view(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" })), ["Cinder 0.5.0 is downloaded.", null, false]);
+check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
+check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
+check("rollback pending: not up to date", view(mk({ state: "rollback-pending", latest: "0.5.0" })), ["Cinder 0.5.0 could not be installed.", null, false]);
+check("installing", view(mk({ state: "applying", latest: "0.5.0" })), ["Installing Cinder 0.5.0...", null, true]);
+check("no latest: never 'Cinder undefined'", view(mk({ state: "downloading" }))[0], "Downloading A Cinder update...");
+const old = mk({ state: "checking", checked_at: 1000 });
+check("checking, a minute in: busy", [U.describe(old, 1000e3 + 60e3).action, U.describe(old, 1000e3 + 60e3).busy], [null, true]);
+check("checking for 20 minutes: stale, Check offered", U.describe(old, 1000e3 + 20 * 60e3).action, "check");
+
 // tell(): notices and toasts, each once.
 const recent = new Date(Date.now() - 3600e3).toISOString();
 let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
@@ -86,8 +101,17 @@ check("installed: a success toast", t.toast, { text: "Cinder updated to 0.5.0", 
 check("installed: toast once", U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "ok", at: recent } }), t.seen).toast, undefined);
 t = U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "rolled-back", at: recent, why: "x" } }), {});
 check("rolled back: a failure toast", t.toast?.ok, false);
+check("retry: no failure toast (the launcher tries again)", U.tell(mk({ state: "staged", latest: "0.5.0", last: { version: "0.5.0", result: "retry", at: recent } }), { notice: "staged|0.5.0" }).toast, undefined);
+check("off: no notices", U.tell(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" }), {}).notice, undefined);
 check("an old result is not toasted on first run", U.tell(mk({ state: "idle", last: { version: "0.3.0", result: "ok", at: "2020-01-01T00:00:00Z" } }), {}).toast, undefined);
 check("dev build: nothing told", U.tell(mk({ state: "staged", latest: "0.5.0" }, { installed: false }), {}).notice, undefined);
+
+// The notice is shown with the settings pages on too (the default): notify mode would otherwise
+// never tell a user who does not open the page.
+info = mk({ state: "available", latest: "0.6.0" }, { mode: "notify", pagesReady: true });
+shown.length = 0;
+U.tellNow();
+check("pages on, notify: the available notice is shown", shown, ["Cinder 0.6.0 is available."]);
 
 // Buttons only hand the launcher a request; Restart then asks Discord to close.
 calls.length = 0;

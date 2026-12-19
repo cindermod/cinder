@@ -63,45 +63,70 @@ export interface View {
     last?: { version: string; result: string; at?: string; why?: string; };
 }
 
+// A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
+export const STALE_MS = 15 * 60 * 1000;
+const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
+
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
-export function describe(info: UpdateInfo | null): View {
+export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info) return { status: "The updater is not available in this Cinder build.", action: null, busy: false };
     if (!info.supported) return { status: "Cinder updates itself on Windows only for now.", detail: "Update by running the installer again.", action: null, busy: false };
     if (!info.installed) return { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
     const st = info.state ?? {};
-    const latest = typeof st.latest === "string" ? st.latest : undefined;
+    const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
+    const name = latest ? `Cinder ${latest}` : "A Cinder update";
     const notes = typeof st.notes === "string" && st.notes.trim() ? st.notes : undefined;
     const notesUrl = typeof st.notes_url === "string" && st.notes_url.startsWith("https://") ? st.notes_url : undefined;
-    const last = st.last && typeof st.last === "object" && st.last.version ? st.last : undefined;
+    const last = st.last && typeof st.last === "object" && typeof st.last.version === "string" ? st.last : undefined;
     const error = typeof st.error === "string" && st.error ? st.error : undefined;
     const base = { latest, notes, notesUrl, last };
-    const check: Action = info.mode === "off" ? null : "check";
+    const off = info.mode === "off";
+    const check: Action = off ? null : "check";
+    const checkedAt = typeof st.checked_at === "number" ? st.checked_at * 1000 : 0;
+    const stale = checkedAt > 0 && now - checkedAt > STALE_MS;
     switch (st.state) {
         case "checking":
-            return { ...base, status: "Checking for updates...", action: null, busy: true };
         case "downloading":
-            return { ...base, status: `Downloading Cinder ${latest}...`, action: null, busy: true };
+            if (stale) return { ...base, status: "The last update check did not finish.", detail: "Check for Updates starts the launcher again if it is not running.", action: check, busy: false };
+            return st.state === "checking"
+                ? { ...base, status: "Checking for updates...", action: null, busy: true }
+                : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
+        case "applying":
+            return { ...base, status: `Installing ${name}...`, action: null, busy: true };
+        case "rollback-pending":
+            return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher puts the previous release back.", action: null, busy: false };
         case "staged":
-            return { ...base, status: `Cinder ${latest} is ready.`, detail: error ?? "It installs when you close Discord, or now with Restart.", action: "restart", busy: false };
+            if (off) return { ...base, status: `${name} is downloaded.`, detail: `${OFF} It is not installed.`, action: null, busy: false };
+            return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
+                detail: error ?? (info.mode === "auto" || st.wanted ? "It installs when you close Discord, or now with Restart." : "Restart to install it now.") };
         case "available":
+            if (off) return { ...base, status: `${name} is available.`, detail: OFF, action: null, busy: false };
             // An error here means this release cannot go in from here (Discord build not listed yet,
             // it needs the installer...): say why, no button that cannot work.
             return error
-                ? { ...base, status: `Cinder ${latest} is available.`, detail: error, action: check, busy: false }
-                : { ...base, status: `Cinder ${latest} is available.`, detail: info.mode === "auto" ? "It is downloading in the background." : undefined, action: "install", busy: info.mode === "auto" || info.requested };
+                ? { ...base, status: `${name} is available.`, detail: error, action: check, busy: false }
+                : { ...base, status: `${name} is available.`, detail: info.mode === "auto" ? "It is downloading in the background." : undefined, action: "install", busy: info.mode === "auto" || info.requested };
         case "failed":
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
-            if (info.requested) return { ...base, status: "Checking for updates...", action: null, busy: true };
-            return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error, action: check, busy: false };
+            if (info.requested && !off) return { ...base, status: "Checking for updates...", action: null, busy: true };
+            return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
 }
 
 // The settings page asks the launcher to act; false when the request could not be written.
 export function request(action: Exclude<Action, null>): boolean {
     if (!N.updateRequest?.(action)) return false;
-    if (action === "restart") N.updateQuit?.();   // returns only if Discord is not closed
+    if (action === "restart") quitSoon();
     return true;
+}
+
+// updateQuit closes Discord only once a watcher holds watch.lock (core/updater_native.cpp); one the
+// request just started needs a moment, so Restart tries again for about 15 s, then says so.
+function quitSoon(tries = 8) {
+    N.updateQuit?.();   // returns only if Discord is not closed
+    if (tries > 1) setTimeout(() => quitSoon(tries - 1), 2000);
+    else showToast("Cinder could not restart Discord now: close Discord to install the update.", Toasts.Type.MESSAGE);
 }
 
 const settings = definePluginSettings({
@@ -189,7 +214,8 @@ export function UpdaterPage() {
 
 function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
-    if (last.result === "rolled-back") return `Cinder ${last.version} could not start Discord here and was rolled back.`;
+    if (last.result === "rolled-back") return `Cinder ${last.version} could not patch Discord here and was rolled back.`;
+    if (last.result === "retry") return `Cinder ${last.version} could not be installed this time; the launcher tries again later.`;
     return `Cinder ${last.version} failed to install: ${last.why ?? "see launcher.log"}.`;
 }
 
@@ -224,14 +250,15 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     if (!info?.supported || !info.installed) return out;
     const st = info.state ?? {};
     const last = st.last;
-    if (last?.version && last.result) {
+    // "retry" is not final: the launcher tries again, and only its last word is told.
+    if (typeof last?.version === "string" && (last.result === "ok" || last.result === "rolled-back")) {
         const key = `${last.version}|${last.result}|${last.at ?? ""}`;
         if (seen.result !== key) {
             out.seen.result = key;
             if (seen.result !== undefined || !last.at || Date.now() - Date.parse(last.at) < 7 * 864e5)
                 out.toast = last.result === "ok"
                     ? { text: `Cinder updated to ${last.version}`, ok: true }
-                    : { text: `Cinder ${last.version} could not start Discord here; Cinder stays at the previous release`, ok: false };
+                    : { text: `Cinder ${last.version} could not patch Discord here; Cinder stays at the previous release`, ok: false };
         }
     }
     const view = describe(info);
@@ -252,17 +279,27 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
 }
 
 let tellTimer: any = null;
-function tellNow() {
+export function tellNow() {
     const info = readInfo();
     const t = tell(info, readSeen());
     writeSeen(t.seen);
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
-    // With the settings pages on, the page has the buttons: a notice only for a ready release.
-    if (t.notice && (!info?.pagesReady || t.notice.action === "restart")) {
+    // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
+    // opens Plugins > Updater would otherwise never hear of an update.
+    if (t.notice) {
         const { action } = t.notice;
-        showNotice(t.notice.text, t.notice.button, ({ dismiss }: any) => {
-            if (!request(action!)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
-            dismiss?.();
+        showNotice({
+            message: t.notice.text,
+            buttonText: t.notice.button,
+            callback: ({ dismiss }: any) => {
+                if (!request(action!)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+                dismiss?.();
+            },
+            // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
+            // that click must not close Discord or start a download, only say where to act.
+            onNotificationClick: () => showToast(info?.pagesReady
+                ? "Open Cinder's settings, Plugins > Updater, to install the update."
+                : "Close Discord to install the Cinder update.", Toasts.Type.MESSAGE),
         });
     }
 }
