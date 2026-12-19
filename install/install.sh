@@ -149,6 +149,13 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   # A step still running (Ctrl-C, or a kill): it runs in the background, where a script's jobs
+   # ignore SIGINT, so it would go on installing (and its download, unpack or linux.py with it).
+   if [ -n "${step_pid:-}" ]; then
+      kill_tree "$step_pid"
+      wait "$step_pid" 2>/dev/null
+      step_pid=
+   fi
    # A Phoenix unpack the run stopped in the middle of (install_phoenix)
    if [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] && [ -n "${pick_version:-}" ]; then
       rm -rf "$(phoenix_stage "$(phoenix_home)")"
@@ -158,6 +165,16 @@ cleanup() {
       rm -rf "$work"
    fi
    work=
+}
+
+# kill_tree PID: PID and every process under it (stopped first, so it starts no new one meanwhile).
+# Without pgrep only PID itself.
+kill_tree() {
+   kill -STOP "$1" 2>/dev/null || return 0
+   for kt_c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$kt_c"; done
+   kill "$1" 2>/dev/null
+   kill -CONT "$1" 2>/dev/null
+   return 0
 }
 
 # Every run's log goes on the end of install.log in the state folder, under a header line
@@ -408,7 +425,7 @@ run_step() {
       # --verbose with the scan's list: the list is what the terminal shows, the output goes to the log
       [ -z "$plan_drawn" ] && [ -n "$verbose" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
       (win_sub=1; "$@") 7>&- >>"$log" 2>&1 &
-      pid=$!
+      pid=$! step_pid=$!
       frames=$g_spin
       while kill -0 "$pid" 2>/dev/null; do
          for f in $frames; do
@@ -420,7 +437,7 @@ run_step() {
          done
       done
       wait "$pid"
-      rc=$?
+      rc=$? step_pid=
    else
       if [ -n "$verbose" ]; then
          eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
@@ -871,7 +888,7 @@ download() {
    win_step "$d_n"
    rm -f "$d_dest"
    (win_sub=1; fetch "$d_url" "$d_dest") 7>&- >>"$log" 2>&1 &
-   pid=$!
+   pid=$! step_pid=$!
    last=0 lastt=$start speed=0 d_tick=0
    frames=$g_spin
    while kill -0 "$pid" 2>/dev/null; do
@@ -892,7 +909,7 @@ download() {
       done
    done
    wait "$pid"
-   rc=$?
+   rc=$? step_pid=
    status_line ''
    if [ "$rc" = 0 ]; then
       got=$(wc -c <"$d_dest" | tr -d ' ')
