@@ -51,6 +51,8 @@ function putChannel(c, guildId) {
     ch.isGroupDM ??= () => ch.type === 3;
     ch.isPrivate ??= () => ch.type === 1 || ch.type === 3;
     ch.isThread ??= () => ch.type === 10 || ch.type === 11 || ch.type === 12;
+    // A post in a forum or media channel (a thread whose parent is one).
+    ch.isForumPost ??= () => ch.isThread() && [15, 16].includes(channels.get(ch.parent_id)?.type);
     ch.getGuildId ??= () => ch.guild_id;
     if (Array.isArray(c.recipients)) {
         ch.recipients = c.recipients.map(r => typeof r === "string" ? r : (putUser(r), r.id));
