@@ -249,6 +249,7 @@ DESCRIPTIONS = {
     "gif_picker_view_store": "the GIF picker's Favorites view",
     "gif_tab_new": "the GIF tab",
     "gif_tab_view_store": "the GIF tab's Favorites view",
+    "gif_tab_load_favorites": "the GIF tab's favourites",
     "relative_time_bucket": "the timestamp rounding",
     "profile_roles_count": "the profile role count",
     "profile_roles_section": "the profile roles section",
