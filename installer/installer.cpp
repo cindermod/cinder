@@ -564,12 +564,27 @@ std::wstring do_uninstall(bool purge) {
         }
     }
     if (running_from_app) {
-        // This installer lives in Cinder\app: remove that folder once it has exited.
-        std::wstring cmd = L"cmd.exe /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + app + L"\"";
-        if (purge) cmd += L" & rmdir \"" + cinder_home() + L"\"";
+        // This installer lives in Cinder\app: remove that folder once this process has exited. The
+        // helper waits on its pid (a fixed delay lost the race whenever the window stayed open), then
+        // removes app; with purge also the then empty Cinder folder (not recursive).
+        auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
+            std::wstring r = L"'";
+            for (wchar_t c : s) {
+                r += c;
+                if (c == L'\'' || c == 0x2018 || c == 0x2019 || c == 0x201A || c == 0x201B) r += c;
+            }
+            return r + L"'";
+        };
+        std::wstring script = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
+                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(app) +
+                              L" -Recurse -Force -ErrorAction SilentlyContinue";
+        if (purge) script += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
+        std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
+                           script + L"\"";
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+        // CREATE_NO_WINDOW, not DETACHED_PROCESS: powershell.exe without a console exits at once.
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
