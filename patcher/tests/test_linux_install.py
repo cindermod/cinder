@@ -52,7 +52,10 @@ def fake_install(h, checkout):
     phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
     write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
-    os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
+    if checkout:   # (--dev: a scanner of the developer's choosing)
+        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
+    else:          # the bundle's
+        write(os.path.join(repo, linux.SCANNER), ELF, 0o755)
     a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
     assert linux.install(a, h.root) == 0
 
@@ -61,8 +64,8 @@ def test_a_scanner_without_its_x_bit_is_installed_runnable():
     """A bundle unpacked on a noexec /tmp (or by a tar that drops the x bit): its cinder-scan cannot
     run there, so install checks it by its ELF header, and the copy in <data>/app gets the x bit."""
     with temp_home() as h:
-        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o644)
         linux.REPO = os.path.join(h.home, "bundle")
+        bundled = write(os.path.join(linux.REPO, linux.SCANNER), ELF, 0o644)
         write(os.path.join(linux.REPO, "VERSION"), "0.9.0+test\n")
         phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
         write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
@@ -71,13 +74,30 @@ def test_a_scanner_without_its_x_bit_is_installed_runnable():
         assert linux.install(a, h.root) == 0
         assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
         # not an ELF (a damaged bundle): stopped before anything is replaced
-        write(os.environ["CINDER_SCAN"], "<html>", 0o644)
+        write(bundled, "<html>", 0o644)
         try:
             linux.install(a, h.root)
             raise AssertionError("no exit")
         except SystemExit as e:
             assert "is not a Linux program" in str(e.code), e.code
         assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
+
+
+def test_a_release_install_takes_the_bundles_scanner_not_cinder_scan():
+    """$CINDER_SCAN (a developer's scanner) is not what a release install copies into <data>/app:
+    only --dev reads it. And a relative one is taken from the current folder, made absolute."""
+    with temp_home() as h:
+        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "elsewhere", "cinder-scan"), ELF + b"other", 0o755)
+        fake_install(h, checkout=False)
+        with open(os.path.join(linux.app_dir(h.root), linux.SCANNER), "rb") as f:
+            assert f.read() == ELF
+        cwd = os.getcwd()
+        try:
+            os.chdir(os.path.join(h.home, "elsewhere"))
+            os.environ["CINDER_SCAN"] = "cinder-scan"
+            assert linux.scanner_binary() == os.path.join(h.home, "elsewhere", "cinder-scan")
+        finally:
+            os.chdir(cwd)
 
 
 def test_an_app_folder_that_cannot_run_the_scanner_is_not_swapped_in():

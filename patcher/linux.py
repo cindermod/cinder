@@ -298,14 +298,14 @@ def install_hint(features):
     return f"{INSTALL_CMD[pm]} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
 
 
-def scanner_binary():
-    """The cinder-scan file: $CINDER_SCAN, else the one next to patcher/ (an installed app or a
+def scanner_binary(env=True):
+    """The cinder-scan file: $CINDER_SCAN (unless env is False), else the one next to patcher/ (an installed app or a
     release bundle), else a build in the checkout (cargo's target/release, as install-linux.sh
     builds it, then scanner/out from build_release.sh). None when there is none. Only that the file
     is there: a bundle unpacked on a noexec /tmp has it but cannot run it, and install copies it
     into <data>/app, where it runs (require_scanner checks that)."""
-    env = os.environ.get("CINDER_SCAN")
-    cands = [os.path.abspath(env) if env else None, os.path.join(REPO, SCANNER),
+    named = os.environ.get("CINDER_SCAN") if env else None
+    cands = [os.path.abspath(named) if named else None, os.path.join(REPO, SCANNER),
              os.path.join(REPO, "scanner", "target", "release", SCANNER),
              os.path.join(REPO, "scanner", "out", SCANNER)]
     return next((c for c in cands if c and os.path.isfile(c)), None)
@@ -862,8 +862,9 @@ def install(a, root):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
     phoenix, how = choose_phoenix(a.phoenix, root)
     # The bundle's or the checkout's scanner, checked by its ELF header: copy_app makes the copy in
-    # <data>/app executable and checks it runs. With --dev the checkout's build runs where it is.
-    scanner = scanner_binary()
+    # <data>/app executable and checks it runs. With --dev the checkout's build (or $CINDER_SCAN)
+    # runs where it is; a release install never copies whatever $CINDER_SCAN names.
+    scanner = scanner_binary(env=bool(a.dev))
     if a.dev or not scanner:
         scanner = require_scanner()
     if not is_elf(scanner):
