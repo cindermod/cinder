@@ -18,7 +18,7 @@ def temp_home():
     saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
     with tempfile.TemporaryDirectory() as t:
         os.environ["HOME"] = os.environ["USERPROFILE"] = t   # (expanduser reads USERPROFILE on Windows)
-        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER"):
+        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER", "CINDER_SCAN"):
             os.environ.pop(k, None)
         root = os.path.join(t, ".local", "share", "cinder")
         os.environ["CINDER_DATA_DIR"] = root
@@ -52,13 +52,9 @@ def fake_install(h, checkout):
     phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
     write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
-    saved = linux.ensure_scan_python
-    linux.ensure_scan_python = lambda root: sys.executable
-    try:
-        a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
-        assert linux.install(a, h.root) == 0
-    finally:
-        linux.ensure_scan_python = saved
+    os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), "#!/bin/sh\n", 0o755)
+    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+    assert linux.install(a, h.root) == 0
 
 
 def test_checkout_install_takes_over_from_the_one_line_installer():
@@ -74,6 +70,19 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
         # kept: the only record of a Phoenix the installer downloaded (its --uninstall offers it)
         assert os.path.exists(os.path.join(h.root, "install.conf"))
         assert linux.load_conf(h.root)["source"] == linux.REPO
+
+
+def test_release_install_carries_the_scanner_and_no_venv():
+    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python
+    (no scanner venv), and the scan the install runs is linux.py --scan-only."""
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        app = linux.app_dir(h.root)
+        assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
+        conf = linux.load_conf(h.root)
+        assert conf["python"] == sys.executable
+        assert not os.path.exists(os.path.join(h.root, "venv"))
+        assert [sys.executable, conf["cli"], "--scan-only"] in h.calls
 
 
 def test_release_install_drops_the_checkout_it_replaced():

@@ -89,7 +89,19 @@ def test_patcher_hashes_keep_their_values():
     for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
         with open(path, "rb") as f:
             h.update(os.path.basename(path).encode() + b"\0" + f.read())
-    assert linux.patcher_hash() == h.hexdigest()
+    saved = linux.scanner_binary
+    try:
+        linux.scanner_binary = lambda: None
+        assert linux.patcher_hash() == h.hexdigest()
+        # with a scanner its hash joins in: a new cinder-scan rescans
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"\x7fELF scanner")
+            f.flush()
+            linux.scanner_binary = lambda: f.name
+            joined = hashlib.sha256(f"{h.hexdigest()}\0{buildinfo.sha256_file(f.name)}".encode()).hexdigest()
+            assert linux.patcher_hash() == joined
+    finally:
+        linux.scanner_binary = saved
     h = hashlib.sha256()
     for name in buildinfo.PATCHER_FILES:
         h.update(name.encode() + b"\0")
