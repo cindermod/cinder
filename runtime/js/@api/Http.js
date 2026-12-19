@@ -12,6 +12,9 @@
 // URLSearchParams); a refused URL is reported and skips only that handler. The new query replaces
 // Phoenix's own query parameters (it is never added to the path). Later "request" and "response"
 // handlers are still found by the original route, and see the new URL as their path.
+// Two refusals are native (core/http.cpp rewrite_url), after all handlers ran, and drop the whole
+// result, path too (logged): a GET sent without a query cannot gain one, and where Phoenix's query
+// could not be read (the URL shown has none) a result with a query is not sent.
 // Plugins can also use the `httpRequest` / `httpResponse` / `httpBlock` / `httpUrl` fields of definePlugin.
 const C = globalThis.__cinder;
 
