@@ -322,9 +322,11 @@ bool close_cinder_discord() {
 }
 
 // The background watcher ("Cinder.exe --watch", started at sign-in) keeps Cinder\app\Cinder.exe
-// open: stop it (it holds no state) before the app folder is replaced or removed.
+// open: stop it (it holds no state) before the app folder is replaced or removed. Also a
+// self-update's applier (launcher/updater.py), which runs from Cinder\updates\<version>\app.
 void stop_cinder_watcher() {
     std::wstring exe = app_dir() + L"\\Cinder.exe";
+    std::wstring updates = cinder_home() + L"\\updates\\";
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W pe{sizeof pe};
@@ -334,7 +336,8 @@ void stop_cinder_watcher() {
         if (!p) continue;
         wchar_t path[MAX_PATH];
         DWORD n = MAX_PATH;
-        if (QueryFullProcessImageNameW(p, 0, path, &n) && _wcsicmp(path, exe.c_str()) == 0) {
+        if (QueryFullProcessImageNameW(p, 0, path, &n) &&
+            (_wcsicmp(path, exe.c_str()) == 0 || _wcsnicmp(path, updates.c_str(), updates.size()) == 0)) {
             TerminateProcess(p, 0);
             WaitForSingleObject(p, 5000);
         }
@@ -504,6 +507,10 @@ std::wstring do_uninstall(bool purge) {
     DeleteFileW(desktop_lnk().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
     remove_tree(builds_dir());
+    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files.
+    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock"})
+        DeleteFileW((cinder_home() + L"\\" + f).c_str());
     std::wstring app = app_dir();
     bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
     if (!running_from_app) remove_tree(app);
