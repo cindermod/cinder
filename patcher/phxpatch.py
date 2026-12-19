@@ -4473,6 +4473,55 @@ def _typing_dots_check_anim(img, anim):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
 
 
+def _idle_threshold(img):
+    """CustomIdle: Phoenix's auto-idle threshold (libdiscord client ops/presence.rs). threshold(..)
+    returns the milliseconds of inactivity after which the presence goes idle: the AFK timeout
+    setting (seconds, `imul rcx, rax, 1000`) capped at 10 minutes (600000; 10000 under a debug flag
+    on 2.0.101989), `cmovb rax, rcx` last. 0xb5ef990 on 2.0.101321, 0xc6ec6d0 on 2.0.101652,
+    0xc7b4c50 on 2.0.101989. Its other callers (the AFK side: push notifications go to mobile after
+    it) are left alone; the presence update itself is the one presence.rs function that calls it
+    and also holds the 10-minute cap as an immediate (0xb5f06d0 / 0xc6ed410 / 0xc7b3290), and it
+    calls it once. Returns {"fn", "ret"}: the threshold and the return address of that call."""
+    cache = img.__dict__.setdefault("_idle_threshold", {})
+    if "v" in cache:
+        return cache["v"]
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/client/src\\ops\\presence.rs"
+    funcs = sorted({img.func_of(f)[0] for f in _location_funcs_any(img, path)})
+    if not funcs:
+        raise PatchError("idle_threshold: no presence.rs functions")
+    code = {}
+    for f in funcs:
+        beg, end = img.func_of(f)
+        code[f] = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+
+    def cap(ops):
+        return any(m in ("mov", "cmp") and o.endswith(", 0x927c0") for _, _, m, o in ops)
+
+    def is_threshold(ops):
+        imuls = [k for k, (_, _, m, o) in enumerate(ops) if m == "imul" and o.endswith(", 0x3e8")]
+        if len(imuls) != 1 or not ops[imuls[0]][3].startswith("rcx, ") or not cap(ops):
+            return False
+        rets = [k for k, (_, _, m, _) in enumerate(ops) if m == "ret" and k > imuls[0]]
+        if not rets:
+            return False
+        tail = ops[imuls[0]:rets[0]]
+        return any((m, o) == ("cmovb", "rax, rcx") for _, _, m, o in tail)
+
+    thr = _one([f for f in funcs if is_threshold(code[f])], "idle_threshold: the threshold (afk * 1000, capped at 10 min)")
+    sites = []
+    for f in funcs:
+        if f == thr or not cap(code[f]):
+            continue
+        calls = [a + s for a, s, m, o in code[f] if m == "call" and o == hex(thr)]
+        if calls:
+            sites.append((f, calls))
+    if len(sites) != 1 or len(sites[0][1]) != 1:
+        raise PatchError(f"idle_threshold: expected 1 call from the presence update, found "
+                         f"{[(hex(f), len(c)) for f, c in sites]}")
+    cache["v"] = {"fn": thr, "ret": sites[0][1][0]}
+    return cache["v"]
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -5062,6 +5111,9 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# CustomIdle: the auto-idle threshold, and the return address of the presence update's call to it
+SYMBOLS.append(("idle_threshold", lambda img: _idle_threshold(img)["fn"], "discord.exe"))
+SYMBOLS.append(("idle_threshold_ret", lambda img: _idle_threshold(img)["ret"], "discord.exe"))
 
 
 def _workspace_hooks(img):
