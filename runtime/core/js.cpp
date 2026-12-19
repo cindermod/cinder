@@ -177,6 +177,14 @@ void run_jobs(bool report = true) {
     if (report && !g_rejected.empty()) report_rejections();
 }
 
+// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
+// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
+// run. The next outermost JsScope has cinder.js reset that state (__cinder.afterInterrupt) before
+// anything else runs. Both under g_mu.
+bool g_interrupted = false;
+int g_scope_depth = 0;   // JsScopes open (nested on one thread under the recursive g_mu)
+void after_interrupt();
+
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
     std::lock_guard<std::recursive_mutex> lk{g_mu};
@@ -185,13 +193,16 @@ struct JsScope {
         JS_UpdateStackTop(g_rt);
         saved = g_deadline;
         g_deadline = plat::now_ms() + budget_ms;
+        if (g_scope_depth++ == 0 && g_interrupted) after_interrupt();
     }
-    ~JsScope() { run_jobs(); g_deadline = saved; }
+    ~JsScope() { run_jobs(); g_deadline = saved; --g_scope_depth; }
 };
 
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
-    return d && plat::now_ms() > d;
+    if (!d || plat::now_ms() <= d) return 0;
+    g_interrupted = true;
+    return 1;
 }
 
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
@@ -227,6 +238,22 @@ void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, co
     if (JS_IsException(r)) log_exception(fn);
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
+}
+
+// See g_interrupted. A no-op before cinder.js has defined __cinder (its own evaluation cut off).
+void after_interrupt() {
+    g_interrupted = false;
+    if (!g_ctx) return;
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    JSValue f = JS_IsObject(cinder) ? JS_GetPropertyStr(g_ctx, cinder, "afterInterrupt") : JS_UNDEFINED;
+    if (JS_IsFunction(g_ctx, f)) {
+        JSValue r = JS_Call(g_ctx, f, cinder, 0, nullptr);
+        if (JS_IsException(r)) log_exception("afterInterrupt");
+        JS_FreeValue(g_ctx, r);
+        vp_log("js: a call was cut off by its time budget; the owner and busy plugins are reset");
+    }
+    JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
 }
 
 // ---- __native -----------------------------------------------------------------------------------

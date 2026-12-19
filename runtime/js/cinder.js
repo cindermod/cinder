@@ -1450,6 +1450,16 @@
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
 
+        // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
+        // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner
+        // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
+        // At an entry from native code nothing runs yet, so none of them applies.
+        afterInterrupt() {
+            owner = null;
+            busy.clear();
+            globalThis.__cinder.currentPlugin = undefined;
+        },
+
         // Runs due timers; returns ms until the next one (-1: none).
         // A timer's callback runs under the timer's owner.
         tick() {
