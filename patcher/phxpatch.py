@@ -3585,6 +3585,112 @@ def sym_menu_guild_finish(img):
     return _menu_finisher(img, ("menu_guild_build",))
 
 
+def _user_menu_kinds(img):
+    """The user menu where Phoenix builds it from a list of item kinds (2.0.101989): {"build",
+    "items", "kind", "collect", and "guild" and "members" where both are found}. The per-kind
+    builder (builders.rs, "Mark As Read" among its labels) and the list builder call each other
+    (submenus); the list builder's one other caller is the user menu builder, (out, user,
+    Option<GuildId>, &options, ...) as on 2.0.101652, which hands the list to the collector right
+    after: `lea rcx, [rbp + D]; call items` ... `lea rdx, [rbp + D]; call collect`. The per-kind
+    builder collects its submenus with the same collector. Its two other callers loop over the
+    kinds themselves, (out, user, guild, ...): the guild settings members page's (its caller names
+    "guild settings members page") and the other one."""
+    cache = img.__dict__.setdefault("_user_menu_kinds", {})
+    if "v" not in cache:
+        try:
+            cache["v"] = _user_menu_kinds_find(img)
+        except PatchError as e:
+            cache["v"] = e
+    if isinstance(cache["v"], PatchError):
+        raise cache["v"]
+    return cache["v"]
+
+
+def _direct_callees(img, f):
+    """Targets of f's `call rel32`s (empty where f is not a function start)."""
+    try:
+        b, _ = img.func_of(f)
+    except PatchError:
+        return set()
+    if b != f:
+        return set()
+    return {int(x.op_str, 16) for x in _menu_ins(img, f) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _user_menu_kinds_find(img):
+    here = _location_funcs_any(img, _DESKTOP + "discord-desktop-profile/src\\nav\\user_menu\\builders.rs")
+    kinds = set()
+    for f, _ in funcs_referencing(img, "Mark As Read"):
+        if f in here:
+            try:
+                kinds.add(img.func_of(f)[0])
+            except PatchError:
+                pass
+    if len(kinds) != 1:
+        raise PatchError(f"user menu kinds: {len(kinds)} builders.rs functions label Mark As Read")
+    kind = kinds.pop()
+    items = [t for t in _direct_callees(img, kind) if kind in _direct_callees(img, t)]
+    if len(items) != 1:
+        raise PatchError(f"user menu kinds: {[hex(t) for t in items]} call the per-kind builder back")
+    items = items[0]
+    builds = {img.func_of(c)[0] for c in _call_sites(img, items)} - {kind}
+    if len(builds) != 1:
+        raise PatchError(f"user menu kinds: the list builder's callers {[hex(b) for b in sorted(builds)]}")
+    build = builds.pop()
+    ins = _menu_ins(img, build)
+    at = [i for i, x in enumerate(ins) if x.mnemonic == "call" and x.op_str == hex(items)]
+    if len(at) != 1:
+        raise PatchError(f"user menu kinds: {len(at)} list builds in the user menu builder")
+    slot, collect = _reg_slot(ins, at[0], "rcx"), None
+    for j in range(at[0] + 1, min(len(ins), at[0] + 12)):
+        if ins[j].mnemonic == "call":
+            if ins[j].op_str.startswith("0x") and slot is not None and _reg_slot(ins, j, "rdx") == slot:
+                collect = int(ins[j].op_str, 16)
+            break
+    if collect is None or collect not in _direct_callees(img, kind):
+        raise PatchError("user menu kinds: no collector takes the list right after it is built")
+    out = {"build": build, "items": items, "kind": kind, "collect": collect}
+    others = {img.func_of(c)[0] for c in _call_sites(img, kind)} - {items}
+    members = {f for f in others
+               if any(r.startswith("S:guild settings members") for c in _call_sites(img, f)
+                      for r in func_refs(img, img.func_of(c)[0]))}
+    if len(others) == 2 and len(members) == 1:
+        m = members.pop()
+        g = (others - {m}).pop()
+        if collect in _direct_callees(img, m) and collect in _direct_callees(img, g):
+            out["members"], out["guild"] = m, g
+    return out
+
+
+def _user_menu_kinds_part(part):
+    def find(img):
+        v = _user_menu_kinds(img)
+        if part not in v:
+            raise PatchError(f"user menu kinds: no {part} builder (expected two besides the list builder's caller)")
+        return v[part]
+    return find
+
+
+def sym_menu_profile_actions_build(img):
+    """fn(out Vec<item>, user, Option<GuildId>, ...): the profile's "..." menu, the one function of
+    user_menu.rs naming full_profile_overflow_menu, with one caller (2.0.101321, 2.0.101652 and
+    2.0.101989: 2.0.101989 moved its items' labels into small helpers)."""
+    here = _location_funcs_any(img, _DESKTOP + "discord-desktop-profile/src\\nav\\user_menu.rs")
+    hits = set()
+    for f, _ in funcs_referencing(img, "full_profile_overflow"):
+        if f in here:
+            try:
+                hits.add(img.func_of(f)[0])
+            except PatchError:
+                pass
+    if len(hits) != 1:
+        raise PatchError(f"menu_profile_actions_build: {len(hits)} user_menu.rs functions name full_profile_overflow")
+    f = hits.pop()
+    if len(_call_sites(img, f)) != 1:
+        raise PatchError("menu_profile_actions_build: expected 1 caller")
+    return f
+
+
 def sym_menu_user_collect(img):
     """fn(out, &Vec<item>): collects the user menu's items inside its builder: the callee called
     twice there (the list's address in rdx) and nowhere else that strides by the item size
@@ -3612,6 +3718,18 @@ def sym_menu_user_collect(img):
     if len(cands) != 1:
         raise PatchError(f"menu_user_collect: expected 1 collector, found {[hex(c) for c in cands]}")
     return cands[0]
+
+
+def sym_menu_user_collect_any(img):
+    """menu_user_collect: the builder's own collector (2.0.101321, 2.0.101652), else the one the
+    list of item kinds is handed to (2.0.101989, shared with the per-kind builder's submenus)."""
+    try:
+        return sym_menu_user_collect(img)
+    except PatchError as e:
+        try:
+            return _user_menu_kinds(img)["collect"]
+        except PatchError as e2:
+            raise PatchError(f"{e}; kinds: {e2}")
 
 
 def _reg_slot(ins, k, reg, back=16):
@@ -4505,7 +4623,10 @@ NATIVE_FALLBACKS = {
     "rich_text_set_text": sym_rich_text_set_text,
     "reset_composer": sym_reset_composer,
     # nav menus on builds the 2.0.101321 patterns no longer fit (2.0.101652)
-    "menu_user_collect": sym_menu_user_collect,
+    "menu_user_collect": sym_menu_user_collect_any,
+    # 2.0.101989: the user menu built from a list of item kinds, and the profile "..." menu
+    "menu_user_build": lambda img: _user_menu_kinds(img)["build"],
+    "menu_profile_actions_build": sym_menu_profile_actions_build,
     "menu_finish": sym_menu_finish,
     "menu_guild_finish": sym_menu_guild_finish,
     "menu_guild_click": sym_menu_guild_click,
@@ -4617,6 +4738,9 @@ SYMBOLS.append(("rust_alloc", sym_rust_alloc, "discord.exe"))
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
+SYMBOLS.append(("menu_user_kind_build", lambda img: _user_menu_kinds(img)["kind"], "discord.exe"))
+SYMBOLS.append(("menu_user_build_guild", _user_menu_kinds_part("guild"), "discord.exe"))
+SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "discord.exe"))
 # CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))

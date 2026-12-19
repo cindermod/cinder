@@ -60,7 +60,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
-          GROW_A, GROW_B, ITEM_INNER, kFns };
+          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
     "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
@@ -83,6 +83,11 @@ const char* const kDef[kFns] = {
     // (out, &label, flag, flag, u64 on the stack): the constructor menu_item_new_u64 wraps, called
     // directly where there is no wrapper (2.0.101652)
     "menu_item_new_inner",
+    // 2.0.101989 builds the user menu from a list of item kinds. The per-kind builder collects its
+    // submenus with menu_user_collect, so plugin items go in only outside it (t_kind_depth). Besides
+    // menu_user_build two builders loop over the kinds themselves, (out, user, guild, ...): the one
+    // menu_user_build is registered with, and the guild settings members page's.
+    "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -382,11 +387,15 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
 
 namespace {
 
+bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
+
 template <int I>
 u64 __fastcall build_hook(ARGS20) {
     Ctx saved = t_ctx;
     switch (I) {
     case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
+    case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
+    case USER_BUILD_MEMBERS: t_ctx = Ctx{"user-context", a2, snowflake(a3) ? a3 : 0}; break;
     case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
     case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
@@ -403,9 +412,17 @@ u64 __fastcall profile_actions_hook(ARGS20) {
     return r;
 }
 
-// (out, Vec<item>*): the user menu's item list, inside the user builder.
+// Depth of the user menu's per-kind builder (2.0.101989): its submenus are collected inside it.
+thread_local int t_kind_depth = 0;
+
+u64 __fastcall kind_build_hook(ARGS20) {
+    struct Depth { Depth() { t_kind_depth++; } ~Depth() { t_kind_depth--; } } depth;
+    return g_orig[KIND_BUILD](PASS20);
+}
+
+// (out, Vec<item>*): the user menu's item list, inside the user builder (not a submenu's).
 u64 __fastcall user_collect_hook(ARGS20) {
-    if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
+    if (t_ctx.nav && !t_ctx.done && t_kind_depth == 0 && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
         t_ctx.done = true;
         append_a((void*)a2, t_ctx);
     }
@@ -776,6 +793,9 @@ bool nav_menus_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     int found = 0;
+    // 2.0.101321 and 2.0.101652 build the user menu in one function, its collector its own; later
+    // builds need the per-kind builder found too (KIND_BUILD), or plugin items could land in a submenu.
+    const bool kinds_optional = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
         // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
@@ -786,7 +806,7 @@ bool nav_menus_install() {
             if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
         }
         if (g_fn[f]) found++;
-        else vp_log("menus: %s not found on this build", kDef[f]);
+        else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
@@ -803,9 +823,17 @@ bool nav_menus_install() {
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
-        if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&
-            hook(USER_BUILD, (void*)&build_hook<USER_BUILD>))
+        bool user = g_fn[USER_BUILD] && g_fn[USER_COLLECT];
+        if (user && !g_fn[KIND_BUILD] && !kinds_optional) {
+            vp_log("menus: the user menu's per-kind builder not found on this build, user menu items off");
+            user = false;
+        }
+        if (user && g_fn[KIND_BUILD] && !hook(KIND_BUILD, (void*)&kind_build_hook)) user = false;
+        if (user && hook(USER_COLLECT, (void*)&user_collect_hook) && hook(USER_BUILD, (void*)&build_hook<USER_BUILD>)) {
             menus++;
+            if (g_fn[KIND_BUILD] && g_fn[USER_BUILD_GUILD]) hook(USER_BUILD_GUILD, (void*)&build_hook<USER_BUILD_GUILD>);
+            if (g_fn[KIND_BUILD] && g_fn[USER_BUILD_MEMBERS]) hook(USER_BUILD_MEMBERS, (void*)&build_hook<USER_BUILD_MEMBERS>);
+        }
         if (g_fn[CHAN_BUILD] && hook(CHAN_BUILD, (void*)&build_hook<CHAN_BUILD>)) menus++;
         if (g_fn[GDM_BUILD] && hook(GDM_BUILD, (void*)&build_hook<GDM_BUILD>)) menus++;
     }
