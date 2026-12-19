@@ -139,11 +139,13 @@ void* g_fn[F_COUNT] = {};
 std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
+#ifdef _WIN32
 // Both written by native_page_init before it sets g_ready, so read them only after g_ready
 // (native_page_request_redraw checks it first).
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of g_redraw_msg)
 // GPUI's "force update window" message (WM_USER + 5, WM_USER + 4 on 2.0.101989; field ui_redraw_msg)
 uint32_t g_redraw_msg = 0x405;
+#endif
 
 // Sizes (bytes) of the values the builders move; buffers get slack on top.
 constexpr size_t kDiv = 0x88, kAny = 0x20;
