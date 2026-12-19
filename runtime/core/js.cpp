@@ -306,6 +306,11 @@ JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (v.is_discarded()) return JS_FALSE;
     return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
 }
+// settingsGen(): changes with every settings change (from JS, the settings page or the file), so
+// JS can keep values it read until then (settings.store).
+JSValue n_settings_gen(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewUint32(ctx, cinder_settings_generation());
+}
 JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     return JS_NewBool(ctx, cinder_plugin_enabled(arg_str(ctx, argv[0]).c_str(), argc > 1 && JS_ToBool(ctx, argv[1])));
@@ -747,6 +752,7 @@ void install_native() {
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
+        {"settingsGen", n_settings_gen, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
