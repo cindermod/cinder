@@ -365,6 +365,9 @@ the draft and the `/dl` upload are published by hand.
      `.dmg` is not a release asset).
    - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor; `--collect` refuses a `libcinder.so` that needs more). Gives `cinder-linux-x86_64.tar.gz`.
+     CI's `linux-runtime` job does the same on every push to main and keeps the bundle as the
+     `cinder-linux-x86_64` artifact for 14 days: `gh run download <run id> -n cinder-linux-x86_64`
+     (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with

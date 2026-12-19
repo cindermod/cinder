@@ -320,6 +320,37 @@ def ensure_scan_python(root):
 # ------------------------------------------------------------------ the symbol map
 
 
+HASH_CACHE = "phoenix-hash.json"
+
+
+def phoenix_sha256(path, root):
+    """sha256 of the Phoenix binary, reused from <root>/phoenix-hash.json while the file keeps the
+    same size, mtime and inode (what the launcher's stamp trusts too): hashing ~460 MB takes 1-2 s,
+    which made every `cinder --status` slow."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return sha256_file(path)   # raises as before for a missing file
+    key = [os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ino]
+    cache = os.path.join(root, HASH_CACHE)
+    try:
+        with open(cache) as f:
+            saved = json.load(f)
+        if saved.get("stat") == key and isinstance(saved.get("sha256"), str):
+            return saved["sha256"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    sha = sha256_file(path)
+    try:
+        os.makedirs(root, exist_ok=True)
+        with open(cache + ".new", "w") as f:
+            json.dump({"stat": key, "sha256": sha}, f)
+        os.replace(cache + ".new", cache)
+    except OSError:
+        pass
+    return sha
+
+
 def patcher_hash():
     """Every patcher module: a finder change anywhere rescans."""
     # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
@@ -331,7 +362,7 @@ def patcher_hash():
 
 def symbol_map(phoenix, cache_path, rescan=False):
     """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
-    exe_sha = sha256_file(phoenix)
+    exe_sha = phoenix_sha256(phoenix, os.path.dirname(os.path.abspath(cache_path)))
     try:
         cache = json.load(open(cache_path))
     except (OSError, ValueError):
@@ -837,7 +868,7 @@ def uninstall(root, purge, force):
     else:
         for d in {"app", "runtime", "venv", "backup"} - keep:
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)
-        for f in ("symbols-cache.json", "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
+        for f in ("symbols-cache.json", HASH_CACHE, "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
             try:
                 os.remove(os.path.join(root, f))
             except OSError:
@@ -896,7 +927,7 @@ def status(root):
     ok = os.path.isfile(ph)
     print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
     if ok:
-        ph_hash = sha256_file(ph)
+        ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
