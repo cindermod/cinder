@@ -310,3 +310,9 @@ def group_of(name):
         if any(d[0] == name for d in ds):
             return heading
     return None
+
+
+def group_title(heading):
+    """A group's short name, for reports (`cinder-scan check`, patcher/check.py): its heading up to
+    the first ":" or " (" ("Startup safety", "Plugin element clicks and message rows")."""
+    return heading.split(":")[0].split(" (")[0].strip()

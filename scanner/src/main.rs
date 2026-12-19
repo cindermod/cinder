@@ -140,14 +140,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         (None, Some(t)) => t.join().map_err(|_| "hashing the binary failed")??,
         (None, None) => sha256_file(path)?,
     };
-    let mut syms = serde_json::Map::new();
-    for (n, rva, head) in &found.symbols {
-        syms.insert(n.clone(), serde_json::json!({"rva": rva, "head": head}));
-    }
-    let mut fields = serde_json::Map::new();
-    for (n, v) in &found.fields { fields.insert(n.clone(), serde_json::json!(v)); }
-    let map = serde_json::json!({"version": format!("linux-{}", &sha[..12]), "symbols": syms, "fields": fields});
-    let text = serde_json::to_string_pretty(&map)?;
+    let text = serde_json::to_string_pretty(&cinder_scan::check::map(&found.symbols, &found.fields, &sha))?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
@@ -172,6 +165,85 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The time and peak memory of a command, on stderr.
+fn stats(what: &str, t: Instant) {
+    eprintln!("cinder-scan: {what} {:.2} s, peak RSS {} MiB", t.elapsed().as_secs_f64(), status_kib("VmHWM") / 1024);
+}
+
+/// Options and positional arguments: `flags` take no value, every other `--x` takes one.
+fn options(args: &[String], flags: &[&str], valued: &[&str]) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+    let (mut pos, mut opts, mut i) = (Vec::new(), Vec::new(), 0);
+    while i < args.len() {
+        let a = &args[i];
+        if flags.contains(&a.as_str()) { opts.push((a.clone(), String::new())); i += 1; continue; }
+        if valued.contains(&a.as_str()) {
+            let v = args.get(i + 1).ok_or_else(|| format!("{a} needs a value"))?;
+            opts.push((a.clone(), v.clone()));
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--") { return Err(format!("unknown option {a}")); }
+        pos.push(a.clone());
+        i += 1;
+    }
+    Ok((pos, opts))
+}
+
+fn opt<'o>(opts: &'o [(String, String)], name: &str) -> Option<&'o str> {
+    opts.iter().rev().find(|o| o.0 == name).map(|o| o.1.as_str())
+}
+
+/// `check <binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]`:
+/// every symbol and field the scan looks for, one report (check.rs). Exit 0: every required
+/// symbol found; 1: one is missing; 2: not checked (bad arguments, binary or baseline).
+fn check(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    use cinder_scan::check::{Report, Scanned};
+    let (pos, opts) = options(args, &["--json"], &["--baseline", "--out", "--threads", "--only"])?;
+    let [path] = pos.as_slice() else { return Err("check takes one binary".into()) };
+    // the baseline first: a bad one fails before the scan, not after it
+    let baseline = match opt(&opts, "--baseline") {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+            Some((p.to_string(), serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("{p}: {e}"))?))
+        }
+        None => None,
+    };
+    let only: Option<Vec<String>> = opt(&opts, "--only").map(|v| v.split(',').map(str::to_string).collect());
+    if let Some(o) = &only {
+        if let Some(n) = o.iter().find(|n| !cinder_scan::finders::SYMBOLS.iter().any(|s| s.0 == n.as_str())) {
+            return Err(format!("--only: no symbol {n}").into());
+        }
+    }
+    let threads = cinder_scan::finders::scan_threads(opt(&opts, "--threads"))?;
+    let t = Instant::now();
+    let hasher = (threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
+    let img = Elf::open(path, threads)?;
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), false, &mut |_| {});
+    let sha = match hasher { Some(h) => h.join().map_err(|_| "hashing the binary failed")??, None => sha256_file(path)? };
+    let looked: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
+        .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
+    let mut report = Report::linux(path, &sha, &Scanned {
+        looked: &looked, symbols: &found.symbols, errors: &found.errors, absent: &found.absent, fields: &found.fields,
+    });
+    if let Some((p, map)) = &baseline { report.diff(p, map)?; }
+    if let Some(p) = opt(&opts, "--out") {
+        std::fs::write(p, serde_json::to_string_pretty(&cinder_scan::check::map(&found.symbols, &found.fields, &sha))?)?;
+    }
+    if opt(&opts, "--json").is_some() { println!("{}", serde_json::to_string_pretty(&report.json())?); } else { print!("{}", report.human()); }
+    stats("check", t);
+    Ok(report.exit_code())
+}
+
+const USAGE: &str = "\
+usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]
+       cinder-scan check <phoenix binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]
+       cinder-scan dump-index <phoenix binary> [strings...]
+scan: write the symbol map (vp-symbols.json).
+check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
+  or --json); --baseline: what moved, appeared or vanished since an earlier map; --out: also write the
+  map. Exit 0: every required symbol found, 1: one is missing, 2: not checked.
+--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)";
+
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "musl"))]
     purge_at_once();
@@ -179,8 +251,12 @@ fn main() {
     let r = match args.get(1).map(String::as_str) {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
+        Some("check") if args.len() >= 3 => match check(&args[2..]) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => { eprintln!("cinder-scan: {e}"); std::process::exit(cinder_scan::check::EXIT_ERROR) }
+        },
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
+            eprintln!("{USAGE}");
             std::process::exit(2)
         }
     };
