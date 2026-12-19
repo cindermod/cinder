@@ -1,4 +1,126 @@
-//! Ports `_linux_themes` (phxpatch.py): themes (LINUX_THEME_NAMES).
-use super::util::{Scan, R};
+//! Ports `_linux_themes` (phxpatch.py): themes (LINUX_THEME_NAMES). Anchor: ManaTheme's setters,
+//! the large functions with a panic Location in mana-gpui's theme.rs; see the Python docstring.
+use super::util::{one, rmatch, Miss, Scan, DESKTOP, R};
+use crate::miss;
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
-pub fn symbol(_s: &Scan, name: &str) -> R<u64> { super::not_ported(name) }
+pub struct Themes {
+    pub theme_current: u64,
+    pub theme_resolve: u64,
+    pub theme_rebuild_derived: u64,
+    pub app_refresh_windows: u64,
+    pub theme_builtin: u64,
+    pub theme_tokens_json: u64,
+}
+
+pub fn symbol(s: &Scan, name: &str) -> R<u64> {
+    let t = find(s)?;
+    Ok(match name {
+        "theme_current" => t.theme_current,
+        "theme_resolve" => t.theme_resolve,
+        "theme_rebuild_derived" => t.theme_rebuild_derived,
+        "app_refresh_windows" => t.app_refresh_windows,
+        "theme_builtin" => t.theme_builtin,
+        "theme_tokens_json" => t.theme_tokens_json,
+        _ => return Err(Miss::Error(format!("_linux_themes has no {name}"))),
+    })
+}
+
+pub fn find(s: &Scan) -> R<Rc<Themes>> {
+    s.memo("_linux_themes", || search(s))
+}
+
+/// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line),
+/// Linux paths. Unlike `_location_funcs_any` it checks no length and tries no renamed folders.
+fn lx_location_funcs(s: &Scan, path: &str) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    for srva in s.strings(&format!("{DESKTOP}{path}")) {
+        for at in s.qword_hits(srva) {
+            for site in s.refs(at) {
+                if let Some((b, _)) = s.lx_fn(site) { out.insert(b); }
+            }
+        }
+    }
+    out
+}
+
+/// `_theme_tokens_json`: the built-in theme file (Mana JSON in .rodata), from the `{` before its
+/// "generated" marker.
+fn theme_tokens_json(s: &Scan) -> R<u64> {
+    let hits = s.strings("\"generated\": \"mana-gpui/tools/gen_tokens.py");
+    if hits.len() != 1 { miss!("theme file marker found {} times", hits.len()); }
+    let h = hits[0];
+    let back = s.img.read(h - 256, 256);
+    let Some(start) = back.iter().rposition(|&b| b == b'{') else { miss!("theme file start not found") };
+    Ok(h - 256 + start as u64)
+}
+
+fn search(s: &Scan) -> R<Themes> {
+    let locs = lx_location_funcs(s, "mana-gpui/src/theme.rs");
+    // Python iterates a set here and takes setters[0] below; every setter has the same call
+    // sequence around the redraw, so the lowest one (BTreeSet order) gives the same rebuild.
+    let mut setters = Vec::new();
+    for &f in &locs {
+        if s.func_of(f)?.1 - f > 0x800 { setters.push(f); }
+    }
+    if setters.len() < 4 { miss!("theme setters: {} found", setters.len()); }
+    let mut common: Option<BTreeSet<u64>> = None;
+    for &f in &setters {
+        let c: BTreeSet<u64> = s.lx_direct(&s.lx_body(f, None)?).into_iter().collect();
+        common = Some(match common { None => c, Some(p) => &p & &c });
+    }
+    let common: BTreeSet<u64> = common.unwrap().into_iter().filter(|&t| s.lx_fn(t).is_some()).collect();
+    let redraw_refs: BTreeSet<u64> = s.funcs_referencing("mana-gpui: app-wide redraw")?.into_iter().map(|f| f.0).collect();
+    let redraw = one(&redraw_refs & &common, "theme redraw")?;
+    let pal = lx_location_funcs(s, "mana-gpui/src/palette.rs");
+    let mut resolve = Vec::new();
+    for &t in &common {
+        if s.lx_direct(&s.lx_body(t, None)?).iter().any(|c| pal.contains(c)) { resolve.push(t); }
+    }
+    let resolve = one(resolve, "theme_resolve")?;
+    let order = s.lx_direct(&s.lx_body(setters[0], None)?);
+    // `order.index(redraw)` raises ValueError (not a PatchError) when absent; it cannot be, since
+    // redraw is in common.
+    let Some(i) = order.iter().position(|&t| t == redraw) else { miss!("theme redraw not called by the first setter") };
+    // `order[i - 2]`: Python wraps a negative index around.
+    // (IndexError, not a PatchError, past the front; it stops the scan there too.)
+    if i < 2 && order.len() < 2 { miss!("theme_rebuild_derived: index out of range"); }
+    let rebuild = order[(i as i64 - 2).rem_euclid(order.len() as i64) as usize];
+    if !common.contains(&rebuild) { miss!("theme_rebuild_derived: not a call of every setter"); }
+    let callees: BTreeSet<u64> = s.lx_direct(&s.lx_body(redraw, None)?).into_iter().collect();
+    let refresh = one(callees.into_iter().filter(|&t| s.lx_ncallers(t) == 1), "app_refresh_windows")?;
+    let mut glob = Vec::new();
+    for &t in &common {
+        let Some(fe) = s.lx_fn(t) else { continue };
+        if fe.1 - fe.0 > 0x300 { continue; }
+        let ins = s.disasm(fe.0, fe.1)?;
+        let ops: Vec<&str> = ins.iter().take(12).map(|x| x.op_str.as_str()).collect();
+        if ops.iter().any(|o| o.starts_with("xmm0, xmmword ptr [rip"))
+            && ops.iter().any(|o| rmatch(r"^qword ptr \[rdi \+ 0x[0-9a-f]{3}\], 0$", o).is_some())
+        {
+            glob.push(t);
+        }
+    }
+    let current = one(glob, "theme_current (ManaTheme global)")?;
+    let mut builtin = Vec::new();
+    for &t in &common {
+        let Some(fe) = s.lx_fn(t) else { continue };
+        if fe.1 - fe.0 > 0x40 { continue; }
+        let ins = s.disasm(fe.0, fe.1)?;
+        if ins.iter().any(|x| rmatch(r"^r\w+, r\w+, 0xc28$", &x.op_str).is_some())
+            && !ins.iter().any(|x| x.op_str.ends_with(", 0x60"))
+        {
+            builtin.push(t);
+        }
+    }
+    let theme_builtin = one(builtin, "theme_builtin")?;
+    Ok(Themes {
+        theme_current: current,
+        theme_resolve: resolve,
+        theme_rebuild_derived: rebuild,
+        app_refresh_windows: refresh,
+        theme_builtin,
+        theme_tokens_json: theme_tokens_json(s)?,
+    })
+}
