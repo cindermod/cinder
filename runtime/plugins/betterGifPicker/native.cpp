@@ -24,6 +24,7 @@
 // rcx, copies the built struct, larger than the view, to it, and returns it in rax) and that the
 // tile handler's store is on the picker it hands load_favorites.
 #include <windows.h>
+#include <intrin.h>
 #include "core/seh.h"
 #include <cstdint>
 #include <cstring>
@@ -42,6 +43,15 @@ uint32_t g_view = 0;   // the view byte's offset in GifPicker (from gif_picker_v
 
 constexpr uint8_t kFrontPage = 0, kFavorites = 4, kFavoritesSub = 1;
 
+// Reads the picker's view and sub-view bytes; false if they can't be read.
+bool read_bytes(const uint8_t* picker, uint8_t* view, uint8_t* sub) {
+    SEH_TRY {
+        *view = picker[g_view];
+        *sub = picker[g_view + 1];
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 bool open_favorites(uint8_t* picker) {
     SEH_TRY {
         if (picker[g_view] != kFrontPage) return false;
@@ -52,10 +62,22 @@ bool open_favorites(uint8_t* picker) {
 }
 
 u64 __fastcall new_hook(u64 out, u64 a2, u64 init, u64 window, u64 cx) {
+    uintptr_t from = (uintptr_t)_ReturnAddress();
     u64 r = g_orig(out, a2, init, window, cx);
-    if (out && cinder_plugin_enabled("BetterGifPicker", false) && open_favorites((uint8_t*)out)) {
-        static bool logged = false;   // the UI thread only
-        if (!logged) { logged = true; vp_log("BetterGifPicker: GIF picker opened on Favorites"); }
+    bool on = cinder_plugin_enabled("BetterGifPicker", false);
+    uint8_t view = 0xff, sub = 0xff, view2 = 0xff, sub2 = 0xff;
+    bool read = out && read_bytes((const uint8_t*)out, &view, &sub);
+    bool set = read && on && open_favorites((uint8_t*)out);
+    if (read) read_bytes((const uint8_t*)out, &view2, &sub2);
+    // The first few pickers of a session (the UI thread only): whether a picker is built on each
+    // open, from where, and what the hook found and left in it.
+    static int logged = 0;
+    if (logged < 4) {
+        logged++;
+        uint8_t* exe = cinder_exe_base();
+        vp_log("BetterGifPicker: picker built (call from +%#llx, plugin %s): view %u/%u -> %u/%u%s",
+               (unsigned long long)(exe && from > (uintptr_t)exe ? from - (uintptr_t)exe : from), on ? "on" : "off",
+               view, sub, view2, sub2, set ? ", opened on Favorites" : read ? "" : ", picker not readable");
     }
     return r;
 }
