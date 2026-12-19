@@ -126,6 +126,24 @@ fn lx_moves(ins: &[Ins], size: i64) -> bool {
     ins.iter().any(|x| x.mnemonic == "mov" && x.op_str == want)
 }
 
+/// Whether the code at [b, e) may hold `mov edx, size`, to skip disassembling what `lx_moves`
+/// would reject: every encoding of it (BA or C7 C2, with any prefix) ends in the 32-bit
+/// immediate. True when the bytes are not in the file, so that the disassembly raises as before.
+fn may_move(s: &Scan, b: u64, e: u64, size: i64) -> bool {
+    let Ok(imm) = i32::try_from(size).map(|v| v as u32).or_else(|_| u32::try_from(size)) else { return true };
+    match s.img.bytes(b, e.wrapping_sub(b)) {
+        Some(code) => memchr::memmem::find(code, &imm.to_le_bytes()).is_some(),
+        None => true,
+    }
+}
+
+/// `lx_moves(&s.lx_body(f, limit)?, size)`, without disassembling bodies `may_move` rules out.
+fn body_moves(s: &Scan, f: u64, limit: Option<u64>, size: i64) -> R<bool> {
+    let (b, e) = s.func_of(f)?;
+    let e = limit.map_or(e, |l| e.min(b + l));
+    Ok(may_move(s, b, e, size) && lx_moves(&s.disasm(b, e)?, size))
+}
+
 /// `_lx_most_called(img, cands, what)`: the candidate with the most callers (lowest on ties).
 fn lx_most_called(s: &Scan, cands: impl IntoIterator<Item = u64>, what: &str) -> R<u64> {
     let set: BTreeSet<u64> = cands.into_iter().collect();
@@ -137,7 +155,7 @@ fn lx_most_called(s: &Scan, cands: impl IntoIterator<Item = u64>, what: &str) ->
 /// Div::child::<T> for some T): the test of the `Div::child` loops.
 fn small_mover(s: &Scan, site: u64) -> R<Option<u64>> {
     let Some(fe) = s.lx_fn(site) else { return Ok(None) };
-    Ok((fe.1 - fe.0 < 0x100 && lx_moves(&s.disasm(fe.0, fe.1)?, 0x88)).then_some(fe.0))
+    Ok((fe.1 - fe.0 < 0x100 && may_move(s, fe.0, fe.1, 0x88) && lx_moves(&s.disasm(fe.0, fe.1)?, 0x88)).then_some(fe.0))
 }
 
 /// `_lx_rc_slot(img, size, what)`: offset of the Rc<dyn Fn> slot Phoenix's setters fill most often
@@ -251,7 +269,7 @@ fn part_flex(s: &Scan) -> R<Arc<Out>> {
             let hits = s.lx_scan(&format!(r"\x48\x8b\x80(..)\x00\x00\xc6\x80{field}\x00\x00\x01"), Some(0x100), None);
             let mut kept = BTreeMap::new();
             for (f, v) in hits {
-                if lx_moves(&s.lx_body(f, None)?, 0x88) { kept.insert(f, v); }
+                if body_moves(s, f, None, 0x88)? { kept.insert(f, v); }
             }
             let f = one(kept.keys().copied(), what)?;
             let raw = s.img.read(kept[&f][0] + 3, 2);
@@ -298,7 +316,7 @@ fn part_gap(s: &Scan) -> R<Arc<Out>> {
         let mut o = Out::new();
         let mut ic = Vec::new();
         let fs: Vec<u64> = s.lx_scan(r"\xc6\x80\x79\x02\x00\x00\x04", Some(0x80), None).into_keys().collect();
-        for (&f, ok) in fs.iter().zip(par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|b| lx_moves(&b, 0x88)))) {
+        for (&f, ok) in fs.iter().zip(par_map(s.img.pool(), &fs, |&f| body_moves(s, f, None, 0x88))) {
             if ok? { ic.push(f); }
         }
         let items_center = lx_most_called(s, ic, "ui_items_center")?;
@@ -308,7 +326,12 @@ fn part_gap(s: &Scan) -> R<Arc<Out>> {
         };
         let mut gap = Vec::new();
         let fs: Vec<u64> = s.lx_scan(r"\x48\x89.\xb8\x01\x00\x00\x48\x89.\xc0\x01\x00\x00", Some(0x80), None).into_keys().collect();
-        let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| s.lx_direct(&body).contains(&style_mut) && lx_moves(&body, 0x88)));
+        let oks = par_map(s.img.pool(), &fs, |&f| -> R<bool> {
+            let (b, e) = s.func_of(f)?;
+            if !may_move(s, b, e, 0x88) { return Ok(false); }
+            let body = s.disasm(b, e)?;
+            Ok(s.lx_direct(&body).contains(&style_mut) && lx_moves(&body, 0x88))
+        });
         for (&f, ok) in fs.iter().zip(oks) {
             if ok? { gap.push(f); }
         }
@@ -344,7 +367,7 @@ fn part_kids(s: &Scan) -> R<Arc<Out>> {
         let mut kids: Vec<(u64, Vec<u64>)> = Vec::new(); // dict: first position kept
         let kid = |&site: &u64| -> R<Option<(u64, Vec<u64>)>> {
             let Some(fe) = s.lx_fn(site) else { return Ok(None) };
-            if fe.1 - fe.0 > 0xa0 { return Ok(None); }
+            if fe.1 - fe.0 > 0xa0 || !may_move(s, fe.0, fe.1, 0x88) { return Ok(None); }
             let ins = s.disasm(fe.0, fe.1)?;
             let calls = s.lx_direct(&ins);
             Ok(calls.iter().position(|&t| t == push).filter(|&i| lx_moves(&ins, 0x88) && i >= 1).map(|i| (fe.0, calls[..i].to_vec())))
@@ -357,7 +380,7 @@ fn part_kids(s: &Scan) -> R<Arc<Out>> {
         let intos: BTreeSet<u64> = kids.iter().map(|k| *k.1.last().unwrap()).collect();
         let mut div_any = Vec::new();
         for &t in &intos {
-            if lx_moves(&s.lx_body(t, Some(0x80))?, 0x88) { div_any.push(t); }
+            if body_moves(s, t, Some(0x80), 0x88)? { div_any.push(t); }
         }
         let div_into_any = one(div_any, "ui_div_into_any")?;
         o.sym("ui_div_into_any", div_into_any);
@@ -374,7 +397,7 @@ fn part_kids(s: &Scan) -> R<Arc<Out>> {
         let pairs: Vec<(u64, u64)> = idents.iter().flat_map(|&t| s.lx_callers(t).into_iter().map(move |site| (t, site))).collect();
         let any = |&(t, site): &(u64, u64)| -> R<Option<u64>> {
             let Some(fe) = s.lx_fn(site) else { return Ok(None) };
-            if fe.1 - fe.0 > 0xa0 { return Ok(None); }
+            if fe.1 - fe.0 > 0xa0 || !may_move(s, fe.0, fe.1, 0x88) { return Ok(None); }
             let ins = s.disasm(fe.0, fe.1)?;
             let calls = s.lx_direct(&ins);
             Ok((lx_moves(&ins, 0x88) && calls.len() >= 2 && calls[0] == t && calls[1] != push
@@ -485,7 +508,7 @@ fn part_row(s: &Scan) -> R<Arc<Out>> {
         let mut rows = Vec::new();
         let row = |&site: &u64| -> R<Option<u64>> {
             let Some(fe) = s.lx_fn(site) else { return Ok(None) };
-            if fe.1 - fe.0 > 0x200 { return Ok(None); }
+            if fe.1 - fe.0 > 0x200 || !may_move(s, fe.0, fe.1, sw_size) { return Ok(None); }
             let ins = s.disasm(fe.0, fe.1)?;
             let calls = s.lx_direct(&ins);
             Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size))
@@ -558,8 +581,9 @@ fn part_select(s: &Scan) -> R<Arc<Out>> {
         let mut a = s.func_of(new)?.1;
         while a < new + 0x2000 {
             let Some(fe) = s.lx_fn(a) else { a += 1; continue };
-            let ins = s.disasm(fe.0, fe.1)?;
             a = fe.1;
+            if !may_move(s, fe.0, fe.1, sel_size) { continue; }
+            let ins = s.disasm(fe.0, fe.1)?;
             if fe.1 - fe.0 > 0x200 || !lx_moves(&ins, sel_size) { continue; }
             let ops: Vec<(&str, &str)> = ins.iter().take(12).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
             if value.is_none() && ops.contains(&("mov", "bpl, byte ptr [rdx]")) && ops.contains(&("cmp", "bpl, 0xff")) {
