@@ -454,6 +454,10 @@ std::wstring do_install(bool desktop) {
         return L"!Could not move the new files into place";
     }
     if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
+    // applier stopped above) belong to the old one; the next watcher must not roll this one back.
+    for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    DeleteFileW((cinder_home() + L"\\update.json").c_str());
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

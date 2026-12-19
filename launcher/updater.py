@@ -69,7 +69,14 @@ class Paths:
         self.lock = os.path.join(home, "update.lock")
 
     def stage(self, version):
-        return os.path.join(self.updates, version)
+        """updates\\<version>; ValueError for anything but a version (it comes from a manifest and
+        from update.json, and the folder is deleted with rmtree)."""
+        if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+            raise ValueError(f"not a release version: {version!r}")
+        p = os.path.abspath(os.path.join(self.updates, version))
+        if os.path.dirname(p) != os.path.abspath(self.updates):
+            raise ValueError(f"not a release version: {version!r}")
+        return p
 
 
 # ---------------------------------------------------------------- small helpers
@@ -149,10 +156,13 @@ def now_iso(t=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
 
+VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z.]+)?")
+
+
 def parse_version(v):
-    """'0.15.0' or '0.15.0+abc' -> (0, 15, 0); anything else -> None."""
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:$|[+-])", str(v or "").strip())
-    return tuple(map(int, m.groups())) if m else None
+    """'0.15.0' or '0.15.0+abc' -> (0, 15, 0); anything else (also '0.15.0+/../..') -> None."""
+    m = VERSION_RE.fullmatch(str(v or "").strip())
+    return tuple(map(int, m.groups()[:3])) if m else None
 
 
 def installed_build(paths):
@@ -354,6 +364,23 @@ def save_state(paths, st):
         _warn("could not save %s: %s", paths.state, e)
 
 
+def update_state(paths, fn):
+    """load, fn(state), save, all under update.json.lock (the launcher and the watcher both write)."""
+    try:
+        with file_lock(paths.state + ".lock", timeout=10):
+            st = load_state(paths)
+            r = fn(st)
+            st["schema"] = SCHEMA
+            write_json(paths.state, st)
+            return r
+    except (TimeoutError, ImportError, OSError) as e:
+        _warn("could not update %s: %s", paths.state, e)
+        return None
+
+
+UNFINISHED = ("applying", "rollback-pending")   # an install that must be finished or rolled back first
+
+
 def given_up(st, version, discord_build):
     """True when this release was given up for this Discord build: its own patcher reported the
     build as failed, or it failed APPLY_TRIES times. A new Discord build offers it again."""
@@ -379,8 +406,12 @@ def take_request(paths):
 
 def staged(paths, version):
     """The staged.json of a complete stage of version, or None."""
-    s = read_json(os.path.join(paths.stage(version), "staged.json"))
-    if s.get("version") != version or not os.path.isfile(os.path.join(paths.stage(version), "app", "Cinder.exe")):
+    try:
+        d = paths.stage(version)
+    except ValueError:
+        return None
+    s = read_json(os.path.join(d, "staged.json"))
+    if s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
         return None
     return s
 
@@ -390,6 +421,8 @@ def staged(paths, version):
 def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     """Read the manifest and update the state. Returns (state, manifest or None, files base)."""
     st = load_state(paths)
+    if st.get("state") in UNFINISHED:   # app\ may hold the failed release: the rollback comes first
+        return st, None, None
     now = time.time() if now is None else now
     cur = installed_build(paths)
     st.update(mode=mode_of(cfg), current=cur, checked=now_iso(now), checked_at=now, error=None)
@@ -522,9 +555,23 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     if handoff_rollback(paths, start, my_pid, handoff_wait, now):
         return "exit"
     st = load_state(paths)
+    if st.get("state") in UNFINISHED:
+        return None   # an applier runs, or its rollback waits for its next try: nothing else meanwhile
     mode = mode_of(cfg)
     req = take_request(paths)
-    if mode == "off" and req is None:
+    # A restart or install wish only lasts while there is a release to install and updates are on:
+    # left over, it would wake the watcher every few seconds (cinder.py idle) for nothing.
+    if mode == "off" and (st.get("restart") or st.get("wanted")):
+        st.pop("restart", None)
+        st.pop("wanted", None)
+        save_state(paths, st)
+    elif st.get("restart") and not staged(paths, st.get("latest")):
+        st.pop("restart", None)   # nothing downloaded to restart into
+        save_state(paths, st)
+    if mode == "off":
+        if req != "check":
+            return None
+        check(paths, cfg, record, discord_build, opener, now)   # "off" still answers Check for Updates
         return None
     if req in ("install", "restart"):
         st["wanted"] = True   # notify mode: the user asked for this update; it goes in when Discord closes
@@ -566,9 +613,13 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None   # Discord with Cinder is open: it goes in once it closes
     n = attempts(st, version)
     if n >= APPLY_TRIES:
+        restart = st.get("restart")
         give_up(paths, st, version, discord_build, f"Cinder {version} could not be installed after {n} tries; see launcher.log")
+        if restart:   # the user closed Discord for this: start it again, with the Cinder there is
+            start(os.path.join(paths.app, "Cinder.exe"), [])
         return None
     st["attempts"] = {"version": version, "count": n + 1}
+    st["retry_after"] = now + RETRY_EVERY   # if the copy dies at once: not again before this
     save_state(paths, st)
     exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     args = ["--apply-update", version, "--wait-pid", str(my_pid)] + (["--restart"] if st.get("restart") else [])
@@ -613,7 +664,10 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
     if st.get("state") not in ("applying", "rollback-pending") or lock_held(paths.lock):
         return False
     version = a.get("version")
-    exe = os.path.join(paths.stage(version), "app", "Cinder.exe") if version else ""
+    try:
+        exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
+    except ValueError:
+        version, exe = None, ""
     if not version or not os.path.isfile(exe):
         recover(paths)
         st.update(state="idle", error="an update was cut short; its files are gone")
@@ -726,14 +780,29 @@ def set_installed(paths, build):
 
 def unpause(paths, s):
     """launcher.json "paused" (Cinder waits for a release that supports this Discord build) goes when
-    the release just installed lists that build."""
+    the release being installed lists that build. Returns the value removed (for repause), or None."""
     try:
         cfg = read_json(paths.config)
-        p = str(cfg.get("paused") or "").removeprefix("phoenix-")
+        raw = cfg.get("paused")
+        p = str(raw or "").removeprefix("phoenix-")
         if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
             del cfg["paused"]
             write_json(paths.config, cfg)
             _log("Cinder supports Discord %s now: no longer paused", p)
+            return raw
+    except OSError as e:
+        _warn("could not update launcher.json: %s", e)
+    return None
+
+
+def repause(paths, raw):
+    """A rollback: the previous release does not support that build, so Cinder is paused again."""
+    if not raw:
+        return
+    try:
+        cfg = read_json(paths.config)
+        cfg["paused"] = raw
+        write_json(paths.config, cfg)
     except OSError as e:
         _warn("could not update launcher.json: %s", e)
 
@@ -772,10 +841,18 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
             return 1
     finally:
         if not os.path.isdir(paths.app):
-            recover(paths)
-        start(app_exe, ["--watch"])
-        if restart and not discord_open:
-            start(app_exe, [])
+            try:
+                recover(paths)
+            except OSError as e:   # app.prev cannot be renamed: a copy, never no app\
+                _warn("could not put app.prev back (%s): copying it", e)
+                with contextlib.suppress(OSError):
+                    shutil.copytree(paths.prev, paths.app)
+        try:
+            start(app_exe, ["--watch"])
+            if restart and not discord_open:
+                start(app_exe, [])
+        except OSError as e:
+            _warn("could not start %s: %s", app_exe, e)
 
 
 def _apply(paths, version, run, procs, discord_build):
@@ -787,6 +864,9 @@ def _apply(paths, version, run, procs, discord_build):
         st.pop("restart", None)
         save_state(paths, st)
         return 1, False
+    if st.get("state") in UNFINISHED:   # app.prev may be the only good release: never swapped over
+        _warn("an earlier install of Cinder is not finished (%s); Cinder %s waits", st["state"], version)
+        return 1, False
     old = installed_build(paths)
     app_exe = os.path.join(paths.app, "Cinder.exe")
     if busy(paths, procs):
@@ -796,6 +876,7 @@ def _apply(paths, version, run, procs, discord_build):
             save_state(paths, st)
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
+    st.pop("confirm", None)   # an older install's: app.prev is about to be this one's way back
     save_state(paths, st)
     try:
         recover(paths)
@@ -809,6 +890,9 @@ def _apply(paths, version, run, procs, discord_build):
         return 1, False
     st["applying"]["swapped"] = True
     save_state(paths, st)
+    # --build-only does nothing for a build Cinder is paused for: unpause first when this release
+    # lists it (put back on a rollback), so the patch really runs.
+    was_paused = unpause(paths, s)
     try:
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
@@ -820,13 +904,13 @@ def _apply(paths, version, run, procs, discord_build):
         set_installed(paths, s.get("build") or version)
         with contextlib.suppress(OSError):
             shutil.copyfile(os.path.join(paths.stage(version), "install.ps1"), paths.script)
-        unpause(paths, s)
         last.update(result="ok")
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
         for k in ("attempts", "retry_after"):
             st.pop(k, None)
         _log("Cinder %s is installed (was %s)", version, old)
     else:
+        repause(paths, was_paused)
         try:
             back = roll_back(paths)
         except OSError as e:
@@ -900,10 +984,16 @@ def clean_stages(paths):
             shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
 
 def confirmed(paths):
-    """The new release started Discord and it lasted: app.prev is no longer needed."""
-    st = load_state(paths)
-    if st.pop("confirm", None):
+    """The new release started Discord and it lasted: app.prev is no longer needed. Only for the
+    install that asked (last ok, that release in app\\, no install under way)."""
+    have = parse_version(installed_build(paths))
+
+    def take(st):
+        last = st.get("last") if isinstance(st.get("last"), dict) else {}
+        ok = (st.pop("confirm", None) and st.get("state") not in UNFINISHED and last.get("result") == "ok"
+              and have is not None and parse_version(last.get("version")) == have)
+        return bool(ok)
+    if update_state(paths, take):
         shutil.rmtree(paths.prev, ignore_errors=True)
-        save_state(paths, st)
         return True
     return False

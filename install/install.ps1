@@ -840,6 +840,14 @@ function Compat([string]$Build) {
     return $r
 }
 
+# The installed Cinder ("0.14.0+abc") is known and older than $Need, the first release that
+# supports a Discord build. Unknown: $false (the updater cannot compare it either).
+function Needs-NewCinder([string]$Installed, [string]$Need) {
+    $mine = ($Installed -split '[+-]')[0]
+    if ($mine -notmatch '^\d+\.\d+\.\d+$' -or $Need -notmatch '^\d+\.\d+\.\d+$') { return $false }
+    return -not (Version-Ge $mine $Need)
+}
+
 function Supported([string]$Build) {
     $c = Compat $Build
     if ($c.status -eq 'ok' -or $c.status -eq 'partial') { return (Version-Ge $script:Release $c.cinder) }
@@ -1267,6 +1275,7 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($f in "$($script:AppDir).prev", (Join-Path $script:CinderHome 'update.json')) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }   # a fresh app: no self-update state to roll back
     }
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
@@ -1620,7 +1629,14 @@ function Do-CheckUpdate {
     if (Supported $target) {
         $c = Compat $target
         Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))."
-        $cfg = $script:LCfg; $cfg.Remove('paused'); $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
+        $cfg = $script:LCfg
+        # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
+        # the launcher's updater is asked to install that release (it unpauses once it is in).
+        if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
+            if (-not $cfg['pin']) { $cfg['paused'] = $target }
+            Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'install'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
+        } else { $cfg.Remove('paused'); $cfg.Remove('pin') }
+        Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
         if ($script:InstalledVersion -ne $script:ReleaseBuild -or ($script:PhxOwned -and $offered -ne $current)) {
             # From the watcher (-Gui): never install here (no rollback, and it would race the
