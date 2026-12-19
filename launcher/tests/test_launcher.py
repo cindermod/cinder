@@ -257,6 +257,7 @@ class Env:
              mock.patch.object(cinder, "STATE_PATH", self.state):
             a = self.args(*extra)
             rc = cinder.launch(a)
+            cinder.show_notes(a)   # main() does this after releasing launcher.lock
             self.last = a
             return rc
 
@@ -535,6 +536,35 @@ def test_a_broken_state_file_never_stops_discord(tmp_path):
     for junk in ("[1, 2", '{"failed": 3, "crashes": {"x": 5, "y": {"count": "two"}}}', '"text"'):
         write(e.state, junk)
         assert e.run() == 0 and e.started[-1] == os.path.join(e.build, "Discord.exe")
+
+
+def test_a_malformed_told_entry_is_dropped_or_coerced(tmp_path):
+    p = str(tmp_path / "s.json")
+    for told, want in (({"session": 5, "at": "soon"}, {"session": "5", "at": 0.0}), ("text", None), ({"at": "12.5"}, {"session": "", "at": 12.5})):
+        write(p, json.dumps({"told": told}))
+        assert cinder.load_state(p).get("told") == want
+
+
+def test_start_stock_message_waits_for_the_lock(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = cinder.IDYES
+    e.run()
+    shown = []
+    with mock.patch.object(cinder, "run_patcher", e.fake_patcher), \
+         mock.patch.object(cinder, "start_detached", lambda exe, args=(): None), \
+         mock.patch.object(cinder, "message_box", lambda text, flags: shown.append(text) or e.answer), \
+         mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state):
+        a = e.args()
+        cinder.launch(a)
+        assert shown == [] and "without Cinder" in a.notes[0]    # queued, not shown under the lock
+        cinder.show_notes(a)
+    assert "without Cinder" in shown[0]
+
+
+def test_programs_dir_is_the_start_menu():
+    d = cinder.programs_dir()
+    assert os.path.isabs(d) and d.lower().endswith("programs")
 
 
 def test_state_of_builds_that_are_gone_is_dropped(tmp_path):

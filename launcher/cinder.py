@@ -131,6 +131,15 @@ def load_state(path=None):
             e["count"] = max(int(e.get("count", 0)), 0)
         except (TypeError, ValueError):
             e["count"] = 0
+    t = st.get("told")
+    if isinstance(t, dict):
+        try:
+            at = float(t.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        st["told"] = {"session": str(t.get("session") or ""), "at": at}
+    else:
+        st.pop("told", None)
     return st
 
 
@@ -508,8 +517,27 @@ def install_shortcut(source, out):
 
 # ---------------------------------------------------------------- main flow
 
-RETRY_LNK = os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
-                         "Microsoft", "Windows", "Start Menu", "Programs", "Cinder (try again).lnk")
+def programs_dir():
+    """The user's Start Menu Programs folder (FOLDERID_Programs; it can be redirected)."""
+    try:
+        import ctypes, uuid
+        from ctypes import wintypes
+        fid = uuid.UUID("{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}")   # FOLDERID_Programs
+        guid = (ctypes.c_byte * 16).from_buffer_copy(fid.bytes_le)
+        out = ctypes.c_wchar_p()
+        get = ctypes.windll.shell32.SHGetKnownFolderPath
+        get.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+        if get(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
+            path = out.value
+            ctypes.windll.ole32.CoTaskMemFree(out)
+            return path
+    except (OSError, AttributeError, ValueError):
+        pass
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
+                        "Microsoft", "Windows", "Start Menu", "Programs")
+
+
+RETRY_NAME = "Cinder (try again).lnk"
 
 
 def retry_shortcut(on):
@@ -517,6 +545,7 @@ def retry_shortcut(on):
     removed once Cinder runs again. Installed Cinder.exe only; best effort."""
     if not buildinfo.FROZEN:
         return
+    RETRY_LNK = os.path.join(programs_dir(), RETRY_NAME)
     try:
         if not on:
             if os.path.exists(RETRY_LNK):
@@ -540,7 +569,8 @@ def retry_shortcut(on):
 def start_stock(src, a, why, tell=False, retry=False):
     """Discord without Cinder, started by Cinder: noted, so the watcher takes discord:// back from
     stock Discord too (it registers itself as the handler when it starts). tell: say so once per
-    Windows session (after Discord is on its way); retry: offer "Cinder (try again)"."""
+    Windows session (after Discord is on its way, and after launcher.lock is released: the message
+    is queued in a.notes for main()); retry: offer "Cinder (try again)"."""
     log.info("starting Discord %s without Cinder: %s", os.path.basename(src), why)
     update_state(lambda st: st.__setitem__("stock_started", stamp()))
     p = start_detached(os.path.join(src, "Discord.exe"), a.discord_args)
@@ -557,9 +587,21 @@ def start_stock(src, a, why, tell=False, retry=False):
             return True
         if update_state(due):
             again = "\n\nTo try with Cinder again: Start Menu > Cinder (try again)." if retry else ""
-            message_box(f"Discord started without Cinder: {why}.{again}\n\nDetails: {LOG_PATH}",
-                        MB_OK | MB_ICONINFORMATION)
+            notes = getattr(a, "notes", None)
+            text = f"Discord started without Cinder: {why}.{again}\n\nDetails: {LOG_PATH}"
+            if notes is None:
+                message_box(text, MB_OK | MB_ICONINFORMATION)
+            else:
+                notes.append(text)
     return p
+
+
+def show_notes(a):
+    """The messages launch() queued (start_stock's), shown once launcher.lock is released, so a
+    message left open does not hold up the next start."""
+    for text in getattr(a, "notes", None) or []:
+        message_box(text, MB_OK | MB_ICONINFORMATION)
+    a.notes = []
 
 
 def tidy_state(st):
@@ -576,6 +618,7 @@ def launch(a):
     confirm_start."""
     gui = not a.build_only
     a.started = None
+    a.notes = []
     if getattr(a, "retry", False):
         log.info("--retry: forgetting remembered build failures and crashes")
         update_state(lambda st: (st["failed"].clear(), st["crashes"].clear()))
@@ -949,6 +992,7 @@ def main(argv=None):
             return watch(a)
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
             rc = launch(a)
+        show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
         return rc
