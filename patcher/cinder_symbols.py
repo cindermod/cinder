@@ -57,6 +57,9 @@ GROUPS = [
     ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
         ("loading_tip_text", "w", ""),
     ]),
+    ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
+        ("asset_embedded_get", "w", ""),
+    ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
         ("wrapped_line_paint", "wm", "w"),

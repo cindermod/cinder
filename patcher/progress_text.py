@@ -201,6 +201,7 @@ DESCRIPTIONS = {
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "loading_tip_text": "the connecting screen's tip",
+    "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",
@@ -317,7 +318,7 @@ GROUPS = [
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
-    ("themes", ("theme_",)),
+    ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("lists", ("member_row_", "dm_", "channel_list_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
