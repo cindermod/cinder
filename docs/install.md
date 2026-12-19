@@ -165,23 +165,29 @@ What Cinder does with it:
   is set to the Electron client; Cinder needs Phoenix", naming the file to change. With no other
   Phoenix, the search gives the same message instead of "no Phoenix install found".
 - **Noticing an update.** The launcher's stamp includes `phoenix.toml` (the launcher script's
-  `state=` line). When that file changes, the next start leaves the fast path. `linux.py` then
-  follows `next` to the new build, rewrites the launcher for it, scans it once, and starts it.
-  `install.sh` follows the same rule, so `--check-update` and a pause concern the new build.
+  `state=` line). When that file changes, the next start leaves the fast path. `install.sh
+  --check-update` follows `next` to the new build, so its question and a pause are about the new
+  build, and the `paused` file names the new binary. `linux.py --scan-only` then rewrites the
+  launcher for the new build and has it run again before anything is scanned. A paused build
+  therefore starts without Cinder and is never scanned. Any other build is scanned once and
+  started with Cinder.
 - **The update-pending window.** An update applies only when Discord fully restarts. Until then the
   old `phoenix-<old>/bin/discord-phoenix` keeps running, with the Cinder it started with. Starts in
-  between go to the new build and hand off to the running one through the single-instance lock.
-  During that window:
+  between go to the new build, which should hand off to the running one through Phoenix's
+  single-instance lock. This handoff was seen with Discord's own launcher. Nobody has checked it yet
+  for a start through Cinder's launcher, with `LD_PRELOAD` set. During that window:
   - Cinder never touches the old folder.
   - The runtime copy and the symbol map Cinder writes for the new build do not affect the running
     process. The map is read at start, and the runtime is replaced by a rename, so the loaded file
     stays.
   - `cinder --status` shows the new build "(from the next start)" and the running one as "running
     yes, the older build <ver>". Before the next start it also says "update installed: <ver>".
+    Phoenix's log comes from the running build, so an "expired" in it is reported for the older
+    build. It is not reported for the new one.
   - `cinder --doctor` names the running older build.
   - `cinder --uninstall` asks you to quit Discord while any official build runs.
-  - A restart from inside Discord (Ctrl+R) goes through Cinder's launcher, so it starts the new
-    build.
+  - A restart from inside Discord (Ctrl+R) goes through Cinder's launcher, so it should start the
+    new build. Nobody has checked that on an official install yet.
 - **Desktop entries.** These stay under Phoenix's own id, `com.discord.libdiscord`. That is the
   `<id>.url-handler.desktop` the runtime puts back whenever Phoenix rewrites it. Nobody has yet
   checked on a real install that the official build writes its handler under the same id. The
