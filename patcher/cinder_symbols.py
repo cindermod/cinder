@@ -54,6 +54,9 @@ GROUPS = [
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
+    ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
+        ("loading_tip_text", "w", ""),
+    ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
         ("wrapped_line_paint", "wm", "w"),
