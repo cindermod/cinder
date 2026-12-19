@@ -151,7 +151,8 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         onFocus() {}, onBlur() {},
         "aria-label": typeof text === "string" ? text : undefined,
         // An icon drawn in text (cinder.js iconOf) shows this when hovered (ui/tooltip.cpp).
-        "data-cinder-tip": shouldShow && typeof text === "string" ? text : undefined,
+        // Strings and numbers, as the tipSink below.
+        "data-cinder-tip": shouldShow && (typeof text === "string" || typeof text === "number") && String(text).trim() ? String(text) : undefined,
     };
     // Text-only places (message decorations) gather the tooltips of what they show, for Phoenix's
     // own tooltip there (cinder.js messageDecoration).

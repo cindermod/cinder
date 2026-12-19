@@ -27,6 +27,7 @@
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/symbols.h"
 #include "core/context_menu.h"
+#include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
 #include "core/seh.h"
@@ -402,8 +403,10 @@ u64 __fastcall build_hook(ARGS20) {
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
     case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
     }
+    bool menu = t_ctx.nav != nullptr;
     u64 r = g_orig[I](PASS20);
     t_ctx = saved;
+    if (menu) tooltip_note_menu();   // a menu is open: no hover tooltips over it
     return r;
 }
 

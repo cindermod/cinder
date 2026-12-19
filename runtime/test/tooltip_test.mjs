@@ -57,20 +57,41 @@ const icons = fs.readFileSync(path.join(R, "core/inline_icons.cpp"), "utf8");
 const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
 const clicks = fs.readFileSync(path.join(R, "ui/click_actions.cpp"), "utf8");
 check("iconMarker takes the tip (5 arguments)", [/\{"iconMarker", n_icon_marker, 5\}/.test(js), js.includes("inline_icon_marker_tip(")], [true, true]);
-check("icons with a tip register their region when drawn", /if \(!err && !s->tip\.empty\(\)\) cinder_tooltip_region\(draws\[i\]\.b, s->tip, window, app\);/.test(icons), true);
-check("the tip is part of the icon slot's key", /std::to_string\(\(int\)\(size \* 4\)\) \+ '\\n' \+ tip;/.test(icons), true);
+check("icons with a tip register their region when drawn",
+    /if \(!err && tip >= 0 && tip < g_tip_count\.load\(std::memory_order_acquire\)\) cinder_tooltip_region\(draws\[i\]\.b, \*g_tips\[tip\], window, app\);/.test(icons), true);
+// M5: tooltip texts have a pool of their own (a second selector), so they never take icon slots.
+check("tooltip texts: their own pool, not part of the icon's key",
+    [/std::to_string\(\(int\)\(size \* 4\)\);\n/.test(icons.replace(/\r/g, "")), /std::string\* g_tips\[kSlots\];/.test(icons),
+     /if \(tip_slot >= 0\) selector\(m, tip_slot\);/.test(icons), /\*tip = \*img \? -1 : selector_at\(t \+ e, n - e\);/.test(icons), /g_tip_slots|kPlainReserve/.test(icons)],
+    [true, true, true, true, false]);
 check("hosted by the account panel", [/\{"account_panel", [^}]*64\.f, true\}/.test(inject), /if \(kSites\[I\]\.tip_host[^\n]*tooltip_host\(sret, kSites\[I\]\.context_height\);/.test(inject)], [true, true]);
 check("the listener holds no Cinder state (constant data)", /g_push\(inter \+ g_mouse_move_list, \(void\*\)\(uintptr_t\)1, kTipMoveVtable\);/.test(clicks), true);
-check("tooltip slots are capped, then icons go without", [/g_tip_slots >= kTipSlots \|\| n >= kSlots - kPlainReserve/.test(icons), /if \(tipless\) return inline_icon_marker_tip\(path, svg, rgba, size, std::string\(\)\);/.test(icons)], [true, true]);
-check("a shown bubble whose icon was not drawn again goes", [/bool stale = checked && g_target\.seen < g_verify_at;/.test(cpp), /t - g_verify_at >= kVerifyMs/.test(cpp)], [true, true]);
+// M1: nothing redraws on a timer to check a shown bubble.
+check("no periodic redraw while one shows", [/kVerifyMs/.test(cpp), /Never redraws to check\./.test(cpp)], [false, true]);
+check("a shown bubble whose icon its redraw did not draw goes", /t - g_asked_at >= kSettleMs && g_target\.seen < g_asked_at/.test(cpp), true);
+// M2: one redraw per show and per hide; a sweep costs nothing; leave + enter share one.
+check("the first show waits for the mouse to rest", [/kDwellMs = 250/.test(cpp), /g_state = State::WAIT;\s*g_dwell_timer = SetTimer/.test(cpp)], [true, true]);
+check("leaving an unshown target redraws nothing; leaving a shown one redraws a little later",
+    /if \(!hit\) return was_shown \? Redraw::LATER : Redraw::NONE;/.test(cpp), true);
+check("a redraw already waiting covers the next", [/if \(!g_refresh_timer\) \{\s*ULONGLONG wait = std::max<ULONGLONG>\(delay/.test(cpp), /refresh\(app, r == Redraw::NOW \? 0 : kLeaveMs\)/.test(cpp)], [true, true]);
+check("drawn well after the last input: shown with its first redraw, else checked first",
+    [/g_state = g_target\.seen > g_dirty_at \+ kSettleMs \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
+check("warm only after a bubble the mouse rested for", [/if \(shown && g_rested\) g_warm_until/.test(cpp), /start_show\(true\)/.test(cpp), /start_show\(false\)/.test(cpp)], [true, true, true]);
+// M3: what a full redraw did not draw expires.
+check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /return r\.seen < at; \}/.test(cpp), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) g_state = State::IDLE;/.test(cpp)], [true, true, true]);
+// M4: menus.
+check("no bubble while a context menu is open",
+    [/g_menu_open\.load\(std::memory_order_relaxed\)\) \{ g_state = State::IDLE; return false; \}/.test(cpp),
+     /if \(menu\) tooltip_note_menu\(\);/.test(fs.readFileSync(path.join(R, "ui/nav_menus.cpp"), "utf8"))],
+    [true, true]);
+// L2: the account panel's wrap is SEH-guarded, with no lock or JSON built inside it.
+check("the host's wrap is fault-guarded", [/return native_page_wrap_bottom\(sret, height, &host_decorate, \(void\*\)node\) \? 1 : 0;/.test(cpp), /turn_off\("wrapping the account panel faulted"\)/.test(cpp)], [true, true]);
 check("no WindowFromPoint (it would call back into gpui)", /WindowFromPoint/.test(cpp), false);
-check("redraws at most every 50 ms", [/kMinGapMs = 50/.test(cpp), /t - g_last_refresh >= kMinGapMs/.test(cpp)], [true, true]);
-check("a redraw only when the target changes", /if \(!changed\) return false;/.test(cpp) && /if \(!target_changed\(pos, hb, hovered, window\)\) return;\s*\}\s*refresh\(app, true\);/.test(cpp), true);
-check("shown only once drawn again since chosen", [/g_confirmed = false;   \/\/ shown once it is drawn again/.test(cpp), /if \(!g_confirmed\) confirmed = g_confirmed = true;/.test(cpp), /if \(!g_target_set \|\| !g_confirmed/.test(cpp)], [true, true, true]);
+check("redraws at most every 50 ms", /kMinGapMs = 50/.test(cpp), true);
 check("checks what it reads, then turns off with a log line only",
     [/std::fabs\(hb\[3\] - g_host_h\) <= 0\.5f/.test(cpp), /hovered != 1 \|\| inside\(hb, pos, 1\)/.test(cpp), /turn_off\("the hitbox or the mouse position/.test(cpp), /toast/.test(cpp.replace(/^\/\/.*$/gm, ""))],
     [true, true, true, false]);
-check("hidden on wheels and when Phoenix is not in front or the mouse left it", [/WM_MOUSEWHEEL/.test(cpp), /hide_locked\(true\)/.test(cpp), /HWND h = GetForegroundWindow\(\);/.test(cpp) && /PtInRect\(&r, p\)/.test(cpp)], [true, true, true]);
-check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*, float\) \{ return false; \}\n#endif/.test(cpp.replace(/\r/g, "")), true);
+check("hidden on wheels and when Phoenix is not in front or the mouse left it", [/WM_MOUSEWHEEL/.test(cpp), /g_regions\.clear\(\);\s*if \(g_target_set\) hide = drop_target\(\);/.test(cpp), /HWND h = GetForegroundWindow\(\);/.test(cpp) && /PtInRect\(&r, p\)/.test(cpp)], [true, true, true]);
+check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*, float\) \{ return false; \}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
 
 done();

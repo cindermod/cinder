@@ -947,7 +947,8 @@
     // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
     function iconOf(node) {
         const p = node.props ?? {};
-        const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? p["data-cinder-tip"].trim().slice(0, 200) : "";
+        // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
+        const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
             return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "" : "";
