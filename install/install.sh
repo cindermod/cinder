@@ -1126,7 +1126,9 @@ linux_phoenix_binary() {
    [ -e "$1" ] || return 1
    if [ -f "$1" ] && [ "$(od -An -tx1 -N4 "$1" | tr -d ' \n')" = 7f454c46 ]; then printf '%s' "$1"; return 0; fi
    r=$(linux_phoenix_root "$1")
-   for n in bin/discord-phoenix bin/DiscordDevelopment usr/bin/discord-phoenix DiscordDevelopment; do
+   # the binary discord-packaging.json names first, then the known layouts (as linux.py phoenix_binary)
+   rx=$(json_field runtime_executable <"$r/discord-packaging.json" 2>/dev/null)
+   for n in ${rx:+"$rx"} bin/discord-phoenix bin/DiscordDevelopment usr/bin/discord-phoenix DiscordDevelopment; do
       if [ -f "$r/$n" ] && [ "$(od -An -tx1 -N4 "$r/$n" | tr -d ' \n')" = 7f454c46 ]; then printf '%s' "$r/$n"; return 0; fi
    done
    return 1
