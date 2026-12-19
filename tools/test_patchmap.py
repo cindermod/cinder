@@ -310,7 +310,9 @@ def test_debug_copy():
         assert body and all("  // " in ln for ln in body), [ln for ln in body if "  // " not in ln]
         assert "row_message_id" in text and "message row render" in text
         assert "[x]" in text                                   # build.json's why per edit
-        # the signed map is untouched: signing writes only the .json
+        # signing writes only the .json, never the debug copy
+        import pytest
+        pytest.importorskip("nacl.signing")
         before = open(dbg, "rb").read()
         key = os.path.join(d, "key")
         with open(key, "w") as f:
