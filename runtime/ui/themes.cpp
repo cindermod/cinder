@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -20,6 +21,7 @@
 #include "ui/themes.h"
 extern void vp_log(const char* fmt, ...);
 extern std::wstring native_page_cinder_dir();
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 
 namespace {
 
@@ -47,7 +49,9 @@ std::mutex g_mu;
 std::vector<std::string> g_tokens;                 // index -> name
 std::unordered_map<std::string, int> g_token_idx;  // name -> index
 std::vector<uint32_t> g_dark;                      // index -> default colour of the dark theme
-std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA)
+std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA): plugins', then files'
+std::vector<std::pair<int, uint32_t>> g_file_over[kBases];     // from the enabled theme files
+std::map<std::string, std::vector<std::pair<int, uint32_t>>> g_plugin_over;   // plugin -> dark-family overrides
 std::vector<ThemeInfo> g_themes;
 
 // Every colour table we have written: its base and the values it had before.
@@ -430,6 +434,16 @@ std::vector<std::string> enabled_list() {
     return out;
 }
 
+// g_over from plugins' colours (dark, midnight and darker: a plugin's colours are made from the dark
+// theme's) and the enabled theme files after them, so a theme file wins (g_mu held).
+void compose() {
+    for (int b = 0; b < kBases; b++) {
+        g_over[b].clear();
+        if (b != 1) for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over.begin(), over.end());
+        g_over[b].insert(g_over[b].end(), g_file_over[b].begin(), g_file_over[b].end());
+    }
+}
+
 void load_all() {
     std::vector<ThemeInfo> themes;
     std::vector<Compiled> compiled;
@@ -468,7 +482,8 @@ void load_all() {
     std::sort(themes.begin(), themes.end(), [](const ThemeInfo& a, const ThemeInfo& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
     std::lock_guard<std::mutex> lk(g_mu);
     g_themes = std::move(themes);
-    for (int b = 0; b < kBases; b++) g_over[b] = std::move(over[b]);
+    for (int b = 0; b < kBases; b++) g_file_over[b] = std::move(over[b]);
+    compose();
 }
 
 // ------------------------------------------------------------------ writing tables
@@ -657,4 +672,44 @@ void themes_set_enabled(const std::string& file, bool on) {
     for (auto& f : list) arr.push_back(f);
     cinder_setting_set("Cinder", "enabledThemes", arr);
     load_all();
+}
+
+// ------------------------------------------------------------------ plugin colours (ClientTheme)
+
+// Token names and the dark theme's default colours (0xRRGGBBAA), as JSON {names, dark}; "" before
+// themes are ready.
+std::string themes_defaults_json() {
+    if (!g_ready) return std::string();
+    nlohmann::json j;
+    j["names"] = g_tokens;
+    j["dark"] = g_dark;
+    return j.dump();
+}
+
+// A plugin's colours ({token: 0xRRGGBBAA}, empty to clear) for the dark-family themes. They go into
+// every colour table Cinder knows right away (tables are plain u32s Phoenix reads while drawing) and
+// into each one Phoenix resolves later; the full repaint runs on the UI thread when Cinder can get
+// there, else views pick the colours up as they are drawn again. Unknown tokens are skipped.
+int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& colours) {
+    if (!g_ready) return -1;
+    int n = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        std::vector<std::pair<int, uint32_t>> over;
+        for (auto& [name, rgba] : colours) {
+            auto it = g_token_idx.find(name);
+            if (it == g_token_idx.end()) continue;
+            over.emplace_back(it->second, rgba);
+            n++;
+        }
+        if (over.empty()) g_plugin_over.erase(plugin);
+        else g_plugin_over[plugin] = std::move(over);
+        compose();
+        if (g_builtins_done) patch_builtins();
+        for (auto& [t, p] : g_tables) patch_table(t, p.base);
+    }
+    bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
+    native_page_request_redraw();
+    vp_log("themes: %s set %d colour%s (%s)", plugin.c_str(), n, n == 1 ? "" : "s", ui ? "repainting" : "picked up as views redraw");
+    return n;
 }

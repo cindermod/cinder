@@ -59,7 +59,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | CharacterCounter | ✅ | ⭐ | Adds a character counter to the chat input | Phoenix's composer counter shown as count/max |
 | ChatInputButtonAPI | ✅ | ⭐ | API to add buttons to the chat input | `@api/ChatButtons`: buttons left of the gift button, Windows and macOS |
 | ClearURLs | ✅ | ⭐ | Automatically removes tracking elements from URLs you send | Ported |
-| ClientTheme | ➖ |  | Recreation of the old client theme experiment. Add a color to your Discord client theme | Not started; triage: needs writing Phoenix's custom theme setting |
+| ClientTheme | ⚠️ |  | Recreation of the old client theme experiment. Add a color to your Discord client theme | Tints the dark, midnight and darker themes' grey tokens through Cinder's themes, as Vencord's neutral variables; light theme not tinted; hex field instead of a colour picker; not checked live yet |
 | ColorSighted | ❌ |  | Removes the colorblind-friendly icons from statuses, just like 2015-2017 Discord | Triage: render-only status icon shapes |
 | CommandsAPI | 🧩 | ⭐ | Api required by anything that uses commands | `@api/Commands`: /commands run on send; not listed in Phoenix's picker |
 | ConcatenatedComponentExtractor | 🚫 | ⭐ | Extract components that have been concatenated by the bundler | Webpack internals |
