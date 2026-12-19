@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2025 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's CustomRPC profile editor (RpcSettings.tsx): the same fields, labels,
  * validation and options. Differs: no activity preview, the "Add profile" option has no plus icon,
  * a disabled field is shown as text (Cinder's text field has no disabled state), and the notes

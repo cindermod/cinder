@@ -1,3 +1,6 @@
+// From @vencord/discord-types (Vencord's packages/discord-types, https://github.com/Vendicated/Vencord),
+// licensed under the GNU LGPL v3 or later; see THIRD_PARTY_NOTICES.md.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 // Generated from Vencord packages/discord-types/enums (esbuild). Do not edit.
 // ../../../../refs/Vencord/packages/discord-types/enums/activity.ts
 var ActivityType = /* @__PURE__ */ ((ActivityType2) => {

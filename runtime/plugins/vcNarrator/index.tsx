@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VcNarrator (Devs.Ven).
  * Says who joins, leaves or moves in your voice channel, and your own mute and deafen, with the
  * system's narrator. Vencord speaks with the browser's speechSynthesis; Phoenix has none, so the

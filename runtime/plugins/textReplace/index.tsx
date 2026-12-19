@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's TextReplace (Devs.AutumnVN, Devs.TheKodeToad).
  * Rules are stored as Vencord stores them (stringRules / regexRules: arrays of
  * { name, find, replace, onlyIfIncludes, id }), so a Vencord settings import keeps them, and

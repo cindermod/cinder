@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/misc.ts (the parts that make sense without a DOM)
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export function isObject(o) { return typeof o === "object" && o !== null && !Array.isArray(o); }

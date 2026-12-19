@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Equicord's CharacterCounter (Devs.thororen, Devs.creations).
  *
  * What it does on Phoenix: "123/2000" in the chat input while the draft is not empty; native

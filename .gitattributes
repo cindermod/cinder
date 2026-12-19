@@ -1,3 +1,4 @@
 install/*.sh text eol=lf
 install/tests/*.sh text eol=lf
 install/install.ps1 text eol=crlf
+install/linux-pkg/* text eol=lf

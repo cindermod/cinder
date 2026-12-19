@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VoiceMessages (Devs.Ven, Devs.Vap, Devs.Nickyux).
  *
  * Phoenix has no attach menu to extend, so the plugin adds a /voicemessage command: it opens the
