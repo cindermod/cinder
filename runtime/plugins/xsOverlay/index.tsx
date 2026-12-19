@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's XSOverlay (Devs.Nyako).
  * Messages that would notify you (and incoming calls) are sent to XSOverlay, for viewing in VR,
  * as Vencord sends them: over XSOverlay's local WebSocket API, or by UDP for older XSOverlay

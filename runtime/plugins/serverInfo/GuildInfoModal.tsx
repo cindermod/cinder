@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Vencord: src/plugins/serverInfo/GuildInfoModal.tsx, on Cinder's element trees. Phoenix's guild
  * records keep Discord's own (snake_case) field names; the camelCase ones are tried first.
  */

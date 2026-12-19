@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ReadAllNotificationsButton (Devs.kemo).
  *
  * Phoenix has no slot above the server list for Vencord's "Read All" button, so it is a message

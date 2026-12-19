@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's TypingTweaks (Devs.zt, Devs.sadan).
  *
  * Phoenix draws "Name is typing..." itself, with each name as its own bold text run. Cinder's
