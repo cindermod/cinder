@@ -8,6 +8,7 @@ script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
+first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
 
 run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
    name=$1 os=$2 arch=$3 home=$4 want=$5
@@ -72,7 +73,7 @@ run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"
 has linux-has-phoenix "open whenever you open Discord"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
-has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"
+has linux-verbose "Looking for $total Discord functions: $first3"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
 has linux-verbose "found $((total - 2)) of $total Discord functions"
