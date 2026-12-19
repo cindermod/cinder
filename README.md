@@ -19,10 +19,10 @@ Cinder is free software under the GNU GPL v3 or later (GPL-3.0-or-later, see [LI
 Discord binaries, patched builds, string dumps, sandbox outputs and reference repos (`_ref/`, `analysis/`, `build/`, `sandbox-out*/`).
 
 ## Install
-One line, no checkout needed (the URL is a placeholder until the release host exists):
+One line, no checkout needed (the first release on https://cinder.inimi.dev/dl is not out yet):
 ```
-curl -fsSL https://cinder.example/dl/install.sh | sh                    # Linux (x86-64), macOS (Apple silicon)
-irm https://cinder.example/dl/install.ps1 | iex                         # Windows (x64), PowerShell 5.1 or 7
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh                    # Linux (x86-64), macOS (Apple silicon)
+irm https://cinder.inimi.dev/dl/install.ps1 | iex                         # Windows (x64), PowerShell 5.1 or 7
 ```
 They show what they found (system, Phoenix install and version, Cinder), ask how Cinder should sit next
 to Discord (**Replace Discord**, the default: opening Discord opens Cinder; or **Install alongside**),

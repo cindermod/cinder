@@ -15,7 +15,7 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
 
-  cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder)
+  cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
   cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py) + VERSION
@@ -133,13 +133,19 @@ def collect(dist):
 
     pyi = os.path.join(REPO, "installer", "out", "pyi", "dist", "Cinder")
     if os.path.isfile(os.path.join(pyi, "Cinder.exe")):
+        # the version installer/build.py stamped in the same run that froze Cinder.exe, else this checkout's
+        stamp = os.path.join(REPO, "installer", "out", "version.txt")
+        full = open(stamp, encoding="utf-8").read().strip() if os.path.isfile(stamp) else cinder_version()[1]
         with zipfile.ZipFile(os.path.join(dist, "cinder-windows-x86_64.zip"), "w", zipfile.ZIP_DEFLATED) as z:
             for root, _, files in os.walk(pyi):
                 for f in sorted(files):
                     if f.lower() == "vpcore.dll":
                         continue   # shipped on its own
-                    full = os.path.join(root, f)
-                    z.write(full, os.path.relpath(full, pyi).replace("\\", "/"))
+                    full_path = os.path.join(root, f)
+                    z.write(full_path, os.path.relpath(full_path, pyi).replace("\\", "/"))
+            # the build it is (X.Y.Z+hash, -dirty when built from uncommitted changes), checked by
+            # tools/release.py like the Linux bundle's VERSION
+            z.writestr("VERSION", full + "\n")
         note("cinder-windows-x86_64.zip")
     for src, name in ((os.path.join(REPO, "runtime", "out", "vpcore.dll"), "vpcore-windows-x86_64.dll"),
                       (os.path.join(REPO, "installer", "out", "CinderInstaller.exe"), "CinderInstaller-windows-x86_64.exe"),
