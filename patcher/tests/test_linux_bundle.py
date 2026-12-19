@@ -1,9 +1,9 @@
 """The Linux release bundle (make_manifest.py --collect): cinder-scan goes in only as a static x86-64
-ELF. Builds nothing: a temp checkout with stand-ins.
+ELF, and with mode 755 whatever its mode on disk. Builds nothing: a temp checkout with stand-ins.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_bundle.py`.
 """
-import os, struct, sys, tempfile, types
+import os, struct, sys, tarfile, tempfile, types
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "install"))
@@ -24,7 +24,7 @@ def elf(machine=0x3E, interp=None):
     return bytes(head) + ph + data
 
 
-def checkout(t, scanner):
+def checkout(t, scanner, mode=0o755):
     """A temp checkout with a built libcinder.so and cinder-scan, as --collect reads them."""
     for rel, data in (("runtime/out/libcinder.so", elf()), ("scanner/out/cinder-scan", scanner),
                       ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#")):
@@ -32,6 +32,7 @@ def checkout(t, scanner):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(data)
+    os.chmod(os.path.join(t, "scanner/out/cinder-scan"), mode)
 
 
 def collect(t):
@@ -56,6 +57,13 @@ def refused(t):
     except SystemExit as e:
         return str(e.code)
     raise AssertionError("collected")
+
+
+def test_the_scanner_is_executable_in_the_bundle_whatever_its_mode_on_disk():
+    with tempfile.TemporaryDirectory() as t:
+        checkout(t, elf(), mode=0o644)
+        with tarfile.open(collect(t)) as tf:
+            assert tf.getmember("cinder-scan").mode == 0o755
 
 
 def test_only_a_static_x86_64_scanner_goes_in():
