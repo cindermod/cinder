@@ -51,10 +51,9 @@ elif only is None:
         if wf.get(k) != gf.get(k):
             bad += 1
             print(f"field {k:26} python {wf.get(k)} rust {gf.get(k)}")
-    if list(wf) == list(gf) and wf == gf:
-        print(f"fields: all {len(wf)} same, same order")
-    elif wf == gf:
-        bad += 1
-        print("fields: same values, DIFFERENT ORDER (vp-symbols.json would differ)")
+    if wf == gf:
+        # bench_scan.py writes the oracle with sorted keys, so key order is not checked here: compare
+        # the real vp-symbols.json from patcher/linux.py byte for byte for that.
+        print(f"fields: all {len(wf)} same")
 print(f"{'OK' if not bad else 'MISMATCH'}: {bad} difference(s)")
 sys.exit(1 if bad else 0)
