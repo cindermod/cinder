@@ -321,8 +321,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   user, in that server when `guildId` is given (as the user menu's "Profile" item does).
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
-  sends it). Return a changed object to change what Phoenix sees, `null` to drop the event, or
-  nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
+  sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
+  event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
