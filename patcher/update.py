@@ -217,7 +217,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         data = img.data
         if rel == "Discord.exe" and not no_runtime:
             step(95, progress_text.patching("entry-loader", base))
-            data = phxpatch.add_entry_loader(data, "vpcore.dll")
+            loader = []
+            data = phxpatch.add_entry_loader(data, "vpcore.dll", record=loader)
+            info["edits"] += [{"file": rel, "patch": "entry-loader", **e} for e in loader]
         step(95, f"Saving the patched {base}")
         open(os.path.join(tmp, rel), "wb").write(data)
     if not no_runtime:
@@ -243,7 +245,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     if old:
         shutil.rmtree(old, ignore_errors=True)
     for e in info["edits"]:
-        print(f"{e['file']} [{e['patch']}] {e['rva']}: {e['why']}")
+        print(f"{e['file']} [{e['patch']}] {e.get('rva', e.get('offset'))}: {e['why']}")
     print(f"built {dst}")   # (a build.failed.json went with the old folder)
     step(100, "Done")
     return 0
