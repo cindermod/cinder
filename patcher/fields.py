@@ -83,6 +83,10 @@ ALT_WINDOWS = {
     # line's string set up after it (`mov qword ptr [rcx + 8], 0x3e`), as on 2.0.101321
     "char_counter_flair": [{"pattern": ["mov r, r", "mov qword ptr m, r", "cmp byte ptr m, i", "je i", "lea r, m",
                                         "lea r, m", "mov qword ptr m, r", "mov qword ptr m, i"], "at": 2, "what": "disp"}],
+    # 2.0.101989: the render reads the kind and the remaining count up front (`mov ecx, [rcx];
+    # mov rbx, [rsi + 8]`) and only then tests the kind
+    "char_counter_remaining": [{"pattern": ["lea r, m", "mov r, dword ptr m", "mov r, qword ptr m",
+                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"}],
     # 2.0.101652: counter_state inlined, the props stored field by field
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
                                          "mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r"],

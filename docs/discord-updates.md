@@ -227,10 +227,28 @@ own check before they ship.
   half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
   message-top element row stay off.
 - Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
-  offsets check only the debug probes wait. What keeps native plugin parts off on this build are
-  their own symbols: char_counter_render (CharacterCounter), dm_order_update (PinDMs),
-  profile_roles_section (AlwaysExpandRoles), rtc_panel_text (CallTimer) and
-  spotify_auto_pause_poll (SpotifyCrack) are not found.
+  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+  fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
+  (patcher/tests/test_build_scans.py checks them against the builds named in
+  CINDER_TEST_PHOENIX):
+  - char_counter_render (CharacterCounter): the render has six copies, one per composer kind, and
+    the "char-count-host" builders now reach it through the "char-count" builder and a small
+    wrapper; the scan follows each host's calls (up to four down) to its nearest render, and all
+    hosts agree (0x11f3ca32). It reads the kind and the remaining count before testing the kind,
+    so char_counter_remaining has a new window (ALT_WINDOWS); the other props offsets and
+    counter_props are unchanged, and the first SmolStr::new is still the number.
+  - dm_order_update (PinDMs, 0xbe12da0): the caller of the dm_order.rs sort helper that reports a
+    change with `mov byte ptr [r], 0xff; mov byte ptr [r + 0x18], 8`. Same arguments, same rebuild
+    calls; dm_order_rebuild and dm_sort_key still fit their patterns (the _dm_order scan for the
+    key finds nothing on this build).
+  - profile_roles_section (AlwaysExpandRoles, 0x116921c): the call after the role-count helper's
+    to a function keying "pb-roles-last-"; the expanded byte is still the helper's 6th argument
+    and the toggle the section's 10th.
+  - rtc_panel_text (CallTimer, 0xa2da2d9): same code; the voice panel moved to its own crate
+    (discord-desktop-voice-view/src/voice_panel.rs), which the scan now accepts as the caller.
+  - spotify_auto_pause_poll (SpotifyCrack, 0x11d3e4e0): the future grew, its state byte moved
+    from +0x330 to +0x3f0. New field `spotify_poll_state` (from the poll's `movzx eax, byte ptr
+    [rcx + S]`); the runtime reads the same instruction itself when a symbol map lacks the field.
 - paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
   8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
   ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field
