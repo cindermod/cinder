@@ -687,12 +687,15 @@ def discord_running(phoenix):
 def undo_installer_extras(root):
     """Works through <root>/installer-undo (written by install/install.sh), last line first:
       remove<TAB>path<TAB>marker     delete path if it still contains marker (so it is still ours)
-      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now"""
+      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now
+    A line that fails stays in the file (the rest go), so its backup is not lost with the list;
+    returns those lines."""
     path = os.path.join(root, "installer-undo")
     try:
         lines = open(path).read().splitlines()
     except OSError:
-        return
+        return []
+    failed = []
     for line in reversed(lines):
         parts = line.split("\t")
         try:
@@ -712,24 +715,44 @@ def undo_installer_extras(root):
                     log(f"restored {target}")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
-    os.remove(path)
+            failed.insert(0, line)
+    if failed:
+        with open(path + ".new", "w") as f:
+            f.write("".join(line + "\n" for line in failed))
+        os.replace(path + ".new", path)
+    else:
+        os.remove(path)
+    return failed
 
 
 def uninstall(root, purge, force):
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
-    undo_installer_extras(root)
+    # What could not be undone keeps its line in installer-undo and its backup (the user's own
+    # files the installer moved aside), also with --purge.
+    keep = {"installer-undo", "backup"} if undo_installer_extras(root) else set()
+    if keep:
+        log(f"could not put back everything the installer changed: see {os.path.join(root, 'installer-undo')} "
+            f"(the originals are in {os.path.join(root, 'backup')})")
     remove_desktop(root, desktop_files(conf))
     launcher = launcher_path(conf)
     if os.path.isfile(launcher) and "linux.py --install" in open(launcher).read():
         os.remove(launcher)
         log(f"removed {launcher}")
     if purge:
-        shutil.rmtree(root, ignore_errors=True)
+        if keep:
+            for e in set(os.listdir(root)) - keep:
+                p = os.path.join(root, e)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    os.remove(p)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
         log(f"removed {root} (settings, themes, user plugins, logs)")
     else:
-        for d in ("app", "runtime", "venv", "backup"):
+        for d in {"app", "runtime", "venv", "backup"} - keep:
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)
         for f in ("symbols-cache.json", "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
             try:

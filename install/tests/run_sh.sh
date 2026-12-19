@@ -160,6 +160,24 @@ PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linu
 has linux-tar-fails "Set up Discord's new app failed"
 lacks linux-tar-fails "no Phoenix binary in the package"
 
+# A real (not dry) --uninstall in a made-up home (Linux only): a line of installer-undo that cannot
+# be undone stays in it, with its backup; the ones that worked go. linux.py is a stand-in.
+if [ "$(uname -s)" = Linux ]; then
+   uh="$out/home-real-undo"; ud="$uh/.local/share/cinder"
+   rm -rf "$uh"; mkdir -p "$uh/.local/bin" "$ud/app/patcher" "$ud/backup/bin"
+   printf 'version=0.8.1+old\nmode=replace\n' >"$ud/install.conf"
+   : >"$ud/app/patcher/linux.py"
+   printf '#!/bin/sh\n# cinder-install\n' >"$uh/.local/bin/discord"
+   printf "#!/bin/sh\n# the user's own\n" >"$ud/backup/bin/discord"
+   : >"$uh/not-a-folder"
+   printf 'remove\t%s\tcinder-install\nrestore\t%s\t%s\n' "$uh/.local/bin/discord" "$ud/backup/bin/discord" "$uh/not-a-folder/discord" >"$ud/installer-undo"
+   env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$uh" CINDER_TEST_HOME="$uh" sh "$script" --uninstall --yes >"$out/linux-real-undo.sh.txt" 2>&1
+   if [ ! -e "$uh/.local/bin/discord" ] && [ -f "$ud/backup/bin/discord" ] &&
+      [ "$(cat "$ud/installer-undo" 2>/dev/null)" = "$(printf 'restore\t%s\t%s' "$ud/backup/bin/discord" "$uh/not-a-folder/discord")" ]; then
+      printf 'ok    %-26s keeps what it could not undo\n' linux-real-undo
+   else printf 'FAIL  %-26s installer-undo or its backup lost, see %s\n' linux-real-undo "$out/linux-real-undo.sh.txt"; fail=$((fail + 1)); fi
+fi
+
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
