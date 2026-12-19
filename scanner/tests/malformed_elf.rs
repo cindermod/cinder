@@ -24,6 +24,7 @@ const S_TEXT: usize = 1;
 const S_RODATA: usize = 2;
 const S_EH_HDR: usize = 3;
 const S_RELA: usize = 5;
+const S_GOT: usize = 6;
 
 struct F(Vec<u8>);
 
@@ -120,6 +121,7 @@ fn probe(name: &str, bytes: &[u8]) -> Outcome {
         let funcs = img.funcs().map(|f| f.clone());
         img.rip_index();
         img.got_calls();
+        img.got_index();
         img.strings("hello");
         img.read(img.text.0, 16);
         let found = finders::scan(&img, None, true, &mut |_| {});
@@ -334,4 +336,83 @@ fn a_site_past_4_gib_has_no_got_target() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(img.got_target(TEXT as u64 + 8), Some(TEXT as u64));
     assert_eq!(img.got_target((1 << 32) + TEXT as u64 + 8), None);
+}
+
+/// The GOT index keeps a slot as its offset in .got (and the op) in 32 bits, and counts the slots
+/// in a table sized by .got: a .got outside the image or of 2 GiB or more is an error, and one
+/// that is large or not in the file's data still gives the GOT call, without a table of its size.
+#[test]
+fn a_bad_or_huge_got_is_an_error_or_indexed_by_the_slots_used() {
+    const G2: u64 = 1 << 31;
+    let mut bad = Vec::new();
+    let cases: Vec<(&str, Box<dyn Fn(&mut F)>, &str)> = vec![
+        ("got-past-the-image", Box::new(|f| f.sh(S_GOT, 32, 1 << 32)), ".got"),
+        ("got-near-the-top-of-the-address-space", Box::new(|f| f.sh(S_GOT, 16, u64::MAX - 8)), ".got"),
+        // an image of 4 GiB (bss past the file) holding a .got of 2 GiB
+        ("got-of-2-gib", Box::new(|f| { f.ph(0, 40, 1 << 32); f.sh(S_GOT, 32, G2); }), "2 GiB"),
+    ];
+    for (name, m, want) in &cases {
+        let mut f = F::valid();
+        m(&mut f);
+        expect_err(&mut bad, name, &f.0, want);
+    }
+    // A .got just under 2 GiB, in bss past the file's data but for its first slot, and one that
+    // runs past the end of the segment's file data: the call is found, through the slots used.
+    let cases: Vec<(&str, Box<dyn Fn(&mut F)>)> = vec![
+        ("got-just-under-2-gib", Box::new(|f| { f.ph(0, 40, G2 + 0x1000); f.sh(S_GOT, 32, G2 - 8); })),
+        ("got-past-the-file-data", Box::new(|f| { f.ph(0, 40, END as u64 + 0x1000); f.sh(S_GOT, 32, 0x800); })),
+    ];
+    for (name, m) in &cases {
+        let mut f = F::valid();
+        m(&mut f);
+        match probe(name, &f.0) {
+            Outcome::Ok => {}
+            other => { bad.push(format!("{name}: {other:?}")); continue; }
+        }
+        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-{name}-open", std::process::id()));
+        std::fs::write(&path, &f.0).unwrap();
+        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
+        let _ = std::fs::remove_file(&path);
+        if img.got_target(TEXT as u64 + 8) != Some(TEXT as u64) { bad.push(format!("{name}: no GOT target")); }
+        if img.got_index().sites(0x15, TEXT as u64) != [TEXT as u32 + 8] { bad.push(format!("{name}: {:?}", img.got_index().sites(0x15, TEXT as u64))); }
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+/// got_index gives the same groups whether it counts the slots in a table with a place for each
+/// (a small .got) or by the slots used (a .got over 8 MiB): calls and jumps through four slots,
+/// two of which hold the same target.
+#[test]
+fn got_index_is_the_same_for_a_small_and_a_huge_got() {
+    let t = TEXT as u64;
+    let slot = |k: usize| GOT + 8 * k;
+    // (site, op, slot); the function's own call at TEXT + 8 goes through slot 0
+    let calls = [(0x110, 0x15, 1), (0x116, 0x25, 0), (0x11c, 0x15, 2), (0x122, 0x15, 1), (0x128, 0x25, 3), (0x12e, 0x15, 0), (0x134, 0x15, 3)];
+    let groups = |got_size: u64, memsz: u64| {
+        let mut f = F::valid();
+        for &(site, op, k) in &calls {
+            f.0[site] = 0xff;
+            f.0[site + 1] = op;
+            f.i32(site + 2, (slot(k) - (site + 6)) as i32);
+        }
+        // slot 0 is the relocation's (TEXT); slot 2 holds the same target
+        for (k, v) in [(1, t + 0x10), (2, t), (3, t + 0x20)] { f.u64(slot(k), v); }
+        f.ph(0, 40, memsz);
+        f.sh(S_GOT, 32, got_size);
+        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-got-{got_size}", std::process::id()));
+        std::fs::write(&path, &f.0).unwrap();
+        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut v = Vec::new();
+        for op in [0x15, 0x25] {
+            for tgt in [t, t + 0x10, t + 0x20] { v.push((op, tgt, img.got_index().sites(op, tgt).to_vec())); }
+        }
+        v
+    };
+    let small = groups(0x20, END as u64);
+    assert_eq!(small, vec![
+        (0x15, t, vec![0x108, 0x11c, 0x12e]), (0x15, t + 0x10, vec![0x110, 0x122]), (0x15, t + 0x20, vec![0x134]),
+        (0x25, t, vec![0x116]), (0x25, t + 0x10, vec![]), (0x25, t + 0x20, vec![0x128]),
+    ]);
+    assert_eq!(groups((1 << 31) - 8, (1 << 31) + 0x1000), small);
 }

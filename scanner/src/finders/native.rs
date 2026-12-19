@@ -250,10 +250,15 @@ pub const PARTS: &[(&str, fn(&Scan))] = &[
 /// `_linux_native_find(img, cache)`.
 fn search(s: &Scan) -> R<Native> {
     let mut o = Out::new();
-    for part in [part_flex, part_div, part_gap, part_spacing, part_kids, part_switch, part_switch_setters, part_row,
-                 part_button, part_select] {
+    for part in [part_flex, part_div, part_gap, part_spacing, part_kids, part_switch, part_switch_setters, part_row] {
         o.extend(&*part(s)?);
     }
+    // A tie in the Button's style fields is noted here, once the search gets to the Button: the
+    // part may have run early, while a part before it misses.
+    let (button, tie) = &*part_button(s)?;
+    o.extend(button);
+    if let Some(t) = tie { s.note("fields", t); }
+    o.extend(&*part_select(s)?);
     // Text fields are optional: without them the pages just have no search box or text options.
     let (t, text_error) = &*part_text(s)?;
     o.extend(t);
@@ -522,8 +527,9 @@ fn part_row(s: &Scan) -> R<Arc<Out>> {
     })
 }
 
-/// Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
-fn part_button(s: &Scan) -> R<Arc<Out>> {
+/// Button: into_any names the type (and gives its size); Div::child::<Button> calls it. With the
+/// tie that left the style fields out, if one did, for `search` to note.
+fn part_button(s: &Scan) -> R<Arc<(Out, Option<String>)>> {
     s.memo("_native/button", || {
         let mut o = Out::new();
         let (btn_any, btn_size) = lx_type_into_any(s, "mana_gpui::components::button::Button", "ui_button")?;
@@ -542,10 +548,11 @@ fn part_button(s: &Scan) -> R<Arc<Out>> {
         o.sym("ui_button_new", button_new);
         o.field("ui_button_size", btn_size);
         o.field("ui_button_slot", lx_rc_slot(s, btn_size, "ui_button on_click")?);
-        if let Ok(style) = lx_button_style(s, button_new, btn_size) {
+        let tie = std::cell::Cell::new(None);
+        if let Ok(style) = lx_button_style(s, button_new, btn_size, &tie) {
             for (k, v) in style { o.field(k, v); }
         } // optional: plain buttons
-        Ok(o)
+        Ok((o, tie.take()))
     })
 }
 
@@ -639,8 +646,9 @@ fn part_text(s: &Scan) -> R<Arc<(Out, Option<String>)>> {
 }
 
 /// `_lx_button_style(img, new, size)`: the Button style fields Phoenix's call sites write right
-/// after Button::new (icon u16, scale u8, variant u8).
-fn lx_button_style(s: &Scan, new: u64, size: i64) -> R<Vec<(&'static str, i64)>> {
+/// after Button::new (icon u16, scale u8, variant u8). A tie is also put in `tie`, for the
+/// search to note.
+fn lx_button_style(s: &Scan, new: u64, size: i64, tie: &std::cell::Cell<Option<String>>) -> R<Vec<(&'static str, i64)>> {
     let (mut ffff, mut twos) = (BTreeSet::new(), BTreeSet::new());
     let mut reg: HashMap<String, i64> = HashMap::new();
     let (b, e) = s.func_of(new)?;
@@ -720,7 +728,7 @@ fn lx_button_style(s: &Scan, new: u64, size: i64) -> R<Vec<(&'static str, i64)>>
     }
     // max over sets (Python: hash order on ties): a tie is a miss. The style fields are optional
     // and the caller goes on without them, so the tie is noted (--errors lists it under "fields").
-    let tie = |e: &Miss| s.note("fields", &format!("{} (the button style fields are left out)", e.msg()));
+    let tie = |e: &Miss| tie.set(Some(format!("{} (the button style fields are left out)", e.msg())));
     let icon = max_unique(ffff.iter().copied(), |o| words.get(&o), "ui_button_icon").inspect_err(tie)?;
     // `bytes_[o][1]` inserts an empty Counter for each o in twos (defaultdict)
     for &t in &twos {

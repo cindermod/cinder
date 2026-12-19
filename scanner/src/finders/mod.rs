@@ -251,7 +251,8 @@ const INDEXES: &[(&str, fn(&Scan))] = &[
 pub const MAX_DEFAULT_THREADS: usize = 16;
 
 /// The most threads a scan may be given (--threads, $CINDER_SCAN_THREADS). More only add idle
-/// workers and memory: a full scan has 24 finder chains, and a sweep splits into 64 pieces at most.
+/// workers and memory: a full scan has 24 finder chains, 4 index jobs and 6 native parts, and a
+/// sweep splits into 64 pieces at most.
 pub const MAX_THREADS: usize = 256;
 
 /// How many threads a scan uses: `flag` (--threads) if given, else `env` ($CINDER_SCAN_THREADS;

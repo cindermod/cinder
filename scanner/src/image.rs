@@ -250,6 +250,15 @@ fn i32le(b: &[u8], at: usize) -> i32 { i32::from_le_bytes(b[at..at + 4].try_into
 /// How far an image may reach: RVAs below it fit in a u32.
 const MAX_IMAGE: u64 = 1 << 32;
 
+/// The largest .got the image may have, plus one: a slot's offset in it and the op fit in a u32
+/// (`GotCalls::slots`).
+const MAX_GOT: u64 = 1 << 31;
+
+/// The largest .got whose slots got_index counts in a table with a place for each (two per byte:
+/// 8 bytes of table per .got byte); a larger one is counted by the slots used. Phoenix's .got is
+/// about 3.3 MB.
+const DENSE_GOT: u64 = 1 << 23;
+
 /// `len` bytes at file offset `off`, or an error naming `what` when they run past the end of the
 /// file (or `off + len` overflows).
 fn file_range<'b>(raw: &'b [u8], off: u64, len: u64, what: &dyn Fn() -> String) -> Result<&'b [u8]> {
@@ -355,6 +364,12 @@ impl Elf {
         // no overflow: every section's end was checked above
         let ro_end = [".rodata", ".data.rel.ro", ".got"].iter().filter_map(|n| sections.get(*n)).map(|(a, n)| a + n).max().unwrap();
         let got = sections.get(".got").copied().unwrap_or((0, 0));
+        // got_calls keeps a slot as its offset in .got and the op, in 32 bits: the .got lies in the
+        // image (so its addresses fit too), and is under 2 GiB.
+        if got.0 + got.1 > top {
+            bail!("{path}: .got ({:#x}, {:#x} bytes) runs past the end of the image ({top:#x})", got.0, got.1);
+        }
+        if got.1 >= MAX_GOT { bail!("{path}: .got of {:#x} bytes, 2 GiB or more: cinder-scan keeps GOT slot offsets in 31 bits", got.1); }
         Ok(Elf {
             map, loads, size_of_image: top, sections, text, rodata, rdata: (rodata.0, ro_end - rodata.0), got,
             funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(), got_index: OnceLock::new(), strings: Default::default(), pool: Pool::new(threads),
@@ -411,9 +426,10 @@ impl Elf {
     /// RVAs of every occurrence (overlapping too) of a literal in .rodata. Source paths given the
     /// Windows way ("<crate>/src\\dir\\file.rs") are searched with "/".
     pub fn strings(&self, text: &str) -> Vec<u64> {
-        if let Some(v) = self.strings.lock().unwrap().get(text) { return v.clone(); }
+        // a poisoned lock is used anyway: the map only holds finished answers
+        if let Some(v) = self.strings.lock().unwrap_or_else(|e| e.into_inner()).get(text) { return v.clone(); }
         let out = self.strings_uncached(text);
-        self.strings.lock().unwrap().insert(text.to_string(), out.clone());
+        self.strings.lock().unwrap_or_else(|e| e.into_inner()).insert(text.to_string(), out.clone());
         out
     }
 
@@ -482,7 +498,7 @@ impl Elf {
             let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
                 let mut v = Vec::new();
                 scan3(b, r, Pat3::Rip, |i| {
-                    let site = t0 + i as i64;
+                    let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
                     v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
                 });
                 v
@@ -517,6 +533,7 @@ impl Elf {
                         Some(gb) => u64le(gb, (slot - g0) as usize),
                         None => self.u64_at(slot as u64).unwrap_or(0),
                     } as i64;
+                    // the site is in .text and the slot under 2 GiB into .got (open): both fit
                     if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, ((slot - g0) as u32) << 1 | (b[i + 1] == 0x25) as u32)); }
                 });
                 v
@@ -528,17 +545,28 @@ impl Elf {
 
     /// got_calls grouped by (op, target), each group in site order. A counting sort by slot (a
     /// slot holds one target), the slots then ordered by (op, target); the few targets that two
-    /// slots hold have their sites put back in site order.
+    /// slots hold have their sites put back in site order. The count has a place for each slot
+    /// code of a .got up to DENSE_GOT, else one for each code used: a .got header that claims
+    /// gigabytes then costs no table of that size.
     pub fn got_index(&self) -> &GotIndex {
         self.pool.once(&self.got_index, || {
             let g = self.got_calls();
-            let nb = (self.got.1 as usize + 1) * 2;
+            let codes: Option<Vec<u32>> = (self.got.1 > DENSE_GOT).then(|| {
+                let mut c = g.slots.clone();
+                c.sort_unstable();
+                c.dedup();
+                c
+            });
+            // a slot code's place in the tables, and the code at a place
+            let place = |k: u32| match &codes { None => k as usize, Some(c) => c.partition_point(|&x| x < k) };
+            let code = |p: usize| match &codes { None => p as u32, Some(c) => c[p] };
+            let nb = codes.as_ref().map_or((self.got.1 as usize + 1) * 2, Vec::len);
             let mut count = vec![0u32; nb];
-            for &k in &g.slots { count[k as usize] += 1; }
+            for &k in &g.slots { count[place(k)] += 1; }
             // the slots used, by (op, target), then slot: their sites' places in `sites`
             let mut used: Vec<(u64, u32)> = Vec::new();
-            for (k, &n) in count.iter().enumerate() {
-                if n > 0 { used.push((self.got_key(k as u32), k as u32)); }
+            for (p, &n) in count.iter().enumerate() {
+                if n > 0 { used.push((self.got_key(code(p)), code(p))); }
             }
             used.sort_unstable();
             let (mut keys, mut starts) = (Vec::new(), Vec::new());
@@ -546,14 +574,14 @@ impl Elf {
             let mut pos = 0u32;
             for &(key, k) in &used {
                 if keys.last() != Some(&key) { keys.push(key); starts.push(pos); }
-                at[k as usize] = pos;
-                pos += count[k as usize];
+                at[place(k)] = pos;
+                pos += count[place(k)];
             }
             starts.push(pos);
             drop(count);
             let mut sites = vec![0u32; g.sites.len()];
             for (&site, &k) in g.sites.iter().zip(&g.slots) {
-                let p = &mut at[k as usize];
+                let p = &mut at[place(k)];
                 sites[*p as usize] = site;
                 *p += 1;
             }
@@ -585,7 +613,8 @@ impl Elf {
     }
 
     /// The test got_calls makes at each position, made at `site` alone (disasm asks it of every
-    /// instruction it decodes, so it reads the bytes, not the millions of got_calls).
+    /// instruction it decodes, so it reads the bytes, not the millions of got_calls). A site past
+    /// 4 GiB is past .text, so it has none.
     pub fn got_target(&self, site: u64) -> Option<u64> {
         let b = self.text_bytes();
         let (t0, tn) = (self.text.0, self.text.1);
