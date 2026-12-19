@@ -19,8 +19,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 
 namespace {
 

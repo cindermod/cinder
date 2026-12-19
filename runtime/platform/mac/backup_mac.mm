@@ -11,7 +11,7 @@
 #include <mutex>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 void native_page_request_redraw();
 

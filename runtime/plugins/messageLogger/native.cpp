@@ -9,7 +9,7 @@
 #include "core/gateway.h"
 #include "plugins/messageLogger/logger.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

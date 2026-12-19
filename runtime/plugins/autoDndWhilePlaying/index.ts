@@ -194,6 +194,13 @@ export default definePlugin({
     },
 
     stop() {
+        // The status this plugin changed goes back (as when the game stops): with savedStatus kept,
+        // the next start's first status update would only forget it.
+        if (savedStatus) {
+            logger.info(`stopped: ${lastStatus} -> ${savedStatus}`);
+            void setStatus(savedStatus);
+            savedStatus = null;
+        }
         clearTimeout(timer);
         timer = null;
         playing = false;

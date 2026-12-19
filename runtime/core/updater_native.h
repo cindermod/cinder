@@ -1,0 +1,17 @@
+#pragma once
+// The Updater plugin's natives (core/updater_native.cpp): a window onto the launcher's own
+// self-update (launcher/updater.py, docs/updater.md). No download or install code here: the
+// runtime reads the launcher's state and hands it requests, the launcher does the work.
+#include "quickjs.h"
+
+// updateInfo(): JSON {supported, installed, build, pagesReady, mode, state: <update.json>}.
+JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// updateRequest(action): "check" | "install" | "restart" into update-request.json for the sign-in
+// watcher (started if it is not running). False when it could not be written or not installed.
+JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// updateSetMode(mode): launcher.json "updates" = "auto" | "notify" | "off". False on failure.
+JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// updateQuit(): closes Discord (settings flushed first) so the watcher installs a staged release and
+// starts Discord again. Only when update.json says a release is staged and the request is in;
+// returns false otherwise (and then Discord stays open).
+JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

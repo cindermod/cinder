@@ -21,7 +21,7 @@ import { ChannelStore, GuildStore } from "cinder/stores";
 import { sendMessage } from "@utils/discord";
 
 const C = globalThis.__cinder;
-const commands = C.commands ??= new Map();   // name -> { command, plugin }
+const commands = C.commands ??= new Map();   // name -> { command, plugin, owner }
 
 export const OptionalMessageOption = {
     name: "message", displayName: "message", description: "Your message",
@@ -36,7 +36,8 @@ export function generateId() {
 export function registerCommand(command, plugin) {
     if (!command?.name || typeof command.execute !== "function") throw new Error("registerCommand: name and execute required");
     if (commands.has(command.name)) throw new Error(`Command '${command.name}' already exists.`);
-    commands.set(command.name, { command, plugin });
+    // execute() runs under the owner that registered it (js/cinder.js "owners").
+    commands.set(command.name, { command, plugin, owner: C.currentOwner() });
 }
 
 export function unregisterCommand(name) {
@@ -149,7 +150,7 @@ C.runCommand = (text, channelId) => {
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
-    Promise.resolve().then(async () => {
+    C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         const args = parseArgs(command, rest);
         const r = await command.execute(args, ctx);
         // As Discord does: only text commands (/shrug style) send what they return.
@@ -160,6 +161,6 @@ C.runCommand = (text, channelId) => {
         const reason = err instanceof Error ? err.stack || err.message : String(err);
         console.error(msg, err);
         sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
-    });
+    }));
     return true;
 };

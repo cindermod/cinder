@@ -14,7 +14,7 @@
 //
 // The key's flag and channel id and the update's "changed" byte come from fields.py (dm_key_flag,
 // dm_key_channel, dm_update_changed; the same on 2.0.101652, where dm_sort_key is 0xdae0310 and
-// dm_order_rebuild 0xb98c850).
+// dm_order_rebuild 0xb98c850, and on 2.0.101989: update 0xbe12da0, rebuild 0xbe13ef0, key 0xccf9fc0).
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -27,8 +27,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 
 namespace {
 

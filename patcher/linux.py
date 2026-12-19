@@ -10,6 +10,8 @@ touches Discord's access gate. install/install.sh (the one-line installer) can d
 from Discord into a folder of its own first, then runs this script with --phoenix and --runtime.
 What install.sh adds besides (a `discord` command, a Cinder menu entry) is listed in
 <data>/installer-undo, which --uninstall works through, so `cinder --uninstall` puts it back too.
+For such an install (<data>/install.sh saved, no checkout in linux.json) `cinder --uninstall` and
+`cinder --update` hand off to that install.sh, which also knows the Phoenix it downloaded.
 
 Install (from a checkout, after runtime/build.sh; ../install-linux.sh does both):
   python3 linux.py --install [--phoenix PATH] [--dev]
@@ -34,16 +36,25 @@ execs Discord right away when nothing changed. After a Discord update it scans t
 (phxpatch; a couple of minutes, with a notification) and caches the result per binary hash.
 
 PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or any executable in
-it. Without it: $CINDER_PHOENIX, then the install chosen last time, then a search of the usual
-places (~/Applications, ~/.local/share, ~/.local/opt, ~/opt, /opt, ~/Downloads, ~). When the chosen
-install is gone (moved or replaced), the launcher finds it again and rewrites itself.
+it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the folder install.sh
+downloads Phoenix to, then a search of the usual places (~/Applications, ~/.local/share, ~/.local/opt,
+~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
+chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
+import argparse, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-SCAN_PACKAGES = ["numpy", "capstone", "pefile", "pyelftools"]
-SCAN_IMPORTS = "import numpy, capstone, pefile, elftools"
+sys.path.insert(0, HERE)
+import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
+from buildinfo import sha256_file  # noqa: E402
+# The scanner's packages: requirements-scan.txt, next to this file (copy_app and the release bundle
+# copy it along). Its names, without version specifiers, are also the modules checked for.
+SCAN_REQUIREMENTS = os.path.join(HERE, "requirements-scan.txt")
+with open(SCAN_REQUIREMENTS) as _f:
+    SCAN_PACKAGES = [re.split(r"[<>=!~;\[ ]", line.strip(), maxsplit=1)[0] for line in _f
+                     if line.strip() and not line.lstrip().startswith(("#", "-"))]
+SCAN_IMPORTS = "import " + ", ".join(SCAN_PACKAGES)
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
@@ -61,6 +72,11 @@ def data_dir():
 
 def apps_dir():
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
+
+
+def config_dir():
+    """Where xdg-mime keeps mimeapps.list."""
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 
 
 def app_dir(root):
@@ -144,33 +160,49 @@ def phoenix_binary(path):
 
 
 def find_phoenix():
-    """Phoenix installs in the usual places (two levels deep), newest first."""
+    """Phoenix installs in the usual places (two levels deep), newest first: by the binary's mtime
+    in whole seconds, ties by path (bytewise), each once (by its real path). install.sh
+    linux_phoenix_search orders them the same way."""
     home = os.path.expanduser("~")
     bases = [os.path.join(home, d) for d in ("Applications", ".local/share", ".local/opt", "opt", "Downloads")]
     bases += ["/opt", home]
-    found = set()
+    found = {}
     for b in bases:
         for pkg in glob.glob(os.path.join(glob.escape(b), "*", "discord-packaging.json")) + \
                    glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json")):
             exe = phoenix_binary(os.path.dirname(pkg))
-            if exe:
-                found.add(exe)
-    return sorted(found, key=lambda p: os.path.getmtime(p), reverse=True)
+            if exe and exe not in found:
+                try:
+                    found[exe] = int(os.stat(exe).st_mtime)
+                except OSError:
+                    pass
+    return sorted(found, key=lambda p: (-found[p], p))
+
+
+def existing_phoenix(path):
+    """phoenix_binary of a path that exists, else None (install.sh linux_phoenix_binary too)."""
+    return phoenix_binary(path) if path and os.path.exists(os.path.expanduser(path)) else None
 
 
 def choose_phoenix(arg, root):
-    """(binary, how): --phoenix, $CINDER_PHOENIX, the last install (linux.json), then a search."""
+    """(binary, how), in the order install.sh find_phoenix takes too: --phoenix, $CINDER_PHOENIX, the
+    last install (linux.json, then the one-line installer's install.conf), the folder the one-line
+    installer downloads Phoenix to (install.conf phoenix_owned, else ~/.local/opt/cinder-phoenix),
+    then a search (find_phoenix: the newest)."""
     for cand, how in ((arg, "--phoenix"), (os.environ.get("CINDER_PHOENIX"), "$CINDER_PHOENIX")):
         if cand:
-            exe = phoenix_binary(cand)
+            exe = existing_phoenix(cand)
             if not exe:
                 sys.exit(f"cinder: no Phoenix executable in {cand} ({how})")
             return exe, how
-    last = load_conf(root).get("phoenix")
-    if last:
-        exe = phoenix_binary(last)
+    installer = install_conf(root)
+    for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
+        exe = existing_phoenix(last)
         if exe:
             return exe, "last install"
+    exe = existing_phoenix(installer.get("phoenix_owned") or os.path.expanduser("~/.local/opt/cinder-phoenix"))
+    if exe:
+        return exe, "the installer's download"
     found = find_phoenix()
     if not found:
         sys.exit("cinder: no Phoenix install found (looked in ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
@@ -225,16 +257,27 @@ def distro():
     return info.get("ID", ""), info.get("ID_LIKE", "").split()
 
 
-# What to install per package manager: feature -> package (None: the program comes with the base).
+# What to install per package manager: feature -> package (None: the program comes with the base;
+# python's venv module comes with python3 except on Debian/Ubuntu). install/install.sh (pkg_names,
+# pkg_cmd: python, venv, tar, dialog, brotli) and install-linux.sh (pkgs_for: the build's cxx, node,
+# npm, python, venv, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
 PKGS = {
-    "apt":    {"venv": "python3-venv", "notify": "libnotify-bin", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl4"},
-    "pacman": {"venv": None, "notify": "libnotify", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "curl"},
-    "dnf":    {"venv": None, "notify": "libnotify", "wayland-clip": "wl-clipboard", "x11-clip": "xclip",
-               "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl"},
-    "zypper": {"venv": "python3-virtualenv", "notify": "libnotify-tools", "wayland-clip": "wl-clipboard",
-               "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils", "curl": "libcurl4"},
+    "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-bin",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl4"},
+    "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "curl"},
+    "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl"},
+    "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-tools",
+               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "curl": "libcurl4"},
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
                "zypper": "sudo zypper install"}
@@ -269,33 +312,57 @@ def ensure_scan_python(root):
             hint = install_hint(["venv"])
             sys.exit("cinder: could not create a Python venv" + (f"; install it with: {hint}" if hint else ""))
     if subprocess.call([py, "-c", SCAN_IMPORTS], stderr=subprocess.DEVNULL) != 0:
-        if subprocess.call([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + SCAN_PACKAGES) != 0:
+        if subprocess.call([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", SCAN_REQUIREMENTS]) != 0:
             sys.exit(f"cinder: installing {' '.join(SCAN_PACKAGES)} into {venv} failed (needs internet once)")
     return py
 
 
 # ------------------------------------------------------------------ the symbol map
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+
+HASH_CACHE = "phoenix-hash.json"
+
+
+def phoenix_sha256(path, root):
+    """sha256 of the Phoenix binary, reused from <root>/phoenix-hash.json while the file keeps the
+    same size, mtime and inode (what the launcher's stamp trusts too): hashing ~460 MB takes 1-2 s,
+    which made every `cinder --status` slow."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return sha256_file(path)   # raises as before for a missing file
+    key = [os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ino]
+    cache = os.path.join(root, HASH_CACHE)
+    try:
+        with open(cache) as f:
+            saved = json.load(f)
+        if saved.get("stat") == key and isinstance(saved.get("sha256"), str):
+            return saved["sha256"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    sha = sha256_file(path)
+    try:
+        os.makedirs(root, exist_ok=True)
+        with open(cache + ".new", "w") as f:
+            json.dump({"stat": key, "sha256": sha}, f)
+        os.replace(cache + ".new", cache)
+    except OSError:
+        pass
+    return sha
 
 
 def patcher_hash():
     """Every patcher module: a finder change anywhere rescans."""
-    h = hashlib.sha256()
-    for path in sorted(glob.glob(os.path.join(HERE, "*.py"))):
-        with open(path, "rb") as f:
-            h.update(os.path.basename(path).encode() + b"\0" + f.read())
-    return h.hexdigest()
+    # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
+    # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
+    # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
+    # install once for nothing.
+    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
 
 
 def symbol_map(phoenix, cache_path, rescan=False):
     """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
-    exe_sha = sha256_file(phoenix)
+    exe_sha = phoenix_sha256(phoenix, os.path.dirname(os.path.abspath(cache_path)))
     try:
         cache = json.load(open(cache_path))
     except (OSError, ValueError):
@@ -324,7 +391,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
-    import phxpatch   # numpy, capstone, pyelftools: only needed for a scan
+    import phxpatch   # requirements-scan.txt's packages: only needed for a scan
     log(f"scanning {phoenix} (once per Discord update)...")
     notify("Cinder is getting ready", "Discord was updated: Cinder is adapting to the new version. "
            "This takes a couple of minutes, once per update.")
@@ -386,6 +453,25 @@ def runtime_load_problem(so):
     return "; ".join(list(dict.fromkeys(bad))[:3]) or None
 
 
+def write_preload(rt, so):
+    """<rt>/preload: what the launcher puts before libcinder.so in LD_PRELOAD. A runtime built with
+    CINDER_SANITIZE=address needs libasan (it is in its NEEDED list); ASan stops the process unless
+    its runtime is the first library loaded. ldd gives its path; for a plain build the file goes."""
+    path = os.path.join(rt, "preload")
+    try:
+        out = subprocess.run(["ldd", so], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", out, re.M)
+    if m:
+        with open(path + ".new", "w") as f:
+            f.write(m.group(1) + ":\n")
+        os.replace(path + ".new", path)
+        log(f"the runtime is built with AddressSanitizer: {m.group(1)} is preloaded first")
+    elif os.path.exists(path):
+        os.remove(path)
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
     why = runtime_load_problem(runtime)
@@ -408,6 +494,7 @@ def prepare(phoenix, runtime, root, rescan=False):
     so = os.path.join(rt, "libcinder.so")
     shutil.copy2(runtime, so + ".new")
     os.replace(so + ".new", so)
+    write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
         json.dump(m, f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
@@ -421,11 +508,11 @@ def prepare(phoenix, runtime, root, rescan=False):
 
 LAUNCHER = """#!/bin/sh
 # Discord (Phoenix) with Cinder {version}. Written by `linux.py --install`{mode}; `cinder --help`.
-data={data!r}
-py={python!r}
-cli={cli!r}
-bin={phoenix!r}
-so={runtime!r}
+data={data}
+py={python}
+cli={cli}
+bin={phoenix}
+so={runtime}
 rt="$data/runtime"
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
@@ -454,7 +541,11 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
          exit 1 ;;
    esac
 fi
-CINDER_DATA_DIR="$data" LD_PRELOAD="$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id!r} \\
+# A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
+# the scan above, which rewrites it).
+pre=
+[ -f "$rt/preload" ] && read -r pre <"$rt/preload"
+CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    exec "$bin" "$@"
 """
 
@@ -521,7 +612,7 @@ def copy_app(root, runtime):
     new = app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(os.path.join(new, "patcher"))
-    for path in glob.glob(os.path.join(HERE, "*.py")):
+    for path in glob.glob(os.path.join(HERE, "*.py")) + [SCAN_REQUIREMENTS]:
         shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     with open(os.path.join(new, "VERSION"), "w") as f:
@@ -538,9 +629,12 @@ def copy_app(root, runtime):
 def write_launcher(conf, root):
     launcher = launcher_path(conf)
     os.makedirs(os.path.dirname(launcher), exist_ok=True)
+    # shlex.quote, not repr: Python's quoting is not the shell's (a path with a quote or a `$` would
+    # be cut or run).
+    q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
-                           data=root, python=conf["python"], cli=conf["cli"], phoenix=conf["phoenix"],
-                           runtime=conf["runtime"], relocated=EXIT_RELOCATED, desktop_id=desktop_id(conf))
+                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
+                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)
@@ -608,6 +702,9 @@ def write_desktop(root, launcher, conf):
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
+        # xdg-mime (xdg-utils 1.2.1) writes mimeapps.list.new in the config folder and moves it over
+        # mimeapps.list; with no such folder yet it sets nothing and leaves an empty .new behind.
+        os.makedirs(config_dir(), exist_ok=True)
         subprocess.call(["xdg-mime", "default", names[1], "x-scheme-handler/discord"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -627,6 +724,14 @@ def install(a, root):
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
     if os.path.isfile(os.path.join(REPO, "install-linux.sh")):
         conf["source"] = REPO   # for `cinder --update`
+        # A checkout install takes over from the one-line installer (install.sh): its saved copy
+        # would make the launcher check for a release at the next Discord or runtime change (and
+        # install it over this one), and its pause would keep Cinder off. install.conf stays: it is
+        # the only record of a Phoenix that script downloaded (its --uninstall offers to remove it).
+        # They go once this install is saved (below): an install that fails before leaves them.
+    else:
+        # From a release bundle (install.sh): `cinder --update` goes to install.sh, not a checkout.
+        conf.pop("source", None)
     if a.dev:
         conf.update({"runtime": runtime, "cli": os.path.abspath(__file__), "version": git_version(REPO) + " (dev)"})
     else:
@@ -635,6 +740,11 @@ def install(a, root):
                      "version": open(os.path.join(app, "VERSION")).read().strip()})
     save_conf(root, conf)
     launcher = write_launcher(conf, root)
+    if conf.get("source"):
+        for f in ("install.sh", "paused"):
+            if os.path.isfile(os.path.join(root, f)):
+                os.remove(os.path.join(root, f))
+                log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
     write_desktop(root, launcher, conf)
@@ -664,21 +774,32 @@ def discord_running(phoenix):
 
 def undo_installer_extras(root):
     """Works through <root>/installer-undo (written by install/install.sh), last line first:
-      remove<TAB>path<TAB>marker     delete path if it still contains marker (so it is still ours)
-      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now"""
+      remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker, or a
+                                     link whose own text does (a link to a file with the marker is
+                                     not the installer's, which writes files: it stays)
+      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now
+                                     (a link counts, dangling or not)
+    install.sh undo_extras follows the same rules.
+    A remove that fails fails the restores of its path too (linux_mode writes the restore of the
+    user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
+    would otherwise only be left in backup/ with no line pointing at it.
+    A line that fails stays in the file (the rest go), so its backup is not lost with the list;
+    returns those lines."""
     path = os.path.join(root, "installer-undo")
     try:
         lines = open(path).read().splitlines()
     except OSError:
-        return
+        return []
+    failed, not_removed = [], set()
     for line in reversed(lines):
         parts = line.split("\t")
         try:
             if parts[0] == "remove" and len(parts) == 3:
                 target, marker = parts[1], parts[2]
-                if os.path.islink(target) and marker in os.readlink(target):
-                    os.remove(target)
-                    log(f"removed {target}")
+                if os.path.islink(target):
+                    if marker in os.readlink(target):
+                        os.remove(target)
+                        log(f"removed {target}")
                 elif os.path.isfile(target) and marker in open(target, errors="replace").read():
                     os.remove(target)
                     log(f"removed {target}")
@@ -688,35 +809,95 @@ def undo_installer_extras(root):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     shutil.move(backup, target)
                     log(f"restored {target}")
+            if parts[0] == "restore" and len(parts) == 3 and parts[2] in not_removed:
+                raise OSError(f"{parts[2]} could not be removed, so {parts[1]} cannot go back there")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
-    os.remove(path)
+            failed.insert(0, line)
+            if parts[0] == "remove" and len(parts) == 3:
+                not_removed.add(parts[1])
+    if failed:
+        with open(path + ".new", "w") as f:
+            f.write("".join(line + "\n" for line in failed))
+        os.replace(path + ".new", path)
+    else:
+        os.remove(path)
+    return failed
 
 
 def uninstall(root, purge, force):
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
-    undo_installer_extras(root)
+    # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
+    # (install.conf, the only record of that, would go below with nothing left to find it by).
+    # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
+    one_line = os.path.join(root, "install.sh")
+    if not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
+        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
+                   dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+    owned = owned_phoenix(root)
+    # What could not be undone keeps its line in installer-undo and its backup (the user's own
+    # files the installer moved aside), also with --purge.
+    keep = {"installer-undo", "backup"} if undo_installer_extras(root) else set()
+    if keep:
+        log(f"could not put back everything the installer changed: see {os.path.join(root, 'installer-undo')} "
+            f"(the originals are in {os.path.join(root, 'backup')})")
     remove_desktop(root, desktop_files(conf))
     launcher = launcher_path(conf)
     if os.path.isfile(launcher) and "linux.py --install" in open(launcher).read():
         os.remove(launcher)
         log(f"removed {launcher}")
     if purge:
-        shutil.rmtree(root, ignore_errors=True)
-        log(f"removed {root} (settings, themes, user plugins, logs)")
+        if keep:
+            for e in sorted(set(os.listdir(root)) - keep):
+                p = os.path.join(root, e)
+                try:
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.remove(p)
+                except OSError as err:
+                    log(f"could not remove {p}: {err}")
+            left = sorted(os.listdir(root)) if os.path.isdir(root) else []
+            log(f"removed {root} (settings, themes, user plugins, logs) except {', '.join(left)}" if left else
+                f"removed {root} (settings, themes, user plugins, logs)")
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+            log(f"removed {root} (settings, themes, user plugins, logs)")
     else:
-        for d in ("app", "runtime", "venv", "backup"):
+        for d in {"app", "runtime", "venv", "backup"} - keep:
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)
-        for f in ("symbols-cache.json", "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
+        for f in ("symbols-cache.json", HASH_CACHE, "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
             try:
                 os.remove(os.path.join(root, f))
             except OSError:
                 pass
         log(f"kept your settings, themes and user plugins in {root} (--purge removes them)")
     log("uninstalled; Phoenix itself was never modified")
+    if owned:
+        log(f"the copy of Discord's app the one-line installer downloaded stays in {owned} "
+            "(delete that folder to remove it)")
     return 0
+
+
+def install_conf(root):
+    """install.sh's install.conf (key=value lines; the last of a key counts, as its conf_get reads it)."""
+    conf = {}
+    try:
+        for line in open(os.path.join(root, "install.conf"), errors="replace"):
+            k, sep, v = line.rstrip("\n").partition("=")
+            if sep:
+                conf[k] = v
+    except OSError:
+        pass
+    return conf
+
+
+def owned_phoenix(root):
+    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None."""
+    d = install_conf(root).get("phoenix_owned")
+    return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
 def update(root):
@@ -746,7 +927,7 @@ def status(root):
     ok = os.path.isfile(ph)
     print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
     if ok:
-        ph_hash = sha256_file(ph)
+        ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
@@ -915,7 +1096,7 @@ def main():
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime} (reinstall: install-linux.sh)")
     relocated = False
-    if conf and conf.get("phoenix") != phoenix and how == "search" and conf.get("python"):
+    if conf and conf.get("phoenix") != phoenix and how not in ("--phoenix", "$CINDER_PHOENIX") and conf.get("python"):
         log(f"Phoenix moved: now {phoenix}")
         conf["phoenix"] = phoenix
         save_conf(root, conf)
