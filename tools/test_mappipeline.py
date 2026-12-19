@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tarfile
 import tempfile
@@ -14,7 +15,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import ed25519  # noqa: E402
-from test_patchmap import make_pe, patched_folder, write, HEAD  # noqa: E402
+from test_patchmap import make_elf, make_pe, patched_folder, write, HEAD  # noqa: E402
 
 NAME = "stable-win-x64-2.0.101989.json"
 
@@ -132,7 +133,7 @@ def test_fetch_unpacks_and_builds():
 
 def test_adapter_registry():
     import mapplatforms as mpl
-    assert set(mpl.PLATFORMS) == {"win", "linux", "osx"}
+    assert set(mpl.PLATFORMS) == {"win", "linux", "osx", "android"}
     win = mpl.adapter("win", "x64")
     assert win.name == "win" and win.exe("x") == "Discord.exe"
     assert mpl.PLATFORMS["osx"].exe("x") == "Discord.app/Contents/MacOS/Discord"
@@ -144,6 +145,33 @@ def test_adapter_registry():
         assert why in str(e.value), (platform, arch, str(e.value))
     with pytest.raises(mpl.NotScannable):
         mpl.Platform().scan("stock", "work")
+
+
+def test_android_sections(tmp_path):
+    import mapplatforms as mpl
+    android = mpl.PLATFORMS["android"]
+    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
+        mpl.adapter("android", "arm64")
+    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
+        android.scan("stock", "work")
+    path = tmp_path / android.exe(tmp_path)
+    path.parent.mkdir(parents=True)
+    data = bytearray(make_elf(HEAD))
+    data[5:7] = b"\x01\x01"
+    struct.pack_into("<HHI", data, 16, 3, 183, 1)
+    struct.pack_into("<H", data, 52, 64)
+    path.write_bytes(data)
+    assert android.read_sections(path) == [(0x401000, len(HEAD), 0x1000, len(HEAD))]
+    for offset, value in [(0, 0), (4, 1), (5, 2), (16, 2), (18, 62), (54, 0), (64, 0)]:
+        bad = data.copy()
+        bad[offset] = value
+        path.write_bytes(bad)
+        with pytest.raises(ValueError):
+            android.read_sections(path)
+    for end in (12, 100, len(data) - 1):
+        path.write_bytes(data[:end])
+        with pytest.raises(ValueError):
+            android.read_sections(path)
 
 
 def test_fetch_skips_unscannable_and_survives_failures():
