@@ -20,24 +20,31 @@ export const BadgePosition = { START: 0, END: 1 };
 export const BadgeRarity = { COMMON: 1, RARE: 2, EPIC: 3, MYTHIC: 5 };
 
 const Badges = new Set();
-let installed = false;
+let unhooks = null;   // the http interceptors' removers while any badge is added
 const warned = new Set();
 
 export function addProfileBadge(badge) {
     Badges.add(badge);
-    if (!installed) {
-        installed = true;
-        addHttpInterceptor("response", "GET /users/:id/profile", injectBadges);
-        addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory);
+    if (!unhooks) {
+        unhooks = [
+            addHttpInterceptor("response", "GET /users/:id/profile", injectBadges),
+            addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory)
+        ];
         // The badge editor on your profile ("Customize your badges") lists them too; keep
         // Cinder's ids out of what it saves (display_order, hidden_badges).
         for (const m of ["PATCH", "PUT", "POST"])
-            addHttpInterceptor("request", `${m} /users/@me/badges/settings`, stripDirectoryIds);
+            unhooks.push(addHttpInterceptor("request", `${m} /users/@me/badges/settings`, stripDirectoryIds));
     }
 }
 
 export function removeProfileBadge(badge) {
-    return Badges.delete(badge);
+    const removed = Badges.delete(badge);
+    // The last badge gone: take the interceptors out too, so a plugin that stops leaves none.
+    if (!Badges.size && unhooks) {
+        for (const unhook of unhooks) unhook();
+        unhooks = null;
+    }
+    return removed;
 }
 
 export function _getBadges(args) {
