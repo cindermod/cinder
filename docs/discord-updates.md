@@ -312,7 +312,10 @@ own check before they ship.
   change it (live, 0.35.3). ShowHiddenChannels changes the frame itself as the account of the last
   login (kept in its settings) when the guild's members include it, and otherwise hands that
   guild's hidden channels over from the stores once READY is through (showhiddenchannels_test.mjs
-  covers both). With two accounts signed in, each
+  covers both). Discord sends hidden channels obfuscated (channel flag 1 << 17). With the
+  overwrite alone (0.35.5) they stayed out of Phoenix's list, through READY too, so Phoenix
+  probably leaves obfuscated channels out whatever their overwrites say: ShowHiddenChannels passes
+  them on without the flag (not checked live yet). With two accounts signed in, each
   sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
 ## Discord's own updates
