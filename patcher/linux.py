@@ -375,9 +375,13 @@ def patcher_hash():
     # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
     # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
     # install once for nothing. The scanner's hash joins it: a new cinder-scan rescans.
-    h = buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
+    h = modules_hash()
     scanner = scanner_binary()
     return hashlib.sha256(f"{h}\0{sha256_file(scanner)}".encode()).hexdigest() if scanner else h
+
+
+def modules_hash():
+    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
 
 
 def run_scanner(scanner, phoenix, exe_sha, report):
@@ -501,7 +505,16 @@ def symbol_map(phoenix, cache_path, rescan=False):
     detail = os.path.join(os.path.dirname(os.path.abspath(cache_path)), progress_text.DETAIL_FILE)
     # A reused scan reports the same functions as the scan that made it (the names it looked for,
     # kept in the cache), so the totals match: "found 77 of 83" both times.
-    if hit and hit.get("patcher") == patcher_hash() and "names" in hit and not rescan:
+    # With no scanner that can run (gone from the app folder, or on a noexec mount) the scan of this
+    # build from the same patcher is used rather than nothing: Cinder stays on, and says why.
+    scanner = scanner_binary()
+    runnable = bool(scanner) and os.access(scanner, os.X_OK)
+    fresh = hit and (hit.get("patcher") == patcher_hash()
+                     or not runnable and hit.get("modules") == modules_hash())
+    if fresh and "names" in hit and not rescan:
+        if not runnable:
+            log(f"{SCANNER} is missing or cannot run: using this Discord build's last scan "
+                "(reinstall Cinder to fix it)")
         report = progress_text.ScanReport(detail)
         syms = hit["map"].get("symbols", {})
         names, optional = hit["names"], set(hit.get("optional", []))
@@ -551,7 +564,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
     report.done()
     cache = {k: v for k, v in cache.items() if k != exe_sha}
     cache = dict(list(cache.items())[-2:])
-    cache[exe_sha] = {"patcher": patcher_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
+    cache[exe_sha] = {"patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
                       "seconds": round(time.time() - t0), "names": list(names), "optional": sorted(optional)}
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     tmp = cache_path + ".new"
