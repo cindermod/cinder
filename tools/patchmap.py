@@ -2,7 +2,7 @@
 
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
                                    --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
-    python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
+    python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
     python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 
@@ -229,10 +229,13 @@ def public_key_of(seed):
 def _exe_of(m, exe):
     if exe:
         return exe
+    exes = {"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"}   # buildinfo.CHANNEL_EXES
     for rel in m.get("files", {}):
-        if os.path.basename(rel) == "Discord.exe":
+        if rel in exes:   # the app is at the top of the folder; helpers in modules/ never are
             return rel
-    return "Discord.exe" if m["discord"]["platform"] == "win" else "Discord"
+    if m["discord"]["platform"] != "win":
+        return "Discord"
+    return {"ptb": "DiscordPTB.exe", "canary": "DiscordCanary.exe"}.get(m["discord"].get("channel"), "Discord.exe")
 
 
 def verify(m, install, exe=None):

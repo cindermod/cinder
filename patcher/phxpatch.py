@@ -8384,12 +8384,24 @@ LINUX_OPTIONAL_SYMBOLS = {name for name, _ in LINUX_SYMBOLS
                           if cinder_symbols.is_declared(name) and name not in cinder_symbols.required("l")}
 
 
+# PTB and canary ship the same app under their own exe name (buildinfo.CHANNEL_EXES): the patches
+# and symbols listed for discord.exe are theirs too.
+CHANNEL_APP_EXES = ("discordptb.exe", "discordcanary.exe")
+
+
+def file_key(img):
+    """The file name PATCHES and SYMBOLS list an image under (lowercase; the app is discord.exe)."""
+    import os
+    here = os.path.basename(img.path).lower()
+    return "discord.exe" if here in CHANNEL_APP_EXES else here
+
+
 def symbol_names(img):
     """The symbols symbols(img) looks for, in order."""
     import os
     if img.is_elf:
         return [name for name, _ in LINUX_SYMBOLS]
-    here = os.path.basename(img.path).lower()
+    here = file_key(img)
     return [name for name, _, file in SYMBOLS if file == here]
 
 
@@ -8412,7 +8424,7 @@ def symbols(img, progress=None, found=None):
             except PatchError as err:
                 errors.append((name, str(err)))
         return out, errors
-    here = os.path.basename(img.path).lower()
+    here = file_key(img)
     out, errors, refused = {}, [], set()
     todo = [s for s in SYMBOLS if s[2] == here]
     for i, (name, fn, file) in enumerate(todo):
@@ -8784,7 +8796,7 @@ OPTIONAL_PATCHES = {
 def plan(img, optional=()):
     out, errors = [], []
     import os
-    here = os.path.basename(img.path).lower()
+    here = file_key(img)
     for name, fn, files in PATCHES + [OPTIONAL_PATCHES[o] for o in optional]:
         if here not in files:
             continue
