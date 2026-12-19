@@ -411,7 +411,15 @@ R20 __fastcall build_hook(ARGS20) {
         break;
     case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
-    case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
+    case GUILD_BUILD:                                                                 // (out, cx, guild, ...)
+#if defined(__linux__)
+        // Found by its strings and shape on Linux (2.0.101686, 2.0.101989): no menu unless a3 is a
+        // server id.
+        t_ctx = snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{};
+#else
+        t_ctx = Ctx{"guild-context", a3, 0};
+#endif
+        break;
     }
     bool menu = t_ctx.nav != nullptr;
     R20 r = g_orig[I](PASS20);
@@ -491,6 +499,10 @@ R20 __fastcall finish_a_hook(ARGS20) {
 }
 
 // ---- server menu (0x488-byte records, clicks by id)
+// On Linux (2.0.101686, 2.0.101989) the same: 0x4b0-byte records with the id at +0x1a0, the label at
+// +0x1b8 and the disabled flag at +0x49e; the builder is (out, cx, guild, ...), the record
+// constructor (out, id, len, &label), the finisher (out, &Vec), and the dispatcher gets the id in
+// its fifth and sixth arguments (r8, r9).
 // A record's disabled flag ("Mark As Read" with nothing unread stores !unread there): +0x476 of
 // 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
 // 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the

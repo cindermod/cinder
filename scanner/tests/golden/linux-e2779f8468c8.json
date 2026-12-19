@@ -400,6 +400,26 @@
     "menu_profile_actions_build": {
       "rva": 198590186,
       "head": "554157415641554154534881ecc80600"
+    },
+    "menu_guild_build": {
+      "rva": 271272130,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_guild_finish": {
+      "rva": 271267927,
+      "head": "554157415641554154534881ec480e00"
+    },
+    "menu_guild_click": {
+      "rva": 271268531,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "menu_guild_item_new": {
+      "rva": 339010415,
+      "head": "4156534883ec184989ce4889fb4889e7"
+    },
+    "menu_guild_items_grow": {
+      "rva": 275823424,
+      "head": "50488b37ba01000000b90800000041b8"
     }
   },
   "fields": {

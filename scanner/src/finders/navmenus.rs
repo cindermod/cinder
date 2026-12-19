@@ -31,6 +31,16 @@
 //!   - menu_profile_actions_build(out Vec<item>, user, Option<GuildId> as (tag, id), ...): the
 //!     profile's "..." menu, the one function of user_menu.rs referring to "full_profile_overflow",
 //!     with one caller, pushing with menu_items_grow (it returns its list; nothing finishes it inside).
+//!   - the server menu, built as Windows builds it (0x4b0-byte records, clicks by the record's id):
+//!     menu_guild_build(out, cx, guild, ...), the one function of channel-list-view's guild_menu.rs
+//!     referring to "Leave Server", pushing its records inline with menu_guild_items_grow (a
+//!     grow_one as above) and handing the list to menu_guild_finish(out, &Vec) as the channel
+//!     builder does (the "Move to" submenu's builder, called later, finishes with it too);
+//!     menu_guild_item_new(out, id, len, &label), the one record constructor the builder calls
+//!     (`[out] = -1`, the label's three words from its fourth argument to +0x1b8, the id's
+//!     SmolStr to +0x1a0: where the runtime reads them back), its wrappers (submenu and toggle
+//!     records, which call it) left out; menu_guild_click(cx, ..., id, len, ...), the one function
+//!     referring to both "move-to-folder-" and "guild-notify-", the id in r8/r9 (fifth and sixth).
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -43,6 +53,16 @@ pub struct NavMenus {
     chan: R<Chan>,
     user: R<User>,
     profile: R<u64>,
+    guild: R<Guild>,
+}
+
+#[derive(Clone)]
+pub struct Guild {
+    build: u64,
+    items_grow: u64,
+    finish: u64,
+    item_new: u64,
+    click: u64,
 }
 
 #[derive(Clone)]
@@ -78,6 +98,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_user_build_members" => user()?.members?,
         "menu_user_build_guild" => user()?.guild?,
         "menu_profile_actions_build" => m.profile.clone()?,
+        "menu_guild_build" => m.guild.clone()?.build,
+        "menu_guild_items_grow" => m.guild.clone()?.items_grow,
+        "menu_guild_finish" => m.guild.clone()?.finish,
+        "menu_guild_item_new" => m.guild.clone()?.item_new,
+        "menu_guild_click" => m.guild.clone()?.click,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -217,7 +242,56 @@ fn u64_ctor(s: &Scan, t: u64, size: u64) -> Option<Vec<(String, String)>> {
 fn search(s: &Scan) -> R<NavMenus> {
     let chan = chan_menus(s);
     let profile = profile_actions(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile })
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s) })
+}
+
+const GUILD_MENU_RS: &str = "discord-desktop-channel-list-view/src\\guild_menu.rs";
+
+fn guild_menu(s: &Scan) -> R<Guild> {
+    let here = s.location_funcs_any(&format!("{DESKTOP}{GUILD_MENU_RS}"));
+    let build = builder(s, GUILD_MENU_RS, "Leave Server", "menu_guild_build")?;
+    // The record list it pushes to: one grow_one (and record size), one rsp slot.
+    let p = pushes(s, build)?;
+    if p.is_empty() { miss!("menu_guild_build {build:#x}: no inline record pushes"); }
+    let (items_grow, size) = one(p.iter().map(|&(g, n, _)| (g, n)), "menu_guild_items_grow (the grow_one the server menu pushes with)")?;
+    let vecs: BTreeSet<i64> = p.iter().filter_map(|x| x.2).collect();
+    if vecs.len() != 1 { miss!("menu_guild_build {build:#x}: pushes to {} lists, not 1", vecs.len()); }
+    // The finisher it hands that list to; every caller of it is in guild_menu.rs.
+    let finish = one(vec_moves(s, build, &vecs)?, "menu_guild_finish (what the server menu hands its record list to)")?;
+    let outside: Vec<u64> = s.call_sites(finish).into_iter().filter_map(|c| s.lx_fn(c)).map(|x| x.0).filter(|f| !here.contains(f)).collect();
+    if !outside.is_empty() { miss!("menu_guild_finish {finish:#x}: called outside guild_menu.rs ({outside:x?})"); }
+    // The record constructor.
+    let mut ctors = BTreeSet::new();
+    for t in callees(s, build)? {
+        if record_ctor(s, t, size) { ctors.insert(t); }
+    }
+    let item_new = one(ctors, "menu_guild_item_new (the server menu's record constructor)")?;
+    // The click dispatcher: both id prefixes, in guild_menu.rs, the id from r8/r9.
+    let click = one(&s.string_funcs("move-to-folder-") & &s.string_funcs("guild-notify-"),
+                    "menu_guild_click (the one function using both id prefixes)")?;
+    if !here.contains(&click) { miss!("menu_guild_click {click:#x} is not in guild_menu.rs"); }
+    let head = body(s, click)?;
+    let early = |op: &str| head.iter().take(24).any(|x| x.mnemonic == "mov" && x.op_str.ends_with(op));
+    if !(early(", r8") && early(", r9")) { miss!("menu_guild_click {click:#x} does not take the id from r8 and r9"); }
+    Ok(Guild { build, items_grow, finish, item_new, click })
+}
+
+/// Whether t is the server menu's record constructor for `size`-byte records, (out, id, len,
+/// &label) -> out: keeps rdi and rcx in registers O and L first thing, then `movups xmm0, [L]`;
+/// `movups [O + 0x1b8], xmm0` (the label), `movups [O + 0x1a0], xmm0` (the id), `mov qword ptr
+/// [O], -1`, and returns O; no larger than a record's worth of stores.
+fn record_ctor(s: &Scan, t: u64, size: u64) -> bool {
+    let Some((b, e)) = s.lx_fn(t) else { return false };
+    if b != t || e - b > 0x200 || size < 0x1d0 { return false; }
+    let Ok(ins) = s.disasm(b, e) else { return false };
+    let saved = |src: &str| ins.iter().take(8).find_map(|x| (x.mnemonic == "mov")
+        .then(|| rmatch(&format!(r"^(r\w+), {src}$"), &x.op_str).map(|m| m[1].to_string())).flatten());
+    let (Some(o), Some(l)) = (saved("rdi"), saved("rcx")) else { return false };
+    let has = |mn: &str, op: String| ins.iter().any(|x| x.mnemonic == mn && x.op_str == op);
+    let label = ins.windows(2).any(|w| w[0].mnemonic == "movups" && w[0].op_str == format!("xmm0, xmmword ptr [{l}]")
+        && w[1].mnemonic == "movups" && w[1].op_str == format!("xmmword ptr [{o} + 0x1b8], xmm0"));
+    label && has("movups", format!("xmmword ptr [{o} + 0x1a0], xmm0"))
+        && has("mov", format!("qword ptr [{o}], 0xffffffffffffffff")) && has("mov", format!("rax, {o}"))
 }
 
 fn profile_actions(s: &Scan, chan: &R<Chan>) -> R<u64> {
