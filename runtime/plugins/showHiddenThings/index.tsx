@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ShowHiddenThings (Devs.Dolfies).
  *
  * Vencord lifts the moderator check on Discord's timeout icon in chat. Phoenix draws that icon

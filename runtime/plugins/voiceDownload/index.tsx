@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VoiceDownload (Devs.puv). The download button on the voice player
  * becomes a message menu item that opens the file in the browser, as Vencord does on desktop.
  */

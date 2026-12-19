@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's OpenInApp (Devs.Ven, Devs.surgedevs).
  * Vencord patches Discord's link handler; Cinder sees every link Phoenix opens (onOpenLink) and
  * hands matching ones to the app instead of the browser. Short links (spotify.link, s.team) are

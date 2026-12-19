@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/ServerList.tsx. Elements in the server list: Above renders right below the
 // Home button (where Vencord puts them, above the servers), In at the top of the server icons.
 // On Phoenix they are drawn by Cinder's UI slots (cinder/ui.js, ui/ui_inject.cpp).
