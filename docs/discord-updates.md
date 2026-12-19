@@ -310,6 +310,18 @@ own check before they ship.
   hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
 - macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
   0x2a0 RequestOpts layout.
+- The account panel moved from discord-desktop's ui/user_panel.rs to discord-desktop-workspace's
+  frame_regions/user_panel.rs, as on Linux 2.0.101686: an absolutely placed frame region. A column
+  wrapped around it moved the panel up (about 65 px, leaving channel-list space under it) and drew
+  the accountpanel-above slot over the server list, so the patcher gives this build no
+  ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
+  player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
+  menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+- gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
+  tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
+  whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).
+  Without it the native page logged "deferred not found, zIndex ignored" and hover tooltips stayed
+  off ("no layers").
 
 ## Discord's own updates
 

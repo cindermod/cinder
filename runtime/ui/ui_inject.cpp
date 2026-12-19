@@ -24,6 +24,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
+#include "ui/tooltip.h"
 #include "core/log.h"
 #include "core/settings.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
@@ -106,6 +107,10 @@ struct Site {
     // element is absolutely positioned at the bottom of its parent, context_height tall.
     const char* context = nullptr;
     float context_height = 0;
+    // Hosts the hover tooltips of icons drawn in text (ui/tooltip.cpp): a small marker over the
+    // element's top left, the element itself left in the flow (only where `only` says). One site,
+    // always on screen in the main window.
+    bool tip_host = false;
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -127,7 +132,8 @@ bool rail_home(void* rail, void* ix) {
 
 const Site kSites[] = {
     // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
-    {"rail_item", nullptr, "serverlist-above", &rail_home},
+    // It also hosts the hover tooltips (on every build, always on screen in the main window).
+    {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
     // Not on 2.0.101989 (a frame region): there the slot goes into its cards (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
@@ -143,6 +149,7 @@ int g_footer_site = -1;          // kSites index of settings_footer
 bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
+bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
 thread_local const char* t_site = nullptr;   // the site whose original is running on this thread
 
 template <int I>
@@ -161,8 +168,15 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
+    bool here = !kSites[I].only || kSites[I].only(a1, a2);
+    // Before the slots, so the marker sits over Phoenix's element. The others it builds are counted
+    // for the tooltips' log (a server list that never builds Home leaves them without a host).
+    if (kSites[I].tip_host) {
+        if (here && !g_failed && native_page_ready()) tooltip_host(sret);
+        else if (!here) tooltip_host_skipped();
+    }
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
-    if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
+    if (here) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }
 
@@ -806,6 +820,12 @@ void ui_inject_replace_draft(const std::string& expected, const std::string& tex
 // now, or nullptr: lets a SmolStr filter act only inside one view (TypingTweaks' avatars).
 const char* ui_inject_current_site() { return t_site; }
 
+bool ui_inject_tip_host() {
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].tip_host) return g_hooked[i];
+    return false;
+}
+
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
     return g_draft;
@@ -830,7 +850,7 @@ bool ui_inject_install(uint8_t* exe) {
             g_account_hooked = true;
             vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
         }
-        if (st == MH_OK) on++;
+        if (st == MH_OK) { on++; g_hooked[i] = true; }
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
     int chat = 0;
