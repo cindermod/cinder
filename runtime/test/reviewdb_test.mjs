@@ -16,7 +16,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-reviewdb-"));
 const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, [
-    `export { default as Plugin, getReviews, logout } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
+    `export { default as Plugin, getReviews, logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
     `export { renderAll } from "cinder/ui";`,
 ].join("\n"));
 const alias = { cinder: path.join(R, "js/cinder") };
@@ -30,7 +30,9 @@ await build({
 const stored = new Map();
 const uiSlots = new Map();
 const toasts = [];
-const restCalls = [], logged = [];
+const restCalls = [], logged = [], notices = [];
+let modalsWork = true;
+let rdbMe = { discordID: "1", username: "me", profilePhoto: "", type: 0, lastReviewID: 10, blockedUsers: ["7"], notification: null };
 let authLocation = "";
 const restReply = id => globalThis.__cinderRestDone(id, 200, JSON.stringify({ location: authLocation }), "");
 let now = 1000;
@@ -38,7 +40,8 @@ globalThis.__native = new Proxy({
     now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    modalOpen: () => true,
+    modalOpen: () => modalsWork,
+    noticeShow: (id, text, button) => { notices.push([text, button]); return true; },
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     rest: (id, method, url, body) => { restCalls.push([method, url, body]); setImmediate(() => restReply(id)); return true; },
@@ -63,9 +66,12 @@ globalThis.fetch = async (url, init = {}) => {
     const json = (body, st = 200) => ({ ok: st === 200, status: st, json: async () => body });
     if (u.pathname === "/api/reviewdb/auth")
         return u.searchParams.get("code") === "good" ? json({ token: "rdb-secret-token" }) : json({ message: "Invalid code" }, 400);
+    if (u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET")
+        return json([{ discordID: "7", username: "alice", profilePhoto: "" }]);
     if ((init.method ?? "GET") !== "GET" || u.pathname.endsWith("/votes") || u.pathname === "/api/reviewdb/reports") {
-        writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length), init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
+        writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length) + u.search, init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
         if (u.pathname.endsWith("/votes")) return json({ votes: myVotes });
+        if (u.pathname === "/api/reviewdb/users" && init.method === "POST") return json(rdbMe);
         return json({ message: init.method === "PUT" && u.pathname.endsWith("/reviews") ? "Review added" : "" });
     }
     const id = u.pathname.split("/")[4];
@@ -254,10 +260,75 @@ check("Delete: Vencord's DELETE with the review id", writes[0]?.slice(0, 3), ["D
 close(modal);
 check("the token is never logged or shown", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
 
+// ---- your account: fetched after login; blocks on your profile
+const { logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } = await import(pathToFileURL(bundle).href);
+check("after login: your ReviewDB account fetched", currentRdbUser()?.username, "me");
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("your profile: a blocked author's review tagged, with Unblock", [t().includes("BLOCKED"), t().includes("Unblock")], [true, true]);
+writes.length = 0;
+await click(modal, "Unblock");
+check("Unblock: PATCH /blocks, no confirm (as Vencord)", writes[0]?.slice(0, 3), ["PATCH", "/blocks", { action: "unblock", discordId: "7" }]);
+check("Unblock: tag gone, Block offered", [t().includes("BLOCKED"), t().includes("Block")], [false, true]);
+writes.length = 0;
+await click(modal, "Block");
+check("Block asks first, nothing sent", [t().includes("Block this user?"), writes.length], [true, 0]);
+await click(modal, "Yes");
+check("Block: PATCH /blocks", writes[0]?.slice(0, 3), ["PATCH", "/blocks", { action: "block", discordId: "7" }]);
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("no Block on someone else's profile", t().includes("Block"), false);
+close(modal);
+writes.length = 0;
+check("blocked users list: GET /blocks with the token", [(await fetchBlocks()).map(b => b.username), writes.length], [["alice"], 0]);
+
+// ---- ReviewDB admins may delete any review
+rdbMe = { ...rdbMe, type: 1 };
+await checkAccount();
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("admin: Delete on others' reviews", t().includes("Delete"), true);
+close(modal);
+rdbMe = { ...rdbMe, type: 0 };
+
+// ---- start: new reviews and ReviewDB's notifications
+toasts.length = 0;
+Plugin.settings.store.lastReviewId = 0;
+await checkAccount();
+check("first start: the newest review remembered, no toast", [Plugin.settings.store.lastReviewId, toasts.length], [10, 0]);
+rdbMe = { ...rdbMe, lastReviewID: 12 };
+await checkAccount();
+check("a newer review: You have new reviews", [toasts.at(-1)?.[0], Plugin.settings.store.lastReviewId], ["You have new reviews on your profile!", 12]);
+toasts.length = 0;
+Plugin.settings.store.notifyReviews = false;
+rdbMe = { ...rdbMe, lastReviewID: 13 };
+await checkAccount();
+check("notifyReviews off: no toast", toasts.length, 0);
+Plugin.settings.store.notifyReviews = true;
+
+rdbMe = { ...rdbMe, notification: { id: 99, title: "Banned", content: "You were banned for spam", type: 1 } };
+writes.length = 0;
+await checkAccount();
+modal = slotOf("modal:");
+check("ban notification: a modal with its text, OK and Appeal; marked read",
+    [t().includes("Banned"), t().includes("You were banned for spam"), t().includes("Appeal"), writes.filter(w => w[0] === "PATCH").map(w => w[1])], [true, true, true, ["/notifications?id=99"]]);
+close(modal);
+check("the appeal link carries no token", APPEAL_URL.includes("rdb-secret-token") || APPEAL_URL.includes("token="), false);
+modalsWork = false;
+rdbMe = { ...rdbMe, notification: { id: 100, title: "Warning", content: "Be nice", type: 3 } };
+await checkAccount();
+check("no modals on this build: the notice bar instead", notices.at(-1), ["ReviewDB: Warning: Be nice", "OK"]);
+modalsWork = true;
+rdbMe = { ...rdbMe, notification: null };
+
 // ---- log out
-const { logout } = await import(pathToFileURL(bundle).href);
 logout();
-check("Log out clears the token", Plugin.settings.store.token, "");
+check("the token is never logged or shown (to the end)", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")) || notices.some(x => x[0].includes("rdb-secret-token")), false);
+check("Log out clears the token and your account", [Plugin.settings.store.token, currentRdbUser()], ["", null]);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 modal = slotOf("modal:");

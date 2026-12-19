@@ -16,13 +16,18 @@
  * hidden plugin setting, never logged; Log out clears it. Without a login the plugin is read-only.
  * Confirms are inline (no modal over the modal), so where the reviews modal can't open, neither can
  * writing.
- * Not ported: blocking review authors, the new-review notice and ban notices; the "User Reviews"
- * card in profile popouts (Phoenix's profile is native). Review text is shown as written, without
- * Discord's markdown.
+ * Also as Vencord's: blocking review authors on your profile (a Blocked tag on their reviews, the list
+ * with Unblock in the settings, inline rather than Vencord's modal), "You have new reviews" at start,
+ * and ReviewDB's notifications (a modal, else Cinder's notice bar). Vencord's website and ban-appeal
+ * links carry the token in the URL; here they open without it (log in on the site).
+ * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native). Review and
+ * notification text is shown as written, without Discord's markdown.
  */
 
+import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useState } from "@webpack/common";
 
@@ -64,7 +69,7 @@ export interface UserReviewsData {
 const settings = definePluginSettings({
     notifyReviews: {
         type: OptionType.BOOLEAN,
-        description: "Notify about new reviews on startup (not on Cinder yet)",
+        description: "Notify about new reviews on startup",
         default: true,
     },
     showWarning: {
@@ -87,6 +92,13 @@ const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "ReviewDB login",
         default: "",
+        hidden: true,
+    },
+    // Vencord's private lastReviewId: the newest review of you seen at start.
+    lastReviewId: {
+        type: OptionType.NUMBER,
+        description: "Newest ReviewDB review seen",
+        default: 0,
         hidden: true,
     },
     account: {
@@ -161,6 +173,7 @@ export const loggedIn = () => !!settings.store.token;
 
 export function logout() {
     settings.store.token = "";
+    rdbUser = null;
     showToast("Logged out of ReviewDB", Toasts.Type.SUCCESS);
 }
 
@@ -197,6 +210,7 @@ export async function login(): Promise<boolean> {
         }
         settings.store.token = data.token;
         showToast("Logged in to ReviewDB", Toasts.Type.SUCCESS);
+        await refreshUser();
         return true;
     } finally {
         authorizing = false;
@@ -255,11 +269,84 @@ export async function getReviewVotes(id: string): Promise<{ reviewID: number; is
     return (await rdbRequest(`/users/${id}/reviews/votes`))?.votes ?? [];
 }
 
-// Vencord's utils: who may delete (the profile's owner, the author) or report (not the author).
-// ReviewDB admins are not known here (Vencord reads them from the login's user).
+// ---- your ReviewDB account (Vencord's Auth.user): asked at start and after logging in, kept in
+// memory only.
+export interface ReviewDBUser { discordID: string; username: string; profilePhoto: string; }
+export interface ReviewDBCurrentUser extends ReviewDBUser {
+    type: number;   // -1 banned, 0 normal, 1 admin
+    lastReviewID: number;
+    blockedUsers?: string[];
+    notification: { id: number; title: string; content: string; type: number; } | null;
+}
+let rdbUser: ReviewDBCurrentUser | null = null;
+export const currentRdbUser = () => rdbUser;
+
+export async function refreshUser() {
+    if (!loggedIn()) return (rdbUser = null);
+    return (rdbUser = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" }));
+}
+
+const NotificationBan = 1;
+export const APPEAL_URL = "https://reviewdb.mantikafasi.dev/api/redirect?page=dashboard%2Fappeal";
+
+// Vencord's start(): "You have new reviews" past the last one seen, and ReviewDB's notification
+// (a ban, a warning, news) in a modal, read once shown.
+export async function checkAccount() {
+    const user = await refreshUser();
+    if (!user) return;
+    const s = settings.store;
+    if (s.notifyReviews && s.lastReviewId && s.lastReviewId < user.lastReviewID) {
+        s.lastReviewId = user.lastReviewID;
+        if (user.lastReviewID !== 0) showToast("You have new reviews on your profile!");
+    }
+    if (!s.lastReviewId) s.lastReviewId = user.lastReviewID ?? 0;
+    const n = user.notification;
+    if (n && showNotification(n)) readNotification(n.id);
+}
+
+function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
+    const ban = n.type === NotificationBan;
+    const key = openModal(props => (
+        <Modal {...props} size="sm" title={n.title}>
+            <span style={{ fontSize: 14 }}>{n.content}</span>
+            <div style={{ display: "flex", gap: 8, paddingTop: 12 }}>
+                <Button size="small" onClick={props.onClose}>OK</Button>
+                {ban && <Button size="small" variant="secondary" onClick={() => { open(APPEAL_URL); props.onClose(); }}>Appeal</Button>}
+            </div>
+        </Modal>
+    ));
+    if (hasModalOpen(key)) return true;
+    // No modals on this build: Cinder's notice bar.
+    showNotice(`ReviewDB: ${n.title}: ${n.content}`, ban ? "Appeal" : "OK", ban ? () => open(APPEAL_URL) : () => { });
+    return true;
+}
+
+export const readNotification = (id: number) => rdbRequest(`/notifications?id=${id}`, { method: "PATCH" });
+
+// ---- blocks (Vencord's patchBlock / fetchBlocks): they can't review you any more.
+async function patchBlock(action: "block" | "unblock", discordId: string) {
+    const data = await rdbRequest("/blocks", { method: "PATCH", body: { action, discordId } });
+    if (!data) return false;
+    showToast(`Successfully ${action}ed user`, Toasts.Type.SUCCESS);
+    if (rdbUser) {
+        const list = rdbUser.blockedUsers ?? [];
+        rdbUser.blockedUsers = action === "block" ? [...list, discordId] : list.filter(id => id !== discordId);
+    }
+    return true;
+}
+export const blockUser = (id: string) => patchBlock("block", id);
+export const unblockUser = (id: string) => patchBlock("unblock", id);
+export const fetchBlocks = async () => await rdbRequest<ReviewDBUser[]>("/blocks") ?? [];
+export const isBlocked = (id: string) => rdbUser?.blockedUsers?.includes(id) ?? false;
+
+// Vencord's utils: who may delete (the profile's owner, the author, a ReviewDB admin), block (the
+// profile's owner, not their own) or report (not the author).
 const myId = () => UserStore.getCurrentUser()?.id;
+const UserTypeAdmin = 1;
 export const canDeleteReview = (profileId: string, review: Review) =>
-    review.type !== ReviewType.System && (myId() === profileId || review.sender.discordID === myId());
+    review.type !== ReviewType.System && (myId() === profileId || review.sender.discordID === myId() || rdbUser?.type === UserTypeAdmin);
+export const canBlockReviewAuthor = (profileId: string, review: Review) =>
+    review.type !== ReviewType.System && profileId === myId() && review.sender.discordID !== myId();
 export const canReportReview = (review: Review) => review.type !== ReviewType.System && review.sender.discordID !== myId();
 
 // ---- the login prompt: the explicit confirm, naming the app and what it gets.
@@ -284,11 +371,44 @@ function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?:
     );
 }
 
+// Vencord's Manage Blocked Users, inline: the list from ReviewDB, each with Unblock.
+function BlockedUsers() {
+    const [shown, setShown] = useState(false);
+    const [blocks, setBlocks] = useState<ReviewDBUser[] | null>(null);
+    const [busy, setBusy] = useState(false);
+    if (!shown) return <Button variant="secondary" onClick={() => { setShown(true); fetchBlocks().then(setBlocks); }}>Manage Blocked Users</Button>;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={{ fontWeight: 600, fontSize: 14 }}>Blocked Users</span>
+            {!blocks && <span style={{ color: "var(--text-muted)" }}>Loading...</span>}
+            {blocks?.length === 0 && <span style={{ color: "var(--text-muted)" }}>No blocked users.</span>}
+            {blocks?.map(b => (
+                <div key={b.discordID} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <img src={b.profilePhoto || defaultAvatar(b.discordID)} width={24} height={24} style={{ borderRadius: "50%" }} />
+                    <span style={{ fontSize: 14, flexGrow: 1 }}>{b.username}</span>
+                    <Button size="small" variant="dangerSecondary" disabled={busy} onClick={async () => {
+                        setBusy(true);
+                        if (await unblockUser(b.discordID)) setBlocks(blocks.filter(x => x.discordID !== b.discordID));
+                        setBusy(false);
+                    }}>Unblock</Button>
+                </div>
+            ))}
+        </div>
+    );
+}
+
 function AccountSettings() {
     const [, setTick] = useState(0);
     const [asking, setAsking] = useState(false);
     const refresh = () => setTick(t => t + 1);
-    if (loggedIn()) return <Button onClick={() => { logout(); refresh(); }}>Log out of ReviewDB</Button>;
+    if (loggedIn()) return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8 }}>
+                <Button onClick={() => { logout(); refresh(); }}>Log out of ReviewDB</Button>
+            </div>
+            <BlockedUsers />
+        </div>
+    );
     if (asking) return <AuthorizePrompt onDone={() => { setAsking(false); refresh(); }} onCancel={() => setAsking(false)} />;
     return <Button onClick={() => setAsking(true)}>Log in to ReviewDB</Button>;
 }
@@ -334,6 +454,7 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
     const [showAll, setShowAll] = useState(false);
     const long = review.comment.length > 200 && !showAll;
     const signedIn = loggedIn() && review.type !== ReviewType.System;
+    const [blocked, setBlocked] = useState(isBlocked(review.sender.discordID));
     return (
         <div style={{ display: "flex", gap: 12, paddingTop: 8, paddingBottom: 8 }}>
             {signedIn && <Votes review={review} />}
@@ -345,6 +466,9 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                         <span style={{ background: "var(--brand-500, #5865f2)", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>SYSTEM</span>
                     )}
                     {(review.sender.badges ?? []).map((badge, i) => <img key={i} src={badge.icon} width={18} height={18} />)}
+                    {signedIn && blocked && (
+                        <span style={{ background: "#da373c", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>BLOCKED</span>
+                    )}
                     {!settings.store.hideTimestamps && review.type !== ReviewType.System && (
                         <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{new Date(review.timestamp * 1000).toLocaleDateString()}</span>
                     )}
@@ -357,6 +481,10 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                             <ConfirmAction label="Delete" question="Delete this review?" run={async () => { if (await deleteReview(review.id)) refetch(); }} />
                         )}
                         {canReportReview(review) && <ConfirmAction label="Report" question="Report this review?" run={() => reportReview(review.id)} />}
+                        {canBlockReviewAuthor(profileId, review) && (blocked
+                            ? <span style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={async () => { if (await unblockUser(review.sender.discordID)) setBlocked(false); }}>Unblock</span>
+                            : <ConfirmAction label="Block" question="Block this user? They won't be able to review you again."
+                                run={async () => { if (await blockUser(review.sender.discordID)) setBlocked(true); }} />)}
                     </div>
                 )}
             </div>
@@ -445,6 +573,11 @@ export default definePlugin({
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     settings,
+
+    start() {
+        // As Vencord's, a few seconds after start.
+        setTimeout(() => { if (loggedIn()) checkAccount(); }, 4000);
+    },
 
     contextMenus: {
         "user-context"(children, { user }) {
