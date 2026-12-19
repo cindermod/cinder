@@ -80,12 +80,16 @@ keeps working:
   top of the output folder with `url` set to its bare name, so the folder uploads as release
   assets as is.
 - `beta` (later): a prerelease under a fixed tag, `.../releases/download/beta`.
-- A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays a
-  per-run override; `install.json` `base_url` / `channel` keep what the install chose.
+- A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
+  installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
+  and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
+  no environment variable for the launcher: it runs at sign-in, where none would be set.
 
-Files are fetched relative to the URL the manifest was finally served from (after redirects:
-`latest/download/manifest.json` redirects to `download/v0.15.0/manifest.json`), so a release
-published between reading the manifest and downloading a file cannot mix two releases. GitHub's
+Files are fetched relative to the last URL of the manifest's redirect chain that still ends in
+`/manifest.json`. GitHub sends `latest/download/manifest.json` to
+`download/v0.15.0/manifest.json` and that on to its asset CDN (`release-assets.githubusercontent.com`,
+a signed URL without file names), so the tag URL is the base, not the final one. A release
+published between reading the manifest and downloading a file therefore cannot mix two releases. GitHub's
 REST API is not used (rate limits); only the `releases/.../download/` URLs.
 
 **Blocker for Inimi:** anonymous downloads need a public repository, or a separate public
@@ -105,18 +109,21 @@ tested with a local folder (`CINDER_ALLOW_LOCAL=1`, below).
    manifest's bytes, checked against a public key compiled into the launcher. TLS to GitHub plus
    SHA-256 protects against a broken download and a hostile network, not against someone who can
    publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a
-   key refuses a manifest without a valid signature; one that knows none skips the check).
+   key refuses a manifest without a valid signature; one that knows none skips the check). Until
+   that check exists the default mode is `notify`: a release only goes in when the user asks.
+5. A download never reads more than the manifest's size for the file.
 
 ## States
 
-One state file per install, written atomically (write `.tmp`, rename), read by the launcher, the
-runtime's notice and the Updater page, and by `cinder --status` on Linux:
+One state file per install, written atomically (a temp file of its own, renamed over the old one,
+retried while a scanner holds it, under `update.json.lock`), read by the launcher, the runtime's
+notice and the Updater page, and by `cinder --status` on Linux:
 `<data dir>/update.json` (Windows `%LOCALAPPDATA%\Cinder\update.json`).
 
 ```json
 {
   "schema": 1,
-  "mode": "auto",
+  "mode": "notify",
   "channel": "stable",
   "state": "staged",
   "current": "0.14.0+abc1234",
@@ -126,7 +133,9 @@ runtime's notice and the Updater page, and by `cinder --status` on Linux:
   "notes_url": "https://github.com/InimicalPart/cinder/releases/tag/v0.15.0",
   "checked": "2026-12-19T10:00:00Z",
   "error": null,
-  "last": {"version": "0.15.0", "result": "ok|failed|rolled-back", "why": "...", "at": "..."}
+  "attempts": {"version": "0.15.0", "count": 1},
+  "retry_after": 1797650000,
+  "last": {"version": "0.15.0", "discord": "2.0.7", "result": "ok|retry|rolled-back", "why": "...", "at": "..."}
 }
 ```
 
@@ -137,22 +146,32 @@ runtime's notice and the Updater page, and by `cinder --status` on Linux:
 | `available` | a newer release exists; mode `notify`, or not downloaded yet | notice: "Cinder 0.15.0 is available" with Update / Changelog |
 | `downloading` | files are being fetched and checked | page shows progress |
 | `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice: "Cinder 0.15.0 is ready: it installs when you close Discord" with Restart now |
-| `applying` | the swap and the patch are running | nothing (Discord is closed); the launcher's window if Discord is opened meanwhile |
+| `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed); a Discord started meanwhile starts without Cinder this once, with a note saying why, instead of waiting on a launcher inside `app` |
+| `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | the next watcher round starts the staged copy to finish it; `app` is never missing meanwhile |
 | `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
 
-`last` records the result of the most recent install: `rolled-back` means the new release could
-not patch the installed Discord (or crashed it twice, below) and the previous release is back.
-The release that was rolled back is not tried again until a newer one or a new Discord build
-appears.
+`last` records the result of the most recent install. A failed patch always rolls back; what
+happens next depends on why it failed:
+
+- The new launcher's `--build-only` exits 2: the patcher itself recorded these inputs (Discord,
+  runtime, patcher, settings) as failed. `last.result` is `rolled-back` with `last.discord` the
+  Discord build, and that release is not offered again for that Discord build. A new Discord
+  build (or a newer release) offers it again.
+- Any other failure (exit 1: files in use, out of memory; a patch over 30 minutes is killed; the
+  applier copy dying at once): `last.result` is `retry`, the release stays staged and is tried
+  again after 30 minutes. After 3 tries it is given up like the case above.
 
 **Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`auto` (default: check every 6 hours, download, install when Discord with Cinder is not running),
-`notify` (check and tell, install on request), `off` (never check; `-Update` still works).
+`notify` (default until releases are signed: check every 6 hours and tell, install on request),
+`auto` (check, download, install when Discord with Cinder is not running), `off` (never check;
+`-Update` still works).
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
 page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`),
 which the watcher reads within a few seconds. `restart` means: install now, Discord is about to
 close; the runtime then closes Discord, and the launcher starts it again when the update is done.
+A `restart` or `install` left over when nothing newer is available or staged is dropped at the
+next check, so it cannot keep the watcher busy.
 
 ## Applying an update, and rolling back
 
@@ -172,8 +191,14 @@ The order is fixed, and each step can fail without leaving the user without Disc
    check: it must survive its first 90 seconds (crash detection, below).
 6. **Roll back** when 4 or 5 fails: `app.prev` back into place, its build is still there and
    still current for it, the watcher of the old release is started again, `last.result` is
-   `rolled-back`, and the user is told once (notice or window) that Cinder stays at the old
-   release until a newer one is out.
+   `rolled-back` or `retry` (above), and the user is told once (notice or window). When `app.prev`
+   cannot be renamed back, the new `app` is put back in place (state `rollback-pending`, finished
+   by a later round), and as a last resort `app.prev` is copied: `app` is never left missing, and a
+   watcher is always started at the end, whatever failed.
+7. **Interrupted**: the applier holds `update.lock` and records `applying` (with whether the swap
+   happened) before it swaps. A watcher that finds `applying` or `rollback-pending` with nobody
+   holding the lock (the applier was killed, the power went) starts the staged copy with
+   `--roll-back`, which puts the previous release back and keeps the update staged.
 
 `app.prev` and the previous build are deleted only after the new release has started Discord
 successfully once.
@@ -239,9 +264,12 @@ stock while it has to.
   --build-only`, then starts `app\Cinder.exe --watch` (or rolls back and starts the old one). It
   also updates `install.json` `version`, the Apps & Features `DisplayVersion` and the saved
   `install.ps1`.
-- **Install script**: `-Update` keeps working by hand; when run by the watcher (`-CheckUpdate`) it
-  no longer closes a running Discord: a supported new Discord build with a newer Cinder release
-  only stages the update for the applier.
+- **Install script**: `-Update` keeps working by hand. Run by the watcher (`-CheckUpdate -Gui`)
+  it never installs: it clears `paused` / the pin when a release supports the new Discord build,
+  records the build, and leaves the install to the launcher's updater (which honours the mode and
+  rolls back). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
+  `update.json` and `update-request.json`, and closes an applier running from `updates\`.
+- **Stale stages**: at watcher start, stages no state points at are deleted.
 - **Notify**: the runtime shows the update notice in Discord (below). Outside Discord (stock while
   paused or falling back) the launcher's window is the only message, once per cause.
 
@@ -280,8 +308,10 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Restart now" and "Changelog" buttons, and a toast after an update went in or was
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.
-- The runtime only reads `update.json` and writes `update-request.json`: two small native
-  functions (`__native.updateState()`, `__native.updateRequest(action)`), the rest is a JS plugin.
+- The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
+  in `launcher.json`: small native functions (`__native.updateInfo()`,
+  `__native.updateRequest(action)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
+  rest is a JS plugin.
 
 ## Work plan (one PR each)
 
