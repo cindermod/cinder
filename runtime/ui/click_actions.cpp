@@ -542,6 +542,34 @@ bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t
     }
 }
 
+// A mouse-move listener for hover tooltips (ui/tooltip.cpp): it sees every move in the window and
+// passes on the event, its Div's hitbox and whether that hitbox is hovered. The closure holds no
+// Cinder state (its data is a constant, its code is in this DLL, never unloaded); the handler is a
+// function of tooltip.cpp's, which checks what it reads.
+namespace {
+void (*g_tip_move)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app) = nullptr;
+void __fastcall tip_move(void*, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_tip_move || phase != kPhaseBubble || !ev || !hitbox) return;
+    int h = hovered_guarded(hitbox, window);
+    if (h < 0) return;
+    g_tip_move(ev, (const uint8_t*)hitbox, h, window, app);
+}
+const void* const kTipMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&tip_move, (void*)&tip_move, (void*)&tip_move};
+}  // namespace
+
+bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app)) {
+    if (!g_push || !g_fn[S_HOVERED] || !g_mouse_move_list || !div) return false;
+    g_tip_move = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        g_push(inter + g_mouse_move_list, (void*)(uintptr_t)1, kTipMoveVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // The window position of the last press on a plugin element (false before the first).
 bool click_actions_last_press(float* x, float* y) {
     uint64_t v = g_last_press.load();

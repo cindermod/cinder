@@ -43,6 +43,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "ui/tooltip.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -55,15 +56,19 @@ PaintSvg g_paint = nullptr;
 
 constexpr int kSlots = 240;
 struct Slot {
-    std::string key;    // dedupe: path or svg + colour + size
+    std::string key;    // dedupe: path or svg + colour + size + tip
     std::string path;   // sprite key / asset path (never freed: Phoenix's atlas keeps pointers to it)
     std::string svg;    // markup, empty for one of Phoenix's assets
     float hsla[4];      // a == 0: the text's own colour
     float size;         // wanted size in px (0: fit the line)
+    std::string tip;    // the Tooltip around it ("": none), shown on hover (ui/tooltip.cpp)
 };
 Slot* g_slots[kSlots];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
+// Slots with a tooltip (under g_mu): at most kTipSlots, and never the last kPlainReserve.
+constexpr int kTipSlots = 96, kPlainReserve = 48;
+int g_tip_slots = 0;
 volatile LONG g_errors = 0, g_faults = 0, g_painted = 0, g_img_painted = 0;
 
 void rgb_to_hsla(uint32_t rgba, float out[4]) {
@@ -335,14 +340,27 @@ bool inline_icons_init(uint8_t* exe) {
 bool inline_icons_available() { return g_paint != nullptr; }
 
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size) {
+    return inline_icon_marker_tip(path, svg, rgba, size, std::string());
+}
+
+std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
+                                   const std::string& tip) {
     if (!g_paint || (path.empty() && svg.empty())) return "";
-    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4));
+    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4)) + '\n' + tip;
     int slot = -1;
+    bool tipless = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         int n = g_count.load();
         for (int i = 0; i < n; i++) if (g_slots[i]->key == key) { slot = i; break; }
-        if (slot < 0) {
+        // Each tooltip text takes a slot of its own: a few kept for icons without, and a tip that
+        // would need one of those (or past kTipSlots) goes, the icon is drawn without it.
+        if (slot < 0 && !tip.empty() && (g_tip_slots >= kTipSlots || n >= kSlots - kPlainReserve)) {
+            static bool warned = false;
+            if (!warned) { warned = true; vp_log("inline icons: %d icon tooltips, further icons are drawn without theirs", g_tip_slots); }
+            tipless = true;
+        }
+        if (slot < 0 && !tipless) {
             if (n >= kSlots) {
                 static bool warned = false;
                 if (!warned) { warned = true; vp_log("inline icons: all %d icon slots used, further icons are not drawn", kSlots); }
@@ -356,11 +374,14 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
             if (rgba & 0xff) rgb_to_hsla(rgba, s->hsla);
             else memset(s->hsla, 0, sizeof s->hsla);
             s->size = size;
+            s->tip = tip;
+            if (!tip.empty()) g_tip_slots++;
             g_slots[n] = s;
             g_count.store(n + 1, std::memory_order_release);
             slot = n;
         }
     }
+    if (tipless) return inline_icon_marker_tip(path, svg, rgba, size, std::string());
     uint32_t cp = 0xE0100 + slot;
     char m[10] = {'\xE2', '\x80', '\x83',
                   (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)),
@@ -403,6 +424,7 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
         } else if (InterlockedIncrement(&g_painted) == 1) {
             vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
         }
+        if (!err && !s->tip.empty()) cinder_tooltip_region(draws[i].b, s->tip, window, app);   // hover shows it
     }
 }
 
