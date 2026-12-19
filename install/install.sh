@@ -1022,6 +1022,11 @@ phoenix_offers() {
 find_phoenix() {
    phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign=''
    if [ "$os" = linux ]; then
+      # A --phoenix that names no Phoenix is a mistake to say, not a reason to take another one or
+      # download one (linux.py stops the same way).
+      if [ -n "$phoenix_arg" ] && ! linux_phoenix_binary "$phoenix_arg" >/dev/null; then
+         die "no Phoenix executable in $phoenix_arg (--phoenix): pass the Phoenix folder (the one with discord-packaging.json) or its binary"
+      fi
       for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$prev_phoenix" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
          b=$(linux_phoenix_binary "$cand") || continue
