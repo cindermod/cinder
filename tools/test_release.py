@@ -275,6 +275,8 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         if m:
             page = int(m[1])
             return self._json(200, s["existing"][(page - 1) * 100:page * 100])
+        if self.path == "/repos/o/r":
+            return self._json(200, {"full_name": "o/r", "default_branch": "main"})
         if self.path.startswith("/repos/o/r/git/ref/tags/"):
             return self._json(200 if self.path.endswith("/" + s.get("tag", "")) else 404, {"message": "Not Found"})
         m = re.fullmatch(r"/repos/o/r/releases/assets/(\d+)", self.path)
@@ -470,6 +472,47 @@ def test_draft_refuses_on_github(tmp_path):
             p = "\n".join(release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main"))
         assert "is not on GitHub yet: push it first" in p and TOKEN not in p
         assert "release" not in st
+
+
+def test_default_branch_fetches(tmp_path):
+    root = str(tmp_path)
+    with scratch_repo(root) as (git, first, second):
+        origin = os.path.join(root, "o", "r.git").replace(os.sep, "/")
+        subprocess.run(["git", "clone", "-q", "--bare", release.REPO, origin], check=True, capture_output=True)
+        subprocess.run(["git", "-C", origin, "tag", "v0.8.0", first], check=True, capture_output=True)
+        git("remote", "set-url", "origin", origin)
+        git("update-ref", "-d", "refs/remotes/origin/main")
+        args = types.SimpleNamespace(repo="o/r")
+        with fake_github() as (st, api):
+            assert release.default_branch(release.GitHub("o/r", TOKEN, api=api), args) == "main"
+            assert git("rev-parse", "refs/remotes/origin/main") == second
+            assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
+            assert release.previous_tag() == "v0.8.0"
+            git("remote", "set-url", "origin", "https://github.com/someone/else.git")
+            try:
+                release.default_branch(release.GitHub("o/r", TOKEN, api=api), args)
+                raise AssertionError("no error")
+            except release.GitHubError as e:
+                assert "is not o/r" in str(e)
+
+
+def test_collect_stamps_the_windows_zip(tmp_path):
+    root = str(tmp_path)
+    app = os.path.join(root, "installer", "out", "pyi", "dist", "Cinder")
+    os.makedirs(os.path.join(app, "_internal"))
+    for n, data in (("Cinder.exe", b"MZ"), ("vpcore.dll", b"MZ dll"), ("_internal/x.pyd", b"x")):
+        open(os.path.join(app, n), "wb").write(data)
+    open(os.path.join(root, "installer", "out", "version.txt"), "w").write(BUILT)
+    saved = make_manifest.REPO
+    make_manifest.REPO = root
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert make_manifest.collect(os.path.join(root, "dist")) == [NAMES[0]]
+    finally:
+        make_manifest.REPO = saved
+    z = os.path.join(root, "dist", NAMES[0])
+    assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd"]
+    assert release.embedded_version(z, NAMES[0]) == BUILT
 
 
 def test_token_and_network_errors(tmp_path):

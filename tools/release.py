@@ -505,7 +505,7 @@ def local_problems(plan, args):
                         "tools/version.py's history walk")
     if plan["version"] == "0.0.0":
         problems.append("the version is 0.0.0 (tools/version.py could not read the history)")
-    changes = tree_changes([plan["out"], args.dl_out])
+    changes = tree_changes([plan["out"], args.dl_out, args.dist])   # inputs and outputs, not sources
     if changes is None:
         problems.append("could not run git status, so the tree may not be clean")
     elif changes or plan["dirty"]:

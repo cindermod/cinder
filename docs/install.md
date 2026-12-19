@@ -241,7 +241,8 @@ the draft and the `/dl` upload are published by hand.
    - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor; `--collect` refuses a `libcinder.so` that needs more). Gives `cinder-linux-x86_64.tar.gz`.
 
-   Copy the files into one `dist/` on the Windows machine. A file can also be added as it is with
+   Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
+   a draft needs a clean tree). A file can also be added as it is with
    `--asset PATH`, or renamed on the way with `--asset PATH=NAME`
    (`--asset CinderInstaller.zip=CinderInstaller-macos-arm64.zip`). Only the names in the table under
    [What each system gets today](#what-each-system-gets-today) are taken; release.py reads them from
@@ -250,15 +251,15 @@ the draft and the `/dl` upload are published by hand.
 3. **Dry run** (the default, no network):
 
    ```
-   python tools/release.py --dist dist/ --out rel/ --dl-out dl/
+   python tools/release.py --dist ../rel/dist --out ../rel/dry --dl-out ../rel/dl
    ```
 
    It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
    and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
-   `rel/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
-   `rel/dl/` (make_manifest.py's release folder), `rel/notes.md` (commit titles since the previous
+   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
-   `--dl-out`, a copy of the `/dl` tree in `dl/`, ready for rsync. It never rsyncs anything.
+   `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
@@ -266,13 +267,15 @@ the draft and the `/dl` upload are published by hand.
      installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
      uncommitted changes has to be built again;
    - the notes read well (edit them on the draft if needed);
-   - the `/dl` tree installs: `CINDER_BASE_URL=$PWD/dl sh dl/install.sh --dry-run` (and
-     `dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
+   - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
+     (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
      it with `CINDER_ALLOW_LOCAL=1` (see below).
-5. **Draft**, from a clean tree whose commit is on main (pushed), into a new out folder:
+5. **Draft**, from a clean worktree of main (the everyday checkout has untracked files, which stop a
+   draft), into a new out folder:
 
    ```
-   GITHUB_TOKEN=... python tools/release.py --dist dist/ --out rel2/ --draft
+   git worktree add ../cinder-release origin/main && cd ../cinder-release
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
    The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
@@ -281,7 +284,8 @@ the draft and the `/dl` upload are published by hand.
    before anything is created when:
    - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
      comes from the commit titles), or the version is 0.0.0;
-   - `git status` shows changes or untracked files (the out folders excepted) or cannot run;
+   - `git status` shows changes or untracked files (`--dist`, `--out` and `--dl-out` excepted) or
+     cannot run;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
@@ -298,7 +302,7 @@ the draft and the `/dl` upload are published by hand.
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for
      existing installs until the `/dl` tree is uploaded.
-   - Upload the `/dl` tree: `rsync -av dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
+   - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
