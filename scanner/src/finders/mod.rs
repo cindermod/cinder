@@ -224,11 +224,11 @@ pub fn default_threads() -> usize {
 }
 
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
-/// checking one group. `threads`: how many threads run finder chains; the result does not depend
-/// on it (each finder's result depends only on the image), and progress is reported in symbol
-/// order as the symbols before it finish.
-pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, threads: usize, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
-    crate::image::SWEEP_THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
+/// checking one group. The finder chains run on the image's pool (`Elf::open`'s threads); the
+/// result does not depend on how many (each finder's result depends only on the image), and
+/// progress is reported in symbol order as the symbols before it finish.
+pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
+    let threads = img.pool().threads();
     let s = Scan::new(img);
     let todo: Vec<(&str, &str, Finder)> = SYMBOLS.iter().copied()
         .filter(|(n, _, _)| only.is_none_or(|o| o.iter().any(|x| x == n))).collect();

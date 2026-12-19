@@ -124,7 +124,7 @@ impl<'a> Scan<'a> {
             }
             let v = self.rel32_sweep(opcode, None);
             let n = v.len();
-            Ok(crate::image::sort_by_target(v, self.img.text, n))
+            Ok(crate::image::sort_by_target(self.img.pool(), v, self.img.text, n))
         }).unwrap()
     }
 
@@ -159,7 +159,7 @@ impl<'a> Scan<'a> {
             Some(x) => (x as i64, x as i64 + 1),
             None => (t0, t0 + self.img.text.1 as i64),
         };
-        crate::image::sweep(b.len().saturating_sub(5), |r| {
+        crate::image::sweep(self.img.pool(), b.len().saturating_sub(5), |r| {
             let mut v = Vec::new();
             for i in memchr::memchr_iter(opcode, &b[r.clone()]) {
                 let i = r.start + i;
@@ -194,7 +194,7 @@ impl<'a> Scan<'a> {
             let keep = match target { Some(x) => g.targets[i] as u64 == x, None => self.in_text(g.targets[i] as u64) };
             if g.ops[i] == 0x15 && keep { v.push((g.targets[i] as i64, g.sites[i])); }
         }
-        crate::image::sort_by_target(v, self.img.text, split)
+        crate::image::sort_by_target(self.img.pool(), v, self.img.text, split)
     }
 
     /// `_lx_callers(img, target)`: call sites (rel32 and GOT) of target, in index order.
@@ -275,7 +275,7 @@ impl<'a> Scan<'a> {
                     }
                 }
             }
-            crate::image::par_sort_by_key(&mut v, |e| (e.0, e.1, e.2));
+            crate::image::par_sort_by_key(self.img.pool(), &mut v, |e| (e.0, e.1, e.2));
             Ok(v)
         }).unwrap()
     }
@@ -421,11 +421,12 @@ fn cache<T: Clone>(m: &'static OnceLock<Mutex<HashMap<String, T>>>, key: &str, m
 /// Every lx_scan of this process: (pattern, regex seconds, total seconds, matches), for --profile.
 pub static SCAN_STATS: Mutex<Vec<(String, f64, f64, usize)>> = Mutex::new(Vec::new());
 
-/// `f` over `items` on the scan's threads, the results in item order: exactly
-/// `items.iter().map(f)`, for loops whose items each cost a disassembly. `f` must not depend on
-/// the order items run in (a loop's tally or `?` stays in the caller, over the results in order).
-pub fn par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    crate::image::sweep_by(items.len(), 16, |r| items[r].iter().map(&f).collect())
+/// `f` over `items` on `pool`'s threads (a scan's: `s.img.pool()`), the results in item order:
+/// exactly `items.iter().map(f)`, for loops whose items each cost a disassembly. `f` must not
+/// depend on the order items run in (a loop's tally or `?` stays in the caller, over the results
+/// in order).
+pub fn par_map<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    crate::image::sweep_by(pool, items.len(), 16, |r| items[r].iter().map(&f).collect())
 }
 
 /// A compiled byte regex, Rust syntax, in `(?s-u)` mode (phxpatch: `re.finditer(rb"...", d, re.S)`):
@@ -453,4 +454,24 @@ pub fn rmatch<'t>(pattern: &str, s: &'t str) -> Option<regex::Captures<'t>> {
 /// Python `re.search(pattern, s)`.
 pub fn rsearch<'t>(pattern: &str, s: &'t str) -> Option<regex::Captures<'t>> {
     tre(pattern).captures(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::Pool;
+
+    /// par_map on real threads, at the item counts where a split once ran past the end (305 over
+    /// 19 threads, 1025 over 64) and around them; image::tests checks every split.
+    #[test]
+    fn par_map_is_the_sequential_map() {
+        let f = |x: &u64| x * x + 1;
+        for n in [0, 1, 15, 16, 17, 304, 305, 306, 385, 513, 1025, 4999] {
+            let items: Vec<u64> = (0..n).collect();
+            let want: Vec<u64> = items.iter().map(f).collect();
+            for k in [1, 2, 3, 19, 24, 32, 64] {
+                assert_eq!(par_map(&Pool::new(k), &items, f), want, "n={n} k={k}");
+            }
+        }
+    }
 }

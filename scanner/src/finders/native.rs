@@ -202,7 +202,7 @@ fn search(s: &Scan) -> R<Native> {
     // div(out, &Location): the call right before most Div::flex calls.
     let mut c: Counter<u64> = Counter::new();
     let sites: Vec<u64> = s.lx_callers(flex).into_iter().take(3000).collect();
-    for prev in par_map(&sites, |&site| s.disasm(site - 0x40, site).map(|ins| s.lx_direct(&ins).last().copied())) {
+    for prev in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x40, site).map(|ins| s.lx_direct(&ins).last().copied())) {
         if let Some(p) = prev? { c.add(p); }
     }
     let mc = c.most_common();
@@ -215,7 +215,7 @@ fn search(s: &Scan) -> R<Native> {
     // items_center / gap: style_mut(div) then a store, then the 0x88-byte move.
     let mut ic = Vec::new();
     let fs: Vec<u64> = s.lx_scan(r"\xc6\x80\x79\x02\x00\x00\x04", Some(0x80), None).into_keys().collect();
-    for (&f, ok) in fs.iter().zip(par_map(&fs, |&f| s.lx_body(f, None).map(|b| lx_moves(&b, 0x88)))) {
+    for (&f, ok) in fs.iter().zip(par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|b| lx_moves(&b, 0x88)))) {
         if ok? { ic.push(f); }
     }
     let items_center = lx_most_called(s, ic, "ui_items_center")?;
@@ -225,7 +225,7 @@ fn search(s: &Scan) -> R<Native> {
     };
     let mut gap = Vec::new();
     let fs: Vec<u64> = s.lx_scan(r"\x48\x89.\xb8\x01\x00\x00\x48\x89.\xc0\x01\x00\x00", Some(0x80), None).into_keys().collect();
-    let oks = par_map(&fs, |&f| s.lx_body(f, None).map(|body| s.lx_direct(&body).contains(&style_mut) && lx_moves(&body, 0x88)));
+    let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| s.lx_direct(&body).contains(&style_mut) && lx_moves(&body, 0x88)));
     for (&f, ok) in fs.iter().zip(oks) {
         if ok? { gap.push(f); }
     }
@@ -253,7 +253,7 @@ fn search(s: &Scan) -> R<Native> {
         let calls = s.lx_direct(&ins);
         Ok(calls.iter().position(|&t| t == push).filter(|&i| lx_moves(&ins, 0x88) && i >= 1).map(|i| (fe.0, calls[..i].to_vec())))
     };
-    for r in par_map(&s.lx_callers(push), kid) {
+    for r in par_map(s.img.pool(), &s.lx_callers(push), kid) {
         if let Some((f, v)) = r? {
             match kids.iter_mut().find(|k| k.0 == f) { Some(k) => k.1 = v, None => kids.push((f, v)) }
         }
@@ -284,7 +284,7 @@ fn search(s: &Scan) -> R<Native> {
         Ok((lx_moves(&ins, 0x88) && calls.len() >= 2 && calls[0] == t && calls[1] != push
             && ins.iter().any(|x| x.op_str == "rdi, rbx")).then_some(fe.0))
     };
-    for r in par_map(&pairs, any) {
+    for r in par_map(s.img.pool(), &pairs, any) {
         if let Some(f) = r? { anys.push(f); }
     }
     o.sym("ui_child_any", lx_most_called(s, anys, "ui_child_any")?);
@@ -309,7 +309,7 @@ fn search(s: &Scan) -> R<Native> {
             .map(|x| parse_int(&x.op_str[5..]).unwrap());
         Ok(if let (true, Some(inner)) = (chk, inner) { Some((*f, two - 3, inner)) } else { None })
     };
-    for r in par_map(&cands, switch) {
+    for r in par_map(s.img.pool(), &cands, switch) {
         if let Some(w) = r? { sw.push(w); }
     }
     if sw.is_empty() { miss!("ui_switch_new: not found"); }
@@ -356,7 +356,7 @@ fn search(s: &Scan) -> R<Native> {
         Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size))
             .then_some(fe.0))
     };
-    for r in par_map(&s.lx_callers(div), row) {
+    for r in par_map(s.img.pool(), &s.lx_callers(div), row) {
         if let Some(f) = r? { rows.push(f); }
     }
     o.sym("ui_switch_row", lx_most_called(s, rows, "ui_switch_row")?);
@@ -364,7 +364,7 @@ fn search(s: &Scan) -> R<Native> {
     // Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
     let (btn_any, btn_size) = lx_type_into_any(s, "mana_gpui::components::button::Button", "ui_button")?;
     let mut cb = Vec::new();
-    for r in par_map(&s.lx_callers(btn_any), |&site| small_mover(s, site)) {
+    for r in par_map(s.img.pool(), &s.lx_callers(btn_any), |&site| small_mover(s, site)) {
         if let Some(f) = r? { cb.push(f); }
     }
     o.sym("ui_child_button", lx_most_called(s, cb, "ui_child_button")?);
@@ -400,7 +400,7 @@ fn search(s: &Scan) -> R<Native> {
             && ops.iter().any(|o| o.ends_with("], rdx")) && hi.is_some_and(|h| 0x400 <= h && h < sel_size))
             .then_some(fe.0))
     };
-    for r in par_map(&s.lx_callers(inner_new), select_new) {
+    for r in par_map(s.img.pool(), &s.lx_callers(inner_new), select_new) {
         if let Some(f) = r? { news.push(f); }
     }
     let new = lx_most_called(s, news, "ui_select_new")?;
@@ -444,7 +444,7 @@ fn search(s: &Scan) -> R<Native> {
     pat.extend_from_slice(b"\xff\xff");
     let mut so = Vec::new();
     let fs: Vec<u64> = s.lx_scan(&esc(&pat), Some(0x140), None).into_keys().collect();
-    let oks = par_map(&fs, |&f| s.lx_body(f, None).map(|body| body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x28], xmm0")
+    let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x28], xmm0")
         && body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x40], xmm0")));
     for (&f, ok) in fs.iter().zip(oks) {
         if ok? { so.push(f); }
@@ -564,7 +564,7 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     let (ti_any, ti_size) = lx_type_into_any(s, "leyline::hosted::text_input::TextInput", "ui_text_input")?;
     o.field("ui_text_input_size", ti_size);
     let mut cti = Vec::new();
-    for r in par_map(&s.lx_callers(ti_any), |&site| small_mover(s, site)) {
+    for r in par_map(s.img.pool(), &s.lx_callers(ti_any), |&site| small_mover(s, site)) {
         if let Some(f) = r? { cti.push(f); }
     }
     let child = lx_most_called(s, cti, "ui_child_text_input")?;
@@ -573,7 +573,7 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     // TextInput::new(out, &entity) and .placeholder(out, self, s): called right before the child.
     let mut near: Counter<u64> = Counter::new();
     let sites: Vec<u64> = s.lx_callers(child).into_iter().take(400).collect();
-    for calls in par_map(&sites, |&site| s.disasm(site - 0x100, site).map(|ins| s.lx_direct(&ins))) {
+    for calls in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x100, site).map(|ins| s.lx_direct(&ins))) {
         let calls = calls?;
         for &t in &calls[calls.len().saturating_sub(6)..] { near.add(t); }
     }
