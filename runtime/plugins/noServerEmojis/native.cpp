@@ -4,20 +4,26 @@
 // Phoenix: emoji_query (FavoriteEmojiFirst's hook) has one search call fill its result Vec
 // (emoji_search: 0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989).
 // Rows are 0x130 bytes: +0x00 kind (0 unicode, 1 custom), +0x08 custom emoji id, +0x10 name
-// String, +0x28 surrogates String, more owned Strings after (plugins/favoriteEmojiFirst). After
-// the search returns, the rows to hide move to the end (a Rust move is a byte copy) and are
-// dropped with Phoenix's own drop_in_place::<[Row]> (emoji_rows_drop, what emoji_query's callers
-// truncate the Vec with), then the Vec's len shrinks. 2.0.101321's callers never truncate, so
+// String, +0x28 surrogates String, more owned Strings after (plugins/favoriteEmojiFirst).
+//
+// The search cuts its matches to a row limit (its 10th argument, the autocomplete's 10) before it
+// builds the rows, so filtering what it returns would leave fewer than the limit. The hook calls
+// it with limit 0 (no cut: the patcher checks the argument is only that truncate's count), moves
+// the rows to hide to the end (a Rust move is a byte copy), shrinks the Vec to the first `limit`
+// kept rows and drops the rest with Phoenix's own drop_in_place::<[Row]> (emoji_rows_drop, what
+// emoji_query's callers truncate its Vec with; filter.h). 2.0.101321's callers never truncate, so
 // that drop is not found there and the plugin stays off on that build.
 //
-// "currentServer" keeps the custom emoji of the selected server: index.ts sends their ids
-// (setGuildEmojis) when the selected channel or the server's emoji change.
+// "currentServer" keeps the custom emoji of the server the search runs for: its 3rd argument, the
+// id emoji_query looks up per-server emoji with, when it is one of the user's servers, else the
+// selected server (index.ts sends every server's emoji ids and the selected one: setGuilds).
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -26,6 +32,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "json.hpp"
+#include "plugins/noServerEmojis/filter.h"
 
 #include "core/log.h"
 
@@ -41,12 +48,14 @@ drop_t g_drop = nullptr;
 
 constexpr size_t kStride = 0x130;
 
-enum class Shown { OnlyUnicode, CurrentServer, All };
+constexpr size_t kMaxRows = size_t(1) << 14;   // more than every emoji; past it, only the limit
+
+using nse::Shown;
 
 // The search runs on more than one thread (chat composer, client autocomplete ops): one lock for
-// the selected server's emoji and the cached setting.
+// the servers' emoji and the cached setting.
 std::mutex g_mu;
-std::unordered_set<u64> g_guild_emojis;
+nse::Guilds g_guilds;
 unsigned g_gen = ~0u;
 Shown g_shown = Shown::OnlyUnicode;
 
@@ -69,7 +78,7 @@ bool read_vec(const RVec* v, size_t* len, uint8_t** ptr) {
     SEH_TRY {
         size_t n = v->len, cap = v->cap;
         uint8_t* p = v->ptr;
-        if (n == 0 || n > cap || !p || n > (size_t(1) << 20)) return false;
+        if (n == 0 || n > cap || !p) return false;
         *len = n, *ptr = p;
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -88,48 +97,73 @@ bool read_rows(const uint8_t* ptr, size_t len, u64* kinds, u64* ids) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void filter(RVec* v) {
+// Shrinks the Vec to its first `limit` rows (0: all), as Phoenix's truncate would.
+void truncate(RVec* v, size_t len, uint8_t* ptr, size_t limit) {
+    if (!limit || len <= limit) return;
+    v->len = limit;
+    g_drop(ptr + limit * kStride, len - limit);
+}
+
+void filter(RVec* v, Shown shown, u64 search_guild, size_t limit) {
     size_t len = 0;
     uint8_t* ptr = nullptr;
     if (!v || !read_vec(v, &len, &ptr)) return;
-    std::vector<u64> kinds(len), ids(len);
-    if (!read_rows(ptr, len, kinds.data(), ids.data())) return;
-    std::vector<size_t> keep, hide;
+    if (len > kMaxRows) return truncate(v, len, ptr, limit);
+    std::vector<u64> kinds, ids;
+    std::vector<char> hide;
+    std::vector<uint8_t> tmp;
+    try {
+        kinds.resize(len), ids.resize(len), hide.resize(len), tmp.resize(len * kStride);
+    } catch (const std::bad_alloc&) {
+        return truncate(v, len, ptr, limit);   // no memory to filter in: at least the limit
+    }
+    if (!read_rows(ptr, len, kinds.data(), ids.data())) return;   // not the rows this expects: untouched
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        Shown shown = shown_locked();
-        if (shown == Shown::All) return;
-        for (size_t i = 0; i < len; i++) {
-            bool custom = kinds[i] == 1;
-            bool hidden = custom && (shown == Shown::OnlyUnicode || !g_guild_emojis.count(ids[i]));
-            (hidden ? hide : keep).push_back(i);
-        }
+        const auto* guild = nse::current(g_guilds, search_guild);
+        for (size_t i = 0; i < len; i++) hide[i] = nse::hidden(kinds[i], ids[i], shown, guild);
     }
-    if (hide.empty()) return;
-    // Kept rows first in their order, then the hidden ones; a Rust move is a plain byte copy.
-    std::vector<uint8_t> tmp(len * kStride);
-    size_t n = 0;
-    for (size_t i : keep) memcpy(&tmp[n++ * kStride], ptr + i * kStride, kStride);
-    for (size_t i : hide) memcpy(&tmp[n++ * kStride], ptr + i * kStride, kStride);
-    memcpy(ptr, tmp.data(), tmp.size());
-    v->len = keep.size();
-    g_drop(ptr + keep.size() * kStride, hide.size());   // Phoenix frees the hidden rows' Strings
+    nse::compact(ptr, len, kStride, hide, limit, tmp.data(), [&](uint8_t* first, size_t count) {
+        v->len = len - count;
+        g_drop(first, count);   // Phoenix frees the removed rows' Strings
+    });
 }
 
+// a3: the server the search runs for. a10: the row limit (see the top).
 u64 __fastcall search_hook(ARGS12) {
-    u64 r = g_orig(PASS12);
-    if (cinder_plugin_enabled("NoServerEmojis", false)) filter((RVec*)a1);
+    if (!cinder_plugin_enabled("NoServerEmojis", false)) return g_orig(PASS12);
+    Shown shown;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        shown = shown_locked();
+    }
+    if (shown == Shown::All) return g_orig(PASS12);
+    u64 r = g_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12);
+    filter((RVec*)a1, shown, a3, (size_t)a10);
     return r;
 }
 
-// setGuildEmojis(ids): the custom emoji ids of the selected server (strings), for "currentServer".
-nlohmann::json set_guild_emojis(const nlohmann::json& args) {
-    std::unordered_set<u64> ids;
-    if (args.is_array() && !args.empty() && args[0].is_array())
-        for (auto& id : args[0])
-            if (id.is_string()) ids.insert(std::strtoull(id.get<std::string>().c_str(), nullptr, 10));
+u64 parse_id(const nlohmann::json& id) {
+    return id.is_string() ? std::strtoull(id.get<std::string>().c_str(), nullptr, 10) : 0;
+}
+
+// setGuilds({ selected, guilds: { "<guild id>": ["<emoji id>", ...] } }): every server's custom
+// emoji and the selected server, for "currentServer".
+nlohmann::json set_guilds(const nlohmann::json& args) {
+    nse::Guilds g;
+    const nlohmann::json& a = args.is_array() && !args.empty() ? args[0] : nlohmann::json();
+    if (a.is_object()) {
+        g.selected = parse_id(a.value("selected", nlohmann::json()));
+        auto it = a.find("guilds");
+        if (it != a.end() && it->is_object())
+            for (auto& [gid, list] : it->items()) {
+                auto& set = g.emojis[std::strtoull(gid.c_str(), nullptr, 10)];
+                if (list.is_array())
+                    for (auto& id : list) if (u64 n = parse_id(id)) set.insert(n);
+            }
+    }
     std::lock_guard<std::mutex> lk(g_mu);
-    g_guild_emojis = std::move(ids);
+    g_guilds = std::move(g);
     return nullptr;
 }
 
@@ -152,8 +186,9 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-// Portable: the search's out Vec, the rows' kind / id (shape-checked as FavoriteEmojiFirst reads
-// them) and Phoenix's own row drop, all from the map. Compared on 2.0.101652 and 2.0.101989.
+// Portable: the search's out Vec and row limit, the rows' kind / id (shape-checked as
+// FavoriteEmojiFirst reads them) and Phoenix's own row drop, all from the map. Compared on
+// 2.0.101652 and 2.0.101989.
 static NativePatch reg{"NoServerEmojis", start, true};
 // Cinder's own state (the ids JS sends), so it runs on every build.
-static NativeHelper h{"NoServerEmojis", "setGuildEmojis", set_guild_emojis, true};
+static NativeHelper h{"NoServerEmojis", "setGuilds", set_guilds, true};

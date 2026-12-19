@@ -10,7 +10,7 @@ import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 const stored = new Map();
 const sent = [];
 let enabled = true;
-const helpers = { setGuildEmojis: ids => { sent.push(ids); return null; } };
+const helpers = { setGuilds: g => { sent.push(g); return null; } };
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -20,6 +20,7 @@ const C = bootCinder({
 const [{ default: Plugin }] = await bundle(["plugins/noServerEmojis/index.ts"]);
 const flux = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
 const last = () => sent[sent.length - 1];
+const ALL = { 100: ["501", "502"], 200: ["601"] };
 
 flux("READY", {
     session_id: "s", user: { id: "1", username: "me" },
@@ -37,29 +38,31 @@ const opt = Plugin.settings.def.shownEmojis;
 check("Vencord's setting: default onlyUnicode, three choices", [opt.default, opt.options.map(o => o.value)], ["onlyUnicode", ["onlyUnicode", "currentServer", "all"]]);
 check("the native side reads the setting by the same name", Plugin.settings.store.shownEmojis, "onlyUnicode");
 
-check("started with nothing selected: no server emoji ids", last(), []);
+check("started with nothing selected: every server's emoji, none selected", last(), { selected: null, guilds: ALL });
 C.paneChannel("110");
-check("a server channel: that server's emoji ids", last(), ["501", "502"]);
+check("a server channel: selected is that server", last(), { selected: "100", guilds: ALL });
 C.paneChannel("210");
-check("another server: its ids", last(), ["601"]);
+check("another server: selected follows", last().selected, "200");
 flux("GUILD_EMOJIS_UPDATE", { guild_id: "200", emojis: [{ id: "601" }, { id: "602" }] });
-check("the server's emoji change: sent again", last(), ["601", "602"]);
+check("a server's emoji change: sent again", last().guilds["200"], ["601", "602"]);
 C.paneChannel("900");
-check("a DM: none (every server emoji is skipped, as Vencord's with no guild)", last(), []);
+check("a DM: no selected server (the native side then hides every server emoji, as Vencord with no guild)", last().selected, null);
 
 enabled = false;
 C.sync();
-check("stopped: cleared", last(), []);
+check("stopped: cleared", last(), { selected: null, guilds: {} });
 
 const native = fs.readFileSync(path.join(R, "plugins/noServerEmojis/native.cpp"), "utf8");
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 check("native side keyed to the plugin, its setting and its helper",
     [/static NativePatch reg\{"NoServerEmojis", start, true\}/.test(native), /cinder_plugin_enabled\("NoServerEmojis", false\)/.test(native),
-     /cinder_setting\("NoServerEmojis", "shownEmojis"\)/.test(native), /NativeHelper h\{"NoServerEmojis", "setGuildEmojis"/.test(native)],
+     /cinder_setting\("NoServerEmojis", "shownEmojis"\)/.test(native), /NativeHelper h\{"NoServerEmojis", "setGuilds"/.test(native)],
     [true, true, true, true]);
 for (const sym of ["emoji_search", "emoji_rows_drop"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
         [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
-check("hidden rows are dropped by Phoenix after the Vec shrinks", /v->len = keep\.size\(\);\s+g_drop\(ptr \+ keep\.size\(\) \* kStride, hide\.size\(\)\)/.test(native), true);
+check("the search runs without its row limit, then the filter applies it", /g_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12\);\s+filter\(\(RVec\*\)a1, shown, a3, \(size_t\)a10\)/.test(native), true);
+check("removed rows: the Vec shrinks, then Phoenix's drop frees them", /v->len = len - count;\s+g_drop\(first, count\)/.test(native), true);
+// The row logic itself runs in test/noserveremojis_filter_test.cpp (filter.h on made-up rows).
 
 done();

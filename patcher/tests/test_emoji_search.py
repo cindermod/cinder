@@ -16,7 +16,7 @@ sys.path.insert(0, PATCHER)
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
-QUERY, SEARCH, CALLER, DROP, ROW = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000
+QUERY, SEARCH, CALLER, DROP, ROW, TRUNC = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x6000
 
 
 def call(at, target):
@@ -31,8 +31,24 @@ def query(stack=0x58, tail=b""):
     return code + tail + bytes.fromhex("4889f0") + b"\xc3"
 
 
-def caller(stride=0x130):
-    code = bytes.fromhex("4869c8") + struct.pack("<I", stride) + bytes.fromhex("48034d30")   # imul; add rcx, [rbp+0x30]
+def search(limit_slot=0x88, extra=b""):
+    """push rbp; sub rsp, 0x40; lea rbp, [rsp + 0x10] (so the 10th argument is [rbp + 0x88]);
+    extra; mov rdx, [rbp + limit_slot]; call truncate; ret."""
+    code = bytes.fromhex("55" "4883ec40" "488d6c2410") + extra + bytes.fromhex("488b95") + struct.pack("<I", limit_slot)
+    return code + call(SEARCH + len(code), TRUNC) + b"\xc3"
+
+
+def trunc(skips_zero=True):
+    """mov rsi, rdx; test rsi, rsi (or not); je ..; ret: sort, then truncate unless the limit is 0."""
+    return bytes.fromhex("4889d6") + (bytes.fromhex("4885f6") if skips_zero else bytes.fromhex("4885c0")) + bytes.fromhex("7400" "c3")
+
+
+def caller(stride=0x130, out_ptr=0x30):
+    """lea rcx, [rbp + 0x28] (the out Vec); call emoji_query; imul rcx, rax, stride;
+    add rcx, [rbp + out_ptr]; call drop; ret."""
+    code = bytes.fromhex("488d4d28")
+    code += call(CALLER + len(code), QUERY)
+    code += bytes.fromhex("4869c8") + struct.pack("<I", stride) + bytes.fromhex("48034d") + bytes([out_ptr])
     return code + call(CALLER + len(code), DROP) + b"\xc3"
 
 
@@ -76,11 +92,11 @@ def _refused(fn, funcs, sites):
     return None
 
 
-SITES = {SEARCH: [QUERY + 12], QUERY: [CALLER + 11]}
+SITES = {SEARCH: [QUERY + 12], QUERY: [CALLER + 4]}
 
 
 def good(over=None):
-    funcs = {QUERY: query(), SEARCH: b"\xc3", CALLER: caller(), DROP: drop(), ROW: b"\xc3"}
+    funcs = {QUERY: query(), SEARCH: search(), CALLER: caller(), DROP: drop(), ROW: b"\xc3", TRUNC: trunc()}
     funcs.update(over or {})
     return funcs
 
@@ -98,10 +114,15 @@ def test_search_refusals():
     assert "writes its out Vec" in _refused(P.sym_emoji_search, good({QUERY: query(tail=bytes.fromhex("48c7461000000000"))}), SITES)   # mov qword ptr [rsi + 0x10], 0
     assert "return value" in _refused(P.sym_emoji_search, good({QUERY: query(tail=bytes.fromhex("4885c0"))}), SITES)                  # test rax, rax
     assert _run(P.sym_emoji_search, good({QUERY: query(tail=call(QUERY + 17, ROW) + bytes.fromhex("4885c0"))}), SITES) == SEARCH   # rax of a later call
+    # The row limit: only the truncate's count, and the truncate skips 0.
+    assert "row limit" in _refused(P.sym_emoji_search, good({SEARCH: search(limit_slot=0x90)}), SITES)
+    assert "row limit" in _refused(P.sym_emoji_search, good({SEARCH: search(extra=bytes.fromhex("488b8588000000"))}), SITES)   # mov rax, [rbp+0x88]
+    assert "skip a limit of 0" in _refused(P.sym_emoji_search, good({TRUNC: trunc(skips_zero=False)}), SITES)
 
 
 def test_drop_refusals():
     assert "expected 1, found 0" in _refused(P.sym_emoji_rows_drop, good({CALLER: caller(0x128)}), SITES)   # other rows
+    assert "expected 1, found 0" in _refused(P.sym_emoji_rows_drop, good({CALLER: caller(out_ptr=0x40)}), SITES)   # another Vec
     assert "found 0" in _refused(P.sym_emoji_rows_drop, good(), {QUERY: []})                                   # no callers (2.0.101321)
     assert "rdx" in _refused(P.sym_emoji_rows_drop, good({DROP: drop(test=False)}), SITES)
     assert "0x130-byte rows" in _refused(P.sym_emoji_rows_drop, good({DROP: drop(step=0x128)}), SITES)
