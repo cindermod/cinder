@@ -15,6 +15,9 @@
  * Discord's 100) and, filtered, given back at the size Phoenix asked for, newest first: it is only
  * short at the real start of the channel, or when more than half of it was blocked (logged as
  * "filtered N from a full page"). Pages around or after a message are left at their size.
+ * The bigger page is asked for through httpUrl (Windows only: Cinder rewrites no URLs on Linux or
+ * macOS, where pages stay at their size and may come back short), and Cinder itself cuts the
+ * response back to the limit Phoenix asked for, should the response handler here not run in time.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -32,7 +35,7 @@ function queryOf(path: string) {
     return new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
 }
 // Whether the request hook doubles this page: an explicit limit under Discord's largest, backwards.
-// (The native side only changes keys the request has, so a page without `limit` is never doubled.)
+// (Only a `limit` the request already has is raised, so a page without one is never doubled.)
 const doubles = (q: URLSearchParams) => {
     const limit = Number(q.get("limit"));
     return q.has("limit") && limit > 0 && limit < MAX_LIMIT && backwards(q);
@@ -94,11 +97,14 @@ export default definePlugin({
     },
 
     // Older history at twice its size (see the top), when anyone's messages may be taken out.
-    httpQuery: {
-        "GET /channels/:id/messages"(query: Record<string, string>) {
-            const limit = Number(query.limit);
-            if (!(limit > 0) || limit >= MAX_LIMIT || !backwards(query) || !this.hasIgnoredUsers()) return;
-            return { limit: String(Math.min(MAX_LIMIT, limit * 2)) };
+    httpUrl: {
+        "GET /channels/:id/messages"(url: string) {
+            const q = url.indexOf("?");
+            if (q < 0) return;
+            const query = new URLSearchParams(url.slice(q + 1));
+            if (!doubles(query) || !this.hasIgnoredUsers()) return;
+            query.set("limit", String(Math.min(MAX_LIMIT, Number(query.get("limit")) * 2)));
+            return `${url.slice(0, q)}?${query}`;
         },
     },
 

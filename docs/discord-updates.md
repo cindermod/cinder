@@ -162,31 +162,124 @@ own check before they ship.
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
   rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
-- The message context menu builder now takes a 16-byte menu entry by reference, the item ids sit
-  in a separate leaf and items are 0x220 bytes. The runtime cannot use that yet: the finder
-  refuses it (`Refused`, no anchor fallback) and plugin message menu items are off. The user,
-  channel and server menus' items grew too (0x220, server 0x4b0); nav_menus.cpp knows only
-  0x210/0x218 and 0x488/0x498, so those menus stay off.
+- The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
+  &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
+  sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
+  (kind 0 is add-reaction). message_menu_item (the by-value builder) is refused there, and the
+  patcher finds this one as `message_menu_entry_item`: the one function calling the id leaf, which
+  sits right before the item-id blob. message_menu_collect is Vec::from_iter over the entries as on
+  2.0.101652 (`add r, 0x10` per entry), and the context is read as there (`menu_ctx_message`
+  +0x40, through fields.py FUNC_ALIASES). core/context_menu.cpp hooks the pair with 16-byte
+  entries: Phoenix's entries pass on as they are, Cinder's and the donors' as {kind, flag, 0...}.
+- The user menu is built from a list of 0x28-byte item kinds. menu_user_build (0x1264bc0) keeps
+  2.0.101652's arguments (out, user, Option<guild> as tag and id, &options of 0xb8 bytes, ...): it
+  builds its context, has the list builder (0x1264771) make the items, kind by kind with the
+  per-kind builder (0x1260b26), and hands the Vec to the collector 0xa0587cd(out, &Vec), the
+  menu_user_collect hook. With no server and a DM it takes a shortcut, dm_menu.rs (0x125d5f9), which
+  collects with the same function. The per-kind builder also collects its submenus with it, so
+  nav_menus.cpp counts the per-kind builder's depth (`menu_user_kind_build`) and adds plugin items
+  only at depth 0. Two more builders loop over the kinds themselves, (out, user, guild, ...):
+  `menu_user_build_guild` (0x1265530) and `menu_user_build_members` (0x1265cd2, the guild settings
+  members page); both are hooked as the user menu, with a context only when the user id is a
+  snowflake. Nothing calls menu_user_build_guild directly: it is the entry after menu_user_build in
+  an .rdata table of user menu builders (RVA 0x14260c20, registered by 0x14052a5 with `lea` at
+  0x140554a), which also holds 0x14d54a0, a `jmp` thunk to the members builder (0x14d4420 calls it
+  directly too). The patcher finds all of them from the per-kind builder (builders.rs, "Mark As
+  Read"), which calls the list builder and is called back by it; it takes the server builder only
+  where it stores {1, its r8} on its stack and hands that to the per-kind builder as r8. The field
+  `menu_user_by_kind` says which shape a build has (0 on 2.0.101321 and 2.0.101652, 1 here); off
+  the baseline nav_menus.cpp needs the per-kind builder unless it is 0. menu_item_new_u64,
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+- menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
+  naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
+  Vec of 0x220-byte items) are as there.
+- The channel, group DM and server menus' items grew (0x220, server 0x4b0): the item template only
+  grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18, server id +0x1a0 and label +0x1b8 as
+  before, and each item is read back off the baseline), so nav_menus.cpp takes those sizes, and
+  ContextMenuApi.openContextMenu (the same items) works. The disabled flag of a 0x220 item is
+  +0x203 (the template's `mov word [item+0x1e3], 0`, 8 bytes on from 2.0.101652's); a server
+  record's is +0x49e (`xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy at three sites,
+  as +0x486 of 0x498 at three sites on 2.0.101652).
 - The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
-  page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`) instead of
-  `88 91 disp32`. The sidebar, page list, icons, visibility, header and title resolve, but
-  settings_set_page does not, so the Cinder settings category stays off. The Switch, Select and
-  Button builders changed with gpui and were not ported, so settings pages and plugin modals stay
-  off too (native_page.cpp `g_widgets`).
+  page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`: a navigation
+  id, then the page) instead of `88 91 disp32`. The sidebar, page list, icons, visibility, header
+  and title resolve; settings_set_page does not, so the patcher writes the page and previous-page
+  offsets as fields (`settings_page_off` 0x3e8 from the body dispatcher, `settings_prev_off` 0x1e0
+  from on_page_changed's `mov cl, [r14 + page]; cmp cl, [r14 + prev]`), as on Linux and macOS.
+  The body dispatcher's empty case (Account) now returns on its own instead of jumping to a shared
+  tail; the runtime accepts it as the case several pages share.
+- The Switch, Button and Select grew: Switch 0x260 bytes (inner part 0x1f0, checked +0x258,
+  on_change +0x248), Button 0x360 (label +0x1e0, on_click +0x2e8, icon/scale/variant +0x33a/
+  +0x350/+0x357), Select 0x478 (label/value/options setters +0x300/+0x2a0/+0x1f8, on_change
+  +0x3a0; SelectOption still 0x138). The patcher finds the builders by shape (Switch::new by its
+  stores, Button::new by its label move, Select::new as the most called &str constructor of
+  hosted/select.rs with its setters after it, Button's and Select's into_any by their type names)
+  and writes the sizes and slots as fields (`ui_switch_size` ... `ui_select_option_size`,
+  `ui_button_icon/scale/variant`), read on every build: 2.0.101652 gives the constants the
+  runtime had (0x258/0x1e8/0x240, 0x330/0x2c0, 0x470/0x398, 0x138). With the widgets and
+  Div::child::<TextInput> found, the settings pages, text fields and plugin modals (whose backing
+  entity is a FieldState) are on again.
 - Plugin elements (chat bar buttons, the other ui_inject slots) need only the Div builders. Before
   2.0.101989 they started with the settings entry; now vpcore starts them on their own. gpui moved
   Interactivity's boxed style from +0x410 to +0x448 (field `ui_style_box`, from Div's style()); the
   StyleRefinement inside is unchanged (every style() caller writes the same set of offsets on
   2.0.101652 and 2.0.101989). Div::flex is found by its store (display +0x277 = 1); Div::flex_col and
   alloc_or_oom were inlined everywhere, so Cinder writes flex_direction (+0x278 = 1) itself and
-  wraps `rust_alloc` (Div::new's allocation). The element id offset (0x390, for scrolling) is only
-  used where the style box is at 0x410.
+  wraps `rust_alloc` (Div::new's allocation). Interactivity's element id (for scrolling) moved with it,
+  0x390 to 0x3c8 (field `ui_element_id`, from mana's Scroll as on Linux: `call <accessor>;
+  cmp byte [rax + X], 0xff` before it names its div "mana-scroll", the same accessor and X in
+  every such function); without it element trees neither scroll nor clip. Only the baseline keeps
+  0x390 when the map lacks the field; other builds then leave scrolling off.
+- Redraws (a wheel or a key over a Cinder modal, a click's settle frames): Cinder posts GPUI's
+  "force update window" message with the window's validation token, and that message moved from
+  WM_USER + 5 (0x405) to WM_USER + 4 (0x404). The token check also moved out of the window
+  procedure into the function that handles the validated WM_USER messages (`cmp r9, [rcx + T]`,
+  rcx the window inside its RcBox), and the token from RcBox+0x1ac8 to +0x1b20. The runtime's old
+  byte scan found nothing, so nothing redrew: a View Raw body clipped but did not move under the
+  wheel until something else drew. The patcher now reads both off the window procedure (fields
+  `ui_redraw_msg`, `ui_redraw_token`: the validated case that, before its first branch, calls the
+  draw with force set, the draw being the function the same code also calls unforced);
+  without them only the baseline scans for itself.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
-  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec (onMouseEnter/Leave,
-  tooltips), the Shift byte and the message row hook with its Reply/Edit handlers are not proven
-  on this build, so message clicks, hover and Shift stay off there; plugin elements still take clicks.
+  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec is still +0x1e0
+  (field `listeners_mouse_move`, found as on macOS: the hovered listener reading the event's
+  position and no button is pushed to it and to +0x1f8, and it must be mouse-down + 0x48).
+  Plugin element clicks need only Hitbox::is_hovered and a push; message clicks, hover and
+  keybind commands each turn on only where their own symbols and fields are found (one log line
+  for each that is off). Window's modifier block moved from +0x413e to +0x43c8
+  (field `window_modifiers`: the offset every gpui Shift test `bt dword [r + M], 0x10` uses); Shift
+  is its third byte. The row hook (click_row_render), the row's message id (+0x7f8) and the
+  Reply/Edit handlers are found as on 2.0.101652; they run fault-guarded, and a fault turns message
+  clicks off.
+- The message body builder was split: the function using "age-verification-retry" is only the
+  second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
+  half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
+  message-top element row stay off.
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
+  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+  fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
+  (patcher/tests/test_build_scans.py checks them against the builds named in
+  CINDER_TEST_PHOENIX):
+  - char_counter_render (CharacterCounter): the render has six copies, one per composer kind, and
+    the "char-count-host" builders now reach it through the "char-count" builder and a small
+    wrapper; the scan follows each host's calls (up to four down) to its nearest render, and all
+    hosts agree (0x11f3ca32). It reads the kind and the remaining count before testing the kind,
+    so char_counter_remaining has a new window (ALT_WINDOWS); the other props offsets and
+    counter_props are unchanged, and the first SmolStr::new is still the number.
+  - dm_order_update (PinDMs, 0xbe12da0): the caller of the dm_order.rs sort helper that reports a
+    change with `mov byte ptr [r], 0xff; mov byte ptr [r + 0x18], 8`. Same arguments, same rebuild
+    calls; dm_order_rebuild and dm_sort_key still fit their patterns (the _dm_order scan for the
+    key finds nothing on this build).
+  - profile_roles_section (AlwaysExpandRoles, 0x116921c): the call after the role-count helper's
+    to a function keying "pb-roles-last-"; the expanded byte is still the helper's 6th argument
+    and the toggle the section's 10th.
+  - rtc_panel_text (CallTimer, 0xa2da2d9): same code; the voice panel moved to its own crate
+    (discord-desktop-voice-view/src/voice_panel.rs), which the scan now accepts as the caller.
+  - spotify_auto_pause_poll (SpotifyCrack, 0x11d3e4e0): the future grew, its state byte moved
+    from +0x330 to +0x3f0. New field `spotify_poll_state` (from the poll's `movzx eax, byte ptr
+    [rcx + S]`); the runtime reads the same instruction itself when a symbol map lacks the field.
 - paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
   8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
   ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field

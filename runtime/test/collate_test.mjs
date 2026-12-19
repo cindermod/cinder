@@ -1,17 +1,8 @@
 // Node test: Cinder's localeCompare (js/cinder/collate.js) sorts names the way Chromium's ICU
 // collation does. Node has the same ICU, so Intl.Collator("en") is the reference.
 // Run: node test/collate_test.mjs
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { compare, Collator } = await import(pathToFileURL(path.join(R, "js/cinder/collate.js")).href);
-
-let failed = 0;
-const check = (what, got, want) => {
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) failed++;
-    console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
-};
+import { check, done } from "./harness.mjs";
+const { compare, Collator } = await import("../js/cinder/collate.js");
 
 // Server names like the ones in ExpressionManager's clone dialog.
 const servers = ["TSF Testing", "cinder forge", "~/inimi/server", "Choso: Development", "STICKER", "Mi amigos grande",
@@ -35,5 +26,4 @@ for (const sensitivity of ["base", "accent", "case", "variant"]) {
 
 check("Collator class", ["b", "A", "a"].sort(new Collator("en").compare), ["a", "A", "b"]);
 
-if (failed) { console.log(`${failed} failed`); process.exit(1); }
-console.log("all passed");
+done();

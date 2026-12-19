@@ -28,7 +28,7 @@
 #include <mutex>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* toast_theme_current_orig();   // platform/mac/toast_mac.cpp
 
 // Message rows: click_row_render(x8 = out, x0 = row, x1..x7, s0, one stack argument) is too wide

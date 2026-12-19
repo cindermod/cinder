@@ -15,11 +15,11 @@ const C = globalThis.__cinder;
 const N = globalThis.__native;
 
 let nextId = 1;
-const clicks = new Map();
+const clicks = new Map();   // id -> { fn, owner }: onClick, run under the plugin that showed it
 C.notificationClick = id => {
-    const fn = clicks.get(id);
+    const c = clicks.get(id);
     clicks.delete(id);
-    try { fn?.(); } catch (e) { C.report("notification click", e); }
+    try { if (typeof c?.fn === "function") C.runAs(c.owner, c.fn); } catch (e) { C.report("notification click", e); }
 };
 
 // The Notification Log (Vencord's): kept natively, in Cinder's folder, so the settings tab can
@@ -55,13 +55,14 @@ export function showNotification(data = {}) {
     if (!shouldBeNative(data)) {
         const text = [title, body].filter(Boolean).map(String).join(": ");
         if (N.toast?.(text, 0)) {
-            if (data.onClose) setTimeout(() => data.onClose(), Settings.notifications.timeout);
+            // The caller's timer, as its own setTimeout would be: onClose runs under it.
+            if (data.onClose) C.timers.set(() => data.onClose(), Settings.notifications.timeout, { owner: C.currentOwner() });
             return;
         }
     }
     const id = String(nextId++);
     if (onClick) {
-        clicks.set(id, onClick);
+        clicks.set(id, { fn: onClick, owner: C.currentOwner() });
         if (clicks.size > 64) clicks.delete(clicks.keys().next().value);
     }
     N.notify(String(title ?? "Cinder"), String(body ?? ""), id);

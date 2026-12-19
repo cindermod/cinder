@@ -5,6 +5,8 @@
 // hooks with MinHook (platform/linux/minhook.cpp on Linux).
 #include <windows.h>
 #include "core/seh.h"
+#include "core/log.h"
+#include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
 #include <intrin.h>
@@ -361,6 +363,33 @@ static void load_map_early() {
 }
 #endif
 
+// Set when early_hooks (Windows) already loaded the map / started MinHook.
+[[maybe_unused]] static bool g_map_loaded = false;
+static bool g_mh_ready = false;
+#ifdef _WIN32
+
+static bool read_map(const std::wstring& path, std::string* json) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json->append(buf, n);
+    fclose(f);
+    return true;
+}
+
+// Before the plugins start: the symbol map, MinHook, and the hooks that must be in before
+// Phoenix's first frames (the connecting screen's tips). What it cannot do, vp_main does later.
+static void early_hooks(HMODULE self, uint8_t* exe) {
+    std::string json;
+    if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
+    cinder_symbols_load(std::move(json), exe);
+    g_map_loaded = true;
+    if (MH_Initialize() != MH_OK) return;
+    g_mh_ready = true;
+    loading_quotes_install();
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
     wchar_t* local = nullptr;
@@ -402,12 +431,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
+#ifdef _WIN32
+        // The connecting screen shows its first tip while the plugins below still start: its hook
+        // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
+        early_hooks((HMODULE)self, exe);
+#endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
     { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
-    vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
+    vp_log("vpcore loaded: pid=%lu exe_base=%p", (unsigned long)GetCurrentProcessId(), (void*)exe);
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
@@ -417,16 +451,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // reporter is off (as on Windows and macOS).
     if (!g_crash_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return 0; }
 #else
-    std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
-    FILE* f = _wfopen(map.c_str(), L"rb");
-    if (!f) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
-    std::string json; char buf[4096]; size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
-    fclose(f);
-
-    cinder_symbols_load(std::move(json), exe);
+    if (!g_map_loaded) {
+        std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
+        std::string json;
+        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        cinder_symbols_load(std::move(json), exe);
+    }
 #endif
-    if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
@@ -619,12 +651,21 @@ __attribute__((constructor)) static void cinder_linux_init() {
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     bool ours = target && *target && n > 0 && strcmp(exe, target) == 0;
     // Children (helpers, the crash reporter, xdg-open) must not load Cinder: drop our entry from
-    // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces).
+    // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces). A runtime built
+    // with CINDER_SANITIZE=address also drops the libasan the launcher put first for it (linux.py
+    // write_preload): the children are not instrumented, and LeakSanitizer would change their exit
+    // codes.
+#if defined(__SANITIZE_ADDRESS__)
+    const bool asan = true;
+#else
+    const bool asan = false;
+#endif
     if (const char* pre = getenv("LD_PRELOAD"); pre && strstr(pre, "libcinder")) {
         std::string kept, item;
         for (const char* p = pre;; ++p) {
             if (*p && *p != ':' && *p != ' ') { item += *p; continue; }
-            if (!item.empty() && item.find("libcinder") == std::string::npos) kept += (kept.empty() ? "" : ":") + item;
+            bool drop = item.find("libcinder") != std::string::npos || (asan && item.find("/libasan.so") != std::string::npos);
+            if (!item.empty() && !drop) kept += (kept.empty() ? "" : ":") + item;
             item.clear();
             if (!*p) break;
         }

@@ -1,0 +1,34 @@
+[package]
+name = "cinder-scan"
+version = "0.1.0"
+edition = "2021"
+description = "Finds Cinder's functions in a Linux Phoenix build (Rust port of patcher/phxpatch.py's Linux scan)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+capstone = "0.14"
+memchr = "2"
+memmap2 = "0.9"
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+
+# mimalloc only in the static musl build (the Linux release, build_release.sh), whose own
+# allocator takes one lock that the scan's threads queue on (src/main.rs). Elsewhere the system
+# allocator is used: the Windows and macOS builds are untested with mimalloc.
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+mimalloc = { version = "0.1", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Fast rebuilds while porting finders: `cargo build --profile dev-fast`.
+[profile.dev-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

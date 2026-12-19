@@ -40,9 +40,69 @@
         pluginHelpers: new Proxy({}, { get: (_, plugin) => typeof plugin === "string" ? pluginHelpers(plugin) : undefined }),
     });
 
+    // ---- owners ----------------------------------------------------------------------------------
+    // The plugin whose code is running (its name), or null: set by the host around every call it
+    // makes into a plugin (start/stop, flux and gateway handlers, menus, clicks, keybinds, render
+    // hooks, ...), and by the shared modules around the plugin callbacks they keep (store change
+    // listeners, slot renderers, commands, ...). A timer (setTimeout/setInterval) belongs to the
+    // owner it was created under and its callback runs under that owner again; a plugin's timers
+    // are cleared when it stops (stopPlugin). Wrong is worse than unknown: a timer of the wrong
+    // owner dies with a plugin it does not belong to, an unowned one only outlives its plugin. So
+    // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
+    // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
+    let owner = null;
+    const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
+    // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
+    // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
+    // plugin's only while the plugin runs.
+    const settingsOwner = name => byName.get(name)?.started ? name : null;
+    function runAs(o, fn, self, ...args) {
+        const prev = owner;
+        owner = o ?? null;
+        try { return fn.apply(self, args); } finally { owner = prev; }
+    }
+    // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
+    // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
+    function claim(fn, o = owner) {
+        if (typeof fn === "function" && !fnOwners.has(fn)) fnOwners.set(fn, o ?? null);
+        return fn;
+    }
+    const unowned = fn => claim(fn, null);
+    const ownerOf = fn => fnOwners.get(fn) ?? null;
+    // Calls a kept callback under the owner it was added under (null if never claimed).
+    const callOwned = (fn, self, ...args) => runAs(ownerOf(fn), fn, self, ...args);
+    // Promise continuations: .then/.catch/.finally callbacks added under an owner run under it, so
+    // `fetch(...).then(() => setTimeout(...))` in a plugin gives the plugin's timer. `await` does not
+    // look up .then on a native promise, so tools/build_plugins.mjs compiles plugins' async
+    // functions to generators driven by .then (esbuild's lowering, tools/plugin_syntax.mjs); user
+    // plugins loaded as plain JS keep native await, whose continuations run unowned.
+    const promiseThen = Promise.prototype.then;
+    const bindTo = (f, o) => typeof f === "function" ? function (v) { return runAs(o, f, this, v); } : f;
+    Promise.prototype.then = function then(onFulfilled, onRejected) {
+        const o = owner;
+        return o === null ? promiseThen.call(this, onFulfilled, onRejected) : promiseThen.call(this, bindTo(onFulfilled, o), bindTo(onRejected, o));
+    };
+
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
-    const timers = new Map();
+    const timers = new Map();   // id -> { at, fn, args, every, owner }
+    // Plugins in their start() or stop() call (start hooks and stop hooks included).
+    const busy = new Set();
+    // A plugin that is off sets no timers: code of it that still runs after its stop() (an async
+    // start() still waiting, a fetch answer arriving later, a listener it forgot to remove) gets
+    // an id that never fires. Only its stop() may set timers then (a last save, a cleanup).
+    const isOff = o => o !== null && byName.get(o)?.started === false && !busy.has(o);
+    function addTimer(fn, ms, every, args, o) {
+        const id = ++timerSeq;
+        if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
+        const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
+        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null });
+        N.wake();
+        return id;
+    }
+    const clearTimer = id => { timers.delete(id); };
+    // The ids of the timers `name` owns now.
+    const timersOf = name => { const ids = []; for (const [id, t] of timers) if (t.owner === name) ids.push(id); return ids; };
     // btoa / atob as in browsers: binary strings (one char per byte) to and from base64.
     if (!globalThis.btoa) {
         const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -272,20 +332,23 @@
     globalThis.open = (url) => { N.openUrl(String(url)); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
-    globalThis.setTimeout = (fn, ms = 0, ...args) => {
-        const id = ++timerSeq;
-        timers.set(id, { at: N.now() + Math.max(0, +ms || 0), fn, args, every: 0 });
-        N.wake();
-        return id;
-    };
-    globalThis.setInterval = (fn, ms = 0, ...args) => {
-        const id = ++timerSeq, every = Math.max(1, +ms || 0);
-        timers.set(id, { at: N.now() + every, fn, args, every });
-        N.wake();
-        return id;
-    };
-    globalThis.clearTimeout = globalThis.clearInterval = id => { timers.delete(id); };
+    // The global timers belong to the plugin running (see owners above); shared modules use the
+    // unowned ones in __cinder.timers instead.
+    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner);
+    globalThis.setInterval = (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, owner);
+    globalThis.clearTimeout = globalThis.clearInterval = clearTimer;
     globalThis.queueMicrotask = fn => { Promise.resolve().then(fn); };
+    // For Cinder's shared modules (cinder/timers re-exports these): timers of no plugin, never
+    // cleared by a plugin's stop. set(fn, ms, { every, owner }) also takes an explicit owner, for a
+    // timer a shared module keeps for one plugin's callback (sleep(), a notification's onClose).
+    const timerApi = Object.freeze({
+        set: (fn, ms = 0, { every = false, owner: o = null, args = [] } = {}) => addTimer(fn, ms, every, args, o),
+        clear: clearTimer,
+        setTimeout: (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, null),
+        setInterval: (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, null),
+        clearTimeout: clearTimer,
+        clearInterval: clearTimer,
+    });
 
     // ---- settings ----------------------------------------------------------------------------------
     // Vencord's OptionType numbering, so ported plugins can keep their literals.
@@ -325,7 +388,7 @@
         if (!s?.pluginName || !N.optionState) return;
         const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
             if (typeof d?.[prop] !== "function") return false;
-            try { return !!d[prop].call(s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
+            try { return !!runAs(settingsOwner(s.pluginName), d[prop], s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
         }).map(([key]) => key);
         if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function")) return;
         N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
@@ -335,33 +398,48 @@
         // As Vencord: the checks (hidden(), disabled(), isValid()) are merged into the definitions.
         if (checks) for (const [name, check] of Object.entries(checks)) if (def[name]) Object.assign(def[name], check);
         const cache = new Map();   // key -> { raw, proxy } for object settings
+        // Values read, while settings.json is unchanged (the native settings generation, bumped by
+        // every change from anywhere): a read on a hot path (a gateway handler) is then a Map lookup
+        // after one call for the generation (a number), instead of the setting copied out as JSON
+        // and parsed again.
+        const values = new Map();
+        let valuesGen;
+        function read(key) {
+            const raw = s.pluginName && N.settingGet(s.pluginName, key);
+            const has = raw !== undefined && raw !== null && raw !== "null";
+            const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
+            if (!value || typeof value !== "object" || !s.pluginName) return value;
+            const c = cache.get(key);
+            if (c && c.raw === (has ? raw : null)) return c.proxy;
+            // A default object is a copy, saved once it is changed.
+            const obj = has ? value : JSON.parse(JSON.stringify(value));
+            const entry = { raw: has ? raw : null, proxy: null };
+            entry.proxy = savingProxy(obj, () => {
+                N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+            });
+            cache.set(key, entry);
+            return entry.proxy;
+        }
         const s = {
             def, checks, pluginName: undefined,
             // settings.store.key reads/writes plugins.<name>.key in settings.json
             store: new Proxy({}, {
                 get: (_, key) => {
                     if (typeof key !== "string") return undefined;
-                    const raw = s.pluginName && N.settingGet(s.pluginName, key);
-                    const has = raw !== undefined && raw !== null && raw !== "null";
-                    const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
-                    if (!value || typeof value !== "object" || !s.pluginName) return value;
-                    const c = cache.get(key);
-                    if (c && c.raw === (has ? raw : null)) return c.proxy;
-                    // A default object is a copy, saved once it is changed.
-                    const obj = has ? value : JSON.parse(JSON.stringify(value));
-                    const entry = { raw: has ? raw : null, proxy: null };
-                    entry.proxy = savingProxy(obj, () => {
-                        N.settingSet(s.pluginName, key, JSON.stringify(obj));
-                        entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
-                    });
-                    cache.set(key, entry);
-                    return entry.proxy;
+                    const gen = s.pluginName ? N.settingsGen?.() : undefined;
+                    if (typeof gen !== "number") return read(key);
+                    if (gen !== valuesGen) { values.clear(); valuesGen = gen; }
+                    else if (values.has(key)) return values.get(key);
+                    const v = read(key);
+                    values.set(key, v);
+                    return v;
                 },
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
                     cache.delete(key);
                     N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
-                    try { def[key]?.onChange?.(value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
+                    try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
                     return true;
                 },
@@ -408,40 +486,59 @@
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
         const fns = [];
-        for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn.bind(p)]); }
-        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
-        for (const [who, fn] of fns) {
-            try { if (fn(info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
+        for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        for (const [who, fn, self, o] of fns) {
+            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
         }
         return false;
     }
 
-    // A GET's query before it is sent (plugin `httpQuery: { "GET /route"(query, info) {} }`): the
-    // handler gets the query as an object of strings and returns the values to change (only keys
-    // the request already has; the native side writes them), or nothing. Returns "k=v&..." or "".
-    // Values are written as they are (Phoenix encodes the query itself), so one that could not be
-    // written whole (empty, over 64 characters, `&`, `=`, spaces or non-ASCII) is dropped here.
-    // addHttpInterceptor("query", route, fn) functions run after the plugins'.
-    const queryValueOk = v => /^[\x21-\x7e]{1,64}$/.test(v) && !/[&=]/.test(v);
-    function queryChange(key, path) {
-        const route = key.slice(6);
-        const q = path.indexOf("?");
-        const query = Object.fromEntries(new URLSearchParams(q < 0 ? "" : path.slice(q + 1)));
-        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
-        const out = {};
-        const fns = [];
-        for (const p of plugins) { const fn = p.started && p.httpQuery?.[route]; if (fn) fns.push([p.name, fn.bind(p)]); }
-        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
-        for (const [who, fn] of fns) {
-            let r;
-            try { r = fn({ ...query, ...out }, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
-            if (!r || typeof r !== "object") continue;
-            for (const [k, v] of Object.entries(r)) {
-                if (!Object.hasOwn(query, k) || v == null || !queryValueOk(String(v))) continue;
-                out[k] = String(v);
-            }
+    // Plugin `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` and
+    // addHttpInterceptor("url", ...): a GET request's new path and query ("/path?k=v"), for the same
+    // method and host, before it is sent. Each handler gets the URL the one before it left; undefined
+    // (or null) keeps it. A URL that core/http.cpp would refuse (urlOk, its url_ok) is reported and
+    // skips only that handler. Returns the new URL, or "" when it is unchanged. core/http.cpp then
+    // refuses the whole result (path too, logged there) when it gives a query to a GET sent without
+    // one, or when Phoenix's query could not be read (the URL shown has none) and it has a query.
+    const URL_PATH = /^\/(?!\/)[A-Za-z0-9\-._~/@%=&+,:;!*'()[\]]*$/, URL_QUERY = /^[A-Za-z0-9\-._~/@%?=&+,:;!*'()[\]$]*$/;
+    // The query must also fit Phoenix's query list (core/http.cpp parse_query): at most 32 pairs,
+    // keys of [a-z0-9_.-] up to 64 bytes, values that decode ("+" is a space) to UTF-8 text without
+    // control characters, up to 2 KiB.
+    const utf8Length = t => { let n = 0; for (const ch of t) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
+    function urlOk(u) {
+        if (typeof u !== "string" || u.length > 4096) return false;
+        const q = u.indexOf("?"), path = q === -1 ? u : u.slice(0, q);
+        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%2e/i.test(path))) return false;
+        if (q === -1) return true;
+        const query = u.slice(q + 1);
+        if (!URL_QUERY.test(query)) return false;
+        let pairs = 0;
+        for (const part of query.split("&")) {
+            if (!part) continue;
+            const eq = part.indexOf("="), dec = t => { try { return decodeURIComponent(t.replace(/\+/g, " ")); } catch { return null; } };
+            const k = dec(eq === -1 ? part : part.slice(0, eq)), v = dec(eq === -1 ? "" : part.slice(eq + 1));
+            if (k === null || v === null || ++pairs > 32 || !/^[a-z0-9_.-]{1,64}$/.test(k) || /[\x00-\x1f\x7f]/.test(v)
+                || utf8Length(v) > 2048) return false;
         }
-        return Object.entries(out).filter(([k, v]) => query[k] !== v).map(([k, v]) => `${k}=${v}`).join("&");
+        return true;
+    }
+    function rewriteUrl(key, path) {
+        const route = key.slice(4), method = route.slice(0, route.indexOf(" "));
+        if (method !== "GET") return "";
+        const fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpUrl?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        let url = path;
+        for (const [who, fn, self, o] of fns) {
+            const info = { method, path: url, route: route.slice(route.indexOf(" ") + 1) };
+            let r;
+            try { r = runAs(o, fn, self, url, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+            if (r === undefined || r === null) continue;
+            if (urlOk(r)) url = r;
+            else report(`${who} http ${key}`, new Error(`not an API path with URL characters only, ignored: ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r}`));
+        }
+        return url === path ? "" : url;
     }
 
     function runFlux(type, makeAction) {
@@ -452,11 +549,13 @@
         const action = makeAction();
         for (const [p, fn] of handlers) {
             try {
-                const r = fn.call(p, action);
+                const r = runAs(p.name, fn, p, action);
                 if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
         }
-        for (const fn of subs ?? []) { try { fn(action); } catch (e) { report(`flux listener ${type}`, e); } }
+        for (const fn of subs ?? []) {
+            try { callOwned(fn, undefined, action); } catch (e) { report(`flux listener ${type}`, e); }
+        }
     }
 
     // APIs that act on plugin fields when a plugin starts/stops (like Vencord's PluginManager does
@@ -464,21 +563,55 @@
     const pluginHooks = new Set();
     const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
 
+    // A promise a plugin hook returned: its rejection is reported under the plugin's name.
+    const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
+
+    // Starting and stopping run under the plugin as owner, its start/stop hooks (the APIs that
+    // register its fields) included, so what they add is the plugin's.
     function startPlugin(p) {
         if (p.started) return;
         globalThis.__cinder.currentPlugin = p.name;
-        try { p.start?.(); } catch (e) { report(`${p.name} start`, e); }
+        let failed = false;
+        busy.add(p.name);
+        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`); } catch (e) { failed = true; report(`${p.name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
+        if (failed) {
+            // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
+            // stop() undoes what start() did before it threw, and the timers start() left are
+            // cleared as on any stop. Not tried again until it is turned off and on.
+            p.cinderFailed = true;
+            const left = timersOf(p.name);
+            try { runAs(p.name, p.stop ?? noop, p); } catch { }
+            busy.delete(p.name);
+            clearLeft(left);
+            console.warn(`plugin ${p.name} failed to start`);
+            return;
+        }
         p.started = true;
-        for (const h of pluginHooks) try { h.start?.(p); } catch (e) { report(`${p.name} start hook`, e); }
+        for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
+        busy.delete(p.name);
         console.info(`plugin ${p.name} started`);
     }
+    // After stop(), the plugin's timers that were running before it are cleared: an interval the
+    // plugin forgot to clear no longer runs once it is off. Timers its stop() (or a stop hook)
+    // sets are kept, so a cleanup it schedules still runs (but sets no further timer: see isOff).
+    // Cleared timers are counted in the log line ("left 2 timer(s) running, cleared"), which
+    // points at a plugin whose stop() forgets them.
     function stopPlugin(p) {
         if (!p.started) return;
         p.started = false;
-        try { p.stop?.(); } catch (e) { report(`${p.name} stop`, e); }
-        for (const h of pluginHooks) try { h.stop?.(p); } catch (e) { report(`${p.name} stop hook`, e); }
-        console.info(`plugin ${p.name} stopped`);
+        const left = timersOf(p.name);
+        busy.add(p.name);
+        try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
+        for (const h of pluginHooks) try { if (h.stop) runAs(p.name, h.stop, h, p); } catch (e) { report(`${p.name} stop hook`, e); }
+        busy.delete(p.name);
+        const n = clearLeft(left);
+        console.info(`plugin ${p.name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
+    }
+    function clearLeft(ids) {
+        let n = 0;
+        for (const id of ids) if (timers.delete(id)) n++;
+        return n;
     }
 
     // ---- keybinds --------------------------------------------------------------------------------
@@ -530,7 +663,7 @@
                     repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
                 };
                 try {
-                    const r = p.onKeyDown?.(e);
+                    const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
                     if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
             }
@@ -581,6 +714,7 @@
         }
     }
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
+    const messageClickListeners = new Set();   // @api/MessageEvents addMessageClickListener
     const httpInterceptors = new Map();      // addHttpInterceptor("req:POST /route" | "res:GET /route", fn)
     const gatewayInterceptors = new Map();   // addGatewayInterceptor(type, fn); "send:<op>" for outgoing
     // Gateway opcodes the client sends (plugin `gatewaySend` keys may use these names or numbers).
@@ -638,7 +772,7 @@
         try { return type(props); } finally { hookCur = prev; }
     }
     function dropHooks(rec) {
-        for (const hk of rec.hooks) if (typeof hk?.cleanup === "function") try { hk.cleanup(); } catch (e) { report("hooks", e); }
+        for (const hk of rec.hooks) if (typeof hk?.cleanup === "function") try { runAs(hk.owner, hk.cleanup); } catch (e) { report("hooks", e); }
     }
     // Runs fn (a slot render) with hooks scoped to prefix; components of the slot not drawn this
     // time are unmounted (their effects cleaned up).
@@ -652,9 +786,11 @@
                 dropHooks(rec);
                 hookStore.delete(key);
             }
-            for (const [hk, effect] of scope.effects) {
-                if (typeof hk.cleanup === "function") try { hk.cleanup(); } catch (e) { report("hooks", e); }
-                try { hk.cleanup = effect(); } catch (e) { report("hooks", e); hk.cleanup = undefined; }
+            // Effects run after the render, under the owner of the component that asked for them.
+            for (const [hk, effect, o] of scope.effects) {
+                if (typeof hk.cleanup === "function") try { runAs(hk.owner, hk.cleanup); } catch (e) { report("hooks", e); }
+                hk.owner = o;
+                try { hk.cleanup = runAs(o, effect); } catch (e) { report("hooks", e); hk.cleanup = undefined; }
             }
         }
     }
@@ -697,7 +833,7 @@
         if (hk.ran && !depsChanged(hk.deps, deps)) return;
         hk.ran = true;
         hk.deps = deps;
-        hookScope.effects.push([hk, effect]);
+        hookScope.effects.push([hk, effect, owner]);
     }
 
     // JSX factory (esbuild --jsx-factory=Cinder.h): components are plain functions of props.
@@ -710,6 +846,9 @@
 
     const menuPatches = new Map();   // navId -> Set<{plugin, fn}>
     function addContextMenuPatch(navId, fn, plugin) {
+        // Patches belong to the plugin whose start() adds them; one added elsewhere (at import, or
+        // later from a callback) has no plugin, and the menus never ask for it.
+        if (!plugin) console.warn(`[Cinder] addContextMenuPatch(${JSON.stringify(navId)}) outside a plugin's start(): it is not used. Add it in start(), or use contextMenus in definePlugin`);
         for (const id of [].concat(navId)) {
             if (!menuPatches.has(id)) menuPatches.set(id, new Set());
             menuPatches.get(id).add({ plugin, fn });
@@ -727,7 +866,7 @@
         ["end-poll-early", "view-interaction-info", "remove-emoji-reactions", "remove-reactions", "delete", "report"],
         ["copy-id"],
     ];
-    const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
+    const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
@@ -735,12 +874,12 @@
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
         const parts = [];
-        const add = (who, fn) => {
-            try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
+        const add = (who, fn, o) => {
+            try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
         };
         const skip = props.type === "dm" ? "guilds" : "dms";
-        for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== skip) add(key, render);
-        for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q));
+        for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== skip) add(key, render, ownerOf(render));
+        for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q), p.name);
         return parts.join("  ·  ");
     }
 
@@ -884,8 +1023,19 @@
             out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, $after: out.$after ?? "" });
         }
     }
-    // A menu item's action under its key; a disabled item has none (its click never runs anything).
-    const setAction = (key, it) => it.disabled ? actions.delete(key) : actions.set(key, it.action);
+    // A menu item's action under its key, with the owner it runs under (the plugin whose menu
+    // patch made it); a disabled item has none (its click never runs anything).
+    const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o });
+    // An item id as Phoenix keeps it: at most 23 bytes of UTF-8 (inline), cut on a character.
+    function cutId(id) {
+        let out = "", n = 0;
+        for (const ch of id) {
+            const c = ch.codePointAt(0), b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            if (n + b > 23) break;
+            out += ch; n += b;
+        }
+        return out;
+    }
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
@@ -898,16 +1048,20 @@
         if (!entries.length) return null;
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
-        for (const e of entries) {
-            try { e.fn(children, props); } catch (err) { report(`${pluginName} context menu`, err); }
-        }
         const stock = new Set(), added = [];
-        collect(children, stock, added);
+        runAs(pluginName, () => {
+            for (const e of entries) {
+                try { e.fn(children, props); } catch (err) { report(`${pluginName} context menu`, err); }
+            }
+            collect(children, stock, added);   // a slider's control() is the plugin's too
+        });
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
         const add = added.map(it => {
-            setAction(`${pluginName}\0${it.id}`, it);
+            // The click comes back with the id Phoenix kept, so the action is kept under that one.
+            const id = cutId(String(it.id));
+            setAction(`${pluginName}\0${id}`, it, pluginName);
             const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
         });
         return JSON.stringify({ hide, add });
     }
@@ -923,7 +1077,7 @@
     // navMenu for its items like any other menu.
     // navIds come from a ring of 8 (one menu is open at a time), so actions and the native side's
     // interned names stay bounded.
-    const openMenus = new Map();   // "cinder-open:<n>" -> rendered menu
+    const openMenus = new Map();   // "cinder-open:<n>" -> { tree, owner }: rendered menu, and who opened it
     let openSeq = 0;
     function openContextMenu(event, render) {
         const navId = `cinder-open:${openSeq++ % 8}`;
@@ -931,7 +1085,7 @@
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
-        openMenus.set(navId, tree);
+        openMenus.set(navId, { tree, owner });
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (no click on a plugin element yet)");
@@ -940,9 +1094,10 @@
     function navMenu(navId, a, b) {
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
-            collect(openMenus.get(navId), stock, added);
+            const open = openMenus.get(navId);
+            runAs(open?.owner, collect, undefined, open?.tree, stock, added);
             for (const it of added) {
-                setAction(`Cinder\0${navId}|${it.id}`, it);
+                setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
                 out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
@@ -960,13 +1115,15 @@
             const anchors = NAV_ANCHORS[navId]?.(base) ?? [];
             const children = anchors.length ? [el("MenuGroup", { children: anchors.map(id => ({ ...el("MenuItem", { id }), $stock: true })) })] : [];
             const props = { ...base, navId };
-            for (const e of entries) {
-                try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }
-            }
             const stock = new Set(), added = [];
-            collect(children, stock, added);
+            runAs(p.name, () => {
+                for (const e of entries) {
+                    try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }
+                }
+                collect(children, stock, added);
+            });
             for (const it of added) {
-                setAction(`${p.name}\0${navId}|${it.id}`, it);   // same id may be in several menus
+                setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
                 const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
                 out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
@@ -976,15 +1133,41 @@
     }
 
     function menuAction(pluginName, id) {
-        const fn = actions.get(`${pluginName}\0${id}`);
-        try { fn?.(); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        const a = actions.get(`${pluginName}\0${id}`);
+        if (typeof a?.fn !== "function") return;
+        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+    }
+
+    // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
+    function fluxIn(type, frameText) {
+        let d;
+        try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
+        // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
+        // user was in before (oldChannelId), which the stores no longer know once they are fed.
+        const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
+        const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
+        globalThis.__cinder.storeFeed?.(type, d);
+        runFlux(type, () => fluxAction(type, d));
+        if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
+            type: "VOICE_STATE_UPDATES",
+            voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
+        }));
+        globalThis.__cinder.uiSchedule?.();
+        // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
+        if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
     }
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
+        // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
+        // handlers and FluxDispatcher subscribers.
+        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
+        // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -992,7 +1175,7 @@
             const s = byName.get(name)?.settings;
             const d = s?.def?.[key];
             if (!d) return;
-            try { d.onChange?.(s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
+            try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
         },
 
@@ -1010,7 +1193,7 @@
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
                     ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
-                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpQuery ?? {}).map(k => "query:" + k)]
+                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpUrl ?? {}).map(k => "url:" + k)]
                     .filter(k => k !== "send:undefined"),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
@@ -1037,37 +1220,24 @@
         // One plugin; core/js.cpp calls this per plugin, each with its own time budget. A plugin whose
         // start() was cut off by the budget (uncatchable) is left alone from then on.
         syncOne(name) {
+            owner = null;   // as in tick()
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
-            if (!isEnabled(p)) return stopPlugin(p);
-            if (p.started) return;
+            if (!isEnabled(p)) { p.cinderFailed = false; return stopPlugin(p); }
+            if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
             startPlugin(p);
             p.cinderStarting = false;
         },
 
-        flux(type, frameText) {
-            let d;
-            try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
-            // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
-            // user was in before (oldChannelId), which the stores no longer know once they are fed.
-            const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-            const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
-            globalThis.__cinder.storeFeed?.(type, d);
-            runFlux(type, () => fluxAction(type, d));
-            if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
-                type: "VOICE_STATE_UPDATES",
-                voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
-            }));
-            globalThis.__cinder.uiSchedule?.();
-            // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
-            if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
-        },
+        // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
+        // each handler and listener under its own owner.
+        flux(type, frameText) { runAs(null, fluxIn, undefined, type, frameText); },
 
         // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
         // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an
-        // object replaces it, returning null drops the event, returning undefined keeps it.
+        // object replaces it, returning null (or false) drops the event, returning undefined keeps it.
         // Returns the new frame text, "DROP", or "" when nothing changed.
         // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
         // those can be changed but not dropped.
@@ -1077,45 +1247,46 @@
             for (const p of plugins) {
                 if (!p.started) continue;
                 const fn = outgoing ? sendHandler(p, type) : p.gateway?.[type];
-                if (fn) fns.push([p.name, fn.bind(p)]);
+                if (fn) fns.push([p.name, fn, p, p.name]);
             }
-            for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn]);
+            for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
             let changed = false;
-            for (const [who, fn] of fns) {
+            for (const [who, fn, self, o] of fns) {
                 let r;
-                try { r = fn(frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r !== undefined) { frame.d = r; changed = true; }
             }
             return changed ? JSON.stringify(frame) : "";
         },
 
-        // REST bodies. key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
+        // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
+        // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
         // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
         http(key, path, status, text) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
-            if (key.startsWith("query:")) return queryChange(key, path);
+            if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
             const route = key.slice(4);
             const fns = [];
             for (const p of plugins) {
                 const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
-                if (fn) fns.push([p.name, fn.bind(p)]);
+                if (fn) fns.push([p.name, fn, p, p.name]);
             }
-            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
+            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
             if (!fns.length) return "";
             let body = text, json = false;
             try { body = JSON.parse(text); json = true; } catch { }
             const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
             let changed = false;
-            for (const [who, fn] of fns) {
+            for (const [who, fn, self, o] of fns) {
                 let r;
-                try { r = fn(body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+                try { r = runAs(o, fn, self, body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
                 if (r !== undefined) { body = r; changed = true; }
             }
             if (!changed) return "";
@@ -1129,7 +1300,7 @@
             for (const p of plugins) {
                 if (!p.started || typeof p.onOpenLink !== "function") continue;
                 let r;
-                try { r = p.onOpenLink(cur); } catch (e) { report(`${p.name} onOpenLink`, e); continue; }
+                try { r = runAs(p.name, p.onOpenLink, p, cur); } catch (e) { report(`${p.name} onOpenLink`, e); continue; }
                 if (r === false) return "CANCEL";
                 if (typeof r === "string" && r) cur = r;
             }
@@ -1149,7 +1320,7 @@
             for (const p of plugins) {
                 if (!p.started || typeof p.userColor !== "function") continue;
                 try {
-                    const c = p.userColor(kind, { guildId: guildId || undefined, userId: userId || undefined, name });
+                    const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name });
                     const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
                     if (n > 0 && n <= 0xffffff) return String(n);
                 } catch (e) { report(`${p.name} userColor`, e); }
@@ -1183,7 +1354,10 @@
             try {
                 for (const p of plugins) {
                     if (!p.started || typeof p.onMessageClick !== "function") continue;
-                    try { p.onMessageClick(msg, channel, event); } catch (e) { report(`${p.name} onMessageClick`, e); }
+                    try { runAs(p.name, p.onMessageClick, p, msg, channel, event); } catch (e) { report(`${p.name} onMessageClick`, e); }
+                }
+                for (const fn of messageClickListeners) {
+                    try { callOwned(fn, undefined, msg, channel, event); } catch (e) { report("message click listener", e); }
                 }
             } finally {
                 uiQueue = null;
@@ -1225,7 +1399,7 @@
             for (const p of plugins) {
                 if (!p.started || typeof p.messageAuthorName !== "function") continue;
                 try {
-                    const r = p.messageAuthorName(raw, name);
+                    const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
                 } catch (e) { report(`${p.name} messageAuthorName`, e); }
             }
@@ -1248,7 +1422,7 @@
             for (const p of plugins) {
                 if (!p.started || typeof p.typingSeveralText !== "function") continue;
                 try {
-                    const t = p.typingSeveralText();
+                    const t = runAs(p.name, p.typingSeveralText, p);
                     if (typeof t === "string" && t) return t.slice(0, 300);
                 } catch (e) { report(`${p.name} typingSeveralText`, e); }
             }
@@ -1261,7 +1435,7 @@
             for (const p of plugins) {
                 if (!p.started || typeof p.typingDecorate !== "function") continue;
                 try {
-                    const t = p.typingDecorate(text);
+                    const t = runAs(p.name, p.typingDecorate, p, text);
                     if (typeof t === "string" && t) return t.slice(0, 1000);
                 } catch (e) { report(`${p.name} typingDecorate`, e); }
             }
@@ -1288,8 +1462,7 @@
                 if (!p.started || typeof p.channelListName !== "function") continue;
                 try {
                     // A string, or elements: their text, with <svg> drawn inline as in decorators.
-                    const r = p.channelListName(channel, name);
-                    const t = typeof r === "string" ? r : r == null ? "" : textOf(r);
+                    const t = runAs(p.name, () => { const r = p.channelListName(channel, name); return typeof r === "string" ? r : r == null ? "" : textOf(r); });
                     if (t && t !== name) return t.slice(0, 400);
                 } catch (e) { report(`${p.name} channelListName`, e); }
             }
@@ -1305,16 +1478,16 @@
             const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
             const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
             const parts = [];
-            const add = (who, fn) => {
-                try { const t = trimText(textOf(fn(props))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
+            const add = (who, fn, o) => {
+                try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
             };
             // Tooltips in the decorations go after U+001E: Phoenix shows them under the full date in
             // the time's own tooltip (ui/message_header.cpp).
             // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
             const tips = globalThis.__cinder.tipSink = [];
             try {
-                for (const [key, fn] of decorationsFactories) add(key, fn);
-                for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q));
+                for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
+                for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q), p.name);
             } finally { globalThis.__cinder.tipSink = null; }
             const text = parts.join("  ·  ");
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
@@ -1326,15 +1499,30 @@
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
 
+        // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
+        // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner
+        // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
+        // At an entry from native code nothing runs yet, so none of them applies.
+        afterInterrupt() {
+            owner = null;
+            busy.clear();
+            globalThis.__cinder.currentPlugin = undefined;
+        },
+
         // Runs due timers; returns ms until the next one (-1: none).
+        // A timer's callback runs under the timer's owner.
         tick() {
+            // Each call into plugin code sets its owner and puts the previous one back; a call cut
+            // off by the time budget (uncatchable) may not have. Nothing runs under an owner here.
+            owner = null;
             const now = N.now();
             let next = -1;
             for (const [id, t] of [...timers]) {
                 if (!timers.has(id)) continue;
                 if (t.at <= now) {
                     if (t.every) t.at = now + t.every; else timers.delete(id);
-                    try { t.fn(...t.args); } catch (e) { report("timer", e); }
+                    const where = t.owner ? `${t.owner} timer` : "timer";
+                    try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
                 }
             }
             for (const t of timers.values()) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }

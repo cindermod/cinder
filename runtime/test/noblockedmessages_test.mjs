@@ -1,44 +1,19 @@
 // Node test: NoBlockedMessages through the real cinder.js and stores. Blocked users' messages (and
 // ignored users', by default) are taken out of history pages Phoenix loads over HTTP (logged for a
 // full page, which then comes back short), and out of the gateway as they arrive when
-// "ignoreMessages" is on.
+// "ignoreMessages" is on. While anyone is blocked, older pages are asked for at twice their size
+// (httpUrl) and given back at the size Phoenix asked for.
 // Run: node runtime/test/noblockedmessages_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-noblocked-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/noBlockedMessages/index.ts"))};\nexport { addHttpInterceptor } from ${JSON.stringify(path.join(R, "js/@api/Http.js"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), logs = [];
-globalThis.__native = new Proxy({
+const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, log: (lvl, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, addHttpInterceptor } = await import(pathToFileURL(bundle).href);
+});
+const { default: Plugin } = await bundle("plugins/noBlockedMessages/index.ts");
+const { addHttpInterceptor } = await bundle("js/@api/Http.js");
 C.sync();
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 
 // Me ("1"); "5" blocked, "6" ignored, "7" a friend.
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
@@ -76,9 +51,10 @@ check("live: blocked and ignored dropped (ignoreMessages on, Cinder's default)",
 check("shouldIgnoreMessage, as Vencord's (QuickReply uses it)", [Plugin.shouldIgnoreMessage(m("1", "5")), Plugin.shouldIgnoreMessage(m("1", "7")), Plugin.shouldIgnoreMessage({})], [true, false, false]);
 
 // ---- older pages asked for at twice their size, given back at the size asked for
-const query = p => C.http("query:GET /channels/:id/messages", p, 0, "");
+// What the url hook sends instead ("" when unchanged), as only the query part.
+const query = p => { const u = C.http("url:GET /channels/:id/messages", p, 0, ""); return u ? u.slice(u.indexOf("?") + 1) : ""; };
 check("older pages: limit doubled (before, or the newest page)", [query("/channels/c1/messages?limit=50&before=99"), query("/channels/c1/messages?limit=50"), query("/channels/c1/messages?limit=30")],
-    ["limit=100", "limit=100", "limit=60"]);
+    ["limit=100&before=99", "limit=100", "limit=60"]);
 check("never past Discord's 100; no limit key: left alone", [query("/channels/c1/messages?limit=80"), query("/channels/c1/messages?limit=100"), query("/channels/c1/messages")],
     ["limit=100", "", ""]);
 check("pages after or around a message: left alone", [query("/channels/c1/messages?limit=50&after=5"), query("/channels/c1/messages?limit=50&around=5")], ["", ""]);
@@ -95,18 +71,11 @@ check("not doubled: no limit in the path, 100 back: only filtered, not cut to 50
     JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(big))).length, 90);
 check("not doubled: limit=100: only filtered",
     JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=100&before=5", 200, JSON.stringify(big))).length, 90);
-// The query plumbing (cinder.js queryChange, @api/Http): what a handler may write.
-{
-    const off = addHttpInterceptor("query", "GET /channels/:id/messages", q => ({ constructor: "x", toString: "y", before: "a&limit=1", around: "two words", limit: q.limit }));
-    check("query: prototype keys, values with & or spaces, and keys the request lacks are never written",
-        query("/channels/c1/messages?limit=50&before=99"), "limit=100");
-    off();
-    const off2 = addHttpInterceptor("query", "GET /channels/:id/messages", () => ({ before: "123" }));
-    check("query: addHttpInterceptor(\"query\") runs after the plugins' handlers", query("/channels/c1/messages?limit=50&before=99"), "limit=100&before=123");
-    off2();
+// addHttpInterceptor: an unknown kind (or a prototype key) throws instead of becoming a request hook.
+for (const kind of ["qeury", "toString", "constructor"]) {
     let threw = "";
-    try { addHttpInterceptor("qeury", "GET /x", () => { }); } catch (e) { threw = e.message; }
-    check("addHttpInterceptor: an unknown kind throws instead of becoming a request hook", /unknown kind "qeury"/.test(threw), true);
+    try { addHttpInterceptor(kind, "GET /x", () => { }); } catch (e) { threw = e.message; }
+    check(`addHttpInterceptor(${JSON.stringify(kind)}) throws`, threw.includes("unknown kind"), true);
 }
 const mostlyBlocked = Array.from({ length: 100 }, (_, i) => m(String(2000 - i), i % 4 ? "5" : "7"));
 logs.length = 0;
@@ -124,6 +93,4 @@ check("nobody blocked (ignored ones don't count with the setting off): no doubli
 Plugin.settings.store.applyToIgnoredUsers = true;
 check("an ignored user counts again with the setting on", query("/channels/c1/messages?limit=50"), "limit=100");
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
