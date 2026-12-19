@@ -264,7 +264,7 @@ int main(int c, char **v) {
    for (int i = 1; i + 1 < c; i++) {
       if (!strcmp(v[i], "--out")) out = v[i + 1];
       else if (!strcmp(v[i], "--errors")) errs = v[i + 1];
-      else if (!strcmp(v[i], "--sha256")) sha = v[i + 1];
+      else if (!strcmp(v[i], "--id")) sha = v[i + 1];
    }
    FILE *f;
    if (!out || !errs || !(f = fopen(out, "w"))) return 2;
