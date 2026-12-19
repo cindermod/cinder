@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/react.tsx (the parts that make sense without React).
 export function areStatesTheSame(a, b) {
     if (a === b) return true;

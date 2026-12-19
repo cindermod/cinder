@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's TypingIndicator (Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi).
  * Phoenix draws the channel list itself, so the indicator goes after the channel's name through
  * Cinder's channelListName hook: Discord's three typing dots as an inline icon (not animated).

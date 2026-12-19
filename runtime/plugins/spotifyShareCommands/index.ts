@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's SpotifyShareCommands (Devs.katlyn).
  *
  * Same commands (/track, /album, /artist) and messages. The track comes from the Spotify activity

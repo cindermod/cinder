@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's NoProfileThemes (Devs.TheKodeToad).
  *
  * Vencord makes the profile's `canEditThemes` false for everyone but you. In Discord's client that

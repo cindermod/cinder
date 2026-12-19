@@ -295,7 +295,7 @@ class Image:
     def write(self, rva, raw):
         off = self.rva_to_off(rva)
         self.data[off:off + len(raw)] = raw
-        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache"):   # scans see the patched bytes
+        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache", "_lx_text_align_cache"):   # scans see the patched bytes
             self.__dict__.pop(k, None)
 
 
@@ -5464,14 +5464,14 @@ def _lx_paint_line(img):
     """gpui text_system/line.rs paint_line(rdi = Window*, rsi = &Args) on Linux, where Discord's
     newer gpui passes the line in one struct (Windows: separate arguments) and WrappedLine::paint is
     inlined into its callers, so every line of text reaches the screen here (core/inline_icons.cpp).
-    The line.rs function that reads the decoration runs' length from the struct and scales it by
-    their 0x5c-byte size (`imul r, [r + 0x18], 0x5c`); paint_background reads them at +8."""
+    The one function in .text that reads the decoration runs' length from the struct and scales it by
+    their 0x5c-byte size (`imul r, [r + 0x18], 0x5c`); paint_background reads them at +8. Searched in
+    all of .text: from 2.0.101989 it no longer refers to a line.rs panic location."""
     import re
     hits = set()
-    for f in _location_funcs_any(img, _LX_GPUI + "text_system/line.rs"):
-        b, e = img.func_of(f)
+    for f in _lx_scan(img, rb"[\x48-\x4f]\x6b[\x40-\x7f]\x18\x5c"):
         if any(x.mnemonic == "imul" and re.match(r"^\w+, qword ptr \[\w+ \+ 0x18\], 0x5c$", x.op_str)
-               for x in img.disasm(b, e)):
+               for x in _lx_body(img, f)):
             hits.add(f)
     f = _one(hits, "paint_line")
     if len({img.func_of(c)[0] for c in _call_sites(img, f)}) < 2:
@@ -5483,20 +5483,45 @@ def _lx_text_align_x(img):
     """gpui's aligned_origin_x(align: u8, &LineLayout, text, len, Option<&WrapBoundary>, origin_x,
     align_width, row_start_x) -> f32 on Linux: where paint_line starts a row of centred or
     right-aligned text. Discord's gpui leaves trailing whitespace out of the row's width, so Cinder
-    calls it rather than redo it. The call target of paint_line that divides by the 0x28-byte
-    shaped run (`movabs r, 0xcccccccccccccccd`) and tests characters for whitespace (`cmp r, 0x85`)."""
+    calls it rather than redo it. The call target of paint_line that walks the shaped runs backwards
+    (`mov r, -SIZE` ... `add r, -SIZE`), divides by their size (a reciprocal: 0xcccccccccccccccd
+    for 0x28 bytes up to 2.0.101686, 0xaaaaaaaaaaaaaaab for 0x30 from 2.0.101989) and tests characters
+    for whitespace (`cmp r, 0x85`)."""
+    return _lx_text_align(img)[0]
+
+
+def _lx_text_align(img):
+    """(aligned_origin_x, the shaped run's size in bytes): see _lx_text_align_x."""
+    import re
+    cache = img.__dict__.setdefault("_lx_text_align_cache", [])
+    if cache:
+        return cache[0]
     b, e = img.func_of(_lx_paint_line(img))
-    hits = set()
+    recip = {"0xcccccccccccccccd": 5, "0xaaaaaaaaaaaaaaab": 3}
+    hits = {}
     for t in {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}:
         try:
             tb, te = img.func_of(t)
         except PatchError:
             continue
         body = img.disasm(tb, te)
-        if (any(x.mnemonic == "movabs" and x.op_str.endswith("0xcccccccccccccccd") for x in body) and
-                any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body)):
-            hits.add(tb)
-    return _one(hits, "text_align_x")
+        divs = {recip[x.op_str.split(", ")[-1]] for x in body
+                if x.mnemonic == "movabs" and x.op_str.split(", ")[-1] in recip}
+        if len(divs) != 1 or not any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body):
+            continue
+        moved = {2**64 - v for x in body if x.mnemonic == "mov"
+                 for m in [re.match(r"^\w+, (0xffffffffffff[0-9a-f]{4})$", x.op_str)] if m
+                 for v in [int(m.group(1), 16)]}
+        added = {int(m.group(1), 16) for x in body if x.mnemonic == "add"
+                 for m in [re.match(r"^\w+, -(0x[0-9a-f]+)$", x.op_str)] if m}
+        d = divs.pop()
+        sizes = {n for n in moved & added if 0x20 <= n <= 0x60 and n % 8 == 0 and n % d == 0
+                 and (n // d) & (n // d - 1) == 0}
+        if len(sizes) == 1:
+            hits[tb] = sizes.pop()
+    f = _one(set(hits), "text_align_x")
+    cache.append((f, hits[f]))
+    return cache[0]
 
 
 def _lx_rich_text_glyph_runs(img):
@@ -5638,21 +5663,26 @@ def _lx_request_frame_force(img):
     """The force_render byte of GPUI's RequestFrameOptions on Linux (field request_frame_force), as
     patcher/mac_ui_symbols.py finds it on macOS: the per-frame closure (window_request_frame) keeps
     the options pointer, and while the App is borrowed it remembers the byte in its env
-    (`movzx eA, byte ptr [rO + F]; or byte ptr [rE + L], aL`); the draw decision reads the remembered
+    (`movzx eA, byte ptr [rO + F]; ...; or byte ptr [rE + L], aL`); the draw decision reads the remembered
     byte again and clears it (`mov byte ptr [rE + L], 0`). F is the option byte (0x11 on
     2.0.101686, as on macOS). The runtime sets it to force a draw (native_page_request_redraw)."""
     import re
     f = _linux_modal(img)["window_request_frame"]
     ins = _lx_body(img, f, 0x800)
+    # The env pointer is reloaded between the two, so only the env offset L is compared, and on
+    # 2.0.101989 one instruction sits between the movzx and the or.
     cleared = {m.group(1) for x in ins if x.mnemonic == "mov"
-               for m in [re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], 0$", x.op_str)] if m}
+               for m in [re.match(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], 0$", x.op_str)] if m}
     hits = set()
-    for a, b in zip(ins, ins[1:]):
+    for k, a in enumerate(ins):
         ma = re.match(r"^e(\w+), byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", a.op_str)
-        mb = re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], (\w+)$", b.op_str)
-        if a.mnemonic == "movzx" and b.mnemonic == "or" and ma and mb and mb.group(1) in cleared \
-                and mb.group(2) in (ma.group(1)[0] + "l", ma.group(1) + "b"):
-            hits.add(int(ma.group(2), 16))
+        if a.mnemonic != "movzx" or not ma:
+            continue
+        for b in ins[k + 1:k + 4]:
+            mb = re.match(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], (\w+)$", b.op_str)
+            if b.mnemonic == "or" and mb and mb.group(1) in cleared \
+                    and mb.group(2) in (ma.group(1)[0] + "l", ma.group(1) + "b"):
+                hits.add(int(ma.group(2), 16))
     off = _one(hits, "request_frame_force")
     if not 0x10 <= off < 0x18:
         raise PatchError(f"request_frame_force: {off:#x} is outside the options' flag bytes")
@@ -5736,6 +5766,7 @@ def linux_fields(img):
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
                lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
                lambda: _lx_request_frame_force(img),
+               lambda: {"text_run_size": _lx_text_align(img)[1]},
                lambda: {"rest_future_size": _rest_future(img)["size"]}):
         try:
             out.update(fn())
