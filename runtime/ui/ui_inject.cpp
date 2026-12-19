@@ -49,6 +49,7 @@ void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
 std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
+std::atomic<int> g_dm_slots{0};        // slots named "dm-top:<channel id>"
 std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
 std::shared_ptr<const nlohmann::json> slot(const char* name) {
@@ -627,6 +628,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
+        if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
@@ -640,6 +642,13 @@ void ui_inject_message(void* sret, uint64_t id) {
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);
+}
+
+void ui_inject_dm(void* sret, uint64_t channel) {
+    if (g_dm_slots.load() <= 0 || !channel) return;
+    char name[40];
+    snprintf(name, sizeof name, "dm-top:%llu", (unsigned long long)channel);
+    decorate(sret, name, nullptr);
 }
 
 // Plugins have elements for above messages (ui/message_top.cpp).

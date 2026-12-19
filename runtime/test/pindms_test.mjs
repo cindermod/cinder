@@ -1,0 +1,93 @@
+// Node test: PinDMs' order and category headers through the real cinder.js, stores and cinder/ui.
+// Pins go to the native side (setPins) category by category, always as a custom order: by last
+// message within a category, or as the user ordered them; a new message in a pinned DM re-sends
+// the order when it moved. Each category with DMs gets a header in the slot "dm-top:<its first
+// DM>" (ui/dm_row.cpp draws it above that row): its name, a chevron that turns when clicked, and
+// Vencord's category menu on a right-click.
+// Run: node runtime/test/pindms_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import path from "node:path";
+import { R, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const stored = new Map(), uiSlots = new Map(), sent = [], menus = [];
+let enabled = true;
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => enabled,
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    uiSet: (slot, json) => uiSlots.set(slot, json),
+    iconMarker: (src, svg) => (svg.includes("M5.3 9.3") ? "[v]" : "[>]"),
+    nativeHelpers: p => (p === "PinDMs" ? JSON.stringify(["setPins"]) : "[]"),
+    nativeCall: (p, name, args) => { sent.push(JSON.parse(args)[0]); return "null"; },
+    contextMenuOpen: navId => { menus.push(navId); return true; },
+});
+const flux = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
+const dm = (id, last) => ({ id, type: 1, recipient_ids: ["8" + id], last_message_id: last });
+const [{ default: Plugin, syncPins }, data, { renderAll }, common] =
+    await bundle(["plugins/pinDms/index.tsx", "plugins/pinDms/data.ts", "cinder/ui", "@webpack/common"]);
+C.sync();
+flux("READY", {
+    session_id: "s", user: { id: "1", username: "me" }, guilds: [],
+    private_channels: [dm("10", "100"), dm("11", "300"), dm("12", "200"), dm("13", "400")],
+});
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); renderAll(); };
+await settle();
+
+const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
+const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
+const headers = () => Object.fromEntries([...uiSlots].filter(([k, v]) => k.startsWith("dm-top:") && v).sort().map(([k, v]) => [k, text(JSON.parse(v)).trim()]));
+const last = () => sent[sent.length - 1];
+
+data.createCategory({ id: "x", name: "Friends", color: 0xff0000, channels: ["10", "11"] });
+data.createCategory({ id: "y", name: "Work", color: 0x00ff00, channels: ["12", "99"] });   // 99: not an open DM
+data.createCategory({ id: "z", name: "Empty", color: 0x0000ff, channels: [] });
+syncPins();
+await settle();
+check("by last message: grouped by category, newest first within each, as a custom order", last(), { ids: ["11", "10", "12"], custom: true });
+check("a header above each category's first DM; none for an empty category", headers(), { "dm-top:11": "Friends[v]", "dm-top:12": "Work[v]" });
+const friends = nodes(JSON.parse(uiSlots.get("dm-top:11")))[0];
+const colours = nodes(friends).map(n => n.st?.color).filter(Boolean);
+check("the header: clickable, the name in the category's colour", [!!friends.click, colours.length > 0], [true, true]);
+
+const before = sent.length;
+flux("MESSAGE_CREATE", { id: "500", channel_id: "10", type: 0, content: "hi", author: { id: "810", username: "u" } });
+await settle();
+check("a new message in a pinned DM moves it up in its category", [last(), headers()],
+    [{ ids: ["10", "11", "12"], custom: true }, { "dm-top:10": "Friends[v]", "dm-top:12": "Work[v]" }]);
+const after = sent.length;
+flux("MESSAGE_CREATE", { id: "501", channel_id: "13", type: 0, content: "hi", author: { id: "813", username: "u" } });
+flux("MESSAGE_CREATE", { id: "502", channel_id: "10", type: 0, content: "hi", author: { id: "810", username: "u" } });
+await settle();
+check("no re-send for an unpinned DM, nor when the order stays", [after - before, sent.length - after], [1, 0]);
+
+C.uiClick(nodes(JSON.parse(uiSlots.get("dm-top:10")))[0].click, 0);   // the header moved to 10
+await settle();
+check("clicking a header collapses it: the chevron turns, its DMs stay (for now)", [data.getCategory("x").collapsed, headers()["dm-top:10"], last().ids],
+    [true, "Friends[>]", ["10", "11", "12"]]);
+C.uiClick(nodes(JSON.parse(uiSlots.get("dm-top:10")))[0].click, 2);
+const items = JSON.stringify(menus.length ? JSON.parse(C.navMenu(menus.at(-1), "", "")) : null);
+check("right-click: Vencord's category menu", ["Edit Category", "Move Down", "Delete Category"].map(l => items.includes(l)), [true, true, true]);
+
+Plugin.settings.store.pinOrder = 1;   // Custom
+syncPins();
+await settle();
+check("custom order: the user's order within each category", last(), { ids: ["10", "11", "12"], custom: true });
+data.moveCategory("y", -1);
+syncPins();
+await settle();
+check("moving a category moves its DMs and header", [last().ids, headers()], [["12", "10", "11"], { "dm-top:10": "Friends[>]", "dm-top:12": "Work[v]" }]);
+
+enabled = false;
+C.sync();
+await settle();
+check("stopped: no pins, no headers", [last(), headers()], [{ ids: [], custom: false }, {}]);
+
+// Native: the slot is drawn above the row, after Phoenix's render, and only while one is set.
+const row = fs.readFileSync(path.join(R, "ui/dm_row.cpp"), "utf8");
+const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
+check("dm_row: the render first, then the slot on its AnyElement",
+    /u64 r = g_row_orig\(PASS8\);\s+if \(ids && a1 >= 0x10000\) ui_inject_dm\(\(void\*\)a1, channel\);/.test(row), true);
+check("ui_inject: dm-top slots counted, drawn before the row",
+    [/name\.rfind\("dm-top:", 0\) == 0 && had != \(node != nullptr\)\) g_dm_slots \+= node \? 1 : -1;/.test(inject),
+     /if \(g_dm_slots\.load\(\) <= 0 \|\| !channel\) return;[\s\S]{0,200}decorate\(sret, name, nullptr\);/.test(inject)], [true, true]);
+
+done();
