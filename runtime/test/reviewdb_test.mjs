@@ -1,6 +1,8 @@
-// Node test: ReviewDB (read-only). "View Reviews" in the user and server menus opens the reviews
-// modal; reviews come from ReviewDB's API as Vencord asks for them (warning flag, pages of 50),
-// system reviews first, blocked users' left out; failures show a toast and the message as a review.
+// Node test: ReviewDB. "View Reviews" in the user and server menus opens the reviews modal; reviews
+// come from ReviewDB's API as Vencord asks for them (warning flag, pages of 50), system reviews
+// first, blocked users' left out; failures show a toast and the message as a review. The login asks
+// first (naming the app and the scope), sends the code only to ReviewDB's redirect, keeps the token
+// in a hidden setting and never logs it; logged in, writing, votes, delete and report.
 // Run: node runtime/test/reviewdb_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +16,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-reviewdb-"));
 const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, [
-    `export { default as Plugin, getReviews } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
+    `export { default as Plugin, getReviews, logout } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
     `export { renderAll } from "cinder/ui";`,
 ].join("\n"));
 const alias = { cinder: path.join(R, "js/cinder") };
@@ -28,6 +30,9 @@ await build({
 const stored = new Map();
 const uiSlots = new Map();
 const toasts = [];
+const restCalls = [], logged = [];
+let authLocation = "";
+const restReply = id => globalThis.__cinderRestDone(id, 200, JSON.stringify({ location: authLocation }), "");
 let now = 1000;
 globalThis.__native = new Proxy({
     now: () => now, pluginEnabled: () => true, log: () => { },
@@ -36,6 +41,8 @@ globalThis.__native = new Proxy({
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
+    rest: (id, method, url, body) => { restCalls.push([method, url, body]); setImmediate(() => restReply(id)); return true; },
+    log: (...a) => logged.push(a.join(" ")),
     imageMarker: src => `[img:${src}]`,
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
@@ -47,10 +54,20 @@ const review = (id, by, comment, extra = {}) => ({ id, comment, star: 0, timesta
 const many = Array.from({ length: 60 }, (_, i) => review(100 + i, sender(String(900 + i), "user" + i), "review " + i));
 const fetched = [];
 let status = 200, offline = false;
-globalThis.fetch = async url => {
+const writes = [];   // [method, path, body, Authorization]
+let myVotes = [];
+globalThis.fetch = async (url, init = {}) => {
     fetched.push(url);
     if (offline) throw new Error("offline");
     const u = new URL(url);
+    const json = (body, st = 200) => ({ ok: st === 200, status: st, json: async () => body });
+    if (u.pathname === "/api/reviewdb/auth")
+        return u.searchParams.get("code") === "good" ? json({ token: "rdb-secret-token" }) : json({ message: "Invalid code" }, 400);
+    if ((init.method ?? "GET") !== "GET" || u.pathname.endsWith("/votes") || u.pathname === "/api/reviewdb/reports") {
+        writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length), init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
+        if (u.pathname.endsWith("/votes")) return json({ votes: myVotes });
+        return json({ message: init.method === "PUT" && u.pathname.endsWith("/reviews") ? "Review added" : "" });
+    }
     const id = u.pathname.split("/")[4];
     const offset = +(u.searchParams.get("offset") ?? 0), limit = +(u.searchParams.get("limit") ?? 50);
     let reviews = [], count = 0;
@@ -62,6 +79,7 @@ globalThis.fetch = async url => {
             review(4, sender("10", "bob", { badges: [{ name: "Donor", description: "d", icon: "https://cdn.discordapp.com/badge.png" }] }), "x".repeat(250)),
         ];
         count = 4;
+    } else if (id === "1") { reviews = [review(5, sender("7", "alice"), "reviewing you")]; count = 1;
     } else if (id === "50") { reviews = many.slice(offset, offset + limit); count = many.length; }
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
@@ -159,6 +177,91 @@ C.menuAction("ReviewDB", `user-context|${menu("user-context", "66")[0].id}`);
 await settle();
 modal = slotOf("modal:");
 check("opted out: says so", t().includes("This user opted out of ReviewDB."), true);
+
+// ---- the login: nothing is granted without the Authorize click
+close(modal);
+toasts.length = 0;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("logged out: no write box, no votes or actions; a login button", [nodes(tree(modal)).some(x => x.t === "input"), t().includes("▲"), t().includes("Report"), t().includes("Log in to ReviewDB to write a review")], [false, false, false, true]);
+await click(modal, "Log in to ReviewDB to write a review");
+check("Log in: asks first, naming the app, its id and the scope; nothing sent yet",
+    [t().includes("Log in to ReviewDB?"), t().includes("ReviewDB's Discord app"), t().includes("915703782174752809"), t().includes("identify scope"), restCalls.length], [true, true, true, true, 0]);
+await click(modal, "Cancel");
+check("Cancel: back to the button, nothing sent", [t().includes("Log in to ReviewDB?"), restCalls.length], [false, 0]);
+
+// A redirect elsewhere: the code isn't sent there, no token.
+await click(modal, "Log in to ReviewDB to write a review");
+authLocation = "https://evil.example/api/reviewdb/auth?code=good";
+let before = fetched.length;
+await click(modal, "Authorize");
+check("authorize request: Discord's endpoint, ReviewDB's app, identify scope only",
+    restCalls[0] && [restCalls[0][0], restCalls[0][1], JSON.parse(restCalls[0][2])],
+    ["POST", "/oauth2/authorize?client_id=915703782174752809&response_type=code&redirect_uri=https%3A%2F%2Fmanti.vendicated.dev%2Fapi%2Freviewdb%2Fauth&scope=identify", { permissions: "0", authorize: true, integration_type: 0 }]);
+check("redirect elsewhere: nothing fetched, no token, failure toast", [fetched.length - before, Plugin.settings.store.token, toasts.at(-1)?.[1]], [0, "", 2]);
+authLocation = "https://manti.vendicated.dev/api/reviewdb/auth?code=bad";
+await click(modal, "Authorize");
+check("ReviewDB refuses the code: its message, no token", [toasts.at(-1), Plugin.settings.store.token], [["Invalid code", 2], ""]);
+authLocation = "https://manti.vendicated.dev/api/reviewdb/auth?code=good";
+await click(modal, "Authorize");
+check("login: code traded at ReviewDB's redirect, token in the hidden setting",
+    [fetched.filter(u => u.includes("/auth?")).at(-1), Plugin.settings.store.token, toasts.find(x => x[0] === "Logged in to ReviewDB")?.[1]],
+    ["https://manti.vendicated.dev/api/reviewdb/auth?code=good&clientMod=cinder", "rdb-secret-token", 1]);
+check("token setting is hidden", Plugin.settings.def.token?.hidden ?? Plugin.options?.token?.hidden, true);
+
+// ---- logged in
+myVotes = [{ reviewID: 4, isUpvote: true }];   // bob's, the last review shown (click takes the last match)
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("logged in: your votes fetched with the token", writes.filter(w => w[1] === "/users/42/reviews/votes").at(-1)?.[3], "rdb-secret-token");
+check("logged in: a write box (Review @name), votes, Report on others' reviews", [nodes(tree(modal)).some(x => x.t === "input"), JSON.stringify(tree(modal)).includes("Review @42"), t().includes("▲"), t().includes("Report")], [true, true, true, true]);
+check("no Delete on others' reviews of someone else", t().includes("Delete"), false);
+const input = nodes(tree(modal)).find(x => x.t === "input");
+C.uiInput(input.id, "  great person  "); await settle();
+writes.length = 0;
+await click(modal, "Submit");
+check("Submit: PUT the trimmed review with the token", writes[0], ["PUT", "/users/42/reviews", { userid: "42", comment: "great person" }, "rdb-secret-token"]);
+check("Submit: ReviewDB's message as a toast, box emptied", [toasts.at(-1)?.[0], nodes(tree(modal)).find(x => x.t === "input")?.value ?? ""], ["Review added", ""]);
+writes.length = 0;
+await click(modal, "Report");
+check("Report asks first, nothing sent", [t().includes("Report this review?"), writes.length], [true, 0]);
+await click(modal, "Yes");
+check("Report: PUT /reports with the review id", writes[0]?.slice(0, 3), ["PUT", "/reports", { reviewid: 4 }]);
+writes.length = 0;
+await click(modal, "▲");
+check("upvoting a review you upvoted removes the vote", writes[0]?.slice(0, 2), ["DELETE", "/reviews/4/vote"]);
+writes.length = 0;
+await click(modal, "▼");
+check("downvote", writes[0]?.slice(0, 3), ["POST", "/reviews/4/vote", { isUpvote: false }]);
+
+// your own profile: Delete on others' reviews of you, asked first
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("your profile: Delete on a review of you", t().includes("Delete"), true);
+writes.length = 0;
+await click(modal, "Delete");
+check("Delete asks first, nothing sent", [t().includes("Delete this review?"), writes.length], [true, 0]);
+await click(modal, "No");
+check("No: nothing sent", writes.length, 0);
+await click(modal, "Delete");
+await click(modal, "Yes");
+check("Delete: Vencord's DELETE with the review id", writes[0]?.slice(0, 3), ["DELETE", "/users/5/reviews", { reviewid: 5 }]);
+close(modal);
+check("the token is never logged or shown", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
+
+// ---- log out
+const { logout } = await import(pathToFileURL(bundle).href);
+logout();
+check("Log out clears the token", Plugin.settings.store.token, "");
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("logged out again: read-only", [nodes(tree(modal)).some(x => x.t === "input"), t().includes("Log in to ReviewDB to write a review")], [false, true]);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

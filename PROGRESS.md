@@ -170,7 +170,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ReplyTimestamp | ✅ | ⭐ | Shows a timestamp on replied-message previews | Time on reply previews |
 | RevealAllSpoilers | ➖ |  | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Not started; needs a Ctrl+click hook on spoilers |
 | ReverseImageSearch | ✅ | ⭐ | Adds ImageSearch to image context menus | Ported |
-| ReviewDB | ⚠️ |  | Review other users (Adds a new settings to profiles) | Read-only: View Reviews in the user and server menus opens the reviews modal. Writing, voting and blocking need ReviewDB's OAuth login (not done, Inimi to decide) |
+| ReviewDB | ⚠️ |  | Review other users (Adds a new settings to profiles) | View Reviews in the user and server menus opens the reviews modal. Logged in (asks first, in the modal or settings): write, vote, delete, report. No blocking or notices; not checked live (modals are off on 989) |
 | RoleColorEverywhere | ⚠️ | ⭐ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
 | SecretRingToneEnabler | ⌛ |  | Always play the secret version of the discord ringtone (except during special ringtone events) | Needs control of Phoenix's sound selection |
 | SendTimestamps | ✅ | ⭐ | Send timestamps easily via chat box button & text shortcuts. Read the extended description! | Text shortcut and picker modal; the date is a text field |
