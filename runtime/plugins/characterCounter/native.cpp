@@ -16,6 +16,8 @@
 // writes only kind 2 when there is no counter. There the props hook fills the counter after it,
 // counting the units the same way. The props' offsets come from fields.py (char_counter_*: where
 // counter_render reads them, the upsell byte where counter_props writes it; the same on both builds).
+// 2.0.101989: counter_props 0x11f5ea03 is unchanged; counter_render 0x11f3ca32 is one of six copies
+// (the composer's) and takes (props, ..., cx), still with the number as its first SmolStr::new.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>

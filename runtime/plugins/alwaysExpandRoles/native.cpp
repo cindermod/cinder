@@ -66,5 +66,6 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Portable: only the two functions' arguments. Compared on 2.0.101652: the count helper still takes
-// the expanded byte as its 6th argument, the section the toggle byte as its 10th.
+// the expanded byte as its 6th argument, the section the toggle byte as its 10th; the same on
+// 2.0.101989 (count 0x8f7e51d, section 0x116921c).
 static NativePatch reg{"AlwaysExpandRoles", start, true};

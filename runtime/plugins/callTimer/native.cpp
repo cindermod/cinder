@@ -10,7 +10,7 @@
 //
 // No struct offsets: the label is the String status_label returns, the same function with the
 // same out String on 2.0.101652 (rtc_panel_text 0x8f0a58d there copies the label into a SmolStr,
-// then drops the String), so the hooks are portable.
+// then drops the String), so the hooks are portable. 2.0.101989's (0xa2da2d9) is the same code.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
