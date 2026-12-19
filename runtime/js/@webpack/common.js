@@ -198,6 +198,23 @@ export const MessageActions = {
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },
+    // Discord's "Wave to say hi!" (POST /channels/:id/greet), with the options of
+    // getSendMessageOptionsForReply below (reply to that message, mention or not).
+    sendGreetMessage(channelId, stickerId, options = {}) {
+        const body = { sticker_ids: [stickerId] };
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        return RestAPI_.post({ url: `/channels/${channelId}/greet`, body });
+    },
+    // Discord's internal send: `message` as Discord's composer gives it ({ content, tts, ... }),
+    // `options` as getSendMessageOptionsForReply's (plus stickerIds). Sent through Phoenix's client.
+    _sendMessage(channelId, message = {}, options = {}) {
+        const body = { content: message.content ?? "", tts: !!message.tts, nonce: String((BigInt(Date.now() - 1420070400000) << 22n)) };
+        if (options.stickerIds?.length) body.sticker_ids = options.stickerIds;
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        return RestAPI_.post({ url: `/channels/${channelId}/messages`, body });
+    },
     // Reply options for sendMessage from a PendingReplyStore entry (Vencord's shape).
     getSendMessageOptionsForReply(reply) {
         if (!reply?.message) return {};
