@@ -4117,6 +4117,309 @@ def sym_hover_bar_render(img):
     return hits[0]
 
 
+_GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
+
+
+def _gif_task_callers(img, closure):
+    """The functions that start one of GifPicker's tasks. Each task's future is named by its
+    closure's type name ("GifPicker::load_favorites::{{closure}}"); the one function referring to
+    that name is called once, by the task's spawner, and the spawner's callers are the methods."""
+    names = img.strings(_GIF_PICKER + closure + "::{{closure}}")
+    refs = {img.func_of(r)[0] for s in names for r in img.refs(s)}
+    if len(refs) != 1:
+        raise PatchError(f"gif picker: {len(refs)} functions name the {closure} task")
+    spawners = {img.func_of(c)[0] for c in _call_sites(img, refs.pop())}
+    if len(spawners) != 1:
+        raise PatchError(f"gif picker: {len(spawners)} spawners of the {closure} task")
+    return [(c, img.func_of(c)[0]) for c in _call_sites(img, spawners.pop())]
+
+
+def _gif_picker(img):
+    """BetterGifPicker: GifPicker::new and its "favourites" view value.
+
+    - load_favorites(self, query: String, track: bool, cx) is the one caller of the
+      load_favorites task's spawner.
+    - new(out, _, init, window, cx) is the one caller of the fetch_front_page task's spawner; it
+      also loads the favourites (track = 0).
+    - The category tiles' click handler opens the Favorites tile with
+      `mov byte ptr [self + V], 4; ...; mov al, 1; mov byte ptr [self + V + 1], al; ...;
+      mov r8b, 1; call load_favorites`. V is the picker's view (0 = the front page; the render
+      shows "gif-favorites-list" at 4). The symbol view_store is that first mov: the runtime reads
+      V from it.
+
+    0x2f2e4f7 / 0x2f31a1b (V = 0x4d7) on 2.0.101989, 0x3867213 / 0x386a787 (0x48e) on 2.0.101652,
+    0x365d0ab / 0x365fd37 (0x48e) on 2.0.101321."""
+    cache = img.__dict__.setdefault("_gif_picker_cache", {})
+    if "map" in cache:
+        return cache["map"]
+    import re
+    loads = {f for _, f in _gif_task_callers(img, "load_favorites")}
+    if len(loads) != 1:
+        raise PatchError(f"gif picker: {len(loads)} callers of the load_favorites spawner")
+    load = loads.pop()
+    news = {f for _, f in _gif_task_callers(img, "fetch_front_page")}
+    if len(news) != 1:
+        raise PatchError(f"gif picker: {len(news)} callers of the fetch_front_page spawner")
+    new = news.pop()
+    sites = _call_sites(img, load)
+    try:
+        if not any(img.func_of(c)[0] == new for c in sites):
+            raise Refused("gif_picker_new does not load the favourites")
+        b, e = img.func_of(new)
+        head = img.disasm(b, min(e, b + 0x60))
+        pushes = 0
+        for x in head:
+            if x.mnemonic != "push":
+                break
+            pushes += 1
+        frame = None
+        for k, x in enumerate(head):
+            if x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+                frame = int(x.op_str.split(", ")[1], 16)
+            elif x.mnemonic == "sub" and x.op_str == "rsp, rax" and k >= 2 and head[k - 2].op_str.startswith("eax, 0x"):
+                frame = int(head[k - 2].op_str.split(", ")[1], 16)
+            elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x"):
+                if frame is None:
+                    break
+                arg6 = 0x30 + frame + 8 * pushes - int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+                disp = re.compile(r"\[rbp \+ (0x[0-9a-f]+)\]")
+                for y in img.disasm(b, e):
+                    m = disp.search(y.op_str)
+                    if m and int(m.group(1), 16) >= arg6:
+                        raise Refused(f"gif_picker_new reads a 6th argument at {y.address:#x}")
+                break
+        else:
+            raise Refused("gif_picker_new: no rbp frame")
+        if frame is None:
+            raise Refused("gif_picker_new: no rbp frame")
+
+        store = re.compile(r"byte ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], 4")
+        found = []
+        for c in sites:
+            f = img.func_of(c)[0]
+            ins = [x for x in img.disasm(f, c + 5) if x.address <= c]
+            if not ins or ins[-1].address != c or not any(x.op_str == "r8b, 1" for x in ins[-6:-1]):
+                continue
+            k = next((i for i in range(len(ins) - 1, -1, -1)
+                      if ins[i].mnemonic == "mov" and store.fullmatch(ins[i].op_str)), None)
+            if k is None:
+                raise Refused(f"gif picker: the favourites load at {c:#x} sets no view")
+            reg, view = store.fullmatch(ins[k].op_str).groups()
+            view = int(view, 16)
+            # the picker it stores to is the self it hands load_favorites
+            rcx = next((x for x in reversed(ins[:-1]) if x.op_str.split(",")[0] in ("rcx", "ecx", "cx", "cl")), None)
+            if rcx is None or rcx.mnemonic != "mov" or rcx.op_str != f"rcx, {reg}":
+                raise Refused(f"gif picker: the favourites load at {c:#x} is not on the picker it sets ({reg})")
+            nxt = [i for i in range(k + 1, len(ins))
+                   if ins[i].op_str == f"byte ptr [{reg} + {view + 1:#x}], al"]
+            if len(nxt) != 1 or ins[nxt[0] - 1].op_str != "al, 1":
+                raise Refused(f"gif picker: the favourites view at {ins[k].address:#x} is not followed by 1")
+            found.append((ins[k].address, view))
+        if len(found) != 1:
+            raise Refused(f"gif picker: {len(found)} favourites tile handlers")
+        at, view = found[0]
+        if not 0x100 <= view <= 0x2000:
+            raise Refused(f"gif picker: view offset {view:#x}")
+        _returns_struct(img, new, view + 2)
+    except (ValueError, StopIteration, IndexError) as ex:
+        raise Refused(f"gif picker: unexpected code ({ex})")
+    cache["map"] = {"new": new, "view_store": at, "view": view}
+    return cache["map"]
+
+
+_GIF_TAB = "discord_desktop_expression_picker_view::gif::GifTab::"
+
+
+def _gif_tab(img):
+    """BetterGifPicker on builds with the expression picker refresh (2.0.101989): its GIF tab is
+    GifTab, not GifPicker, with a view byte of its own.
+
+    - load_favorites(self, &Option<(String, bool track)>, cx) and new(out, ...) -> out are the one
+      callers of their tasks' spawners ("GifTab::load_favorites::{{closure}}",
+      "GifTab::load_front_page::{{closure}}"); new loads the favourites (None: no query, no
+      analytics) and returns the tab through its first argument, kept in a register.
+    - new starts the tab on the front page: `mov word ptr [reg + V - 1], 0xff01` (view 0xff).
+    - The Favorites tile's message sets `mov al, 1; mov byte ptr [self + V], al` and loads the
+      favourites with track = al (`mov byte ptr [rdx + 0x18], al`) and an empty query
+      (`mov qword ptr [rdx + 8], 1`). The symbol view_store is that store: the runtime reads V
+      from it. A tab that new left at 0xff gets 1.
+    - The query is an Option<(String, bool)>: String {cap, ptr, len} at +0 (None: cap = -1, as new
+      passes it), track at +0x18; the tile's empty one is {0, 1, 0}. new's load only refreshes the
+      favourite markers (the task gives the grid's list only for Some), so the runtime loads again
+      with Some(("", false)) after new returns (load_favorites, symbol gif_tab_load_favorites), with
+      new's cx: its fourth argument, which new hands its own load (`mov C, r9` ... `mov r8, C`).
+
+    The expression picker builds a GifTab when it switches to the GIF tab (0x11ff16be ->
+    0x11ff1e3d -> new, traced statically). 0x11fe47f1 / 0x1201811a (V = 0x480) on 2.0.101989; 2.0.101321 and 2.0.101652
+    have no GifTab."""
+    cache = img.__dict__.setdefault("_gif_picker_cache", {})
+    if "tab" in cache:
+        return cache["tab"]
+    import re
+
+    loads = _gif_tab_methods(img, "load_favorites")
+    if len(loads) != 1:
+        raise PatchError(f"gif tab: {len(loads)} callers of the load_favorites spawner")
+    load = loads.pop()
+    news = _gif_tab_methods(img, "load_front_page")
+    if len(news) != 1:
+        raise PatchError(f"gif tab: {len(news)} callers of the load_front_page spawner")
+    new = news.pop()
+    try:
+        sites = _call_sites(img, load)
+        if not any(img.func_of(c)[0] == new for c in sites):
+            raise Refused("gif_tab_new does not load the favourites")
+        store = re.compile(r"byte ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], al")
+        found = []
+        for c in sites:
+            f = img.func_of(c)[0]
+            ins = [x for x in img.disasm(f, c + 5) if x.address <= c]
+            if not ins or ins[-1].address != c:
+                continue
+            win = ins[-16:-1]
+            k = next((i for i, x in enumerate(win) if x.mnemonic == "mov" and store.fullmatch(x.op_str)), None)
+            if k is None or k == 0 or (win[k - 1].mnemonic, win[k - 1].op_str) != ("mov", "al, 1"):
+                continue
+            ops = [(x.mnemonic, x.op_str) for x in win[k + 1:]]
+            if ("mov", "byte ptr [rdx + 0x18], al") not in ops:
+                continue   # not the tracked (tile) load
+            reg, view = store.fullmatch(win[k].op_str).groups()
+            zeroed = {x.op_str.split(", ")[0] for x in win if x.mnemonic == "xor" and len(set(x.op_str.split(", "))) == 1}
+            zeros = {"0"} | {"r" + z[1:] if z.startswith("e") else z.removesuffix("d") for z in zeroed}   # ecx -> rcx, r9d -> r9
+            stores = {o.split(", ")[0]: o.split(", ")[1] for m, o in ops if m == "mov" and o.startswith("qword ptr [rdx")}
+            if (("mov", "qword ptr [rdx + 8], 1") not in ops or stores.get("qword ptr [rdx]") not in zeros
+                    or stores.get("qword ptr [rdx + 0x10]") not in zeros):
+                raise Refused(f"gif tab: the favourites load at {c:#x} is not given an empty query {{0, 1, 0}}")
+            rcx = next((x for x in reversed(win[k + 1:]) if x.op_str.split(",")[0] in ("rcx", "ecx")), None)
+            if rcx is None or rcx.op_str != f"rcx, {reg}":
+                raise Refused(f"gif tab: the favourites load at {c:#x} is not on the tab it sets ({reg})")
+            found.append((win[k].address, int(view, 16)))
+        if len(found) != 1:
+            raise Refused(f"gif tab: {len(found)} favourites tile loads")
+        at, view = found[0]
+        if not 0x100 <= view <= 0x2000:
+            raise Refused(f"gif tab: view offset {view:#x}")
+        _gif_tab_new_checks(img, new, view, load)
+    except (ValueError, StopIteration, IndexError) as ex:
+        raise Refused(f"gif tab: unexpected code ({ex})")
+    cache["tab"] = {"new": new, "view_store": at, "view": view, "load": load}
+    return cache["tab"]
+
+
+def _gif_tab_methods(img, closure):
+    """The functions calling the spawner of GifTab's `closure` task (as _gif_task_callers)."""
+    names = img.strings(_GIF_TAB + closure + "::{{closure}}")
+    refs = {img.func_of(r)[0] for s in names for r in img.refs(s)}
+    if not refs:
+        raise PatchError("gif tab: this build has no GifTab")
+    if len(refs) != 1:
+        raise PatchError(f"gif tab: {len(refs)} functions name the {closure} task")
+    spawners = {img.func_of(c)[0] for c in _call_sites(img, refs.pop())}
+    if len(spawners) != 1:
+        raise PatchError(f"gif tab: {len(spawners)} spawners of the {closure} task")
+    return {img.func_of(c)[0] for c in _call_sites(img, spawners.pop())}
+
+
+def _gif_tab_new_checks(img, new, view, load):
+    """GifTab::new starts the view at 0xff (`mov word ptr [reg + view - 1], 0xffNN`) and returns
+    the tab through its first argument: rcx is kept in a register R that nothing else writes,
+    the built tab (at least view + 1 bytes) is copied to R (`mov r8d, size; mov rcx, R; call`)
+    and `mov rax, R` comes before every `ret`. Its own favourites load passes None (`mov qword ptr
+    [rdx], -1`) and, as cx, new's fourth argument (`mov C, r9` in the prologue, `mov r8, C`)."""
+    import re
+    b, e = img.func_of(new)
+    ins = img.disasm(b, e)
+    if not any(x.mnemonic == "mov" and re.fullmatch(r"word ptr \[r[a-z0-9]+ \+ " + f"{view - 1:#x}" + r"\], 0xff[0-9a-f]{2}", x.op_str)
+               for x in ins):
+        raise Refused(f"gif_tab_new does not start the view at 0xff")
+    # the runtime's hook passes six arguments on: new() must read no seventh (rbp frame)
+    pushes = 0
+    for x in ins:
+        if x.mnemonic != "push":
+            break
+        pushes += 1
+    frame = lea = None
+    for x in ins[:40]:
+        if x.mnemonic == "sub" and re.fullmatch(r"rsp, 0x[0-9a-f]+", x.op_str) and frame is None:
+            frame = int(x.op_str.split(", ")[1], 16)
+        elif x.mnemonic == "lea" and re.fullmatch(r"rbp, \[rsp \+ 0x[0-9a-f]+\]", x.op_str):
+            lea = int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+            break
+    if frame is None or lea is None:
+        raise Refused("gif_tab_new: no rbp frame")
+    arg7 = 0x38 + frame + 8 * pushes - lea
+    for x in ins:
+        m = re.search(r"\[rbp \+ (0x[0-9a-f]+)\]", x.op_str)
+        if m and int(m.group(1), 16) >= arg7:
+            raise Refused(f"gif_tab_new reads a 7th argument at {x.address:#x}")
+    # not rsi or rdi: new copies with rep movs*, which writes them without naming them
+    keep = next((x for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|r1[2-5]), rcx", x.op_str)), None)
+    if keep is None:
+        raise Refused("gif_tab_new does not keep its first argument")
+    reg = keep.op_str.split(",")[0]
+    if any(x is not keep and x.op_str.split(",")[0] == reg and x.mnemonic not in ("push", "pop", "cmp", "test") for x in ins):
+        raise Refused(f"gif_tab_new writes {reg} again")
+    sizes = []
+    for k, x in enumerate(ins):
+        if x.mnemonic == "call" and k >= 1 and ins[k - 1].op_str == f"rcx, {reg}":
+            sz = [int(y.op_str.split(", ")[1], 16) for y in ins[max(0, k - 4):k] if y.mnemonic == "mov" and re.fullmatch(r"r8d, 0x[0-9a-f]+", y.op_str)]
+            if sz:
+                sizes.append(sz[-1])
+    if not sizes or min(sizes) < view + 1:
+        raise Refused(f"gif_tab_new does not copy the tab out ({[hex(s) for s in sizes]})")
+    for k, x in enumerate(ins):
+        if x.mnemonic == "ret" and not any(y.mnemonic == "mov" and y.op_str == f"rax, {reg}" for y in ins[max(0, k - 16):k]):
+            raise Refused(f"gif_tab_new does not return its first argument at {x.address:#x}")
+    cx = next((x.op_str.split(",")[0] for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), r9", x.op_str)), None)
+    calls = [k for k, x in enumerate(ins) if x.mnemonic == "call" and x.op_str == f"{load:#x}"]
+    if cx is None or len(calls) != 1:
+        raise Refused(f"gif_tab_new: cx not kept ({cx}) or {len(calls)} favourites loads")
+    if any(x.op_str.split(",")[0] == cx and x.mnemonic not in ("push", "pop", "cmp", "test") and x.op_str != f"{cx}, r9" for x in ins):
+        raise Refused(f"gif_tab_new writes {cx} again")
+    before = [(x.mnemonic, x.op_str) for x in ins[max(0, calls[0] - 8):calls[0]]]
+    if ("mov", f"r8, {cx}") not in before or ("mov", "qword ptr [rdx], 0xffffffffffffffff") not in before:
+        raise Refused(f"gif_tab_new: its favourites load is not (None, cx) ({before})")
+
+
+def _returns_struct(img, fn, size):
+    """GifPicker::new returns the picker through its first argument: the prologue keeps rcx in a
+    frame slot, and before each `ret` the built struct (at least `size` bytes) is copied to that
+    pointer (`mov r8d, N; mov R, [rbp + slot]; mov rcx, R; call memcpy` or `mov ecx, N;
+    mov R, [rbp + slot]; mov rdi, R; rep movsb`), which `mov rax, R` returns."""
+    import re
+    b, e = img.func_of(fn)
+    ins = img.disasm(b, e)
+    slot = None
+    for x in ins[:60]:
+        m = re.fullmatch(r"qword ptr \[rbp \+ (0x[0-9a-f]+)\], rcx", x.op_str)
+        if x.mnemonic == "mov" and m:
+            slot = m.group(1)
+            break
+        if x.op_str.split(",")[0] in ("rcx", "ecx"):
+            break
+    if slot is None:
+        raise Refused("gif_picker_new does not keep its first argument")
+    rets = [k for k, x in enumerate(ins) if x.mnemonic == "ret"]
+    if not rets:
+        raise Refused("gif_picker_new does not return")
+    for k in rets:
+        win = ins[max(0, k - 30):k]
+        j = next((i for i in range(len(win) - 1, -1, -1) if win[i].op_str.split(",")[0] in ("rax", "eax")), None)
+        reg = win[j].op_str.split(", ")[1] if j is not None and win[j].mnemonic == "mov" else None
+        load = next((i for i in range(j - 1, -1, -1) if win[i].op_str.split(",")[0] == reg), None) if reg else None
+        if load is None or win[load].op_str != f"{reg}, qword ptr [rbp + {slot}]":
+            raise Refused(f"gif_picker_new does not return its first argument at {ins[k].address:#x}")
+        body = win[max(0, load - 4):j]
+        sizes = [int(x.op_str.split(", ")[1], 16) for x in body
+                 if x.mnemonic == "mov" and re.fullmatch(r"(r8d|ecx), 0x[0-9a-f]+", x.op_str)]
+        memcpy = any(x.op_str == f"rcx, {reg}" for x in body) and any(x.mnemonic == "call" for x in body)
+        movs = any(x.op_str == f"rdi, {reg}" for x in body) and any(x.mnemonic == "rep movsb" for x in body)
+        if len(sizes) != 1 or not (memcpy or movs):
+            raise Refused(f"gif_picker_new does not copy the picker out at {ins[k].address:#x}")
+        if sizes[0] < size:
+            raise Refused(f"gif_picker_new copies {sizes[0]:#x} bytes, less than the view at {size - 2:#x}")
+
+
 def _char_count_host_callers(img, path=None):
     """Functions calling one of the composer's "char-count-host" element builders (with a panic
     Location in `path`, if given)."""
@@ -5929,6 +6232,13 @@ SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 SYMBOLS.append(("emoji_search", sym_emoji_search, "discord.exe"))
 SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
+# BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
+# the view's offset from it).
+SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
+SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
+SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
+SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
+SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
