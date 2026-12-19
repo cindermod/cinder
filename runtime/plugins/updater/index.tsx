@@ -142,11 +142,21 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     }
 }
 
-// The settings page asks the launcher to act; false when the request could not be written.
-export function request(action: Exclude<Action, null>): boolean {
-    if (!N.updateRequest?.(action)) return false;
+const OFF_REFUSED = "Updates are off in launcher.json (\"updates\": \"off\"), so Cinder installs nothing. Set it to \"notify\" or \"auto\" to install updates.";
+const isOff = () => readInfo()?.mode === "off";
+
+// The page and the notices ask the launcher to act. "failed": the request could not be written;
+// "off": install and restart are refused with updates off (an older notice or page), said here.
+export type Sent = "sent" | "off" | "failed";
+export function request(action: Exclude<Action, null>): Sent {
+    if (action !== "check" && isOff()) {
+        showToast(OFF_REFUSED, Toasts.Type.MESSAGE);
+        return "off";
+    }
+    if (!N.updateRequest?.(action)) return "failed";
     if (action === "restart") quitSoon();
-    return true;
+    if (action === "install") tellSoon();
+    return "sent";
 }
 
 // updateQuit closes Discord only once a watcher holds watch.lock (core/updater_native.cpp); one the
@@ -154,7 +164,30 @@ export function request(action: Exclude<Action, null>): boolean {
 function quitSoon(tries = 8) {
     N.updateQuit?.();   // returns only if Discord is not closed
     if (tries > 1) setTimeout(() => quitSoon(tries - 1), 2000);
-    else showToast("Cinder could not restart Discord now: close Discord to install the update.", Toasts.Type.MESSAGE);
+    else showToast(isOff() ? OFF_REFUSED : "Cinder could not restart Discord now: close Discord to install the update.", Toasts.Type.MESSAGE);
+}
+
+// After Update now the launcher downloads the release: tell "ready" (or stop on a failure) as soon
+// as it is there, not at the next 10-minute round. Every 15 s for up to 15 minutes, and not past
+// the point where nothing more comes: staged, failed, idle with no request waiting, or available
+// with a reason it cannot go in. Meanwhile the "available [Update now]" notice is not shown again.
+export const SOON_EVERY_MS = 15 * 1000, SOON_ROUNDS = 60;
+let soonTimer: any = null;
+export function stopSoon() {
+    if (soonTimer) clearInterval(soonTimer);
+    soonTimer = null;
+}
+function tellSoon() {
+    stopSoon();
+    let rounds = 0;
+    soonTimer = setInterval(() => {
+        const info = readInfo();
+        const st = info?.state ?? {};
+        const done = st.state === "staged" || st.state === "failed" || (st.state === "idle" && !info?.requested) ||
+            (st.state === "available" && !!st.error);
+        if (++rounds >= SOON_ROUNDS || done) stopSoon();
+        tellNow(info);
+    }, SOON_EVERY_MS);
 }
 
 const settings = definePluginSettings({
@@ -196,7 +229,9 @@ export function UpdaterPage() {
     const view = describe(info);
     poll(view.busy ? 2000 : 15000);
     const act = (a: Exclude<Action, null>) => {
-        if (!request(a)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+        const sent = request(a);
+        if (sent === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+        else if (sent === "off") { /* request() said why */ }
         else if (a === "check") showToast("Checking for updates...", Toasts.Type.MESSAGE);
         else if (a === "install") showToast("Downloading the update...", Toasts.Type.MESSAGE);
         else showToast("Close Discord to install the update.", Toasts.Type.MESSAGE);
@@ -316,19 +351,23 @@ export function notificationClick(action: Action, pagesReady: boolean) {
         showToast("Open Cinder's settings, Plugins > Updater, to restart and install the update.", Toasts.Type.MESSAGE);
         return;
     }
-    if (!request("install")) {
-        showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
-        return;
-    }
+    const sent = request("install");
+    if (sent === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+    if (sent !== "sent") return;
     showToast(action === "restart" ? "The Cinder update installs when you close Discord."
         : "Cinder downloads the update; it installs when you close Discord.", Toasts.Type.MESSAGE);
 }
 
 let tellTimer: any = null;
-export function tellNow() {
-    const info = readInfo();
-    const t = tell(info, readSeen());
-    writeSeen(t.seen);
+export function tellNow(given?: UpdateInfo | null) {
+    const info = given !== undefined ? given : readInfo();
+    const seen = readSeen();
+    const t = tell(info, seen);
+    if (soonTimer && t.notice?.action === "install") {   // Update now was just clicked: it is downloading
+        t.notice = undefined;
+        t.seen.notice = seen.notice;
+    }
+    if (JSON.stringify(t.seen) !== JSON.stringify(seen)) writeSeen(t.seen);
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
@@ -338,7 +377,7 @@ export function tellNow() {
             message: t.notice.text,
             buttonText: t.notice.button,
             callback: ({ dismiss }: any) => {
-                if (!request(action!)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+                if (request(action!) === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
                 dismiss?.();
             },
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
@@ -365,6 +404,7 @@ export default definePlugin({
     stop() {
         if (tellTimer) clearInterval(tellTimer);
         tellTimer = null;
+        stopSoon();
         stopPoll();
     },
 });
