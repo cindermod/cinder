@@ -54,9 +54,19 @@
     }
   },
   "linux-x86_64": {
-    "pin": null,
+    "pin": "2.0.101989",
     "unlisted": "try",
-    "note": "tested on DiscordPhoenixPatcher builds only; the launcher scans each build at its first start",
-    "builds": {}
+    "note": "the launcher scans each build at its first start; builds not listed here are tried and fall back to stock Discord when the scan fails",
+    "builds": {
+      "2.0.101989": {
+        "status": "partial",
+        "cinder": "0.21.2",
+        "gate": false,
+        "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (vpcore.log lists each). The Linux launcher never touches the access gate.",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
+        "sha256": "8db3777b002af772e2d6240ce61cb8360a52ab2f3bd8ba2e8caeed51e3862a6e",
+        "size": 336413424
+      }
+    }
   }
 }
