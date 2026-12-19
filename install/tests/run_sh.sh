@@ -446,6 +446,61 @@ if [ "$(uname -s)" = Linux ]; then
    else printf 'FAIL  %-26s got: %s\n' odd-discord "$od_got"; fail=$((fail + 1)); fi
 fi
 
+# Killed (kill -9) between the swap's two renames: the downloaded Phoenix is only at
+# cinder-phoenix.old. The next real run puts it back before it looks for a Phoenix, so it finds the
+# folder, not the .old one about to be moved (install and uninstall; real runs from the fixture release).
+if [ "$(uname -s)" = Linux ]; then
+   # kn_home NAME: a home with Cinder installed for its downloaded Phoenix, stopped mid-swap
+   kn_home() {
+      kh="$out/home-$1"; rm -rf "$kh"; mkdir -p "$kh/.local/opt" "$kh/.local/share/cinder/app/patcher" "$kh/.local/bin"
+      cp -R "$out/home-linux-installed/.local/opt/cinder-phoenix" "$kh/.local/opt/cinder-phoenix.old"
+      printf 'version=0.8.1+old\nmode=replace\nphoenix=%s\nphoenix_owned=%s\nchannel=stable\n' \
+         "$kh/.local/opt/cinder-phoenix/bin/discord-phoenix" "$kh/.local/opt/cinder-phoenix" >"$kh/.local/share/cinder/install.conf"
+      : >"$kh/.local/share/cinder/app/patcher/linux.py"
+   }
+   kn_run() {   # NAME ARGS...: a real run of install.sh in home NAME
+      kn_n=$1; shift
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME -u CINDER_FIXTURES HOME="$out/home-$kn_n" CINDER_TEST_HOME="$out/home-$kn_n" \
+         CINDER_ALLOW_LOCAL=1 sh "$script" "$@" >"$out/$kn_n.sh.txt" 2>&1
+   }
+   kn_home killed-install; kn_run killed-install --repair --yes
+   kn_conf=$(sed -n 's/^phoenix=//p' "$out/home-killed-install/.local/share/cinder/install.conf")
+   if [ "$kn_conf" = "$out/home-killed-install/.local/opt/cinder-phoenix/bin/discord-phoenix" ] &&
+      [ -f "$out/home-killed-install/.local/opt/cinder-phoenix/.cinder-phoenix" ]; then
+      printf 'ok    %-26s put back before the search\n' killed-install
+   else printf 'FAIL  %-26s install.conf phoenix=%s, see %s\n' killed-install "$kn_conf" "$out/killed-install.sh.txt"; fail=$((fail + 1)); fi
+   kn_home killed-uninstall; kn_run killed-uninstall --uninstall --yes
+   if [ "$(ls -A "$out/home-killed-uninstall/.local/opt")" = cinder-phoenix ]; then
+      printf 'ok    %-26s put back before the uninstall\n' killed-uninstall
+   else printf 'FAIL  %-26s left: %s\n' killed-uninstall "$(ls -A "$out/home-killed-uninstall/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+   # A .old next to it that is not Cinder's (no .cinder-phoenix marker) is not moved in.
+   fo="$sw/foreign/opt"; rm -rf "$sw/foreign"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
+   sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
+      sh "$out/install-lib.sh" "$fo"
+   if [ "$(ls -A "$fo")" = cinder-phoenix.old ]; then printf 'ok    %-26s a foreign .old stays\n' foreign-old
+   else printf 'FAIL  %-26s left: %s\n' foreign-old "$(ls -A "$fo" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+   # A .old that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.
+   rm -rf "$sw/stuck"; mkdir -p "$sw/stuck/opt/cinder-phoenix.old/x"
+   sw_run_stuck() {
+      mkdir -p "$sw/stuck/opt/cinder-phoenix/bin"
+      cp "$elf" "$sw/stuck/opt/cinder-phoenix/bin/discord-phoenix"; printf 'old\npinned\n' >"$sw/stuck/opt/cinder-phoenix/.cinder-phoenix"
+      sh -c '
+         . "$1"
+         src=$3
+         unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
+         rm() { case "$*" in *.old) echo "rm: cannot remove: Permission denied" >&2; return 1 ;; esac; command rm "$@"; }
+         os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
+         owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
+         install_phoenix "$2/pkg"' sh "$out/install-lib.sh" "$sw/stuck" "$sw/src-new" >"$out/swap-stuck.txt" 2>&1
+      sw_rc=$?
+   }
+   sw_run_stuck
+   if [ "$sw_rc" != 0 ] && [ "$(sed -n 1p "$sw/stuck/opt/cinder-phoenix/.cinder-phoenix" 2>/dev/null)" = old ] &&
+      [ "$(ls -A "$sw/stuck/opt/cinder-phoenix.old")" = x ]; then
+      printf 'ok    %-26s an undeletable .old fails the step\n' swap-stuck-old
+   else printf 'FAIL  %-26s exit %s; .old holds: %s\n' swap-stuck-old "$sw_rc" "$(ls -A "$sw/stuck/opt/cinder-phoenix.old" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+fi
+
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
 # group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
 if command -v pgrep >/dev/null 2>&1; then
