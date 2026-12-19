@@ -4396,6 +4396,83 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _typing_dots(img):
+    """NoTypingAnimation: Phoenix's typing indicator dots (leyline typing_dots_native.rs). Their
+    render (0x9335ef0 on 2.0.101321, 0x9e84d50 on 2.0.101652, 0xaac2430 on 2.0.101989) is the one
+    function with a panic Location in that file that also references "pulse" (its animation's id).
+    It asks gpui's animation driver (`anim`: 0x94b5840 / 0xa02ef70 / 0xb1ba820, ~24 callers) for
+    the pulse's state, anim(id, &spec, ..) -> (u32 running, f32 progress) in eax / xmm0, right
+    before `test eax, eax; sete al; and al, byte ptr [props]`; the three dots pulse only while it
+    answers running (1), and are drawn still otherwise. The driver's own no-animation exit drops
+    the id and answers 0 without scheduling a frame; it is taken when the spec's Duration at +0
+    (secs u64, nanos u32 at +8) is zero and the Option<Duration> at +0x10 is None (nanos at +0x18
+    holding the niche 1_000_000_000). Checked here, since the plugin hands the dots' call such a
+    spec (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
+    the driver and the return address of the render's call to it."""
+    cache = img.__dict__.setdefault("_typing_dots", {})
+    if "v" in cache:
+        return cache["v"]
+    funcs = _location_funcs_any(img, _DESKTOP + "leyline/src\\typing_dots_native.rs")
+    render = _one(funcs & _string_funcs(img, "pulse"), "typing_dots render")
+    beg, end = img.func_of(render)
+    ins = list(img.disasm(beg, end))
+    props = next((i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+    if props is None:
+        raise PatchError("typing_dots: the render does not keep rdx (its props)")
+    hits = []
+    for k, i in enumerate(ins):
+        if not (i.mnemonic == "and" and i.op_str == f"al, byte ptr [{props}]"):
+            continue
+        if k < 3 or ins[k - 1].op_str != "al" or ins[k - 1].mnemonic != "sete" or ins[k - 2].op_str != "eax, eax":
+            continue
+        call = next((j for j in range(k - 3, max(0, k - 8), -1) if ins[j].mnemonic == "call"), None)
+        if call is None or not ins[call].op_str.startswith("0x"):
+            continue
+        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size))
+    if len(hits) != 1:
+        raise PatchError(f"typing_dots: expected 1 `anim(); test eax, eax; sete al; and al, [props]`, found {len(hits)}")
+    anim, ret = hits[0]
+    _typing_dots_check_anim(img, anim)
+    cache["v"] = {"anim": anim, "anim_ret": ret}
+    return cache["v"]
+
+
+def _typing_dots_check_anim(img, anim):
+    """The driver's start, the same on 2.0.101321 to 101989 (rbx = the spec, from rdx):
+        mov r15d, [rbx + 0x18]; mov edx, r15d; sub edx, 1000000000; mov eax, 2; cmovae eax, edx
+        test eax, eax; je EXIT                     (the Option at +0x10 is None)
+        ...  mov r15d, [rbx + 8]; mov rax, rbx; mov rsi, [rax]; test rsi, rsi
+        ...  test r15d, r15d; je EXIT              (the Duration at +0 is zero)
+    and EXIT is `call drop(id); xor eax, eax`."""
+    beg, end = img.func_of(anim)
+    if beg != anim:
+        raise PatchError("typing_dots: the driver call is not to a function start")
+    ins = list(img.disasm(beg, min(end, beg + 0x140)))
+    spec = next((i.op_str.split(",")[0] for i in ins[:16] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+    if spec is None:
+        raise PatchError("typing_dots: the driver does not keep rdx (the spec)")
+    ops = [(i.mnemonic, i.op_str) for i in ins]
+    none_exits, zero_exits = set(), set()
+    for k, (m, o) in enumerate(ops):
+        if m == "sub" and o.endswith(", 0x3b9aca00") and any(x == ("mov", f"r15d, dword ptr [{spec} + 0x18]") for x in ops[max(0, k - 3):k]):
+            tail = ops[k + 1:k + 6]
+            j = next((t for t, x in enumerate(tail) if x == ("test", "eax, eax")), None)
+            if j is not None and j + 1 < len(tail) and tail[j + 1][0] == "je":
+                none_exits.add(int(tail[j + 1][1], 16))
+        if (m, o) == ("mov", f"r15d, dword ptr [{spec} + 8]"):
+            near = ops[k + 1:k + 10]
+            if ("mov", f"rax, {spec}") in near and ("mov", "rsi, qword ptr [rax]") in near:
+                for t, x in enumerate(ops[k + 1:k + 14]):
+                    if x == ("test", "r15d, r15d") and ops[k + 2 + t][0] == "je":
+                        zero_exits.add(int(ops[k + 2 + t][1], 16))
+    if len(none_exits) != 1 or none_exits != zero_exits:
+        raise PatchError(f"typing_dots: the driver's no-animation exits do not match the spec layout "
+                         f"(None: {[hex(e) for e in none_exits]}, zero: {[hex(e) for e in zero_exits]})")
+    exit_ins = list(img.disasm(none_exits.pop(), end))[:2]
+    if len(exit_ins) < 2 or exit_ins[0].mnemonic != "call" or (exit_ins[1].mnemonic, exit_ins[1].op_str) != ("xor", "eax, eax"):
+        raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -4982,6 +5059,9 @@ SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["pain
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+# NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
+SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
+SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 
 
 def _workspace_hooks(img):

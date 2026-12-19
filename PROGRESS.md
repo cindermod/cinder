@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 30 · 🚧 0 · ⌛ 17 · ❌ 23 · 🏠 5 · 🚫 30 · ➖ 5
+✅ 77 · 🧩 9 · ⚠️ 31 · 🚧 0 · ⌛ 17 · ❌ 22 · 🏠 5 · 🚫 30 · ➖ 5
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -146,7 +146,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoticesAPI | 🧩 | ⭐ | Fixes notices being automatically dismissed | `@api/Notices` in Phoenix's notice bar |
 | NotificationVolume | ⌛ |  | Save your ears and set a separate volume for notifications and in-app sounds | Needs control of Phoenix's sound volume |
 | NoTrack | ✅ | ⭐ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches blocked (checked live); crash reports off via the patcher |
-| NoTypingAnimation | ❌ |  | Disables the CPU-intensive typing dots animation | Triage: render-only |
+| NoTypingAnimation | ⚠️ |  | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows only. Not checked live yet |
 | NoUnblockToJump | ⌛ | ⭐ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | Needs a blocked user's message to test; dialog builder found |
 | oneko | ❌ |  | Cat follow mouse (real) | Triage: overlay DOM |
 | OnePingPerDM | ✅ |  | If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit | Later DM messages marked silent while the DM is unread |
