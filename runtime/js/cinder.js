@@ -870,12 +870,14 @@
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
+    let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
         const parts = [];
         const add = (who, fn, o) => {
-            try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); }
+            iconTips++;
+            try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} member list decorator`, e); } finally { iconTips--; }
         };
         const skip = props.type === "dm" ? "guilds" : "dms";
         for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== skip) add(key, render, ownerOf(render));
@@ -901,7 +903,7 @@
         let attrs = root ? ' xmlns="http://www.w3.org/2000/svg"' : "";
         for (const [k, v] of Object.entries(p)) {
             if (k === "children" || k === "key" || k === "ref" || k === "className" || k === "style" || k === "xmlns"
-                || k.startsWith("on") || k.startsWith("aria") || v == null || v === false || typeof v === "function" || typeof v === "object") continue;
+                || k.startsWith("on") || k.startsWith("aria") || k === "data-cinder-tip" || v == null || v === false || typeof v === "function" || typeof v === "object") continue;
             const name = SVG_CAMEL.has(k) ? k : k.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
             // Icons are drawn as one-colour masks: any paint but "none" just marks the shape.
             const val = !mask && (name === "fill" || name === "stroke") && v !== "none" && v !== "transparent" ? "#000" : v;
@@ -940,15 +942,19 @@
         }
         return 0;
     }
+    // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
+    // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
+    // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
     function iconOf(node) {
         const p = node.props ?? {};
+        const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? p["data-cinder-tip"].trim().slice(0, 200) : "";
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0) ?? "" : "";
+            return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "" : "";
         }
         const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
         const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-        return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size) ?? "";
+        return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size, tip) ?? "";
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).

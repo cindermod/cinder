@@ -150,6 +150,8 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         onContextMenu: () => setShown(false),
         onFocus() {}, onBlur() {},
         "aria-label": typeof text === "string" ? text : undefined,
+        // An icon drawn in text (cinder.js iconOf) shows this when hovered (ui/tooltip.cpp).
+        "data-cinder-tip": shouldShow && typeof text === "string" ? text : undefined,
     };
     // Text-only places (message decorations) gather the tooltips of what they show, for Phoenix's
     // own tooltip there (cinder.js messageDecoration).
@@ -157,7 +159,11 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         const tip = typeof text === "string" || typeof text === "number" ? String(text).trim() : "";
         if (tip && !C.tipSink.includes(tip)) C.tipSink.push(tip);
     }
-    const child = typeof children === "function" ? children(tipProps) : children ?? null;
+    let child = typeof children === "function" ? children(tipProps) : children ?? null;
+    // An icon given as it is (not through the props function) gets the text too.
+    if (child && typeof child === "object" && (child.type === "svg" || child.type === "phoenix-icon") && tipProps["data-cinder-tip"]
+        && child.props?.["data-cinder-tip"] === undefined)
+        child = { ...child, props: { ...child.props, "data-cinder-tip": tipProps["data-cinder-tip"] } };
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";
     const bubble = C.h("div", {

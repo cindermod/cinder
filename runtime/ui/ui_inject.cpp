@@ -24,6 +24,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
+#include "ui/tooltip.h"
 #include "core/log.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
@@ -105,6 +106,9 @@ struct Site {
     // element is absolutely positioned at the bottom of its parent, context_height tall.
     const char* context = nullptr;
     float context_height = 0;
+    // Hosts the hover tooltips of icons drawn in text (ui/tooltip.cpp), wrapped like the context
+    // menu's element (context_height tall). One site, always on screen in the main window.
+    bool tip_host = false;
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -128,7 +132,7 @@ const Site kSites[] = {
     // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
     {"rail_item", nullptr, "serverlist-above", &rail_home},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
+    {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f, true},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
@@ -158,6 +162,7 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
+    if (kSites[I].tip_host && !g_failed && native_page_ready()) tooltip_host(sret, kSites[I].context_height);
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
     if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
