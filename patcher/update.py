@@ -1,7 +1,8 @@
 """Build a patched Vencord Phoenix copy from the newest official Phoenix install.
 
 Never touches the official install. Copies %LOCALAPPDATA%\\Discord\\phoenix-<ver>
-to <out>\\phoenix-<ver>, patches the copy's Discord.exe with phxpatch, and
+to <out>\\phoenix-<ver>, patches the copy's app exe (Discord.exe; DiscordPTB.exe and
+DiscordCanary.exe for PTB and canary) with phxpatch, and
 writes build.json with what was applied. If any patch fails to locate its
 target, the build is marked failed and the copy is not left half-patched.
 
@@ -65,10 +66,7 @@ def versions(source):
     return buildinfo.installed_versions(source)
 
 
-def channel_of(source):
-    """Discord's channel from its install folder's name: Discord, DiscordPTB, DiscordCanary."""
-    base = os.path.basename(os.path.normpath(source)).lower()
-    return "ptb" if base.endswith("ptb") else "canary" if base.endswith("canary") else "stable"
+channel_of = buildinfo.channel_of
 
 
 def map_dirs(out):
@@ -168,7 +166,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
-        if not os.path.isfile(os.path.join(source, name, "Discord.exe")):
+        if not os.path.isfile(os.path.join(source, name, buildinfo.app_exe(os.path.join(source, name)))):
             print(f"no {name} install under {source}")
             return 1
     else:
@@ -191,8 +189,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
                 return 0
         print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
 
-    # Binaries we patch: main exe, media engine (Krisp check), clips (crash reporter).
-    targets = ["Discord.exe", "discord_media_core.dll"]
+    # Binaries we patch: main exe (Discord.exe, DiscordPTB.exe or DiscordCanary.exe), media engine
+    # (Krisp check), clips (crash reporter).
+    exe = buildinfo.app_exe(src)
+    targets = [exe, "discord_media_core.dll"]
     for root, _, files in os.walk(os.path.join(src, "modules")):
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
     images, all_edits, errors, soft = {}, [], [], []
@@ -206,9 +206,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         # app-access patch is not ported to still builds, with the gate left as Discord has it.
         errors += [(f"{rel}:{n}", e) for n, e in errs if not (app_access == "auto" and n == "app-access")]
         soft += [(f"{rel}:{n}", e) for n, e in errs if app_access == "auto" and n == "app-access"]
-    # Symbols depend only on Discord.exe and the patcher: a repair, a reinstall or a runtime-only
+    # Symbols depend only on the app's exe and the patcher: a repair, a reinstall or a runtime-only
     # change reuses them instead of scanning the exe again.
-    exe_sha = hashlib.sha256(images["Discord.exe"][0].data).hexdigest()
+    exe_sha = hashlib.sha256(images[exe][0].data).hexdigest()
     cache_path = os.path.join(out, "symbols-cache.json")
     try:
         cache = json.load(open(cache_path))
@@ -216,7 +216,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         cache = {}
     hit = cache.get(exe_sha)
     report = progress_text.ScanReport(detail, log=lambda line: print(f"[scan] {line}"))
-    names = phxpatch.symbol_names(images["Discord.exe"][0])
+    names = phxpatch.symbol_names(images[exe][0])
     if hit and hit.get("patcher") == buildinfo.patcher_hash():
         step(80, report.start(names, reused=True))
         syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
@@ -226,7 +226,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     else:
         step(10, report.start(names))
         syms, sym_errors = phxpatch.symbols(
-            images["Discord.exe"][0],
+            images[exe][0],
             lambda i, n, sym: (report.look(i, n, sym),
                                step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n))),
             found=report.hit)
@@ -241,7 +241,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     # Struct offsets for this build (fields.py); a field not found turns its feature off.
     import fields as fieldmod
     step(80, "Working out how Discord stores its data")
-    flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
+    flds, fld_errors = fieldmod.fields(images[exe][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
     for n, e in sym_errors:
@@ -310,7 +310,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         for _, rva, old, new, _ in edits:
             img.write(rva, new)
         data = img.data
-        if rel == "Discord.exe" and not no_runtime:
+        if rel == exe and not no_runtime:
             step(95, progress_text.patching("entry-loader", base))
             loader = []
             data = phxpatch.add_entry_loader(data, "vpcore.dll", record=loader)
