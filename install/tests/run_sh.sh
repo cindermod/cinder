@@ -121,6 +121,24 @@ run linux-runtime-exe     linux x86_64  home-linux-empty      0 --yes --phoenix 
 lacks linux-runtime-exe "no Phoenix executable"
 lacks linux-runtime-exe "download Discord's new desktop app"
 
+# Several Phoenix installs (make_fixtures.py several_phoenix): install.sh and linux.py pick the same
+# one: --phoenix, $CINDER_PHOENIX, the last install (linux.json, then install.conf), the folder the
+# installer downloads to, then a search for the newest binary (whole seconds, ties by path).
+# patcher/tests/test_linux_install.py checks linux.py on the same layout.
+sed '$d' "$script" >"$out/install-lib.sh"
+for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
+          home-linux-several-last:Applications/discord-phoenix; do
+   sv_h="$out/${sv%%:*}"
+   sv_want="$sv_h/${sv#*:}/bin/discord-phoenix"
+   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
+      . "$1"; dry_run=1 phoenix_arg= dir_arg= log=/dev/null verbose=; detect_system; find_phoenix; printf "%s" "$phx"' sh "$out/install-lib.sh" 2>&1)
+   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
+import sys; sys.path.insert(0, sys.argv[1]); import linux
+print(linux.choose_phoenix(None, linux.data_dir())[0])' "$here/../../patcher" 2>/dev/null)
+   if [ "$sv_sh" = "$sv_want" ] && [ "$sv_py" = "$sv_want" ]; then printf 'ok    %-26s both pick %s\n' "${sv%%:*}" "${sv#*:}"
+   else printf 'FAIL  %-26s want %s; install.sh: %s; linux.py: %s\n' "${sv%%:*}" "$sv_want" "$sv_sh" "$sv_py"; fail=$((fail + 1)); fi
+done
+
 # Paused, and a release now supports the build: the pause goes with the new release's install, not
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update

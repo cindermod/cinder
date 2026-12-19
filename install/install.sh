@@ -1071,7 +1071,9 @@ find_phoenix() {
       if [ -n "$phoenix_arg" ] && ! linux_phoenix_binary "$phoenix_arg" >/dev/null; then
          die "no Phoenix executable in $phoenix_arg (--phoenix): pass the Phoenix folder (the one with discord-packaging.json) or its binary"
       fi
-      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$prev_phoenix" "$(phoenix_home)"; do
+      # The order linux.py choose_phoenix takes too: --phoenix, $CINDER_PHOENIX, the last install
+      # (linux.json, then install.conf), the folder this script downloads Phoenix to, a search.
+      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$(json_last_phoenix)" "$prev_phoenix" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
          b=$(linux_phoenix_binary "$cand") || continue
          phx=$b
@@ -1079,12 +1081,7 @@ find_phoenix() {
          break
       done
       if [ -z "$phx" ]; then
-         for base in "$home/Applications" "$home/.local/share" "$home/.local/opt" "$home/opt" /opt "$home/Downloads" "$home"; do
-            for pkg in "$base"/*/discord-packaging.json "$base"/*/*/discord-packaging.json; do
-               [ -f "$pkg" ] || continue
-               b=$(linux_phoenix_binary "$(dirname "$pkg")") && { phx=$b phx_how="search"; break 2; }
-            done
-         done
+         phx=$(linux_phoenix_search) && phx_how="search"
       fi
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
@@ -1131,6 +1128,25 @@ linux_phoenix_build() {
    v=$(LC_ALL=C grep -a -o -E -m 1 'discord-desktop-phoenix@[0-9]+\.[0-9]+\.[0-9]{8,}[0-9.]*' "$1" 2>/dev/null | head -n 1)
    if [ -n "$v" ]; then printf '%s' "${v#*@}"; return 0; fi
    h=$(sha256 "$1" 2>/dev/null) && [ -n "$h" ] && printf 'sha256-%.12s' "$h"
+}
+
+# The Phoenix linux.py installed for last (linux.json "phoenix"; its checkout installs too). A path
+# JSON had to escape (a quote, a backslash, not ASCII) is skipped here: install.conf's comes next.
+json_last_phoenix() {
+   sed -n 's/^ *"phoenix": *"\([^"\\]*\)",\{0,1\} *$/\1/p' "$state_dir/linux.json" 2>/dev/null | head -n 1
+}
+
+# linux_phoenix_search: the Phoenix installs in the usual places (two levels deep), the newest
+# binary (mtime in whole seconds; ties: the real path, bytewise), as linux.py find_phoenix orders them.
+linux_phoenix_search() {
+   for base in "$home/Applications" "$home/.local/share" "$home/.local/opt" "$home/opt" "$home/Downloads" /opt "$home"; do
+      for pkg in "$base"/*/discord-packaging.json "$base"/*/*/discord-packaging.json; do
+         [ -f "$pkg" ] || continue
+         ls_b=$(linux_phoenix_binary "$(dirname "$pkg")") || continue
+         ls_m=$(stat -Lc %Y "$ls_b" 2>/dev/null || stat -Lf %m "$ls_b" 2>/dev/null) || continue
+         printf '%s\t%s\t%s\n' "$ls_m" "$(readlink -f "$ls_b" 2>/dev/null || printf '%s' "$ls_b")" "$ls_b"
+      done
+   done | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 | head -n 1 | cut -f3 | grep .
 }
 
 linux_phoenix_root() {
