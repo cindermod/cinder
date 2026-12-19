@@ -1,9 +1,9 @@
 #!/bin/sh
 # Cinder installer for Linux and macOS (plugins for Discord's native desktop app, "Phoenix").
 #
-#   curl -fsSL https://cinder.example/dl/install.sh | sh
-#   curl -fsSL https://cinder.example/dl/install.sh | sh -s -- --update
-#   curl -fsSL https://cinder.example/dl/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
+#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --update
+#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --uninstall
 #
 # Options (sh install.sh --help lists them all):
 #   --update            install the newest Cinder release (and the tested Phoenix, if this script
@@ -30,7 +30,7 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
-CINDER_DEFAULT_BASE=https://cinder.example/dl
+CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
 # (or file:///folder) with a release in it, e.g. from install/make_manifest.py. Every file is still

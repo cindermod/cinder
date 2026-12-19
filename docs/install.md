@@ -5,11 +5,11 @@ PowerShell 7) install Cinder from a release on a web server. They show what they
 questions (or take the defaults), then run the install as a live step list.
 
 ```
-curl -fsSL https://cinder.example/dl/install.sh | sh
-irm https://cinder.example/dl/install.ps1 | iex
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
+irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-`https://cinder.example/dl` is a placeholder. The base URL is one variable: `CINDER_BASE_URL` at the
+`https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
