@@ -498,7 +498,9 @@
     // addHttpInterceptor("url", ...): a GET request's new path and query ("/path?k=v"), for the same
     // method and host, before it is sent. Each handler gets the URL the one before it left; undefined
     // (or null) keeps it. A URL that core/http.cpp would refuse (urlOk, its url_ok) is reported and
-    // skips only that handler. Returns the new URL, or "" when it is unchanged.
+    // skips only that handler. Returns the new URL, or "" when it is unchanged. core/http.cpp then
+    // refuses the whole result (path too, logged there) when it gives a query to a GET sent without
+    // one, or when Phoenix's query could not be read (the URL shown has none) and it has a query.
     const URL_PATH = /^\/(?!\/)[A-Za-z0-9\-._~/@%=&+,:;!*'()[\]]*$/, URL_QUERY = /^[A-Za-z0-9\-._~/@%?=&+,:;!*'()[\]$]*$/;
     // The query must also fit Phoenix's query list (core/http.cpp parse_query): at most 32 pairs,
     // keys of [a-z0-9_.-] up to 64 bytes, values that decode ("+" is a space) to UTF-8 text without

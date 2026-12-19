@@ -400,6 +400,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   only an API path (one leading `/`, no `..`) and URL characters are accepted (build the query with
   `URLSearchParams`); a refused URL is reported and that handler is skipped. Handlers run one after
   another, each getting the URL the one before left. `req` is `{ method, path, route }`.
+  Two more refusals happen natively, after all handlers ran, and drop their whole result (path
+  too), with a line in the log: a GET sent without a query cannot gain one (Phoenix's options
+  may not have it send a query at all), and where Phoenix's query could not be read (the URL
+  shown has none) a result with a query is not sent.
   `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
   URL as `path`. Phoenix waits for the handler, so no I/O in it.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open

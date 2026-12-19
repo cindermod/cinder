@@ -494,8 +494,14 @@ void http_install() {
     }
 #else
     // The future's state offset: rest_request sets it to 0 with `mov byte [rax+off], 0` (C6 80 off32 00).
+    // rest_request is a 0x5c-byte shim on 2.0.101321, 101652 and 101989, ending in `add rsp, imm32;
+    // ret` (48 81 C4 imm32 C3): both scans stay inside it, up to that ret (0x70 bytes at most).
     if (uint8_t* req = cinder_symbol("rest_request")) {
-        for (int i = 0; i < 0x70 && !g_state_off; i++)
+        int len = 0;
+        for (int i = 0; i + 8 <= 0x70 && !len; i++)
+            if (req[i] == 0x48 && req[i + 1] == 0x81 && req[i + 2] == 0xC4 && req[i + 7] == 0xC3) len = i + 8;
+        if (!len) vp_log("http: rest_request does not end where its shim does, request state not read");
+        for (int i = 0; i + 7 <= len && !g_state_off; i++)
             if (req[i] == 0xC6 && req[i + 1] == 0x80 && req[i + 6] == 0x00) memcpy(&g_state_off, req + i + 2, 4);
         // Where it puts its arguments in the future (2.0.101321, 101652, 101989):
         //   path ptr and len (r8, r9) at +0x20 and +0x28; Option<&Value> (r11) at +0x38 and &RequestOpts
@@ -504,7 +510,7 @@ void http_install() {
         // it as read_req reads it; anything else turns them off.
         int32_t d10 = 0, d11 = 0;
         int s8 = -1, s9 = -1, s10 = -1, s11 = -1;
-        for (int i = 0; i + 8 <= 0x70; i++) {
+        for (int i = 0; i + 8 <= len; i++) {
             if (req[i] == 0x4C && req[i + 1] == 0x8B && req[i + 3] == 0x24 && (req[i + 2] == 0x94 || req[i + 2] == 0x9C))
                 if (!(req[i + 2] == 0x94 ? d10 : d11)) memcpy(req[i + 2] == 0x94 ? &d10 : &d11, req + i + 4, 4);
             if (req[i] == 0x4C && req[i + 1] == 0x89) {
@@ -513,7 +519,7 @@ void http_install() {
             }
         }
         int opts = d10 > d11 ? s10 : s11;
-        int64_t opts_size = cinder_field("rest_opts_size", 0x2a0);
+        int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no rewrites
         if (s8 == 0x20 && s9 == 0x28 && d10 && d11 && d10 != d11 && opts >= 0x08 && opts < 0x40 && !(opts & 7) &&
             opts != 0x20 && opts != 0x28 && (opts_size == 0x2a0 || opts_size == 0x2b8))
             g_opts_off = (size_t)opts;
