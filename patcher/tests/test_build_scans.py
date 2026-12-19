@@ -39,6 +39,8 @@ EXPECTED = {
             "gif_picker_new": 0x365d0ab, "gif_picker_view_store": 0x365fd37, "gif_picker_chat_pick": 0x6e14c0e,
             "tray_icon_load": 0x806e4f8,
             "msg_image_link_hide": 0xf2cf090, "msg_image_link_reply": 0xf2cf1c0,
+            # found here too, unused: the account_panel site wraps the whole panel
+            "user_panels_child_call": 0x660f599,
         },
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
@@ -68,6 +70,7 @@ EXPECTED = {
             "gif_picker_new": 0x3867213, "gif_picker_view_store": 0x386a787, "gif_picker_chat_pick": 0x724cb40,
             "tray_icon_load": 0x8c2f408,
             "msg_image_link_hide": 0xbf9d150, "msg_image_link_reply": 0xbf9d280,
+            "user_panels_child_call": 0x77d341d,
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
@@ -104,9 +107,12 @@ EXPECTED = {
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
+            "user_panels_child_call": 0x8d5ae01,
         },
         # absent by design as on 2.0.101652
-        "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
+        # the account panel is a frame region: its cards go in through user_panels_child_call
+        "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
+                   "ui_site_account_panel"],
         "derived": {
             "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
@@ -185,8 +191,13 @@ def check_build(build, path):
             try:
                 got = resolvers[name](img)
                 bad.append(f"{build} {name}: found {got:#x}, want none")
-            except P.PatchError:
+            except P.Refused:
                 pass
+            except P.PatchError:
+                # Not refused: symbols() then tries the anchor rules, which must not find it either.
+                got, _ = P._anchor(img, name)
+                if got is not None:
+                    bad.append(f"{build} {name}: its anchor rules find {got:#x}, want none")
         for name, value in want["derived"].items():
             try:
                 got = P.DERIVED_FIELDS[name](img)

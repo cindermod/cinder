@@ -188,7 +188,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | SilentMessageToggle | ✅ | ⭐ | Adds a button to the chat bar to toggle sending a silent message. | Chat bar button, sends with SUPPRESS_NOTIFICATIONS |
 | SilentTyping | ✅ | ⭐ | Hide that you are typing | Typing blocked; chat bar button and /silenttype |
 | SortFriendRequests | ❌ |  | Sorts friend requests by date of receipt | Triage: Friends UI |
-| SpotifyControls | ✅ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel. Phoenix limit: its menus have no slider row, so the volume slider is Lower/Raise menu items |
+| SpotifyControls | ✅ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel (on 2.0.101989, where the panel is a frame region, its slot goes into the panel's own cards: not checked live yet). Phoenix limit: its menus have no slider row, so the volume slider is Lower/Raise menu items |
 | SpotifyCrack | ⚠️ | ⭐ | Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling | No auto-pause; no premium spoof or keep-activity-on-idle |
 | SpotifyShareCommands | ✅ | ⭐ | Share your current Spotify track, album or artist via slash command (/track, /album, /artist) | /track, /album, /artist |
 | StartupTimings | 🚫 | ⭐ | Adds Startup Timings to the Settings menu | Electron/React timings |
