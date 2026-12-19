@@ -27,7 +27,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
 });
-const [{ default: Plugin, settings, formatDuration }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
+const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); C.tick?.(); };
@@ -81,6 +81,20 @@ check("...those passed on as they came handed over once READY is through (not th
 check("...and marked", C.channelListName("901", "mods"), "[icons/Lock.svg] mods");
 check("the login's account is kept for the next start", settings.store.lastUser, ME);
 for (const id of ["9", "19", "29"]) gw("GUILD_DELETE", { id });
+injected.length = 0;
+
+// ---- Discord sends hidden channels obfuscated (flags 1 << 17, maybe without a name), and Phoenix
+// (2.0.101989, live) leaves those out of the list whatever their overwrites say.
+const OBF = 1 << 17;
+const obf = byId(gw("READY", { user: { id: ME, username: "u" }, guilds: [{ id: "3", name: "o", owner_id: "9", roles: [{ id: "3", permissions: VIEW }],
+    channels: [{ id: "30", type: 0, name: "open", flags: 0, permission_overwrites: [] },
+               { id: "31", type: 0, name: "shut", flags: OBF | 2, permission_overwrites: [{ ...hide, id: "3" }] },
+               { id: "32", type: 0, flags: OBF, permission_overwrites: [{ ...hide, id: "3" }] }] }],
+    merged_members: [[{ user_id: ME, roles: [] }]] }).guilds[0].channels);
+check("obfuscated hidden channels go on without the flag (other flags kept)", [obf["30"].flags, obf["31"].flags, obf["32"].flags], [0, 2, 0]);
+check("...a nameless one gets a name", [obf["31"].name, obf["32"].name], ["shut", "hidden"]);
+check("...and the original keeps Discord's flag for the lock screen", hidden.get("31")?.flags, OBF | 2);
+gw("GUILD_DELETE", { id: "3" });
 injected.length = 0;
 
 // ---- READY

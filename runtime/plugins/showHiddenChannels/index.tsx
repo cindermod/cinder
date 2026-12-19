@@ -158,6 +158,11 @@ function addOverwrite(channel: any, guildId: string, me: string) {
     } else {
         ows.push({ id: me, type: 1, allow: String(VIEW_CHANNEL), deny: "0" });
     }
+    // Discord sends a hidden channel obfuscated (flag 1 << 17). With the overwrite alone such a
+    // channel stayed out of Phoenix's list (2.0.101989, live), so it goes on without the flag. Its
+    // name may be left out too (only id, type, position and parent are guaranteed).
+    if (typeof channel.flags === "number" && channel.flags & OBFUSCATED) channel.flags &= ~OBFUSCATED;
+    if (typeof channel.name !== "string" || !channel.name) channel.name = "hidden";
     const prefix = prefixFor(channel);
     if (prefix && typeof channel.name === "string" && !channel.name.startsWith(prefix)) channel.name = prefix + channel.name;
     hidden.set(channel.id, original);
@@ -369,7 +374,7 @@ const slowmode = (seconds: number | undefined) => seconds ? formatDuration(secon
 function categoryName(c: any) {
     if (c.parent_id == null) return "None";
     const parent = ChannelStore.getChannel(c.parent_id);
-    if (!parent || hasFlag(parent, OBFUSCATED)) return "Hidden Category Name";
+    if (!parent || hasFlag(original(parent), OBFUSCATED)) return "Hidden Category Name";
     return original(parent).name ?? "Hidden Category Name";
 }
 
