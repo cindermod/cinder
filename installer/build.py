@@ -63,6 +63,17 @@ def check_brotli(app):
     sys.exit(f"{app} has no _brotli*.pyd: Cinder.exe --expand-brotli would not work")
 
 
+def patcher_data():
+    """--add-data for every file in buildinfo.PATCHER_FILES: the frozen launcher hashes exactly
+    these (buildinfo.patcher_hash) to tell when a build is stale."""
+    sys.path.insert(0, os.path.join(REPO, "patcher"))
+    import buildinfo
+    out = []
+    for name in buildinfo.PATCHER_FILES:
+        out += ["--add-data", f"{os.path.join(REPO, 'patcher', name)};patcher"]
+    return out
+
+
 def freeze(icon):
     need_brotli()
     work = os.path.join(OUT, "pyi")
@@ -71,12 +82,8 @@ def freeze(icon):
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'native_patterns.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'fields.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'native_fields.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'cinder_symbols.py')};patcher",
+                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
+                    *patcher_data(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 

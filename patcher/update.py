@@ -43,8 +43,10 @@ def record_failure(dst, info):
         print(f"keeping the working build in {dst}; this attempt's details: {path}")
     else:
         os.makedirs(dst, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"   # written whole, then renamed: a reader never sees half a record
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
+    os.replace(tmp, path)
     return path
 
 

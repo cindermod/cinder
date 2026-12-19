@@ -56,6 +56,21 @@ def test_failure_over_an_unreadable_build_json_replaces_it():
         assert _read(os.path.join(dst, "build.json"))["status"] == "failed"
 
 
+def test_failure_record_leaves_no_temp_file():
+    with tempfile.TemporaryDirectory() as d:
+        dst = os.path.join(d, "phoenix-2.0.7")
+        update.record_failure(dst, {"status": "failed"})
+        assert sorted(os.listdir(dst)) == ["build.json"]
+
+
+def test_patcher_hash_covers_every_patcher_module_the_build_imports():
+    import buildinfo
+    for name in ("anchor_rules.py", "native_anchors.py", "phxpatch.py", "update.py"):
+        assert name in buildinfo.PATCHER_FILES, name
+        assert os.path.isfile(os.path.join(PATCHER, name)), name
+    buildinfo.patcher_hash()   # every listed file exists and is read
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
