@@ -21,6 +21,11 @@
 #   -Gate Open|Leave   open Discord's access gate where Cinder's patch is ported (default Open)
 #   -Desktop       also a desktop shortcut
 #   -Yes           no questions (defaults); -Verbose every command; -DryRun change nothing
+#   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
+#                  scan's missing functions (the live step list stays; -Verbose includes this)
+#
+# By default it says what matters in plain words and asks one question ("Install Cinder?"); the
+# detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
 # Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/, checked the same way.
@@ -35,7 +40,7 @@ param(
     [string]$Dir,
     [string]$Gate,
     [switch]$Desktop, [switch]$Yes, [switch]$Verbose, [switch]$DryRun, [switch]$Purge, [switch]$KeepPhoenix,
-    [switch]$Gui, [switch]$NoColor,
+    [switch]$Gui, [switch]$NoColor, [switch]$Detailed,
     [string]$TestHome
 )
 
@@ -45,7 +50,7 @@ param(
 $CinderInstallArgs = [hashtable]::new([Collections.IDictionary]$PSBoundParameters)
 $CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $CinderInstallArgs -ScriptBlock {
 param($Bound)
-foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor') {
+foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed') {
     Set-Variable -Name $n -Value ([switch][bool]$Bound[$n])
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
@@ -79,6 +84,8 @@ if ($Channel) { $Channel = $Channel.ToLower() }
 # ===================================================================== terminal UI
 
 $script:Interactive = -not $Yes -and -not [Console]::IsInputRedirected -and [Environment]::UserInteractive
+# The detail (facts, plan, build menu, scan ids) on screen; it always goes to the log.
+$script:Detailed = [bool]$Detailed -or [bool]$Verbose
 $script:Fancy = -not [Console]::IsOutputRedirected -and -not $Verbose
 $script:Color = -not $NoColor -and -not $env:NO_COLOR -and -not [Console]::IsOutputRedirected
 $script:Uni = $env:WT_SESSION -or $env:TERM_PROGRAM -or ($PSVersionTable.PSVersion.Major -ge 7 -and [Console]::OutputEncoding.CodePage -eq 65001)
@@ -122,13 +129,26 @@ function Short([string]$Path) {
     return $Path
 }
 function Section([string]$Text) { W ''; W $Text 'White' }
-function Fact([string]$Key, [string]$Value, [string]$Fg = '') {
+# Facts are detail: on screen with -Detailed (or -Show), always in install.log.
+function Fact([string]$Key, [string]$Value, [string]$Fg = '', [switch]$Show) {
+    Log-Only ('  ' + $Key.PadRight(17) + $Value)
+    if (-not $script:Detailed -and -not $Show) { return }
     W ('  ' + $Key.PadRight(17)) 'DarkGray' -NoNewline; W $Value $Fg
 }
-function Log([string]$Text) {
+# A section of facts: its heading shows when they do.
+function Detail-Section([string]$Text) {
+    Log-Only ''; Log-Only $Text
+    if ($script:Detailed) { Section $Text }
+}
+function Log-Only([string]$Text) {
     if ($script:LogPath) { Add-Content -LiteralPath $script:LogPath -Value $Text -Encoding UTF8 }
+}
+function Log([string]$Text) {
+    Log-Only $Text
     if ($Verbose) { W ('  ' + $Text) 'DarkGray' }
 }
+# A line of detail: said with -Detailed, else only logged.
+function Log-Or-Say([string]$Text) { if ($script:Detailed) { Log-Only $Text; Say $Text } else { Log $Text.Trim() } }
 function Fail([string]$Text) {
     if ($script:PlanTop -ge 0) { End-Plan }
     W ''
@@ -427,10 +447,19 @@ function Scan-End {
     if (-not $sc.done) { if ($script:Fancy) { Plan-Rows 0 }; return }
     $rows = @()
     $head = "found $($sc.found) of $($sc.total) Discord functions"
-    if ($sc.req) { $rows += , @('    ', '', ($G.bad + ' ' + $head), 'Red') }
-    else { $rows += , @('    ', '', ($G.ok + ' '), 'Green', $head, '') }
-    foreach ($m in @(@('optional', $sc.opt, 'DarkYellow'), @('required', $sc.req, 'Red'))) {
-        if ($m[1]) { foreach ($line in (Wrap-Names "$($m[0]) missing" $m[1] ((Get-Width) - 7))) { $rows += , @('      ', '', $line, $m[2]) } }
+    $count = "(found $($sc.found) of $($sc.total) functions)"
+    if ($script:Detailed) {
+        if ($sc.req) { $rows += , @('    ', '', ($G.bad + ' ' + $head), 'Red') }
+        else { $rows += , @('    ', '', ($G.ok + ' '), 'Green', $head, '') }
+        foreach ($m in @(@('optional', $sc.opt, 'DarkYellow'), @('required', $sc.req, 'Red'))) {
+            if ($m[1]) { foreach ($line in (Wrap-Names "$($m[0]) missing" $m[1] ((Get-Width) - 7))) { $rows += , @('      ', '', $line, $m[2]) } }
+        }
+    } elseif ($sc.req) {
+        # plain: one line, and where the details are (the missing ones are in install.log)
+        $rows += , @('    ', '', "! Some of Cinder's features are off on this version of Discord ", 'DarkYellow', $count, 'DarkGray')
+        $rows += , @('      ', '', "details: $(Short (Log-Keep-Path))", 'DarkGray')
+    } else {
+        $rows += , @('    ', '', ($G.ok + ' '), 'Green', 'Cinder works with this version of Discord ', '', $count, 'DarkGray')
     }
     Log ("scan: $head" + $(if ($sc.opt) { "; optional missing: $($sc.opt)" }) + $(if ($sc.req) { "; required missing: $($sc.req)" }))
     if ($script:Fancy -and $script:PlanTop -ge 0) {
@@ -779,7 +808,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         if ($hex -ne $Sha.ToLower()) { Remove-Item -LiteralPath $Dest -Force; throw "SHA-256 mismatch: got $hex, expected $Sha" }
         Log "verified ${Dest}: $got bytes, sha256 $hex"
         Status-Line ''
-        $script:Steps[$I].title += " ($(Human $got), SHA-256 ok)"
+        $script:Steps[$I].title += " ($(Human $got), $(if ($script:Detailed) { 'SHA-256 ok' } else { 'verified' }))"
     }
 }
 
@@ -848,22 +877,40 @@ function Phoenix-Offers {
 }
 
 function Choose-Phoenix {
-    Section 'Discord Phoenix'
+    Detail-Section 'Discord Phoenix'
     if ($DownloadPhoenixAllowed -ne 1) {
         if ($script:Phx) { return }
-        Fail 'no Phoenix install found. Install Discord, open it once, then run this again (or pass -Phoenix).'
+        Fail "Discord's new desktop app isn't installed. Install it, open it once, then run this again (or pass -Phoenix)."
     }
-    if (-not $script:Phx) { Say "  No Phoenix install found. Cinder can download it from Discord's own servers." }
+    if (-not $script:Phx) { Log-Or-Say "  No Phoenix install found. Cinder can download it from Discord's own servers." }
     $offers = @(Phoenix-Offers)
-    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "no Phoenix build for $($script:OsArch) (Discord's servers or the manifest)" }
+    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "found no download of Discord's new app for $($script:OsArch) (Discord's servers or the manifest)" }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel (install Discord yourself, then run this again)' })
-    if ($Update) {
-        $best = $offers | Where-Object { $_.Supported -and (-not $script:PhxVersion -or ([version]$_.Version -gt [version]$script:PhxVersion)) } |
-            Sort-Object { [version]$_.Version } | Select-Object -Last 1
-        $pick = if ($best) { [array]::IndexOf($offers, $best) + 1 } else { $labels.Count }
-    } else { $pick = Menu 'Which Phoenix build?' 1 $labels }
-    if ($pick -eq $labels.Count) { if ($script:Phx) { return }; Fail 'no Phoenix to install Cinder for' }
+    # The default: with -Channel, that channel's latest build; else the pinned build (the one this
+    # release was tested with) if Cinder supports it, else the newest build Cinder supports.
+    $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
+    $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
+        elseif ($pinOk) { $pinOk }
+        else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
+    if ($Update -and -not $Channel) {
+        # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
+        # calls this only then); never to an untested build.
+        $pick = if ($pinOk -and (-not $script:PhxVersion -or [version]$pinOk.Version -gt [version]$script:PhxVersion)) {
+            [array]::IndexOf($offers, $pinOk) + 1 } else { $labels.Count }
+    } elseif ($Channel -or $script:Detailed -or -not $ok) {
+        $def = if ($ok) { [array]::IndexOf($offers, $ok) + 1 } else { $labels.Count }
+        $pick = Menu 'Which Phoenix build?' $def $labels
+    } else { $pick = [array]::IndexOf($offers, $ok) + 1 }
+    if ($pick -eq $labels.Count) {
+        if ($script:Phx) { return }
+        if (-not ($offers | Where-Object { $_.Supported })) { Fail "found no build of Discord's new app that Cinder $($script:Release) supports yet" }
+        Fail "cancelled: Cinder needs Discord's new desktop app"
+    }
+    # the build Cinder already has: nothing to download
+    if ($script:PhxOwned -and $offers[$pick - 1].Version -eq $script:PhxVersion) { Log "Phoenix build: keeping $($script:PhxVersion)"; return }
+    Log "Phoenix build: $($offers[$pick - 1].Label)"
+
     $script:PickPhx = $offers[$pick - 1]
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     $script:WantPhoenix = $true
@@ -983,7 +1030,7 @@ function Install-Phoenix([string]$Package) {
 # ===================================================================== install
 
 function Show-Facts {
-    Section 'This system'
+    Detail-Section 'This system'
     Fact 'System' "Windows $([Environment]::OSVersion.Version) ($($script:OsArch); arch from $($script:ArchHow))"
     Fact 'PowerShell' "$($PSVersionTable.PSVersion)"
     if ($script:Phx) {
@@ -1025,59 +1072,72 @@ function Do-Install {
         Section 'Up to date'; Say "  Cinder $($script:ReleaseBuild) is installed."; return
     }
 
-    # ---- questions first
+    # ---- questions first: none by default (the one is "Install Cinder?" below)
     $script:WantPhoenix = $false
-    if (-not $script:Phx -or $Channel -or $pinnedNewer) { Choose-Phoenix }
+    # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
+    # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
+
+    if (-not $script:Phx -or $Channel -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
+
     $mode = $Mode
     if (-not $mode) {
         $prev = $script:Record['mode']
-        if ($prev -and ($Update -or $Repair -or $Yes)) { $mode = $prev }
-        else {
+        if ($script:Detailed -and -not ($Update -or $Repair -or $Yes)) {
             $def = if ($prev -eq 'Alongside') { 2 } else { 1 }
-            $c = Menu 'How should Cinder sit next to Discord?' $def @(
-                'Replace Discord: opening Discord opens Cinder (recommended)',
-                'Install alongside: Cinder is its own app, stock Discord stays as it is')
+            $c = Menu 'Open Cinder when you open Discord?' $def @(
+                'Yes (recommended)',
+                'No, make Cinder its own app and leave Discord as it is')
             $mode = @('Replace', 'Alongside')[$c - 1]
-        }
+        } elseif ($prev) { $mode = $prev }
+        else { $mode = 'Replace' }
     }
     $script:ModeNow = $mode
+    # -Gate, else what the last install chose, else Open (where it does nothing, it changes nothing)
     $gate = $Gate
-    $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
-    $cp = Compat $v
-    if (-not $gate) {
-        if ($script:Record['gate'] -and ($Update -or $Repair -or $Yes)) { $gate = $script:Record['gate'] }
-        else {
-            Section "Discord's access gate"
-            Say '  Phoenix only lets in accounts Discord has given access ("No Access" otherwise).'
-            Say '  Cinder opens it with a patch, on the Discord builds the patch is ported to.'
-            if ($cp.gate) { Say "  Phoenix ${v}: ported, Cinder can open it." }
-            else { Say "  Phoenix ${v}: not ported yet, so the gate stays as Discord has it either way." }
-            $c = Menu 'Access gate' 1 @('Open it where Cinder can (recommended)', 'Leave it as Discord has it')
-            $gate = @('Open', 'Leave')[$c - 1]
-        }
-    }
+    if (-not $gate) { $gate = if ($script:Record['gate']) { $script:Record['gate'] } else { 'Open' } }
     $script:GateNow = $gate
+    # Whether Cinder gets past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
+    $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
+    $gateWorks = (Compat $v).gate -and $gate -eq 'Open'
+    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
     $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
+    $fresh = -not $Update -and -not $Repair
+    # Replace takes over the Discord shortcuts there are (Set-EntryPoints): those that start Discord
+    # now, or the ones the last install took over that are still there (they are put back first,
+    # then taken over again). With none, opening Discord does not open Cinder.
+    $takes = $mode -eq 'Replace' -and (@(Discord-Shortcuts).Count -gt 0 -or
+        @($script:Record['takeover'] | Where-Object { $_ -and $_.kind -eq 'shortcut' -and $_.path -and (Test-Path -LiteralPath $_.path) }).Count -gt 0)
+    # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
+    $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
+        (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Discord.exe'))
+    if ($fresh) { Gate-Note $mode $takes $regular $gateWorks }
 
     # ---- the plan
     $script:Steps.Clear()
     # The Cinder zip comes before Phoenix is unpacked: its Cinder.exe unpacks Discord's package where
     # nothing else on the system can (Windows PowerShell 5.1 without pwsh, brotli or node).
-    if ($script:WantPhoenix) { $sPdl = Step "Download Phoenix $($script:PickPhx.Version) from Discord" }
-    $sApp = Step "Download Cinder $($script:Release) ($($app.name))"
-    if ($script:WantPhoenix) { $sPin = Step 'Unpack and install Phoenix' }
-    $sClose = Step 'Close Discord with Cinder and the watcher, if running'
-    $sRt = Step "Download the runtime ($($rt.name))"
-    $sSelf = Step 'Download this installer for updates and uninstall'
-    $sPut = Step "Install into $(Short $script:AppDir)"
-    $sLnk = Step $(if ($mode -eq 'Replace') { "Shortcuts, and take over Discord's shortcuts and discord:// links" } else { 'Start Menu shortcut "Cinder"' })
-    $sReg = Step 'Apps & Features entry, sign-in watcher, launcher settings'
-    $sBuild = Step 'Patch Discord for Cinder (first start)'
-    if (-not $Yes -and -not $Update -and -not $Repair) {
+    if ($script:WantPhoenix) { $sPdl = Step "Download Discord's new app from Discord" }
+    $sApp = Step "Download Cinder $($script:Release)"
+    if ($script:WantPhoenix) { $sPin = Step "Set up Discord's new app" }
+    $sClose = Step 'Close Discord with Cinder, if it is open'
+    $sRt = Step 'Download the rest of Cinder'
+    $sSelf = Step "Download Cinder's updater"
+    $sPut = Step 'Install Cinder'
+    $sLnk = Step $(if ($takes) { 'Make Discord open with Cinder' } else { 'Add Cinder to the Start Menu' })
+    $sReg = Step 'Finish setting up'
+    $sBuild = Step 'Get Cinder ready for your Discord (about 2 minutes)'
+    if ($script:Detailed -and -not $Yes -and $fresh) {
         Section 'Plan'
         foreach ($s in $script:Steps) { Say "  $($G.dot) $($s.title)" }
-        Say "  $($G.dot) Mode: $mode, access gate: $gate"
-        if (-not (Confirm 'Go ahead?')) { Fail 'cancelled' }
+        Say "  $($G.dot) Mode: $mode"
+    }
+    if ($fresh) {
+        Plain-Plan $mode $takes
+        if (-not $Yes -and -not (Confirm 'Install Cinder?')) { Fail 'cancelled' }
+    } elseif ($script:WantPhoenix) {
+        # -Repair or -Update with no Phoenix there (or a newer pinned one): say so before the download
+        $size = if ($script:PickPhx.Size) { " ($(Human $script:PickPhx.Size))" } else { '' }
+        Say ''; Say "  Cinder will download Discord's new desktop app from Discord$size first."
     }
 
     Draw-Plan 'Installing'
@@ -1097,19 +1157,78 @@ function Do-Install {
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
     End-Plan
-    $start = if ($mode -eq 'Replace') { 'Discord (Start Menu, taskbar, discord:// links) or "Cinder"' } else { '"Cinder" in the Start Menu' }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
-    $gateText = if ($gate -eq 'Open') { $(if ($cp.gate) { 'opened by Cinder' } else { 'not ported to this build; as Discord has it' }) } else { 'left as Discord has it' }
+    $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder\install.ps1" -Update'
     Section 'Done'
-    Box @(
-        "Cinder $($script:ReleaseBuild) installed$dr",
-        "Mode:       $mode",
-        "Phoenix:    $($script:PhxVersion) in $(Short $script:Phx)",
-        "Gate:       $gateText",
-        "Where:      $(Short $script:AppDir)",
-        "Start:      $start",
-        'Update:     powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder\install.ps1" -Update',
-        "Uninstall:  Apps & Features > Cinder, or the same with -Uninstall")
+    # What this run took over (not what it planned): the box says how Cinder opens now.
+    $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
+    if ($script:Detailed) {
+        $start = if ($tookLnk) { 'Discord (Start Menu, taskbar, discord:// links) or "Cinder"' }
+            elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
+            else { '"Cinder" in the Start Menu' }
+        Box @(
+            "Cinder $($script:ReleaseBuild) installed$dr",
+            "Mode:       $mode",
+            "Phoenix:    $($script:PhxVersion) in $(Short $script:Phx)",
+            "Where:      $(Short $script:AppDir)",
+            "Start:      $start",
+            "Update:     $update",
+            "Uninstall:  Settings > Apps > Installed apps > Cinder, or the same with -Uninstall")
+        return
+    }
+    $lines = @("Cinder $($script:Release) is ready$dr")
+
+    $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { 'Open "Cinder" from the Start Menu.' })
+    if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app; after that it opens with Cinder." }
+    $lines += "To update: $update"
+    $lines += 'To remove: Settings > Apps > Installed apps > Cinder'
+    $lines += '(Windows 10: Settings > Apps > Apps & features > Cinder)'
+
+    Box $lines
+}
+
+# Discord's access gate, said before anything is installed: Discord opens its new desktop app
+# (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
+# already has: an official build that was never logged in to is just as gated.
+function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks) {
+    Section 'Good to know'
+    # "can't change that" only where it is true: on a build where the launcher's app-access patch
+    # works (compat gate: true, gate Open) the note says nothing about it either way.
+    $t = "Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only. " +
+        "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
+        $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
+    # The regular Discord, only when there is one. Replace points its shortcuts (when there are
+    # any) and discord:// links at Cinder until Cinder is uninstalled.
+    if ($Regular) {
+        $t += $(if ($Takes) { ' Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.' }
+            elseif ($Mode -eq 'Replace') { ' Your regular Discord stays installed; Discord links (discord://) open Cinder until you uninstall it.' }
+            else { ' Your regular Discord keeps working either way.' })
+    }
+    Say-Para $t
+}
+
+# TEXT as lines of at most 92 characters, indented by two spaces.
+function Say-Para([string]$Text) {
+    $line = ''
+    foreach ($w in ($Text -split ' ')) {
+        if ($line -and ($line.Length + 1 + $w.Length) -gt 90) { Say "  $line"; $line = $w }
+        elseif ($line) { $line += ' ' + $w } else { $line = $w }
+    }
+    if ($line) { Say "  $line" }
+}
+
+# What will happen, in a few plain lines, before the one question.
+function Plain-Plan([string]$Mode, [bool]$Takes) {
+    Section 'Cinder will'
+    if ($script:WantPhoenix) {
+        $size = if ($script:PickPhx.Size) { " ($(Human $script:PickPhx.Size))" } else { '' }
+        Say "  $($G.dot) download Discord's new desktop app from Discord$size"
+    }
+    if ($Takes) { Say "  $($G.dot) open whenever you open Discord or a Discord link" }
+    elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"Cinder`", and open Discord links" }
+    else { Say "  $($G.dot) be its own app in your Start Menu; your regular Discord stays as it is" }
+    Say "  $($G.dot) start with Windows, to get ready again after each Discord update"
+    if ($script:WantPhoenix) { Say "  $($G.dot) ask you to log in to Discord once, in the new app" }
 }
 
 # Discord processes started from Cinder\builds, and the watcher (Cinder\app\Cinder.exe).
@@ -1189,6 +1308,8 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
+    $script:Takeover = @()
+    Save-Takeover
     New-Shortcut (Join-Path $script:ProgramsDir 'Cinder.lnk') $exe '' $script:AppDir 'Discord with Cinder' $null
     $dl = Join-Path $script:DesktopDir 'Cinder.lnk'
     if ($Desk) { New-Shortcut $dl $exe '' $script:AppDir 'Discord with Cinder' $null }
@@ -1196,7 +1317,6 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     $gl = Join-Path $script:ProgramsDir 'Cinder (access gate only).lnk'
     if ($script:GateNow -eq 'Open') { New-Shortcut $gl $exe '--gate-only' $script:AppDir 'Discord with only its access gate opened (no plugins)' $null }
     elseif (Test-Path -LiteralPath $gl) { Act "remove $gl" { Remove-Item -LiteralPath $gl -Force } }
-    $script:Takeover = @()
     if ($Mode -ne 'Replace') { 'alongside: Discord''s own shortcuts and links stay as they are'; return }
     $bk = Join-Path $script:CinderHome 'takeover'
     $n = 0
@@ -1205,13 +1325,17 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
         $backup = Join-Path $bk "shortcut-$n.lnk"
         Act "back up $($s.path) to $backup" { New-Item -ItemType Directory -Force -Path $bk | Out-Null; Copy-Item -LiteralPath $s.path $backup -Force }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
-        New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
+        Save-Takeover
+        New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
     }
     $before = Proto-Now
     $cmd = "`"$exe`" -- --url -- `"%1`""   # after the first --, Cinder.exe passes everything to Discord
     $icon = "`"$exe`",0"
     $created = -not $before.existed
+    # old/created: what install.ps1 before 0.13.3 read back
+    $script:Takeover += @{ kind = 'protocol'; key = $script:ProtoKey; old = $before.command; created = $created; value = $cmd; icon = $icon }
+    Save-Takeover
     Act "set $($script:ProtoKey) to $cmd and its icon to $icon (was: $($before.command))" {
         if ($created) { New-Item -Path $script:ProtoRoot -Force | Out-Null
             Set-ItemProperty -LiteralPath $script:ProtoRoot -Name '(default)' -Value 'URL:discord'
@@ -1221,10 +1345,22 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
         New-Item -Path $script:ProtoIcon -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
-    # old/created: what install.ps1 before 0.13.3 read back
-    $script:Takeover += @{ kind = 'protocol'; key = $script:ProtoKey; old = $before.command; created = $created; value = $cmd; icon = $icon }
     "took over $n shortcut(s) and discord://"
 }
+
+# install.json gets each takeover (and protocol_before) before the change is made, so a run that
+# stops halfway (a failed step, a closed window) still leaves a record -Repair and -Uninstall can put
+# back from. That is safe for an item recorded but never changed: each one is put back only while it
+# points at Cinder. Register-Cinder writes the whole record at the end.
+function Save-Takeover {
+    $script:Record['takeover'] = @($script:Takeover)
+    # and what -Repair and -Uninstall need with them: the mode, the gate, the Phoenix Cinder downloaded
+    if ($script:ModeNow) { $script:Record['mode'] = $script:ModeNow }
+    if ($script:GateNow) { $script:Record['gate'] = $script:GateNow }
+    if ($script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }
+    Save-Json $script:RecordPath $script:Record
+}
+
 
 # Puts back what install.json says was taken over, each only while it still points at Cinder
 # (Discord may have rewritten it since; then Discord's version stays).
@@ -1398,14 +1534,14 @@ function Do-Uninstall {
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
-        $c = Menu "Phoenix in $owned was installed by Cinder" 1 @('Remove it too (your Discord login and data stay)', 'Keep it')
+        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove it too (your Discord login and data stay)', 'Keep it')
         $removeOwned = ($c -eq 1)
     }
     $script:Steps.Clear()
-    $sClose = Step 'Close Discord with Cinder and the watcher'
-    $sEntry = Step "Give Discord back its shortcuts and discord:// links"
+    $sClose = Step 'Close Discord with Cinder, if it is open'
+    $sEntry = Step "Give Discord back its shortcuts and links"
     $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
-    if ($removeOwned) { $sPx = Step 'Remove the Phoenix Cinder installed' }
+    if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
     Run-Step $sEntry { Restore-EntryPoints }
@@ -1478,8 +1614,8 @@ function Do-CheckUpdate {
     if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     if (-not $Gui) {
         Section 'Discord update check'
-        Fact 'Installed' $current; if ($offered -and $offered -ne $current) { Fact 'New build' $offered }
-        Fact 'Cinder' "$($script:InstalledVersion) (release $($script:ReleaseBuild))"
+        Fact 'Installed' $current -Show; if ($offered -and $offered -ne $current) { Fact 'New build' $offered -Show }
+        Fact 'Cinder' "$($script:InstalledVersion) (release $($script:ReleaseBuild))" -Show
     }
     if (Supported $target) {
         $c = Compat $target
@@ -1521,7 +1657,7 @@ function Do-CheckUpdate {
                     $cfg['pin'] = $built.Name; Save-Json $script:LauncherCfg $cfg
                     Say "Skipped: Cinder keeps starting Discord $($built.Version) while Discord keeps that folder."
                 } else { Say 'Skipped, but the older Discord build is gone: Cinder tries the new one and falls back to stock Discord.' }
-            } else { Say "Skipped: Phoenix stays at $current, Cinder stays on." }
+            } else { Say "Skipped: Discord's new app stays at $current, with Cinder." }
         }
         3 {
             if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }
@@ -1534,18 +1670,18 @@ function Do-CheckUpdate {
 
 function Update-OwnedPhoenix {
     $script:Steps.Clear()
-    $a = Step "Download Phoenix $($script:PickPhx.Version) from Discord"
+    $a = Step "Download Discord's new app $($script:PickPhx.Version) from Discord"
     # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one
     # may be too old to know --expand-brotli)
     $app = $null
     if ((Brotli-Decoder).how -eq 'cinder') {
         $app = Asset 'app'
         if (-not $app) { Fail "the manifest lists no Cinder.exe for $($script:OsArch)" }
-        $c = Step "Download Cinder $($script:Release) ($($app.name)) to unpack it"
+        $c = Step "Download Cinder $($script:Release) to unpack it"
     }
-    $b = Step 'Unpack and install Phoenix'
+    $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
-    Draw-Plan 'Updating Phoenix'
+    Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
     if ($app) {
@@ -1641,4 +1777,4 @@ if ($PSCommandPath) { exit $CinderInstallRc }
 $global:LASTEXITCODE = $CinderInstallRc
 # under `irm | iex` the parameters above are the caller's variables now; take them away again
 Remove-Variable CinderInstallRc, Update, Uninstall, Repair, CheckUpdate, Mode, Phoenix, Channel, Dir, Gate, Desktop, Yes,
-    Verbose, DryRun, Purge, KeepPhoenix, Gui, NoColor, TestHome -ErrorAction SilentlyContinue
+    Verbose, DryRun, Purge, KeepPhoenix, Gui, NoColor, Detailed, TestHome -ErrorAction SilentlyContinue

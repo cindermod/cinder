@@ -29,6 +29,7 @@ import make_manifest  # noqa: E402
 PINNED = "2.0.101652"
 LATEST = "2.0.101700"   # newer than anything the fake release supports
 PAUSED_BUILD = "2.0.20261218000000"   # a Phoenix of the user's own, paused for, that this release supports
+SUPPORTED = "2.0.101680"   # Windows: newer than the pin, supported, not pinned (-Update must not move to it)
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
@@ -116,6 +117,12 @@ def main(out):
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
+            files = phoenix_files(osarch, SUPPORTED)
+            pkg = brotli(tar_bytes(files))
+            surl = f"https://stable.dl2.discordapp.net/distro/phoenix/stable/{plat}/{cdn}/{SUPPORTED}/full.distro"
+            write(os.path.join(fix, surl[len("https://"):]), pkg)
+            compat[osarch]["builds"][SUPPORTED] = {"status": "ok", "cinder": "0.8.0", "gate": False, "url": surl,
+                "sha256": make_manifest.sha256_file(os.path.join(fix, surl[len("https://"):])), "size": len(pkg)}
         if osarch == "linux-x86_64":   # the Phoenix of home-linux-paused (its release id)
             compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):
