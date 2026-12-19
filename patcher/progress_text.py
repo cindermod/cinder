@@ -203,6 +203,7 @@ DESCRIPTIONS = {
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
     "masked_link_paste": "pasting a link over selected text",
+    "tray_icon_load": "the tray icon",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
@@ -326,6 +327,7 @@ GROUPS = [
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
+    ("taskbar", ("tray_",)),
     ("lists", ("member_row_", "dm_", "channel_list_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
