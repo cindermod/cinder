@@ -89,16 +89,17 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 
 | install.sh | install.ps1 | |
 |---|---|---|
-| (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1 asks one question too: it takes the tested Phoenix build (a menu only with `-Channel` or `-Detailed`) and Replace mode (or the last install's mode; a menu only with `-Detailed`) |
-| `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build |
-| `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another |
+| (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1 asks one question too: it takes the tested (pinned) Phoenix build if the release supports it, else the newest supported one (a menu only with `-Channel` or `-Detailed`)
+ and Replace mode (or the last install's mode; a menu only with `-Detailed`) |
+| `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build (install.sh), or to the pinned build when that is newer than it (install.ps1: never to a build the release was not tested with) |
+| `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
 
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
-| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (install.ps1: also the default in its menu and with `-Yes`; nothing is downloaded when that is the build Cinder already installed) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
