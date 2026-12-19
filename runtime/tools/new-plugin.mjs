@@ -66,41 +66,20 @@ export default definePlugin({
 const test = `// Node test: ${name} through the real cinder.js, with the native side faked. Run:
 // node runtime/test/${folder}_test.mjs, or all tests: node runtime/test/run_all.mjs
 // (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundlePlugin } from "./harness.mjs";
 
+// The native side (test/harness.mjs): settings in a Map, other native functions do nothing, an
+// error logged fails the test. Add what the plugin uses (toast, rest, notify, dataLoad/dataSave,
+// now: see the other tests in this folder).
+const stored = new Map();
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true,
+    settingGet: (p, k) => stored.get(\`\${p}.\${k}\`), settingSet: (p, k, v) => stored.set(\`\${p}.\${k}\`, v),
+});
 // The plugin bundled with Cinder's own js/ modules ("@webpack/common", "@api/...", ...), after the
 // modules Cinder loads at startup (core/js.cpp's boot list): they wire up plugin fields such as
 // onBeforeMessageSend.
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-${folder}-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    ...["cinder/collate", "cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"].map(m => \`import "\${m}";\`),
-    \`export { default as Plugin } from \${JSON.stringify(path.join(R, "plugins/${folder}/index.ts"))};\`,
-].join("\\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
-
-// The native side: settings in a Map, everything else does nothing. Add what the plugin uses
-// (toast, rest, notify, dataLoad/dataSave, now: see the other tests in this folder).
-const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
-    settingGet: (p, k) => stored.get(\`\${p}.\${k}\`), settingSet: (p, k, v) => stored.set(\`\${p}.\${k}\`, v),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { default: Plugin } = await bundlePlugin("${folder}/index.ts", { boot: true });
 C.sync();   // starts enabled plugins
 
 let n = 0, bad = 0;
@@ -122,7 +101,6 @@ Plugin.settings.store.signature = "~ sent with Cinder";
 check("signature: added at the end", send("hello"), "hello ~ sent with Cinder");
 
 process.stdout.write(\`\\n\${n - bad}/\${n} passed\\n\`);
-fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
 `;
 
