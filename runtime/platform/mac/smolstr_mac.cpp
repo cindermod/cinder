@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <mutex>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 using New = void (*)(void* out, const char* ptr, size_t len);   // through a call thunk

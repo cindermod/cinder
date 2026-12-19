@@ -15,7 +15,7 @@
 #include "core/settings.h"
 #include "core/smolstr.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool cinder_js_typing_several(std::string& out);   // core/js.cpp
 bool cinder_js_typing_decorate(const std::string& text, std::string& out);   // core/js.cpp
 const char* ui_inject_current_site();               // ui/ui_inject.cpp

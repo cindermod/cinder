@@ -31,12 +31,9 @@
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
 #include "core/settings.h"
+#include "core/symbols.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_symbol(const char* name);
-extern bool cinder_hook(const char* name, void* detour, void** orig);
-extern int64_t cinder_field(const char* name, int64_t baseline);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 
 namespace {
 constexpr int kMaxPages = 3;
@@ -372,7 +369,6 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
-    extern uint8_t* cinder_exe_base();
 #ifdef _WIN32
     void** dispatch_orig = (void**)&g_dispatch;
 #else

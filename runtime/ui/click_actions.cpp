@@ -28,8 +28,7 @@
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {

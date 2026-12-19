@@ -31,9 +31,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
-extern uint8_t* cinder_exe_end();
+#include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                             // ui/ui_inject.cpp
 bool native_page_new_entity(void* out, void* app, void* window);                 // ui/native_page.cpp
@@ -743,7 +741,6 @@ bool modal_install() {
     g_key_new = (KeyNewFn)kn;
     if (!kn) vp_log("modal: key constructor not found on this build, modals off");
 #ifndef _WIN32
-    extern bool cinder_hook(const char* name, void* detour, void** orig);
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
     g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') g_frame_diag = true;

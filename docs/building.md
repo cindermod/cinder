@@ -1,0 +1,113 @@
+# Building and testing the runtime
+
+## Linux: `runtime/build.sh`
+
+```
+sh runtime/build.sh           # build what changed: runtime/out/libcinder.so
+sh runtime/build.sh clean     # remove runtime/out first
+```
+
+Needs g++ (C++20), gcc, node + npm (the plugin bundler; `npm install` in `runtime/tools` runs by
+itself the first time) and python3. `JOBS=n` sets the parallel compiles (default: `nproc`).
+`CINDER_SKIP_JS=1` takes the JS bundle already in `out/gen` (the release build,
+`runtime/tools/build_linux_release.sh`, bundles on the host and compiles in an Ubuntu 22.04 container).
+
+The build is incremental, and a rebuild gives the same `libcinder.so` as a clean build:
+
+- **JS.** `tools/build_plugins.mjs` rebundles a plugin only when something its bundle came from
+  changed: the esbuild version or options, the content of a file it read, or a file added to or
+  removed from a folder it read from (a new file can change what an import resolves to). It keeps
+  that in `out/gen/plugin-stamps/<name>.json`, and removes the bundles of plugins that are gone.
+  `tools/embed_js.py` rewrites `out/gen/js_bundle.cpp` only when its content changed (the version
+  and commit it embeds are part of it, so a new commit recompiles that one file).
+- **C and C++.** Each object has a dependency file (`-MMD -MP`) and is recompiled when its source
+  or a header it includes is newer than the object, or one of them is gone. An object is written
+  under a temporary name and renamed when complete, so a stopped build leaves nothing that looks
+  up to date.
+- **Flags.** `out/obj/flags` records the compilers (path and version) and every flag; when they
+  differ, everything is rebuilt. Switching `CINDER_SANITIZE` on or off is such a change.
+- **Linking.** Only the objects of the current source list are linked, in the order the build
+  always used (static initialisers run in link order), so the object of a deleted source is never
+  linked. The link is skipped when no object is newer than `libcinder.so` and the link command is
+  the same.
+
+On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
+second, and touching a header recompiles only the files that include it.
+
+Windows (`runtime\build.cmd`) still rebuilds every object.
+
+## Sanitizers: `CINDER_SANITIZE`
+
+```
+CINDER_SANITIZE=address sh runtime/build.sh             # AddressSanitizer (with LeakSanitizer)
+CINDER_SANITIZE=undefined sh runtime/build.sh           # UndefinedBehaviorSanitizer
+CINDER_SANITIZE=address,undefined sh runtime/build.sh   # both
+```
+
+Every object, QuickJS and MinHook's included, is compiled with `-fsanitize=... -fno-omit-frame-pointer`
+and linked with the sanitizer runtime. The next build without the variable rebuilds everything plain.
+
+**Starting Discord with it.** ASan refuses to run unless its runtime is the first library loaded
+("ASan runtime does not come first in initial library list"), and Phoenix is not built with it, so
+`libasan.so` has to come before `libcinder.so` in `LD_PRELOAD`. The launcher (`cinder`, written by
+`patcher/linux.py --install`) does that: when it rescans after a runtime change, `write_preload`
+finds libasan among the runtime's libraries (`ldd`) and records its path in
+`~/.local/share/cinder/runtime/preload`, and the launcher puts it first. A plain build removes the
+file again. With `--dev` the launcher loads `runtime/out/libcinder.so` itself, so a sanitizer build
+is picked up at the next start; a normal install copies the runtime, so install the sanitizer build
+with `CINDER_SANITIZE=address ./install-linux.sh` (and plain again with `./install-linux.sh`).
+
+The runtime takes its own entries out of `LD_PRELOAD` for the programs Phoenix starts (helpers,
+`xdg-open`, `notify-send`); an ASan build also takes libasan out, so they run uninstrumented.
+
+Reports go to stderr, which a start from the menu loses, and LeakSanitizer reports every leak of
+Phoenix itself when it exits. Start it from a terminal with, for example:
+
+```
+ASAN_OPTIONS=detect_leaks=0:log_path=$HOME/cinder-asan UBSAN_OPTIONS=print_stacktrace=1:log_path=$HOME/cinder-ubsan cinder
+```
+
+(one `cinder-asan.<pid>` file per report). Tested on the launcher and the C++ tests; Phoenix itself
+under ASan has not been tried.
+
+**The C++ tests under the sanitizers.** Every `runtime/test/*.sh` reads `CINDER_SANITIZE` too
+(`runtime/test/sanitize.inc`): the test is compiled with the sanitizers, a UBSan report is fatal, and
+LeakSanitizer fails the test on a leak. `relaunch_test` preloads its library after libasan, as the
+launcher does. `qjs_smoke` links the QuickJS objects of the last runtime build, so without the
+variable it takes that build's setting.
+
+```
+CINDER_SANITIZE=address,undefined sh runtime/build.sh
+for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo "FAILED: $t"; done
+```
+
+## Tests
+
+| What | Command |
+|---|---|
+| JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
+| C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_version.py` |
+| Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
+
+A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
+`js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
+
+`.github/workflows/ci.yml` runs them in three jobs, kept small to save Actions minutes:
+- **tests**, on every PR and push to main: the JS, Python and installer tests (about a minute);
+- **linux-runtime**, on pushes to main and by hand: the Linux build and the C++ tests;
+- **linux-runtime-sanitize**, by hand only (Actions → ci → Run workflow): the same under
+  `CINDER_SANITIZE=address,undefined`.
+
+Commit titles aren't checked in CI; run `node tools/commit-title.mjs --range origin/main..HEAD`
+before pushing.
+
+## Python packages
+
+One list per role, read by every place that installs or checks them:
+
+| File | For | Read by |
+|---|---|---|
+| `patcher/requirements-scan.txt` | the scanner (`phxpatch.py`) | `patcher/linux.py` (the Linux venv; copied into the install and the release bundle) |
+| `patcher/requirements-test.txt` | the Python tests and installer dry runs | CI (`pip install -r`) |
+| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |

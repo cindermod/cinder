@@ -12,7 +12,7 @@
 #include "json.hpp"
 #include "core/health.h"
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 // The map, parsed once by cinder_symbols_load: {"version": "...", "symbols": {name: {"rva": N,
 // "head": "hex"}}, "fields": {name: N}} (patcher/update.py, patcher/linux.py, mac_symbols.build_map).

@@ -338,8 +338,8 @@ the draft and the `/dl` upload are published by hand.
    titles, so builds of different commits carry different versions). On each machine,
    `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
-     `pip install pyinstaller pillow numpy pefile capstone brotli`; it stops when brotli is missing or
-     not frozen into Cinder.exe). Gives `cinder-windows-x86_64.zip`, `vpcore-windows-x86_64.dll` and
+     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
+     brotli is not frozen into Cinder.exe). Gives `cinder-windows-x86_64.zip`, `vpcore-windows-x86_64.dll` and
      `CinderInstaller-windows-x86_64.exe`.
    - macOS (on a Mac): `bash runtime/platform/mac/build.sh`, then `installer/mac/build.sh`. Gives
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the

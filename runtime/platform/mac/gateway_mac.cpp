@@ -31,7 +31,7 @@
 #include <string>
 #include <time.h>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 extern "C" {
 void* g_mac_parse_a_c = nullptr;   // C detours, called by the entry thunks

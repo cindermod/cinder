@@ -33,6 +33,7 @@
 #ifdef _WIN32
 #include <wincodec.h>
 #endif
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -41,7 +42,7 @@
 #include <mutex>
 #include <string>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -68,7 +69,7 @@ volatile LONG g_errors = 0, g_faults = 0, g_painted = 0, g_img_painted = 0;
 void rgb_to_hsla(uint32_t rgba, float out[4]) {
     float r = ((rgba >> 24) & 0xff) / 255.f, g = ((rgba >> 16) & 0xff) / 255.f, b = ((rgba >> 8) & 0xff) / 255.f;
     float a = (rgba & 0xff) / 255.f;
-    float mx = max(r, max(g, b)), mn = min(r, min(g, b)), l = (mx + mn) / 2, h = 0, s = 0;
+    float mx = (std::max)(r, (std::max)(g, b)), mn = (std::min)(r, (std::min)(g, b)), l = (mx + mn) / 2, h = 0, s = 0;
     if (mx != mn) {
         float d = mx - mn;
         s = l > 0.5f ? d / (2 - mx - mn) : d / (mx + mn);
@@ -228,7 +229,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             d.b[2] = m->w;
             d.b[3] = m->h;
             if (fit) {
-                float s = min(min(adv * 0.85f, lh * 0.95f), min(m->w, m->h));
+                float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(m->w, m->h));
                 if (s < 4) { i += mlen - 1; continue; }
                 d.b[0] += (adv - s) / 2;
                 d.b[1] += (lh - s) / 2;
@@ -243,8 +244,8 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         Slot* s = g_slots[slot];
         // Slightly wider than the marker's room and up to the line's height, as Vencord's icons
         // are bigger than the text around them (message headers: the time's small font).
-        float size = min(adv * kIconOverAdv, lh * kIconOverLine);
-        if (s->size > 0) size = min(size, s->size);
+        float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
+        if (s->size > 0) size = (std::min)(size, s->size);
         if (size < 4) { i += mlen - 1; continue; }
         Draw& d = out[got];
         d.b[0] = x + (x0 - row_x) + (adv - size) / 2;
@@ -604,7 +605,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         Draw& d = draws[got];
         if (img) {
             ImgSlot* m = g_imgs[slot];
-            float s = min(min(adv * 0.85f, lh * 0.95f), min(m->w, m->h));
+            float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(m->w, m->h));
             if (s < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - s) / 2;
             d.b[1] = mid - s / 2;
@@ -612,8 +613,8 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
             d.img = true;
         } else {
             Slot* sl = g_slots[slot];
-            float size = min(adv * kIconOverAdv, lh * kIconOverLine);
-            if (sl->size > 0) size = min(size, sl->size);
+            float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
+            if (sl->size > 0) size = (std::min)(size, sl->size);
             if (size < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - size) / 2;
             d.b[1] = mid - size / 2;
@@ -660,8 +661,8 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         fr->GetSize(&w, &h);
         if (!w || !h || w > 8192 || h > 8192) break;
         IWICBitmapSource* src = fr;
-        double k = min(1.0, min((double)max_w / w, (double)max_h / h));
-        UINT tw = max(1u, (UINT)(w * k + 0.5)), th = max(1u, (UINT)(h * k + 0.5));
+        double k = (std::min)(1.0, (std::min)((double)max_w / w, (double)max_h / h));
+        UINT tw = (std::max)(1u, (UINT)(w * k + 0.5)), th = (std::max)(1u, (UINT)(h * k + 0.5));
         if (tw != w || th != h) {
             if (FAILED(f->CreateBitmapScaler(&sc)) || FAILED(sc->Initialize(fr, tw, th, WICBitmapInterpolationModeFant))) break;
             src = sc;

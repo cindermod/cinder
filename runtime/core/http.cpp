@@ -18,7 +18,7 @@
 #include "core/js.h"
 #include "core/symbols.h"
 #include "plugins/messageLogger/logger.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 void rest_capture(const uint8_t* future);   // core/rest.cpp
 

@@ -53,7 +53,7 @@ static ULONGLONG GetTickCount64() { return clock_gettime_nsec_np(CLOCK_UPTIME_RA
 #include <mutex>
 #include <set>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void click_actions_note_menu(uint8_t* ctx);   // ui/click_actions.cpp
 
 namespace {
