@@ -20,6 +20,11 @@ class PatchError(Exception):
     pass
 
 
+class FieldDefault(PatchError):
+    """A derived field that is not worked out on this build, where the runtime's own default is
+    right (fields.fields() leaves it out of the map without reporting it)."""
+
+
 class Refused(PatchError):
     """The function is there but changed in a way the runtime cannot use yet: no fallback (anchor
     rules would find the same function) may stand in for it."""
@@ -867,8 +872,8 @@ def sym_message_menu_item(img):
 
     2.0.101989 moved the id lookup into a leaf (kind -> &str) and changed the builder: it takes its
     menu entry by reference, (out, &ctx, &entry) with 16-byte entries (kind at +0, flag at +1;
-    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. The runtime's
-    hooks pass (kind, flag) by value, so that builder is refused here (the menu patches stay off)."""
+    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. That builder is
+    refused here (this name means the by-value one) and found as message_menu_entry_item."""
     sites = [r for s in img.strings("add-reactionreactions") for r in img.refs(s)]
     funcs = set()
     for r in sites:
@@ -881,14 +886,88 @@ def sym_message_menu_item(img):
     f = funcs.pop()
     if f is None:
         raise Refused("message_menu_item: the item ids are in a leaf (kind -> id) and the builder takes its "
-                         "16-byte menu entry by reference (2.0.101989), which the runtime does not support yet")
+                         "16-byte menu entry by reference (2.0.101989): see message_menu_entry_item")
     for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
         if x.mnemonic == "jmp":
             break
         if x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]"):
-            raise Refused("message_menu_item: the builder takes its menu entry by reference, which the runtime "
-                             "does not support yet")
+            raise Refused("message_menu_item: the builder takes its menu entry by reference: see "
+                             "message_menu_entry_item")
     return f
+
+
+def sym_message_menu_entry_item(img):
+    """fn(out, &ctx, &entry) -> out: 2.0.101989's message menu item builder. The menu is a list of
+    16-byte entries (kind at +0, flag at +1, a payload at +8 for some kinds), and the builder gets a
+    pointer to one (`movzx eax, byte ptr [r8]` before its jump table) and &ctx (`mov r, [rdx]`). The
+    item ids are in a leaf `id(&entry) -> &str` (`movzx eax, byte ptr [rcx]; lea rdx, [rip + table]`
+    just before the "add-reactionreactions..." blob it uses); the builder is the one function that
+    calls that leaf. Builds that pass (kind, flag) by value have message_menu_item instead."""
+    import re
+    if "_msg_entry_item" in img.__dict__:
+        if isinstance(img._msg_entry_item, PatchError):
+            raise img._msg_entry_item
+        return img._msg_entry_item
+    try:
+        leaves = set()
+        for st in img.strings("add-reactionreactions"):
+            for r in img.refs(st):
+                lo = img.rva_to_off(r - 0x80)
+                chunk = bytes(img.data[lo:lo + 0x80])
+                i = chunk.rfind(b"\x0f\xb6\x01\x48\x8d\x15")
+                if i >= 0:
+                    leaves.add(r - 0x80 + i)
+        if len(leaves) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 kind -> id leaf, found {len(leaves)}")
+        leaf = leaves.pop()
+        funcs = set()
+        for c in _call_sites(img, leaf):
+            try:
+                funcs.add(img.func_of(c)[0])
+            except PatchError:
+                pass
+        if len(funcs) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 function calling the id leaf {leaf:#x}, found {len(funcs)}")
+        f = funcs.pop()
+        ctx = kind = False
+        for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
+            if x.mnemonic == "jmp":
+                break
+            ctx |= x.mnemonic == "mov" and bool(re.match(r"^r\w+, qword ptr \[rdx\]$", x.op_str))
+            kind |= x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]")
+        if not (ctx and kind):
+            raise PatchError("message_menu_entry_item: the builder does not take (&ctx, &entry)")
+    except PatchError as e:
+        img._msg_entry_item = e
+        raise
+    img._msg_entry_item = f
+    return f
+
+
+def _message_menu_collect_entries(img):
+    """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
+    message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20, and the empty case writes
+    Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    import re
+    item = sym_message_menu_entry_item(img)
+    out = set()
+    for c in _call_sites(img, item):
+        try:
+            b, e = img.func_of(c)
+        except PatchError:
+            continue
+        if e - b > 0x200:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
+        if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
+                and has("lea", r"^r\w+, \[rdx \+ 0x20\]$") and has("add", r"^r\w+, 0x10$")
+                and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
+            out.add(b)
+    if len(out) != 1:
+        raise PatchError(f"message_menu_collect: expected 1 Vec::from_iter over message_menu_entry_item, found {len(out)}")
+    return out.pop()
 
 
 def _message_menu_loops(img):
@@ -930,6 +1009,15 @@ def sym_message_menu_next(img):
 
 
 def sym_message_menu_collect(img):
+    """See _message_menu_collect_pairs; on 2.0.101989 (the builder takes its entry by reference)
+    _message_menu_collect_entries."""
+    try:
+        return _message_menu_collect_pairs(img)
+    except Refused:
+        return _message_menu_collect_entries(img)
+
+
+def _message_menu_collect_pairs(img):
     """fn(out: *mut Vec<Item>, iter) -> out: collects one menu group (2.0.101652). Checked here, so
     the runtime can rely on it: the pairs are at [iter + 8] up to [iter + 0x18], &ctx is iter + 0x20,
     the empty case writes Vec { 0, dangling 8, 0 }, and message_menu_item takes a pointer to the ctx
@@ -952,17 +1040,29 @@ def sym_message_menu_collect(img):
     raise PatchError("message_menu_collect: message_menu_item does not take a pointer to the ctx pointer")
 
 
+def _switch_sizes(img):
+    """(inner, whole): the sizes of Switch's inner part and of the Switch, from Switch::new; the
+    2.0.101321/2.0.101652 ones (0x1e8, 0x258) where it is not found."""
+    try:
+        sw = _win_switch(img)
+        return sw["inner"], sw["size"]
+    except PatchError:
+        return 0x1e8, 0x258
+
+
 def _switch_inner_setter(img, cands, what):
-    """Of candidate setters on Switch's inner part (0x1e8 bytes at offset 0), the one whose call
-    sites most often move a whole Switch (0x258 bytes) right after: Switch::label/description
-    copy the inner part out, call the setter, put it back and move the Switch to their result
-    (2.0.101321 keeps that wrapper as a function; 2.0.101652 inlines it into each caller)."""
+    """Of candidate setters on Switch's inner part (0x1e8 bytes at offset 0; 0x1f0 on 2.0.101989),
+    the one whose call sites most often move a whole Switch (0x258 bytes; 0x260) right after:
+    Switch::label/description copy the inner part out, call the setter, put it back and move the
+    Switch to their result (2.0.101321 keeps that wrapper as a function; 2.0.101652 inlines it into
+    each caller)."""
     d = _text_bytes(img)
+    whole = _switch_sizes(img)[1].to_bytes(4, "little")
     def score(f):
         n = 0
         for site in _call_sites(img, f):
             o = site - img.text_rva
-            if b"\x58\x02\x00\x00" in d[o:o + 0xa0]:
+            if whole in d[o:o + 0xa0]:
                 n += 1
         return n
     scored = sorted(((score(f), f) for f in set(cands)), reverse=True)
@@ -994,9 +1094,11 @@ def sym_ui_switch_inner_label(img):
 def sym_ui_switch_inner_description(img):
     """fn(out: *mut Inner, self: *mut Inner, text: *const SharedString) -> out: sets the
     SharedString at +0xb0 of Switch's inner part (`lea rcx, [rdx + 0xb0]` near the start), resets
-    +0x30 to -1 and moves the 0x1e8-byte inner part to out (rep movsb or a memcpy call)."""
+    +0x30 to -1 and moves the 0x1e8-byte inner part to out (rep movsb or a memcpy call; 0x1f0
+    bytes on 2.0.101989)."""
     import re
     d = _text_bytes(img)
+    le = _switch_sizes(img)[0].to_bytes(4, "little")
     cands = []
     for m in re.finditer(re.escape(b"\x48\x8d\x8a\xb0\x00\x00\x00"), d):
         rva = img.text_rva + m.start()
@@ -1008,7 +1110,7 @@ def sym_ui_switch_inner_description(img):
             continue
         body = d[f - img.text_rva:f - img.text_rva + 0xa0]
         reset = b"\x48\x83\x48\x30\xff" in body or b"\x48\xc7\x40\x30\xff\xff\xff\xff" in body
-        size = b"\xb9\xe8\x01\x00\x00" in body or b"\x41\xb8\xe8\x01\x00\x00" in body
+        size = b"\xb9" + le in body or b"\x41\xb8" + le in body
         if reset and size:
             cands.append(f)
     return _switch_inner_setter(img, cands, "ui_switch_inner_description")
@@ -1324,6 +1426,34 @@ def sym_settings_set_page(img):
     return _one(hits, "settings set_page")
 
 
+def _settings_prev_off(img):
+    """The previous page in HostState, which on_page_changed compares the selected page against:
+    `mov cl, byte ptr [r + page]; cmp cl, byte ptr [r + prev]` (rbx on 2.0.101321/2.0.101652, r14
+    on 2.0.101989) in the functions that name the settings panels."""
+    import re
+    page = _section_page_offset(img)
+    found = set()
+    for f, e in funcs_referencing(img, "account_paneldata_and_privacy_panel"):
+        ins = img.disasm(f, min(e, f + 0x600))
+        for k, x in enumerate(ins):
+            m = re.match(r"^cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", x.op_str)
+            if x.mnemonic != "mov" or not m or int(m.group(2), 16) != page:
+                continue
+            for y in ins[k + 1:k + 4]:
+                m2 = re.match(r"^cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", y.op_str)
+                if y.mnemonic == "cmp" and m2 and m2.group(1) == m.group(1):
+                    found.add(int(m2.group(2), 16))
+    return _one(found, "settings previous page (on_page_changed)")
+
+
+DERIVED_FIELDS.update({
+    # Read by the runtime where set_page no longer stores the page itself (2.0.101989: it stores
+    # a navigation id at +0x3e0 and the page at +0x3e8 through a conversion call).
+    "settings_page_off": _section_page_offset,
+    "settings_prev_off": _settings_prev_off,
+})
+
+
 def sym_settings_page_changed(img):
     """on_page_changed(state, cx): what set_page calls right after storing the page."""
     sp = sym_settings_set_page(img)
@@ -1496,6 +1626,7 @@ SYMBOLS = [
     ("gateway_poll", sym_gateway_poll, "discord.exe"),
     ("gateway_ws_next", sym_gateway_ws_next, "discord.exe"),
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
+    ("message_menu_entry_item", sym_message_menu_entry_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
     ("ui_switch_inner_label", sym_ui_switch_inner_label, "discord.exe"),
@@ -1860,7 +1991,74 @@ def sym_ui_text_input_placeholder(img):
     return found[0]
 
 
+def _win_switch(img):
+    """Switch::new(out: *mut Switch, id: *const u8, id_len: usize, checked: bool) -> out, with the
+    layout it writes: {"fn", "checked", "inner", "size", "slot"}. Switch::new has a copy per id type,
+    all at the same line of leyline's hosted.rs; this is the &'static str one: the id is stored as a
+    static SharedString (tag 0x18) straight from rdx and r8, `checked` (r9b) lands at +C, +C+3 is
+    set to 2, the on_change slot (C - 0x10) is cleared and the inner part is moved in (`mov r8d,
+    inner` before the move). 2.0.101321/2.0.101652: C 0x250, inner 0x1e8, a 0x258-byte Switch;
+    2.0.101989: C 0x258, inner 0x1f0, 0x260 bytes."""
+    import re
+    if "_win_switch" in img.__dict__:
+        if isinstance(img._win_switch, PatchError):
+            raise img._win_switch
+        return img._win_switch
+    d = _text_bytes(img)
+    found = {}
+    for m in re.finditer(b"\xc6[\x80-\x87](..)\x00\x00\x02", d, re.S):
+        two = int.from_bytes(m.group(1), "little")
+        if not 0x200 <= two < 0x400:
+            continue
+        rva = img.text_rva + m.start()
+        try:
+            f, e = img.func_of(rva)
+        except PatchError:
+            continue
+        if rva - f > 0x180 or e - f > 0x200 or f in found:
+            continue
+        head = list(img.disasm(f, f + 0x60))
+        ops = [(x.mnemonic, x.op_str) for x in head]
+        tag = any(m_ == "mov" and re.match(r"^byte ptr \[rbp \+ 0x[0-9a-f]+\], 0x18$", o) for m_, o in ops)
+        idp = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], rdx$", o) for m_, o in ops)
+        idl = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], r8$", o) for m_, o in ops)
+        chk = any(m_ == "mov" and o.endswith(", r9b") for m_, o in ops)
+        if not (tag and idp and idl and chk):
+            continue
+        body = img.disasm(f, e)
+        checked, slot = two - 3, two - 3 - 0x10
+        stores = any(x.mnemonic == "mov" and re.match(rf"^byte ptr \[r\w+ \+ {checked:#x}\], \w+$", x.op_str) for x in body)
+        clears = any(x.mnemonic == "mov" and re.match(rf"^qword ptr \[r\w+ \+ {slot:#x}\], (0|r\w+)$", x.op_str) for x in body)
+        inner = [int(x.op_str.split(", ")[1], 16) for x in body
+                 if x.mnemonic == "mov" and re.match(r"^r8d, 0x1[0-9a-f]{2}$", x.op_str)]
+        if stores and clears and inner and inner[-1] <= slot:
+            found[f] = {"fn": f, "checked": checked, "inner": inner[-1], "size": (checked + 4 + 7) & ~7, "slot": slot}
+    try:
+        if len(found) > 1 and same_code(img, sorted(found)) and len({(v["checked"], v["inner"]) for v in found.values()}) == 1:
+            f = max(found, key=lambda f: len(_call_sites(img, f)))
+        elif len(found) != 1:
+            raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
+        else:
+            f = next(iter(found))
+    except PatchError as e:
+        img._win_switch = e
+        raise
+    img._win_switch = found[f]
+    return found[f]
+
+
 def sym_ui_switch_new(img):
+    """See _win_switch; the 2.0.101321 finder (a 0x258-byte Switch) where that finds none."""
+    try:
+        return _win_switch(img)["fn"]
+    except PatchError as e:
+        try:
+            return _switch_new_0x258(img)
+        except PatchError as e2:
+            raise PatchError(f"{e}; {e2}")
+
+
+def _switch_new_0x258(img):
     """fn(out: *mut Switch, id: *const u8, id_len: usize, checked: bool) -> out. Switch::new has a
     copy per id type, all at the same line of leyline's hosted.rs; this is the &'static str one:
     the id is stored as a static SharedString (tag 0x18) straight from rdx and r8, `checked` (r9b)
@@ -1889,6 +2087,265 @@ def sym_ui_switch_new(img):
     if len(found) != 1:
         raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
     return found.pop()
+
+
+def _win_type_into_any(img, type_name, what):
+    """(into_any, size): AnyElement::new::<T>, the short function that names T (its type_name) and
+    moves the T in (`mov r8d, size` before the move)."""
+    import re
+    found = set()
+    for f, e in funcs_referencing(img, type_name):
+        if e - f > 0xa0:
+            continue
+        sizes = [int(x.op_str.split(", ")[1], 16) for x in img.disasm(f, e)
+                 if x.mnemonic == "mov" and re.match(r"^r8d, 0x[0-9a-f]+$", x.op_str)]
+        if sizes:
+            found.add((f, sizes[0]))
+    if len(found) != 1:
+        raise PatchError(f"{what}: expected 1 short into_any naming {type_name}, found {len(found)}")
+    return found.pop()
+
+
+def _win_rc_slot(img, size, what):
+    """Offset of the Rc<dyn Fn> callback slot Phoenix's setters fill most often on a value of `size`
+    bytes: `mov [r + X], r; ... lea r, [rip + vtable]; ... mov [r + X + 8], r` shortly before the
+    value (`size` bytes) is moved on. 2.0.101652: Button 0x2c0 (1898 setters, the next 18), Select
+    0x398 (163 vs 15); 2.0.101989: 0x2e8 and 0x3a0."""
+    import re, collections
+    if "_rc_slots" not in img.__dict__:
+        img._rc_slots = {}
+    if size in img._rc_slots:
+        return img._rc_slots[size]
+    d = _text_bytes(img)
+    c = collections.Counter()
+    le = size.to_bytes(4, "little")
+    pat = (rb"[\x48\x49\x4c\x4d]\x89[\x80-\xbf](....)(?:.{0,24}?)\x48\x8d[\x05\x0d\x15\x1d\x35\x3d]...."
+           rb"(?:.{0,16}?)[\x48\x4c]\x89[\x80-\xbf](....)")
+    for m in re.finditer(pat, d, re.S):
+        a, b = (int.from_bytes(m.group(k), "little") for k in (1, 2))
+        if b == a + 8 and a < size and le in d[m.end():m.end() + 0x30]:
+            c[a] += 1
+    if not c:
+        raise PatchError(f"{what}: no Rc setter on a {size:#x}-byte value")
+    (slot, n), *rest = c.most_common(2)
+    if n < 20 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"{what}: slot {slot:#x} ({n} setters) is not clear" + (f" ({rest[0][0]:#x}: {rest[0][1]})" if rest else ""))
+    img._rc_slots[size] = slot
+    return slot
+
+
+def _win_button(img):
+    """Mana's Button on Windows: {"new", "into_any", "size", "slot", "icon", "scale", "variant"}.
+    Button::new(out, id, id_len, label: r9) is a leaf that starts by moving the label (`mov rax,
+    rcx; mov rcx, [r9 + 0x10]; mov [rax + L + 0x10], rcx; movups xmm0, [r9]; movups [rax + L],
+    xmm0`); of its copies the most called. Its style fields are the ones it writes first after the
+    icon (`mov word [rax + icon], 0xffff`): scale = the first byte set to 2 (cl), variant = the
+    second byte set to 0 (r8b). 2.0.101652: icon 0x312, scale 0x325, variant 0x32c in a 0x330-byte
+    Button; 2.0.101989: 0x33a, 0x350, 0x357 in 0x360 bytes."""
+    if "_win_button" not in img.__dict__:
+        try:
+            img._win_button = _win_button_find(img)
+        except PatchError as e:
+            img._win_button = e
+    if isinstance(img._win_button, PatchError):
+        raise img._win_button
+    return img._win_button
+
+
+def _win_button_find(img):
+    import re
+    into_any, size = _win_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
+    d = _text_bytes(img)
+    news = {}
+    for m in re.finditer(rb"\x48\x89\xc8\x49\x8b\x49\x10\x48\x89\x88(..)\x00\x00\x41\x0f\x10\x01\x0f\x11\x80", d, re.S):
+        news[img.text_rva + m.start()] = int.from_bytes(m.group(1), "little") - 0x10
+    if not news:
+        raise PatchError("ui_button_new: no Button::new")
+    # One Button::new, or identical copies (then the most called); its label inside the Button.
+    if len(news) > 1 and not same_code(img, sorted(news)):
+        raise PatchError(f"ui_button_new: {len(news)} different label-moving leaves: {[hex(a) for a in sorted(news)]}")
+    new = max(news, key=lambda a: (len(_call_sites(img, a)), a))
+    if news[new] + 0x18 > size:
+        raise PatchError(f"ui_button_new: label +{news[new]:#x} does not fit a {size:#x}-byte Button")
+    icon = scale = variant = None
+    zeros = 0
+    for x in img.disasm(new, new + 0x140):
+        if x.mnemonic == "ret":
+            break
+        m = re.match(r"^(byte|word) ptr \[rax \+ (0x[0-9a-f]+)\], (\w+)$", x.op_str)
+        if x.mnemonic != "mov" or not m:
+            continue
+        off = int(m.group(2), 16)
+        if icon is None:
+            if m.group(1) == "word" and m.group(3) == "dx":
+                icon = off
+            continue
+        if m.group(1) == "byte" and m.group(3) == "cl" and scale is None:
+            scale = off
+        elif m.group(1) == "byte" and m.group(3) == "r8b":
+            zeros += 1
+            if zeros == 2:
+                variant = off
+    out = {"new": new, "into_any": into_any, "size": size, "slot": _win_rc_slot(img, size, "ui_button on_click")}
+    if icon is not None and scale is not None and variant is not None and icon < scale < size and icon < variant < size:
+        out.update({"icon": icon, "scale": scale, "variant": variant})
+    return out
+
+
+def sym_ui_button_new(img):
+    """See _win_button (2.0.101989, where the label moved and the pattern no longer fits)."""
+    return _win_button(img)["new"]
+
+
+def sym_ui_child_button(img):
+    """Div::child::<Button>(out, parent, button) -> out: a short caller of Button's into_any that
+    pushes with Div::child::<AnyElement>'s own push (its second call) and moves the 0x88-byte Div;
+    of those copies the most called."""
+    into_any = _win_button(img)["into_any"]
+    push = _calls_in(img, *img.func_of(pattern_copies(img, "ui_child_any")[0]))
+    if len(push) < 2:
+        raise PatchError("ui_child_button: Div::child::<AnyElement> has no push")
+    push = push[1]
+    found = set()
+    for site in _call_sites(img, into_any):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        c = _calls_in(img, f, e)
+        if e - f < 0x100 and len(c) >= 2 and c[0] == into_any and c[1] == push and _moves_size(img, f, 0x88, e - f):
+            found.add(f)
+    if not found:
+        raise PatchError("ui_child_button: no Div::child::<Button>")
+    return max(found, key=lambda f: len(_call_sites(img, f)))
+
+
+def _win_select(img):
+    """Leyline's Select on Windows: {"new", "label", "value", "options", "option_new", "into_any",
+    "size", "slot", "option_size"}. Select::new is the most called &str constructor (see
+    _str_id_ctors) that refers to hosted/select.rs; its setters follow it within 0x2000 bytes, each
+    moving the whole Select: value (`mov al, byte ptr [r8]; ...; cmp al, 0xff`: an Option by
+    pointer), options (`imul rcx, qword ptr [r8 + 0x10], option size`) and label (`lea rcx, [rdx +
+    X]` before any r9). SelectOption::new(out, value, len, label: r9) ends the option with `mov word
+    [rsi + option size - 8], 0xffff`. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/
+    0x1f8; 2.0.101989: 0x478 bytes, +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
+    if "_win_select" not in img.__dict__:
+        try:
+            img._win_select = _win_select_find(img)
+        except PatchError as e:
+            img._win_select = e
+    if isinstance(img._win_select, PatchError):
+        raise img._win_select
+    return img._win_select
+
+
+def _win_select_find(img):
+    import re, bisect
+    into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
+    ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
+    if not ctors:
+        raise PatchError("ui_select_new: no &str constructor in hosted/select.rs")
+    # The most called; a tie leaves Select::new unknown (100 calls against 25 on 2.0.101989).
+    calls = sorted(((len(_call_sites(img, f)), f) for f in ctors), reverse=True)
+    if len(calls) > 1 and calls[0][0] == calls[1][0]:
+        raise PatchError(f"ui_select_new: {calls[0][1]:#x} and {calls[1][1]:#x} are called equally often")
+    new = calls[0][1]
+    if img._funcs is None:
+        img._build_funcs()
+    starts = img._funcs[0]
+    i = bisect.bisect_right(starts, new)
+    label = value = options = None
+    opt_size = 0
+    while i < len(starts) and starts[i] < new + 0x2000:
+        f = int(starts[i])
+        i += 1
+        e = img.func_of(f)[1]
+        if e - f > 0x200 or not _moves_size(img, f, size, e - f):
+            continue
+        ins = img.disasm(f, min(e, f + 0x80))
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        if value is None and ("mov", "al, byte ptr [r8]") in ops and ("cmp", "al, 0xff") in ops:
+            value = f
+        elif options is None and any(m == "imul" and re.match(r"^rcx, qword ptr \[r8 \+ 0x10\], 0x[0-9a-f]+$", o) for m, o in ops):
+            options = f
+            opt_size = int(next(o for m, o in ops if m == "imul").split(", ")[-1], 16)
+        elif label is None:
+            for m, o in ops[:12]:
+                if "r9" in o:
+                    break
+                if m == "lea" and re.match(r"^rcx, \[rdx \+ 0x[0-9a-f]+\]$", o):
+                    label = f
+                    break
+    if not (label and value and options) or not label < value < options:
+        raise PatchError(f"ui_select setters after {new:#x}: label {label}, value {value}, options {options}")
+    tail = (opt_size - 8).to_bytes(4, "little")
+    so = set()
+    for m in re.finditer(b"\x66\xc7[\x80-\x87]" + re.escape(tail) + b"\xff\xff", _text_bytes(img)):
+        rva = img.text_rva + m.start()
+        try:
+            f, e = img.func_of(rva)
+        except PatchError:
+            continue
+        ops = [x.op_str for x in img.disasm(f, e)]
+        if e - f < 0x100 and "qword ptr [rbp - 8], r9" in ops and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x28\], xmm0$", o) for o in ops) \
+                and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x40\], xmm0$", o) for o in ops):
+            so.add(f)
+    if not so:
+        raise PatchError("ui_select_option_new: not found")
+    out = {"new": new, "label": label, "value": value, "options": options, "into_any": into_any, "size": size,
+           "option_new": max(so, key=lambda f: len(_call_sites(img, f))), "option_size": opt_size,
+           "slot": _win_rc_slot(img, size, "ui_select on_change")}
+    return out
+
+
+def _key(get, key):
+    def f(img):
+        v = get(img).get(key)
+        if v is None:
+            raise PatchError(f"{key} not found")
+        return v
+    return f
+
+
+def _either(*finders):
+    """The first finder that succeeds (errors joined when none does)."""
+    def f(img):
+        errs = []
+        for g in finders:
+            try:
+                return g(img)
+            except PatchError as e:
+                errs.append(str(e))
+        raise PatchError("; ".join(errs))
+    return f
+
+
+def _win_widget_fields():
+    """Sizes and slots of the widgets (fields ui_*, as on Linux), read off the code on every
+    build; the runtime bounds them by its buffers. Where a widget's finder finds nothing
+    (2.0.101321's Switch and Select, its Button's style stores) the field is left out: the runtime
+    keeps its 2.0.101321 defaults only on 2.0.101321 and 2.0.101652, and turns the widgets off on
+    any other build."""
+    def quiet(fn):
+        def f(img):
+            try:
+                return fn(img)
+            except PatchError as e:
+                raise FieldDefault(str(e))
+        return f
+    return {k: quiet(v) for k, v in {
+        "ui_switch_size": lambda img: _win_switch(img)["size"],
+        "ui_switch_inner": lambda img: _win_switch(img)["inner"],
+        "ui_switch_slot": lambda img: _win_switch(img)["slot"],
+        "ui_button_size": lambda img: _win_button(img)["size"],
+        "ui_button_slot": lambda img: _win_button(img)["slot"],
+        "ui_button_icon": _key(_win_button, "icon"),
+        "ui_button_scale": _key(_win_button, "scale"),
+        "ui_button_variant": _key(_win_button, "variant"),
+        "ui_select_size": lambda img: _win_select(img)["size"],
+        "ui_select_slot": lambda img: _win_select(img)["slot"],
+        "ui_select_option_size": lambda img: _win_select(img)["option_size"],
+    }.items()}
 
 
 def _str_id_ctors(img):
@@ -1937,8 +2394,10 @@ def _is_spacing(img, f):
 def sym_ui_switch_row(img):
     """fn(out: *mut AnyElement, sw: *mut Switch) -> out: leyline's forms.rs row around a Switch.
     A short caller of Div::new (first call, by pattern) that refers to forms.rs, sets a gap from
-    the spacing scale (fourth call) and moves a 0x258-byte Switch. Identical copies: the most called."""
+    the spacing scale (fourth call) and moves a 0x258-byte Switch (0x260 on 2.0.101989). Identical
+    copies: the most called."""
     div = pattern_copies(img, "ui_div")[0]
+    whole = _switch_sizes(img)[1]
     found = set()
     for site in _call_sites(img, div):
         try:
@@ -1948,7 +2407,7 @@ def sym_ui_switch_row(img):
         if e - f > 0x200 or f in found:
             continue
         c = _calls_in(img, f, e)
-        if len(c) >= 4 and c[0] == div and _is_spacing(img, c[3]) and _moves_size(img, f, 0x258, e - f) \
+        if len(c) >= 4 and c[0] == div and _is_spacing(img, c[3]) and _moves_size(img, f, whole, e - f) \
                 and any(r.endswith("forms.rs") for r in func_refs(img, f)):
             found.add(f)
     if len(found) > 1 and same_code(img, sorted(found)):
@@ -3126,6 +3585,164 @@ def sym_menu_guild_finish(img):
     return _menu_finisher(img, ("menu_guild_build",))
 
 
+def _user_menu_kinds(img):
+    """The user menu where Phoenix builds it from a list of item kinds (2.0.101989): {"build",
+    "items", "kind", "collect", and "guild" and "members" where both are found}. The per-kind
+    builder (builders.rs, "Mark As Read" among its labels) and the list builder call each other
+    (submenus); the list builder's one other caller is the user menu builder, (out, user,
+    Option<GuildId>, &options, ...) as on 2.0.101652, which hands the list to the collector right
+    after: `lea rcx, [rbp + D]; call items` ... `lea rdx, [rbp + D]; call collect`. The per-kind
+    builder collects its submenus with the same collector. Its two other callers loop over the
+    kinds themselves, (out, user, guild, ...): the guild settings members page's (its caller names
+    "guild settings members page") and the server one. Nothing calls the server one directly: it
+    sits next to the user menu builder in an .rdata table of user menu builders (RVA 0x14260c20 on
+    2.0.101989, registered by 0x14052a5), so it is taken only where it hands the per-kind builder
+    the {Some, guild} it builds from its own r8 (_r8_some_to)."""
+    cache = img.__dict__.setdefault("_user_menu_kinds", {})
+    if "v" not in cache:
+        try:
+            cache["v"] = _user_menu_kinds_find(img)
+        except PatchError as e:
+            cache["v"] = e
+    if isinstance(cache["v"], PatchError):
+        raise cache["v"]
+    return cache["v"]
+
+
+def _direct_callees(img, f):
+    """Targets of f's `call rel32`s (empty where f is not a function start)."""
+    try:
+        b, _ = img.func_of(f)
+    except PatchError:
+        return set()
+    if b != f:
+        return set()
+    return {int(x.op_str, 16) for x in _menu_ins(img, f) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _r8_some_to(img, f, callee):
+    """True if f builds Option{Some, its r8} on its stack and hands it to callee as r8: a copy of
+    the incoming r8 into a callee-saved register, taken before r8 is written or anything is called
+    (`mov R, r8`), then `mov e?x, 1; mov [rbp + X], r?x` (or `mov qword ptr [rbp + X], 1`) and
+    `mov [rbp + X + 8], R` with R unchanged since, and
+    `lea r8, [rbp + X]` shortly before `call callee` (2.0.101989's server user menu builder)."""
+    import re
+    ins = _menu_ins(img, f)
+
+    def regs(r):
+        return {r, r + "d"} if r[1].isdigit() else {r, "e" + r[1:]}
+
+    def writes(x, r):
+        ops = x.op_str.split(", ")
+        return x.mnemonic not in ("cmp", "test", "push") and ops[0] in regs(r)
+
+    copies = {}
+    for i, x in enumerate(ins[:32]):
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "mov" and len(ops) == 2 and ops[1] == "r8" and                 ops[0] in ("rbx", "rsi", "rdi", "r12", "r13", "r14", "r15"):
+            copies[ops[0]] = i
+        elif x.mnemonic == "call" or writes(x, "r8"):
+            break
+    store = re.compile(r"^qword ptr \[rbp \+ (0x[0-9a-f]+)\], (\w+)$")
+    slots = set()
+    for i in range(1, len(ins) - 1):
+        m, n = store.match(ins[i].op_str), store.match(ins[i + 1].op_str)
+        if ins[i].mnemonic != "mov" or ins[i + 1].mnemonic != "mov" or not m or not n:
+            continue
+        x, src = int(m.group(1), 16), m.group(2)
+        prev = ins[i - 1].op_str.split(", ")
+        tag = src == "1" or (ins[i - 1].mnemonic == "mov" and prev[1:] == ["1"]
+                             and re.match(r"^r[a-z0-9]+$", src) and prev[0] in regs(src))
+        r = n.group(2)
+        if tag and int(n.group(1), 16) == x + 8 and r in copies and copies[r] < i \
+                and not any(writes(y, r) for y in ins[copies[r] + 1:i + 1]):
+            slots.add(x)
+    for j, x in enumerate(ins):
+        if x.mnemonic == "lea" and x.op_str in {f"r8, [rbp + {s:#x}]" for s in slots}:
+            for y in ins[j + 1:j + 7]:
+                if y.mnemonic == "call":
+                    if y.op_str == hex(callee):
+                        return True
+                    break
+                if writes(y, "r8"):
+                    break
+    return False
+
+
+def _user_menu_kinds_find(img):
+    here = _location_funcs_any(img, _DESKTOP + "discord-desktop-profile/src\\nav\\user_menu\\builders.rs")
+    kinds = set()
+    for f, _ in funcs_referencing(img, "Mark As Read"):
+        if f in here:
+            try:
+                kinds.add(img.func_of(f)[0])
+            except PatchError:
+                pass
+    if len(kinds) != 1:
+        raise PatchError(f"user menu kinds: {len(kinds)} builders.rs functions label Mark As Read")
+    kind = kinds.pop()
+    items = [t for t in _direct_callees(img, kind) if kind in _direct_callees(img, t)]
+    if len(items) != 1:
+        raise PatchError(f"user menu kinds: {[hex(t) for t in items]} call the per-kind builder back")
+    items = items[0]
+    builds = {img.func_of(c)[0] for c in _call_sites(img, items)} - {kind}
+    if len(builds) != 1:
+        raise PatchError(f"user menu kinds: the list builder's callers {[hex(b) for b in sorted(builds)]}")
+    build = builds.pop()
+    ins = _menu_ins(img, build)
+    at = [i for i, x in enumerate(ins) if x.mnemonic == "call" and x.op_str == hex(items)]
+    if len(at) != 1:
+        raise PatchError(f"user menu kinds: {len(at)} list builds in the user menu builder")
+    slot, collect = _reg_slot(ins, at[0], "rcx"), None
+    for j in range(at[0] + 1, min(len(ins), at[0] + 12)):
+        if ins[j].mnemonic == "call":
+            if ins[j].op_str.startswith("0x") and slot is not None and _reg_slot(ins, j, "rdx") == slot:
+                collect = int(ins[j].op_str, 16)
+            break
+    if collect is None or collect not in _direct_callees(img, kind):
+        raise PatchError("user menu kinds: no collector takes the list right after it is built")
+    out = {"build": build, "items": items, "kind": kind, "collect": collect}
+    others = {img.func_of(c)[0] for c in _call_sites(img, kind)} - {items}
+    members = {f for f in others
+               if any(r.startswith("S:guild settings members") for c in _call_sites(img, f)
+                      for r in func_refs(img, img.func_of(c)[0]))}
+    if len(others) == 2 and len(members) == 1:
+        m = members.pop()
+        g = (others - {m}).pop()
+        if collect in _direct_callees(img, m) and collect in _direct_callees(img, g) and _r8_some_to(img, g, kind):
+            out["members"], out["guild"] = m, g
+    return out
+
+
+def _user_menu_kinds_part(part):
+    def find(img):
+        v = _user_menu_kinds(img)
+        if part not in v:
+            raise PatchError(f"user menu kinds: no {part} builder (expected two besides the list builder's caller)")
+        return v[part]
+    return find
+
+
+def sym_menu_profile_actions_build(img):
+    """fn(out Vec<item>, user, Option<GuildId>, ...): the profile's "..." menu, the one function of
+    user_menu.rs naming full_profile_overflow_menu, with one caller (2.0.101321, 2.0.101652 and
+    2.0.101989: 2.0.101989 moved its items' labels into small helpers)."""
+    here = _location_funcs_any(img, _DESKTOP + "discord-desktop-profile/src\\nav\\user_menu.rs")
+    hits = set()
+    for f, _ in funcs_referencing(img, "full_profile_overflow"):
+        if f in here:
+            try:
+                hits.add(img.func_of(f)[0])
+            except PatchError:
+                pass
+    if len(hits) != 1:
+        raise PatchError(f"menu_profile_actions_build: {len(hits)} user_menu.rs functions name full_profile_overflow")
+    f = hits.pop()
+    if len(_call_sites(img, f)) != 1:
+        raise PatchError("menu_profile_actions_build: expected 1 caller")
+    return f
+
+
 def sym_menu_user_collect(img):
     """fn(out, &Vec<item>): collects the user menu's items inside its builder: the callee called
     twice there (the list's address in rdx) and nowhere else that strides by the item size
@@ -3153,6 +3770,35 @@ def sym_menu_user_collect(img):
     if len(cands) != 1:
         raise PatchError(f"menu_user_collect: expected 1 collector, found {[hex(c) for c in cands]}")
     return cands[0]
+
+
+def _user_menu_route(img):
+    """(by_kind, collect): (0, the builder's own collector, called from nowhere else, as
+    sym_menu_user_collect checks) where the user menu is built in one function (2.0.101321,
+    2.0.101652), else (1, the collector the list of item kinds is handed to,
+    shared with the per-kind builder's submenus: 2.0.101989)."""
+    cache = img.__dict__.setdefault("_user_menu_route", {})
+    if "v" not in cache:
+        try:
+            cache["v"] = (0, sym_menu_user_collect(img))
+        except PatchError as e:
+            try:
+                cache["v"] = (1, _user_menu_kinds(img)["collect"])
+            except PatchError as e2:
+                cache["v"] = PatchError(f"{e}; kinds: {e2}")
+    if isinstance(cache["v"], PatchError):
+        raise cache["v"]
+    return cache["v"]
+
+
+def sym_menu_user_collect_any(img):
+    """menu_user_collect, by _user_menu_route."""
+    return _user_menu_route(img)[1]
+
+
+# Which user menu the build has, by its shape (_user_menu_route): 1 where it is built kind by kind
+# and the runtime must find the per-kind builder too, 0 where the builder collects its own items.
+DERIVED_FIELDS["menu_user_by_kind"] = lambda img: _user_menu_route(img)[0]
 
 
 def _reg_slot(ins, k, reg, back=16):
@@ -3370,10 +4016,12 @@ def sym_rtc_panel_text(img):
     """CallTimer: the voice panel's status line (voice/rtc_panel_text.rs). The one function with a
     panic Location in rtc_panel_text.rs that calls rtc_status_label (out String, u8 status,
     locale) and is called by the voice panel (voice/panel.rs; the overlay has its own copy):
-    0x82506fe on 2.0.101321, 0x8f0a58d on 2.0.101652 (frame 0x78 -> 0x98)."""
+    0x82506fe on 2.0.101321, 0x8f0a58d on 2.0.101652 (frame 0x78 -> 0x98), 0xa2da2d9 on
+    2.0.101989, where the panel moved to its own crate (discord-desktop-voice-view/src/voice_panel.rs)."""
     label = {_symbol_any(img, "rtc_status_label")}
     path = _DESKTOP + "discord-desktop-app-api/src\\voice\\rtc_panel_text.rs"
-    panel = _location_funcs_any(img, _DESKTOP + "discord-desktop-voice/src\\voice\\panel.rs")
+    panel = _location_funcs_any(img, _DESKTOP + "discord-desktop-voice/src\\voice\\panel.rs") | \
+        _location_funcs_any(img, _DESKTOP + "discord-desktop-voice-view/src\\voice_panel.rs")
 
     def from_panel(f):
         for site in _call_sites(img, f):
@@ -3435,18 +4083,36 @@ def _char_count_host_callers(img, path=None):
 
 
 def sym_char_counter_render(img):
-    """CharacterCounter: counter_render(props), the composer counter's number. The one function
-    referencing "SlateCharacterCount" that a "char-count-host" builder calls: 0x670234f on
-    2.0.101321, 0x6bb2d3b on 2.0.101652 (0x70f -> 0xa42 bytes)."""
-    hosts = {b for b, _ in funcs_referencing(img, "char-count-host")}
+    """CharacterCounter: counter_render(props, ...), the composer counter's number. The function
+    referencing "SlateCharacterCount" that the "char-count-host" builders reach: each one's
+    nearest such callee (a direct call on 2.0.101321 and 2.0.101652; on 2.0.101989 through the
+    "char-count" builder and a small wrapper, two or three calls down), and they must all agree.
+    0x670234f on 2.0.101321, 0x6bb2d3b on 2.0.101652 (0x70f -> 0xa42 bytes), 0x11f3ca32 on
+    2.0.101989 (which has six copies of the render, one per composer kind; the others are the
+    forum, topic and sibling editors)."""
+    renders = {b for b, _ in funcs_referencing(img, "SlateCharacterCount")}
     hits = set()
-    for b, _ in funcs_referencing(img, "SlateCharacterCount"):
-        for site in _call_sites(img, b):
-            try:
-                if img.func_of(site)[0] in hosts:
-                    hits.add(b)
-            except PatchError:
-                pass
+    for host, _ in funcs_referencing(img, "char-count-host"):
+        level, seen, found = {host}, {host}, set()
+        for _depth in range(4):
+            if len(level) > 256:   # a wide fan-out is not the builder's chain: give up on this host
+                break
+            nxt = set()
+            for f in level:
+                try:
+                    b, e = img.func_of(f)
+                except PatchError:
+                    continue
+                for c in _calls_in(img, b, e):
+                    if c in renders:
+                        found.add(c)
+                    elif c not in seen:
+                        seen.add(c)
+                        nxt.add(c)
+            if found or not nxt:
+                break
+            level = nxt
+        hits |= found
     if len(hits) != 1:
         raise PatchError(f"char_counter_render: expected 1 counter render under char-count-host, found {[hex(h) for h in sorted(hits)]}")
     return hits.pop()
@@ -3520,6 +4186,83 @@ def _dm_order(img):
         raise PatchError(f"dm_sort_key: expected 1 key builder in the dm_order.rs helper, found {[hex(k) for k in sorted(keys)]}")
     cache.update(rebuild=rebuild, key=keys.pop())
     return cache
+
+
+def sym_dm_order_update(img):
+    """PinDMs: dm_order_update(out, order, state, change), when its pattern no longer fits
+    (2.0.101989: frame 0x198 -> 0x1b8). The update calls the dm_order.rs helper that sorts the
+    channels (state-core's dm_order.rs names only that one function, and only the update calls it)
+    and reports a change as the runtime does: `mov byte ptr [r], 0xff; mov byte ptr [r + K], 8`
+    (fields.py dm_update_changed). 0xaac8790 on 2.0.101321, 0xb98b4e0 on 2.0.101652, 0xbe12da0 on
+    2.0.101989."""
+    import re
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/state-core/src\\dm_order.rs"
+    funcs = set()
+    for h in _location_funcs_any(img, path):
+        for site in _call_sites(img, h):
+            try:
+                funcs.add(img.func_of(site))
+            except PatchError:
+                pass
+    hits = []
+    for b, e in sorted(funcs):
+        ins = list(img.disasm(b, e))
+        for x, y in zip(ins, ins[1:]):
+            m = re.fullmatch(r"byte ptr \[(r\w+)\], 0xff", x.op_str) if x.mnemonic == "mov" else None
+            if m and y.mnemonic == "mov" and re.fullmatch(rf"byte ptr \[{m.group(1)} \+ 0x[0-9a-f]+\], 8", y.op_str):
+                hits.append(b)
+                break
+    if len(hits) != 1:
+        raise PatchError(f"dm_order_update: expected 1 caller of the dm_order.rs helper reporting a change, "
+                         f"found {[hex(h) for h in hits]} of {[hex(b) for b, _ in sorted(funcs)]}")
+    return hits[0]
+
+
+def sym_profile_roles_section(img):
+    """AlwaysExpandRoles: the profile card's roles section, when its pattern no longer fits
+    (2.0.101989: frame 0x6f8 -> 0x4c8). The card calls the role-count helper and right after it
+    the section, which keys its rows "pb-roles-last-{}-{}"; the expanded byte is still the
+    helper's 6th argument and the toggle the section's 10th. 0x12033fd on 2.0.101321, 0x13e9601
+    on 2.0.101652, 0x116921c on 2.0.101989."""
+    count = _symbol_any(img, "profile_roles_count")
+    sections = {b for b, _ in funcs_referencing(img, "pb-roles-last-")}
+    hits = set()
+    for site in _call_sites(img, count):
+        for x in img.disasm(site + 5, site + 0x200):
+            if x.mnemonic == "call" and x.op_str.startswith("0x") and int(x.op_str, 16) in sections:
+                hits.add(int(x.op_str, 16))
+                break
+            if x.mnemonic in ("ret", "jmp") and not x.op_str.startswith("0x"):
+                break
+    if len(hits) != 1:
+        raise PatchError(f"profile_roles_section: expected 1 roles section after the count helper, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
+def _spotify_poll(img):
+    """SpotifyCrack: (the auto-pause task's poll, its state byte). The one function naming
+    "spotify: auto pause" and PUT /me/player/pause whose head dispatches on the future's state:
+    `movzx eax, byte ptr [rcx + S]` then a jump table. 0xf8c0c20 (+0x330) on 2.0.101321,
+    0x1125bc30 (+0x330) on 2.0.101652, 0x11d3e4e0 (+0x3f0) on 2.0.101989."""
+    import re
+    cache = img.__dict__.setdefault("_spotify_poll_cache", [])
+    if cache:
+        return cache[0]
+    pause = {b for b, _ in funcs_referencing(img, "/me/player/pause")}
+    hits = []
+    for b, e in funcs_referencing(img, "spotify: auto pause"):
+        if b not in pause:
+            continue
+        head = list(img.disasm(b, min(e, b + 0x60)))
+        for i, x in enumerate(head[:16]):
+            m = re.fullmatch(r"eax, byte ptr \[rcx \+ (0x[0-9a-f]+)\]", x.op_str) if x.mnemonic == "movzx" else None
+            if m and any(y.mnemonic == "jmp" and y.op_str == "rax" for y in head[i + 1:i + 6]):
+                hits.append((b, int(m.group(1), 16)))
+                break
+    if len(hits) != 1:
+        raise PatchError(f"spotify_auto_pause_poll: expected 1 auto-pause poll, found {[(hex(b), hex(o)) for b, o in hits]}")
+    cache.append(hits[0])
+    return hits[0]
 
 
 def sym_composer_plus_clicked(img):
@@ -3808,6 +4551,7 @@ def _listener_fields(img):
     d = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
     pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
     vecs = collections.Counter()
+    moves = collections.defaultdict(set)
     for m in pat.finditer(d):
         a, b2 = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
         if a != b2 + 0x10 or not 0x100 <= b2 <= 0x400:
@@ -3822,22 +4566,97 @@ def _listener_fields(img):
                 fe = img.func_of(q[3] - img.base) if q[2] in (1, 2, 4, 8, 16) else None
             except (PatchError, struct.error, ValueError):
                 fe = None
-            if fe and any("byte ptr [rdx + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
-                vecs[b2] += 1
+            if fe:
+                head = img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]
+                if any("byte ptr [rdx + 0x10]" in y.op_str for y in head):
+                    vecs[b2] += 1
+                elif all(any(y.mnemonic == "movss" and y.op_str.endswith(f"dword ptr {m_}") for y in head)
+                         for m_ in ("[rdx]", "[rdx + 4]")) and H in _calls_in(img, *fe):
+                    moves[b2].add(fe[0])
             break
     offs = sorted(o for o, k in vecs.items() if k >= 5)
     if len(offs) != 2 or offs[1] - offs[0] != 0x18:
         raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
     cache["v"] = {"listeners_mouse_down": offs[0], "app_propagate": prop}
+    # The mouse-move Vec, as on macOS (docs/mac-ui-abi.md): the hovered-listener closures that read
+    # the event's position and no button are pushed to two Vecs 0x18 apart, move the lower one;
+    # gpui keeps it at mouse-up + 0x30 (down, up, pressure, move). 0x1e0 on 2.0.101652 and
+    # 2.0.101989 (a closure there is pushed to both 0x1e0 and 0x1f8).
+    pairs = [v for v in moves if moves[v] & moves.get(v + 0x18, set())]
+    if len(pairs) == 1 and pairs[0] == offs[0] + 0x48:
+        cache["move"] = pairs[0]
+    else:
+        cache["move"] = PatchError(f"listener fields: mouse-move Vec {[hex(v) for v in sorted(pairs)]}, down {offs[0]:#x}")
     return cache["v"]
+
+
+def _listener_mouse_move(img):
+    _listener_fields(img)
+    v = img._listener_fields["move"]
+    if isinstance(v, PatchError):
+        raise v
+    return v
+
+
+def _window_modifiers(img):
+    """Window's modifier block (u32: Shift in its third byte), as gpui's Shift checks read it: the
+    offset of `bt dword ptr [r + M], 0x10` (Shift), the same in every such check. 0x413e on
+    2.0.101321 and 2.0.101652 (ui/click_actions.cpp reads Shift at M + 2), 0x43c8 on 2.0.101989."""
+    import re, collections
+    c = collections.Counter()
+    for m in re.finditer(rb"\x0f\xba[\xa0-\xa7](....)\x10", _text_bytes(img), re.S):
+        v = int.from_bytes(m.group(1), "little")
+        if 0x2000 <= v < 0x10000:
+            c[v] += 1
+    if not c:
+        raise PatchError("window modifiers: no Shift test")
+    (off, n), *rest = c.most_common(2)
+    if n < 5 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"window modifiers: {[(hex(o), k) for o, k in c.most_common(3)]}")
+    return off
+
+
+def _win_element_id(img):
+    """Interactivity's element_id (Option<ElementId>, tag byte 0xff = None) on Windows, as
+    _lx_element_id finds it on Linux: mana's Scroll gives its div the id "mana-scroll" when it has
+    none, `call interactivity; cmp byte ptr [rax + X], 0xff`. 0x390 on 2.0.101321 and 2.0.101652,
+    0x3c8 on 2.0.101989 (with the style box, 0x410 -> 0x448). The cmp must come right after the
+    call, every such function must call the same accessor and read the same X, and X must be in the
+    range the runtime takes (it writes 0x20 bytes there). A nop may sit between the two (the call's
+    unwind boundary)."""
+    import re
+    offs, accessors = set(), set()
+    for f, e in funcs_referencing(img, "mana-scroll"):
+        prev = None
+        for x in img.disasm(f, min(e, f + 0x200)):
+            m = re.match(r"^byte ptr \[rax \+ (0x[0-9a-f]+)\], 0xff$", x.op_str)
+            if x.mnemonic == "cmp" and m:
+                if prev is None or prev.mnemonic != "call" or not prev.op_str.startswith("0x"):
+                    raise PatchError(f"ui_element_id: {f:#x} tests [rax + {m.group(1)}] but not right after a call")
+                offs.add(int(m.group(1), 16))
+                accessors.add(int(prev.op_str, 16))
+                break
+            if x.mnemonic != "nop":
+                prev = x
+    if len(accessors) != 1:
+        raise PatchError(f"ui_element_id: mana-scroll functions call accessors {sorted(map(hex, accessors))}")
+    off = _one(offs, "ui_element_id (mana-scroll)")
+    if not 0x100 <= off < 0x1000:
+        raise PatchError(f"ui_element_id: {off:#x} out of range")
+    return off
 
 
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
 # Linux reads the same names from linux_fields.
+DERIVED_FIELDS.update(_win_widget_fields())
 DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
+    "ui_element_id": _win_element_id,
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "listeners_mouse_move": _listener_mouse_move,
+    "window_modifiers": _window_modifiers,
+    "spotify_poll_state": lambda img: _spotify_poll(img)[1],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
 })
@@ -3864,12 +4683,17 @@ NATIVE_FALLBACKS = {
     "paint_svg": sym_paint_svg,
     "ui_div_into_any": sym_ui_div_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
-    "ui_select_label": lambda img: _select_setters(img)["label"],
-    "ui_select_value": lambda img: _select_setters(img)["value"],
-    "ui_select_options": lambda img: _select_setters(img)["options"],
+    "ui_select_label": _either(lambda img: _select_setters(img)["label"], _key(_win_select, "label")),
+    "ui_select_value": _either(lambda img: _select_setters(img)["value"], _key(_win_select, "value")),
+    "ui_select_options": _either(lambda img: _select_setters(img)["options"], _key(_win_select, "options")),
+    # 2.0.101989: Button and Select grew (0x360, 0x478 bytes) and Button's label moved
+    "ui_button_new": sym_ui_button_new,
+    "ui_child_button": sym_ui_child_button,
+    "ui_select_option_new": _key(_win_select, "option_new"),
+    "ui_select_into_any": _key(_win_select, "into_any"),
     "ui_text_input_placeholder": sym_ui_text_input_placeholder,
     "ui_switch_new": sym_ui_switch_new,
-    "ui_select_new": sym_ui_select_new,
+    "ui_select_new": _either(sym_ui_select_new, _key(_win_select, "new")),
     "ui_switch_row": sym_ui_switch_row,
     "ui_spacing": sym_ui_spacing,
     "ui_child_text_input": sym_ui_child_text_input,
@@ -3882,7 +4706,10 @@ NATIVE_FALLBACKS = {
     "rich_text_set_text": sym_rich_text_set_text,
     "reset_composer": sym_reset_composer,
     # nav menus on builds the 2.0.101321 patterns no longer fit (2.0.101652)
-    "menu_user_collect": sym_menu_user_collect,
+    "menu_user_collect": sym_menu_user_collect_any,
+    # 2.0.101989: the user menu built from a list of item kinds, and the profile "..." menu
+    "menu_user_build": lambda img: _user_menu_kinds(img)["build"],
+    "menu_profile_actions_build": sym_menu_profile_actions_build,
     "menu_finish": sym_menu_finish,
     "menu_guild_finish": sym_menu_guild_finish,
     "menu_guild_click": sym_menu_guild_click,
@@ -3896,6 +4723,9 @@ NATIVE_FALLBACKS = {
     "rtc_panel_text": sym_rtc_panel_text,
     "hover_bar_render": sym_hover_bar_render,
     "char_counter_render": sym_char_counter_render,
+    "dm_order_update": sym_dm_order_update,
+    "profile_roles_section": sym_profile_roles_section,
+    "spotify_auto_pause_poll": lambda img: _spotify_poll(img)[0],
     "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
     "dm_sort_key": lambda img: _dm_order(img)["key"],
     "composer_plus_clicked": sym_composer_plus_clicked,
@@ -3991,6 +4821,9 @@ SYMBOLS.append(("rust_alloc", sym_rust_alloc, "discord.exe"))
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
+SYMBOLS.append(("menu_user_kind_build", lambda img: _user_menu_kinds(img)["kind"], "discord.exe"))
+SYMBOLS.append(("menu_user_build_guild", _user_menu_kinds_part("guild"), "discord.exe"))
+SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "discord.exe"))
 # CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
