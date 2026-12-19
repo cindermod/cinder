@@ -338,7 +338,10 @@ void drain() {
                         static bool told = false;
                         if (!told) { told = true; vp_log("modal: UI request waits for the workspace handle (first navigation)"); }
                         std::lock_guard<std::mutex> lk(g_mu);
-                        g_requests.push_back(std::move(r));
+                        // A waiting open goes back in front: a close of its key queued meanwhile
+                        // (JS thread) must come after it to cancel it.
+                        if (r.fn) g_requests.push_back(std::move(r));
+                        else g_requests.push_front(std::move(r));
                         retry_soon();
                     } else {
                         vp_log("modal: UI request dropped (no workspace handle yet)");
