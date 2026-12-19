@@ -255,7 +255,7 @@ GROUPS = [
         ("menu_role_open", "w", ""),
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
-        ("menu_search_result_build", "wm", ""),
+        ("menu_search_result_build", "wlm", ""),
         ("context_menu_open", "w", ""),
     ]),
     ("Channel list: channel names and rows (ui/channel_list.cpp)", [
@@ -332,6 +332,7 @@ LINUX_RUST_ONLY = (
     "menu_guild_click",
     "menu_guild_item_new",
     "menu_guild_items_grow",
+    "menu_search_result_build",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

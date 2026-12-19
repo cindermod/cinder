@@ -41,6 +41,11 @@
 //!     SmolStr to +0x1a0: where the runtime reads them back), its wrappers (submenu and toggle
 //!     records, which call it) left out; menu_guild_click(cx, ..., id, len, ...), the one function
 //!     referring to both "move-to-folder-" and "guild-notify-", the id in r8/r9 (fifth and sixth).
+//!   - menu_search_result_build(out Vec<item>, &message, ...): a search result's menu, the one
+//!     function of discord-desktop-search's nav/menus/message_search.rs referring to "Search with
+//!     Google", with one caller. It reads the message's id at +0x1e8 and its channel's at +0x1f0
+//!     off its second argument (where the runtime reads them), pushes items of the user/channel
+//!     menus' size (with a grow_one of its own) and returns them joined into one list in `out`.
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -54,6 +59,7 @@ pub struct NavMenus {
     user: R<User>,
     profile: R<u64>,
     guild: R<Guild>,
+    search: R<u64>,
 }
 
 #[derive(Clone)]
@@ -103,6 +109,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_guild_finish" => m.guild.clone()?.finish,
         "menu_guild_item_new" => m.guild.clone()?.item_new,
         "menu_guild_click" => m.guild.clone()?.click,
+        "menu_search_result_build" => m.search.clone()?,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -242,7 +249,25 @@ fn u64_ctor(s: &Scan, t: u64, size: u64) -> Option<Vec<(String, String)>> {
 fn search(s: &Scan) -> R<NavMenus> {
     let chan = chan_menus(s);
     let profile = profile_actions(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s) })
+    let search = search_result(s, &chan);
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search })
+}
+
+fn search_result(s: &Scan, chan: &R<Chan>) -> R<u64> {
+    let f = builder(s, "discord-desktop-search/src\\nav\\menus\\message_search.rs", "Search with Google", "menu_search_result_build")?;
+    let grow = chan.clone().map_err(|_| Miss::Error("menu_search_result_build: menu_items_grow not known".into()))?.items_grow;
+    let size = grow_size(s, grow).ok_or_else(|| Miss::Error("menu_search_result_build: no item size".into()))?;
+    let p = pushes(s, f)?;
+    if p.is_empty() || p.iter().any(|x| x.1 != size) { miss!("menu_search_result_build {f:#x} does not push {size:#x}-byte items"); }
+    let n = s.call_sites(f).len();
+    if n != 1 { miss!("menu_search_result_build {f:#x}: {n} call sites, not 1"); }
+    // The message: rsi kept in a register first thing, then its id and channel id read off it.
+    let ins = body(s, f)?;
+    let m = ins.iter().take(16).find_map(|x| (x.mnemonic == "mov").then(|| rmatch(r"^(r\w+), rsi$", &x.op_str).map(|c| c[1].to_string())).flatten());
+    let Some(m) = m else { miss!("menu_search_result_build {f:#x} does not keep its second argument") };
+    let reads = |off: &str| ins.iter().take(64).any(|x| x.mnemonic == "mov" && x.op_str.ends_with(&format!("qword ptr [{m} + {off}]")));
+    if !(reads("0x1e8") && reads("0x1f0")) { miss!("menu_search_result_build {f:#x} does not read the message id at +0x1e8 and +0x1f0"); }
+    Ok(f)
 }
 
 const GUILD_MENU_RS: &str = "discord-desktop-channel-list-view/src\\guild_menu.rs";
