@@ -39,6 +39,7 @@ export interface UpdateInfo {
     mode: string;            // launcher.json "updates": auto | notify | off
     requested: boolean;      // a request is waiting for the launcher
     requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
+    watcher?: boolean;       // while a request waits: a launcher watcher is running (busy, maybe)
     state: any;              // update.json (launcher/updater.py)
 }
 
@@ -74,8 +75,10 @@ export interface View {
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
 export const STALE_MS = 15 * 60 * 1000;
 export const DOWNLOAD_STALE_MS = 60 * 60 * 1000;   // a slow line may take a while
-// The watcher reads a request within seconds; this long means none is taking it.
+// The watcher reads a request within seconds; this long means none is taking it. A watcher that
+// is running but busy (patching a new Discord build: up to 30 min) gets BUSY_WATCHER_MS.
 export const REQUEST_STALE_MS = 2 * 60 * 1000;
+export const BUSY_WATCHER_MS = 40 * 60 * 1000;
 // An install (patch at most 30 min, then the rollback) running this long has stopped.
 export const APPLYING_STALE_MS = 45 * 60 * 1000;
 const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
@@ -99,7 +102,9 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const stale = checkedAt > 0 && now - checkedAt > (st.state === "downloading" ? DOWNLOAD_STALE_MS : STALE_MS);
     // a request nobody takes (no watcher could start): say so instead of spinning
     const waiting = info.requested && !off;
-    const ignored = waiting && !!info.requestedSince && now - info.requestedSince > REQUEST_STALE_MS;
+    const waited = waiting && info.requestedSince ? now - info.requestedSince : 0;
+    const ignored = waited > (info.watcher ? BUSY_WATCHER_MS : REQUEST_STALE_MS);
+    const busyWatcher = !ignored && info.watcher === true && waited > REQUEST_STALE_MS;
     const notTaken = { status: "The launcher did not take the request.", detail: "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
@@ -131,6 +136,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
             if (ignored) return { ...base, ...notTaken };
+            if (busyWatcher) return { ...base, status: "Waiting for the launcher...", detail: "It is busy (patching a new Discord build, or a Cinder window is open) and takes the request after that.", action: null, busy: true };
             if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
             return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
@@ -238,6 +244,7 @@ function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
     if (last.result === "rolled-back") return `Cinder ${last.version} could not patch Discord here and was rolled back.`;
     if (last.result === "retry") return `Cinder ${last.version} could not be installed this time; the launcher tries again later.`;
+    if (last.result === "not-installed") return `Cinder ${last.version} could not be installed: ${last.why ?? "see launcher.log"}.`;
     return `Cinder ${last.version} failed to install: ${last.why ?? "see launcher.log"}.`;
 }
 
@@ -273,13 +280,15 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     const st = info.state ?? {};
     const last = st.last;
     // "retry" is not final: the launcher tries again, and only its last word is told.
-    if (typeof last?.version === "string" && (last.result === "ok" || last.result === "rolled-back")) {
+    if (typeof last?.version === "string" && ["ok", "rolled-back", "not-installed"].includes(last.result)) {
         const key = `${last.version}|${last.result}|${last.at ?? ""}`;
         if (seen.result !== key) {
             out.seen.result = key;
             if (seen.result !== undefined || !last.at || Date.now() - Date.parse(last.at) < 7 * 864e5)
                 out.toast = last.result === "ok"
                     ? { text: `Cinder updated to ${last.version}`, ok: true }
+                    : last.result === "not-installed"
+                    ? { text: `Cinder ${last.version} could not be installed (see launcher.log); Cinder stays at the previous release`, ok: false }
                     : { text: `Cinder ${last.version} could not patch Discord here; Cinder stays at the previous release`, ok: false };
         }
     }
@@ -290,7 +299,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
             out.seen.notice = key;
             out.notice = { key, text: info.mode === "auto" || st.wanted
                 ? `Cinder ${view.latest} is ready. It installs when you close Discord.`
-                : `Cinder ${view.latest} is ready. Restart Discord to install it.`, button: "Restart now", action: "restart" };
+                : `Cinder ${view.latest} is ready. Click Restart now to install it.`, button: "Restart now", action: "restart" };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
         const key = `available|${view.latest}`;

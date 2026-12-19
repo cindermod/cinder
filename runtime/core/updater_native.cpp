@@ -151,6 +151,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         }
         fs::path h = home();
         json cfg = read_json(h.empty() ? h : h / "launcher.json");
+        bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
             {"installed", installed()},
@@ -158,8 +159,13 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"pagesReady", native_page_ready()},
             {"mode", mode_of(cfg)},
             {"state", read_json(h.empty() ? h : h / "update.json")},
-            {"requested", path_exists(h.empty() ? h : h / "update-request.json")},
+            {"requested", requested},
         };
+#ifdef _WIN32
+        // only while a request waits: a watcher that is there but busy (patching a new Discord
+        // build, a window open) takes it later; the page says so instead of "did not take it"
+        if (requested) j["watcher"] = watcher_running();
+#endif
         std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
         return JS_NewStringLen(ctx, s.data(), s.size());
     } catch (const std::exception& e) {
