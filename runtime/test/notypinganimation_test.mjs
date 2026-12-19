@@ -23,10 +23,17 @@ for (const sym of ["typing_dots_anim", "typing_dots_anim_ret"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
         [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
 // Only the dots' own call is changed: the pre-hook compares the return address, then swaps the
-// stub's saved rdx (the spec) for the no-animation one: Duration 0, then None (nanos niche 1e9).
+// stub's saved rdx (the spec) for a copy of Phoenix's own 0x50-byte spec with the Duration at +0
+// zeroed and the three-state value at +0x10 set to its first state (nanos at +0x18 = 1e9).
 check("changes only the dots' call site", /\*\(uint8_t\*\*\)entry_rsp != g_ret \|\| !cinder_plugin_enabled\("NoTypingAnimation", false\)\) return;/.test(native), true);
-check("swaps the saved rdx for the no-animation spec", /\*\(uintptr_t\*\)\(entry_rsp - 0x10\) = \(uintptr_t\)&g_no_animation/.test(native), true);
-check("no-animation spec: zero Duration, then None", /uint64_t secs = 0;[\s\S]*uint32_t nanos = 0[\s\S]*uint32_t opt_nanos = 1000000000/.test(native), true);
+check("copies Phoenix's whole spec (0x50 bytes) from the saved rdx",
+    [/constexpr size_t kSpec = 0x50;/.test(native), /uintptr_t\* rdx = \(uintptr_t\*\)\(entry_rsp - 0x10\);/.test(native),
+     /memcpy\(t_spec, \(const void\*\)\*rdx, kSpec\);/.test(native)], [true, true, true]);
+check("overrides only the two exit fields, then swaps the pointer",
+    [/memcpy\(t_spec \+ 0x00, &secs, 8\);/.test(native), /memcpy\(t_spec \+ 0x08, &nanos, 4\);/.test(native),
+     /first_state = 1000000000;/.test(native), /memcpy\(t_spec \+ 0x18, &first_state, 4\);/.test(native),
+     /\*rdx = \(uintptr_t\)t_spec;/.test(native), /const uint64_t secs = 0;/.test(native) && /const uint32_t nanos = 0,/.test(native)],
+    [true, true, true, true, true, true]);
 // core/prehook.cpp pushes rcx, rdx, r8, r9 first, so rdx is saved at entry_rsp - 0x10.
 const pre = fs.readFileSync(path.join(R, "core/prehook.cpp"), "utf8");
 check("prehook stub saves rdx second (entry_rsp - 0x10)", /emit\(\{0x51, 0x52, 0x41, 0x50, 0x41, 0x51\}\);\s+\/\/ push rcx, rdx, r8, r9/.test(pre), true);
