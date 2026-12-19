@@ -869,6 +869,15 @@ def write_desktop(root, launcher, conf):
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def is_old_scanner_venv(venv):
+    """<data>/venv as the Python scanner left it: a venv (pyvenv.cfg) with its numpy and capstone.
+    A folder of that name that is anything else is not Cinder's to delete."""
+    if os.path.islink(venv) or not os.path.isfile(os.path.join(venv, "pyvenv.cfg")):
+        return False
+    return any(os.path.isdir(os.path.join(site, "numpy")) and os.path.isdir(os.path.join(site, "capstone"))
+               for site in glob.glob(os.path.join(venv, "lib*", "python3*", "site-packages")))
+
+
 def install(a, root):
     runtime = os.path.abspath(a.runtime or default_runtime())
     if not os.path.isfile(runtime):
@@ -911,9 +920,12 @@ def install(a, root):
     # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
     # (the scanner is cinder-scan; install.sh's brotli venv is <data>/.brotli-venv, deleted after use).
     venv = os.path.join(root, "venv")
-    if os.path.isdir(venv) and not os.path.islink(venv):
+    if is_old_scanner_venv(venv):
         shutil.rmtree(venv, ignore_errors=True)
-        log(f"removed {venv} (the old scanner's Python packages; the scanner is cinder-scan now)")
+        if os.path.exists(venv):
+            log(f"could not remove {venv} (the old scanner's Python packages, unused now)")
+        else:
+            log(f"removed {venv} (the old scanner's Python packages; the scanner is cinder-scan now)")
     if conf.get("source"):
         for f in ("install.sh", "paused"):
             if os.path.isfile(os.path.join(root, f)):
