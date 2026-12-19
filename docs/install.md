@@ -197,7 +197,10 @@ after a brotli decoder:
 
 It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 (version, channel); the scripts replace or remove only folders with that marker and never touch
-Discord's own install. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
+Discord's own install. On Linux it is unpacked into a hidden folder next to that one
+(`.<name>.cinder-new`), then swapped in by renames. It is not unpacked in the temp folder, which is
+often RAM (tmpfs) on another filesystem, where the swap would be a copy that a stopped run leaves
+half done. The download itself still goes to the temp folder. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
 
 ## Discord's access gate
 

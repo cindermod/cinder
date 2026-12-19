@@ -149,6 +149,10 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   # A Phoenix unpack the run stopped in the middle of (install_phoenix)
+   if [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] && [ -n "${pick_version:-}" ]; then
+      rm -rf "$(phoenix_stage "$(phoenix_home)")"
+   fi
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1114,6 +1118,10 @@ linux_phoenix_binary() {
 # Linux: the folder for a Phoenix this script installs: --dir, else the one it installed before.
 phoenix_home() { printf '%s' "${dir_arg:-${phx_owned:-${prev_owned:-$owned_default}}}"; }
 
+# Linux: where a Phoenix is unpacked before it is swapped in: hidden (no search for Phoenix installs
+# looks at dot folders), next to TARGET, so on its filesystem.
+phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")"; }
+
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
 # Python's brotli module: python3's own, or pip installed into the scanner's venv (brotli_python).
 # Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
@@ -1189,24 +1197,32 @@ untar_files() {
 
 # install_phoenix PACKAGE: unpacked beside its target, then swapped in. Only replaces what this
 # script installed before (the .cinder-phoenix marker); dry run: unpacks into the temp folder only.
+# Linux unpacks into a hidden folder next to the target (phoenix_stage), not the temp folder: that is
+# often RAM (tmpfs) and another filesystem, where the swap would be a slow copy that a kill leaves
+# half done. A rename on one filesystem is all or nothing.
 install_phoenix() {
    un=$work/phoenix-unpacked
-   unpack_phoenix "$1" "$un" || return 1
    if [ "$os" = linux ]; then
       target=$(phoenix_home)
-      [ -x "$un/bin/discord-phoenix" ] || [ -x "$un/Discord" ] || { echo "no Phoenix binary in the package"; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
       if [ -e "$target" ] && [ ! -f "$target/.cinder-phoenix" ] && [ -n "$(ls -A "$target" 2>/dev/null)" ]; then
          echo "$target has files Cinder did not put there; not touching it (use --dir)"
          fail_step
          return 1
       fi
+      if [ -z "$dry_run" ]; then
+         un=$(phoenix_stage "$target")
+         mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
+      fi
+      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+      [ -x "$un/bin/discord-phoenix" ] || [ -x "$un/Discord" ] || { echo "no Phoenix binary in the package"; fail_step; return 1; }
+      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
       act mkdir -p "$(dirname "$target")"
       act rm -rf "$target.old"
       [ -e "$target" ] && act mv "$target" "$target.old"
       if [ -n "$dry_run" ]; then act mv "$un" "$target"; else mv "$un" "$target" || { [ -e "$target.old" ] && mv "$target.old" "$target"; return 1; }; fi
       act rm -rf "$target.old"
    else
+      unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }
       target=$owned_default/Discord.app
       if [ -e "$target" ] && [ "$phx_owned" != "$target" ]; then
