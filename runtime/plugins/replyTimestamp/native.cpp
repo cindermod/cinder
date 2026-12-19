@@ -29,7 +29,6 @@
 #include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 int cinder_clock_hours();   // ui/message_header.cpp
 
 namespace {

@@ -22,7 +22,6 @@
 #include "core/symbols.h"
 
 extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 bool cinder_js_favorite_emojis(std::string& out);
 
 namespace {
