@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pluginBuildOptions } from "./plugin_syntax.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const outRoot = join(root, "out", "gen", "plugins");
@@ -30,12 +31,6 @@ if (only) {
         process.exit(1);
     }
 }
-
-// Cinder's API modules are the js/@* entries (folders, and @webpack.js); only they and cinder/*
-// stay imports. Any other import, a scoped npm package included, is bundled, or fails the build
-// when it isn't installed, instead of becoming an import nothing provides at runtime.
-const external = ["cinder/*"];
-for (const e of readdirSync(join(root, "js"))) if (e.startsWith("@")) external.push(e.replace(/\.js$/, ""), `${e.replace(/\.js$/, "")}/*`);
 
 const sha = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 // The names in a folder (with plugins/<name>/, its subfolders too), sorted.
@@ -92,24 +87,7 @@ mkdirSync(stampRoot, { recursive: true });
 let n = 0, skipped = 0, failed = 0;
 for (const [name, entry] of entries) {
     if (!entry) continue;   // a C++ plugin
-    const options = {
-        absWorkingDir: root,   // the path comments in the bundle are relative to runtime/, from any folder
-        entryPoints: [entry],
-        outfile: join(outRoot, name, "index.js"),
-        bundle: true,
-        format: "esm",
-        target: "es2023",
-        platform: "neutral",
-        external,
-        nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
-        mainFields: ["module", "main"],
-        jsx: "transform",
-        jsxFactory: "__cinder.h",
-        jsxFragment: "__cinder.Fragment",
-        charset: "utf8",
-        logLevel: "warning",
-        legalComments: "none",
-    };
+    const options = pluginBuildOptions(root, entry, join(outRoot, name, "index.js"));   // tools/plugin_syntax.mjs
     const key = createHash("sha256").update(JSON.stringify([esbuildVersion, options])).digest("hex");
     if (upToDate(name, key)) { skipped++; continue; }
     rmSync(join(stampRoot, `${name}.json`), { force: true });

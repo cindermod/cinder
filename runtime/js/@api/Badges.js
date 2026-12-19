@@ -19,12 +19,17 @@ import { SelectedGuildStore, UserStore } from "@webpack/common";
 export const BadgePosition = { START: 0, END: 1 };
 export const BadgeRarity = { COMMON: 1, RARE: 2, EPIC: 3, MYTHIC: 5 };
 
+const C = globalThis.__cinder;
 const Badges = new Set();
 let unhooks = null;   // the http interceptors' removers while any badge is added
+const badgeOwners = new WeakMap();   // badge -> the owner it was added under: shouldShow/getBadges run under it
+// The interceptors are this API's, no plugin's (even when the first badge comes from one's start()).
+for (const fn of [injectBadges, injectDirectory, stripDirectoryIds]) C.unowned(fn);
 const warned = new Set();
 
 export function addProfileBadge(badge) {
     Badges.add(badge);
+    if (badge && typeof badge === "object" && !badgeOwners.has(badge)) badgeOwners.set(badge, C.currentOwner());
     if (!unhooks) {
         unhooks = [
             addHttpInterceptor("response", "GET /users/:id/profile", injectBadges),
@@ -51,10 +56,11 @@ export function _getBadges(args) {
     const badges = [];
     for (const badge of Badges) {
         try {
-            if (badge.shouldShow && !badge.shouldShow(args)) continue;
+            const o = badgeOwners.get(badge) ?? null;
+            if (badge.shouldShow && !C.runAs(o, badge.shouldShow, badge, args)) continue;
             // Children of getBadges go where their parent says (Vencord does the same).
             const b = badge.getBadges
-                ? badge.getBadges(args).map(x => ({ ...args, ...x, position: badge.position }))
+                ? C.runAs(o, badge.getBadges, badge, args).map(x => ({ ...args, ...x, position: badge.position }))
                 : [{ ...args, ...badge }];
             if (badge.position === BadgePosition.START) badges.unshift(...b);
             else badges.push(...b);

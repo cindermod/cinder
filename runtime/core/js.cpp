@@ -133,13 +133,69 @@ void log_exception(const char* where) {
     JS_FreeValue(g_ctx, e);
 }
 
-void run_jobs() {
+// Promises rejected with no handler (an async start(), menu action or timer that threw, ...).
+// QuickJS reports one the moment it rejects, also when a handler is attached right after (a
+// .catch() on the promise a call returned), so they wait here until the jobs have run and only
+// those still unhandled are logged. JS thread only.
+std::vector<std::pair<JSValue, JSValue>> g_rejected;   // promise, reason (held)
+
+// A queued rejection that is handled after all (or reported by its caller): not logged.
+void forget_rejection(JSValueConst promise) {
+    for (size_t i = 0; i < g_rejected.size(); i++) {
+        if (JS_VALUE_GET_PTR(g_rejected[i].first) != JS_VALUE_GET_PTR(promise)) continue;
+        JS_FreeValue(g_ctx, g_rejected[i].first);
+        JS_FreeValue(g_ctx, g_rejected[i].second);
+        g_rejected.erase(g_rejected.begin() + i);
+        return;
+    }
+}
+
+void on_rejection(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool handled, void*) {
+    if (handled) return forget_rejection(promise);
+    if (g_rejected.size() < 64) g_rejected.push_back({JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)});
+}
+
+void report_rejections() {
+    std::vector<std::pair<JSValue, JSValue>> list;
+    list.swap(g_rejected);
+    for (auto& [promise, reason] : list) {
+        JS_Throw(g_ctx, reason);   // log_exception takes (and frees) the pending exception
+        log_exception("unhandled promise rejection");
+        JS_FreeValue(g_ctx, promise);
+    }
+}
+
+// report: whether rejections still unhandled are logged after (not inside a JS call that runs the
+// jobs itself, __native.runJobs, whose caller may still attach a handler).
+void run_jobs(bool report = true) {
     JSContext* c;
     for (int i = 0; i < 10000; i++) {
         int r = JS_ExecutePendingJob(g_rt, &c);
         if (r == 0) break;
         if (r < 0) log_exception("promise job");
     }
+    if (report && !g_rejected.empty()) report_rejections();
+}
+
+// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
+// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
+// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
+// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
+// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
+bool g_interrupted = false;
+void after_interrupt();
+// Whether a JS function is running below this point (a JsScope opened by a native function JS
+// called). JS_GetScriptOrModuleName names the function at a stack level, and nothing for a native
+// one or past the last frame; the native frames between JS ones are few.
+bool js_on_stack() {
+    for (int level = 0; level < 16; level++) {
+        JSAtom a = JS_GetScriptOrModuleName(g_ctx, level);
+        if (a != JS_ATOM_NULL) { JS_FreeAtom(g_ctx, a); return true; }
+    }
+    return false;
+}
+void reset_if_interrupted() {
+    if (g_interrupted && g_ctx && !js_on_stack()) after_interrupt();
 }
 
 // Enter/leave QuickJS from the current thread with a time budget.
@@ -150,13 +206,25 @@ struct JsScope {
         JS_UpdateStackTop(g_rt);
         saved = g_deadline;
         g_deadline = plat::now_ms() + budget_ms;
+        reset_if_interrupted();
     }
-    ~JsScope() { run_jobs(); g_deadline = saved; }
+    ~JsScope() {
+        if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
+            uint64_t d = g_deadline;
+            g_deadline = plat::now_ms() + 50;
+            reset_if_interrupted();
+            g_deadline = d;
+        }
+        run_jobs();
+        g_deadline = saved;
+    }
 };
 
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
-    return d && plat::now_ms() > d;
+    if (!d || plat::now_ms() <= d) return 0;
+    g_interrupted = true;
+    return 1;
 }
 
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
@@ -194,6 +262,22 @@ void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, co
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
 }
 
+// See g_interrupted. A no-op before cinder.js has defined __cinder (its own evaluation cut off).
+void after_interrupt() {
+    g_interrupted = false;
+    if (!g_ctx) return;
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    JSValue f = JS_IsObject(cinder) ? JS_GetPropertyStr(g_ctx, cinder, "afterInterrupt") : JS_UNDEFINED;
+    if (JS_IsFunction(g_ctx, f)) {
+        JSValue r = JS_Call(g_ctx, f, cinder, 0, nullptr);
+        if (JS_IsException(r)) log_exception("afterInterrupt");
+        JS_FreeValue(g_ctx, r);
+        vp_log("js: a call was cut off by its time budget; the owner and busy plugins are reset");
+    }
+    JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
+}
+
 // ---- __native -----------------------------------------------------------------------------------
 std::string arg_str(JSContext* ctx, JSValueConst v) {
     size_t n = 0;
@@ -210,7 +294,7 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
-JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(); return JS_UNDEFINED; }
+JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(false); return JS_UNDEFINED; }
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
 // Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
 // here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
@@ -229,7 +313,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         work.swap(jsq().jobs);
     }
     for (auto& fn : work) fn();
-    run_jobs();
+    run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)plat::now_ms()); }
@@ -270,6 +354,11 @@ JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     json v = json::parse(arg_str(ctx, argv[2]), nullptr, false);
     if (v.is_discarded()) return JS_FALSE;
     return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
+}
+// settingsGen(): changes with every settings change (from JS, the settings page or the file), so
+// JS can keep values it read until then (settings.store).
+JSValue n_settings_gen(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewUint32(ctx, cinder_settings_generation());
 }
 JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
@@ -486,8 +575,28 @@ JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s;
-    if (!read_file(g_user_dir.parent_path() / "datastore.json", s)) return JS_NULL;
+    std::filesystem::path path = g_user_dir.parent_path() / "datastore.json";
+    if (!read_file(path, s)) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && !ec) return JS_NULL;   // none yet
+        return JS_ThrowInternalError(ctx, "datastore.json exists but cannot be read");
+    }
     return JS_NewStringLen(ctx, s.data(), s.size());
+}
+// dataKeepBad(): datastore.json could not be read or parsed; renames it to
+// datastore.json.bad-<unix time> so the next save does not write over it. The new name, or false.
+JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    std::filesystem::path path = g_user_dir.parent_path() / "datastore.json";
+    auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string name = "datastore.json.bad-" + std::to_string(secs);
+    std::error_code ec;
+    std::filesystem::rename(path, path.parent_path() / name, ec);
+    if (ec) {
+        vp_log("js: datastore.json: cannot rename it to %s: %s", name.c_str(), ec.message().c_str());
+        return JS_FALSE;
+    }
+    vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
+    return JS_NewStringLen(ctx, name.data(), name.size());
 }
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
@@ -664,6 +773,8 @@ JSValue n_key_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue n_gateway_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
 // openFile(id, title): the system "Open" dialog on a worker thread, then
 // __cinder.fileDone(id, name, error, bytes) on the JS thread (name "" when cancelled).
@@ -685,10 +796,12 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"dataKeepBad", n_data_keep_bad, 0},
+        {"settingsGen", n_settings_gen, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -752,7 +865,9 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
 bool eval_entry(const std::string& name, const std::string& src) {
     JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
     if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
-    run_jobs();
+    run_jobs(false);
+    forget_rejection(v);   // a module that failed to load is logged below, under its name
+    report_rejections();
     bool ok = true;
     if (JS_PromiseState(g_ctx, v) == JS_PROMISE_REJECTED) {
         JSValue r = JS_PromiseResult(g_ctx, v);
@@ -773,18 +888,29 @@ std::vector<JsPlugin> g_js_plugins;
 
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
-std::vector<std::string> g_flux_names;   // event types subscribed at run time (FluxDispatcher.subscribe, stores)
+// Event types wanted at run time, each with how many want it: a want (FluxDispatcher.subscribe,
+// the stores) counts up, an unwant (unsubscribe) down, and at 0 the type is no longer copied.
+using Wants = std::vector<std::pair<std::string, int>>;
+Wants g_flux_names;   // under g_flux_mu
 
-// FluxDispatcher.subscribe(type): forward that event type to JS from now on.
 std::atomic<bool> g_icpt_any{false};
-std::vector<std::string> g_icpt_names;   // types intercepted at run time (addGatewayInterceptor); under g_flux_mu
+Wants g_icpt_names;   // types intercepted at run time (addGatewayInterceptor, addHttpInterceptor); under g_flux_mu
+
+void want_locked(Wants& w, const std::string& t) {
+    for (auto& [f, n] : w) if (f == t) { n++; return; }
+    w.push_back({t, 1});
+}
+void unwant_locked(Wants& w, const std::string& t) {
+    for (size_t i = 0; i < w.size(); i++)
+        if (w[i].first == t) { if (--w[i].second <= 0) w.erase(w.begin() + i); return; }
+}
 
 // Whether a frame of this type has to go to JS: a run-time subscription, or a plugin that declares
 // the type (`flux:` / `gateway:` in definePlugin) and is enabled. Disabled plugins cost nothing:
 // a gateway interceptor runs on Phoenix's gateway thread and copies the whole frame into JS (megabytes
 // for READY), and a flux hand-off copies it too. Under g_flux_mu.
 bool wanted_locked(const std::string& type, bool gateway) {
-    for (const std::string& f : gateway ? g_icpt_names : g_flux_names) if (f == type) return true;
+    for (const auto& f : gateway ? g_icpt_names : g_flux_names) if (f.first == type) return true;
     for (const JsPlugin& p : g_js_plugins) {
         const std::vector<std::string>& v = gateway ? p.gateway : p.flux;
         for (const std::string& f : v)
@@ -800,9 +926,15 @@ JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    for (const std::string& f : g_icpt_names) if (f == t) return JS_UNDEFINED;
-    g_icpt_names.push_back(t);
+    want_locked(g_icpt_names, t);
     g_icpt_any = true;
+    return JS_UNDEFINED;
+}
+JSValue n_gateway_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    unwant_locked(g_icpt_names, t);
     return JS_UNDEFINED;
 }
 
@@ -810,9 +942,15 @@ JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    for (const std::string& f : g_flux_names) if (f == t) return JS_UNDEFINED;
-    g_flux_names.push_back(t);
+    want_locked(g_flux_names, t);
     g_flux_any = true;
+    return JS_UNDEFINED;
+}
+JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    unwant_locked(g_flux_names, t);
     return JS_UNDEFINED;
 }
 
@@ -979,6 +1117,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JS_SetMaxStackSize(g_rt, 256 * 1024);
     JS_SetMemoryLimit(g_rt, 256u * 1024 * 1024);
     JS_SetInterruptHandler(g_rt, (JSInterruptHandler*)interrupt_handler, nullptr);
+    JS_SetHostPromiseRejectionTracker(g_rt, on_rejection, nullptr);
     JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);
     g_ctx = JS_NewContext(g_rt);
     if (!g_ctx) return false;
