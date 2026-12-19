@@ -30,6 +30,7 @@ _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_co
 EXPECTED = {
     "101321": {
         "symbols": {
+            "ui_deferred_into_any": 0x9e47dc0,
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
@@ -50,6 +51,7 @@ EXPECTED = {
     },
     "101652": {
         "symbols": {
+            "ui_deferred_into_any": 0xaa7bc40,
             "char_counter_render": 0x6bb2d3b, "dm_order_update": 0xb98b4e0, "profile_roles_section": 0x13e9601,
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
@@ -73,6 +75,8 @@ EXPECTED = {
     },
     "101989": {
         "symbols": {
+            # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
+            "ui_deferred_into_any": 0xb10ed10,
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
