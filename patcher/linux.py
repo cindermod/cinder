@@ -1094,7 +1094,13 @@ def status(root):
         print(f"             Discord build {build_name(ph, root)}{' (from the next start)' if later else ''}")
         for line in official_notes(ph):
             print(f"             {line}")
-        if phoenix_expired(ph):
+        if later:
+            # Phoenix's log is the running build's: an expiry there is the old build's, which the
+            # build above replaces.
+            if phoenix_expired(running):
+                print("             the running older build says it has expired; the build above replaces it "
+                      "when Discord fully restarts")
+        elif phoenix_expired(ph):
             print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
@@ -1208,18 +1214,20 @@ def doctor(root):
     print(f"  {'ok  ' if scan_ok else 'MISS'}  scanner packages ({' '.join(SCAN_PACKAGES)}) in {py}")
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
+    running = running_phoenix(ph) if os.path.isfile(ph) else None
+    later = running and running != os.path.realpath(ph)   # the official app's old build runs on
     if not os.path.isfile(ph):
         print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: pass --phoenix PATH to install-linux.sh")
-    elif phoenix_expired(ph):
+    elif not later and phoenix_expired(ph):
         print(f"  MISS  Discord (Phoenix): Discord says this build has expired; update your Phoenix install")
     else:
         print(f"  ok    Discord (Phoenix): {ph}")
     if os.path.isfile(ph):
         for line in official_notes(ph):
             print(f"  {'warn' if line.startswith('WARNING') else '--  '}  {line}")
-        running = running_phoenix(ph)
-        if running and running != os.path.realpath(ph):
-            print(f"  --    running: the older build {build_name(running)}, until Discord fully restarts")
+        if later:
+            print(f"  --    running: the older build {build_name(running)}, until Discord fully restarts"
+                  f"{' (it says it has expired)' if phoenix_expired(running) else ''}")
     launcher = launcher_path(conf)
     print(f"  {'ok  ' if os.path.isfile(launcher) else 'MISS'}  launcher {launcher}")
     handler = ""
@@ -1292,6 +1300,11 @@ def main():
         save_conf(root, conf)
         write_launcher(conf, root)
         relocated = True
+        if a.scan_only and not a.rescan:
+            # The launcher runs again, rewritten for this binary, before anything is scanned: its
+            # update check and pause then concern this build (after an official update, the paused
+            # file names the new binary), and a paused build is never scanned.
+            return EXIT_RELOCATED
     if a.rescan:
         ensure_scan_python(root)
     so = prepare(phoenix, runtime, root, a.rescan)
