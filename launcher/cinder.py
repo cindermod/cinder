@@ -68,6 +68,8 @@ PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")
 # live list; progress.txt keeps its single "<percent>\t<text>" line for the windows.
 DETAIL_PATH = os.path.join(CINDER_HOME, "progress-detail.txt")
 CONFIG_PATH = os.path.join(CINDER_HOME, "launcher.json")
+# install.ps1's record of the install (mode, the Discord.lnk files a Replace install took over).
+RECORD_PATH = os.path.join(CINDER_HOME, "install.json")
 # What the launcher learned about builds (failed patches, crashes at start), launcher-owned.
 STATE_PATH = os.path.join(CINDER_HOME, "launcher-state.json")
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
@@ -806,6 +808,8 @@ def watch(a):
             cfg = load_config()
             # stock Discord that Cinder started (paused, fallback) took discord:// too: take it back
             reassert_url_handler(cfg, stock_dirs=[a.source] if load_state().get("stock_started") else ())
+            if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
+                retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, buildinfo.DEFAULT_SOURCE])
             name = pick_build(a.source, cfg)
             if name and name not in asked and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
@@ -881,6 +885,125 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
             log.warning("discord:// %s: %s", sub, e)
     if done:
         log.info("discord:// pointed at a Cinder build again: set back to %s", cfg.get("url_handler"))
+    return done
+
+
+def takeover_shortcuts(record):
+    """[(Discord.lnk path, backup path)] a Replace install took over (install.json "takeover")."""
+    if record.get("mode") != "Replace":
+        return []
+    out = []
+    for t in record.get("takeover") or []:
+        if isinstance(t, dict) and t.get("kind") == "shortcut" and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str):
+            out.append((t["path"], t["backup"]))
+    return out
+
+
+def _file_sha(path):
+    try:
+        return buildinfo.sha256_file(path)
+    except OSError:
+        return None
+
+
+_PS = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
+
+
+def _read_lnk(path):
+    """{"target", "args", "icon"} of a .lnk, or None (PowerShell failed, or no target: a missing,
+    broken or half-written file). PowerShell writes UTF-8 here, so a target under C:\\Users\\Jöran
+    comes back as it is (its default is the OEM code page)."""
+    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+          "@{target = $s.TargetPath; args = $s.Arguments; icon = $s.IconLocation} | ConvertTo-Json -Compress")
+    try:
+        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
+        if r.returncode != 0:
+            return None
+        info = json.loads(r.stdout or "null")
+        if not isinstance(info, dict) or not isinstance(info.get("target"), str) or not info["target"]:
+            return None
+        return info
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _write_lnk(path, target, workdir, icon):
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+          "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = ''; $s.WorkingDirectory = $env:CINDER_WORKDIR;"
+          "$s.Description = 'Discord with Cinder'; $s.IconLocation = $env:CINDER_ICON; $s.Save()")
+    subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path, CINDER_TARGET=target, CINDER_WORKDIR=workdir,
+                                        CINDER_ICON=icon), check=True, timeout=60, creationflags=0x08000000)
+
+
+_LNK_RETRY = {}   # path -> (file SHA-256, failed tries, next try): a shortcut that cannot be read or written
+
+
+def _lnk_wait(path, digest, now):
+    """True while a shortcut that failed (this same file) waits for its next try."""
+    r = _LNK_RETRY.get(path)
+    return bool(r) and r[0] == digest and now < r[2]
+
+
+def _lnk_failed(path, digest, now):
+    """Back off: 2 minutes, doubling up to 6 hours, for this file (a changed file is tried at once)."""
+    r = _LNK_RETRY.get(path)
+    n = r[1] + 1 if r and r[0] == digest else 1
+    _LNK_RETRY[path] = (digest, n, now + min(120 * 2 ** (n - 1), 6 * 3600))
+
+
+def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, sha=_file_sha, state_path=None,
+                     now=None):
+    """Replace mode: Discord's updater writes its Discord.lnk files again (Start Menu, desktop,
+    taskbar), back to stock Discord, so opening Discord quietly stops opening Cinder. Each one the
+    install took over is looked at when its file changed since Cinder last saw it; one that starts
+    stock Discord again (a target in stock_dirs) is taken over again, keeping its icon, and Discord's
+    new file becomes the backup the uninstall puts back. One pointing anywhere else (the user's) is
+    left alone. Returns the paths taken back."""
+    entries = takeover_shortcuts(record)
+    if not entries:
+        return []
+    dirs = [os.path.normcase(os.path.abspath(d)).rstrip("\\/") + os.sep for d in stock_dirs if d]
+    seen = load_state(state_path).get("shortcuts")
+    if not isinstance(seen, dict):
+        seen = {}
+    done = []
+    before = dict(seen)
+    t = time.time() if now is None else now
+    for path, backup in entries:
+        digest = sha(path)
+        if digest is None or seen.get(path) == digest or _lnk_wait(path, digest, t):
+            continue
+        info = read(path)
+        if info is None or not info.get("target"):
+            # could not read it now (locked, half-written, PowerShell failed): not seen; look again
+            # later (backing off while it stays the same file)
+            _lnk_failed(path, digest, t)
+            continue
+        _LNK_RETRY.pop(path, None)
+        target = os.path.normcase(os.path.abspath(info["target"]))
+        if target and any(target.startswith(d) for d in dirs):
+            try:
+                os.makedirs(os.path.dirname(backup), exist_ok=True)
+                shutil.copyfile(path, backup)
+                icon = info.get("icon") or ""
+                if not icon or icon.startswith(","):
+                    icon = f"{info['target']},0"
+                write(path, exe, os.path.dirname(exe), icon)
+                log.info("watch: %s started stock Discord again (Discord's updater?): it opens Cinder again", path)
+                done.append(path)
+            except (OSError, subprocess.SubprocessError) as e:
+                # a read-only .lnk: not every round, with a PowerShell start and a warning each time
+                _lnk_failed(path, digest, t)
+                log.warning("watch: could not take %s back: %s", path, e)
+                continue
+            # Not recorded: the next round reads the file Cinder wrote and records that.
+            seen.pop(path, None)
+            continue
+        seen[path] = digest
+    if seen != before:
+        update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)   # under the state lock
     return done
 
 
