@@ -114,6 +114,93 @@ int main() {
         starting.join();
     }
 
+    // The startup sync takes the lock per plugin (L2): a click or a rewrite that waits for the lock gets
+    // in between two plugins, not after all of them, while READY still sees every plugin started.
+    {
+        JsLock lock;
+        JsStartup startup;
+        const int plugins = 12, start_ms = 15;
+        std::atomic<int> started{0};
+        std::atomic<bool> syncing{false};
+        auto sync = [&] {
+            startup.begin();
+            syncing = true;
+            for (int i = 0; i < plugins; i++) {   // as core/js.cpp sync_plugins
+                lock.yield();
+                std::lock_guard<JsLock> lk(lock);
+                std::this_thread::sleep_for(std::chrono::milliseconds(start_ms));
+                started++;
+            }
+            startup.end();
+        };
+        std::thread starter(sync);
+        while (!syncing) std::this_thread::yield();
+        int ready_saw = -1;
+        double click_worst = 0;
+        std::vector<int> click_saw;
+        std::thread ready([&] {
+            bool ok = js_lock_after_startup(startup, lock, [&] { return lock.lock_for(JsLock::kNoLimit); });
+            ready_saw = started.load();
+            if (ok) lock.unlock();
+        });
+        for (int i = 0; i < 6; i++) {   // a click (an unbounded wait, as a JsScope) every 20 ms
+            auto t0 = Clock::now();
+            lock.lock();
+            double ms = ms_since(t0);
+            click_saw.push_back(started);
+            lock.unlock();
+            if (ms > click_worst) click_worst = ms;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        starter.join();
+        ready.join();
+        int mid = 0;
+        for (int n : click_saw) mid += n > 0 && n < plugins;
+        printf("L2: READY took the lock with %d of %d plugins started; %d of %zu clicks got in during the sync, "
+               "longest wait %.1f ms\n", ready_saw, plugins, mid, click_saw.size(), click_worst);
+        CHECK(ready_saw == plugins);
+        CHECK(mid >= 3);
+        CHECK(click_worst < start_ms + 25.0);
+    }
+    // A sync that begins while READY waits for the lock (it had passed the startup wait): READY, once
+    // it has the lock, lets it go to the sync and takes it again after the last plugin.
+    {
+        JsLock lock;
+        JsStartup startup;
+        std::atomic<int> started{0};
+        std::atomic<bool> holding{false}, release{false};
+        std::thread holder([&] {   // a job of the JS thread
+            std::lock_guard<JsLock> lk(lock);
+            holding = true;
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        while (!holding) std::this_thread::yield();
+        std::atomic<int> ready_saw{-1}, takes{0};
+        std::thread ready([&] {
+            bool ok = js_lock_after_startup(startup, lock, [&] { takes++; return lock.lock_for(JsLock::kNoLimit); });
+            ready_saw = started.load();
+            if (ok) lock.unlock();
+        });
+        while (lock.waiting() == 0) std::this_thread::yield();   // READY waits for the lock
+        startup.begin();
+        std::thread starter([&] {
+            for (int i = 0; i < 4; i++) {
+                lock.yield();
+                std::lock_guard<JsLock> lk(lock);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                started++;
+            }
+            startup.end();
+        });
+        release = true;
+        holder.join();
+        starter.join();
+        ready.join();
+        printf("L2: a sync that began while READY waited: READY saw %d of 4 plugins started (took the lock %d times)\n",
+               ready_saw.load(), takes.load());
+        CHECK(ready_saw == 4);
+    }
+
     // JS off (cinder.js failed): the queue is closed. What was queued is dropped and freed, and
     // later jobs are refused, so nothing piles up with no thread to run it.
     {

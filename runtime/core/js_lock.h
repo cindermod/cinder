@@ -138,7 +138,7 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
 
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
-// session: it waits without a bound, also while the plugins start one by one at startup. A type a
+// session: it waits without a bound, and for the plugins' startup sync first (JsStartup). A type a
 // plugin may drop or rewrite waits as long as its rewrite may run (a frame that goes on unchanged
 // shows a blocked message, or a change that stays wrong until reconnect); a type that is only watched
 // (the stores' typing interceptors) waits briefly.
@@ -147,4 +147,51 @@ constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run b
 constexpr uint32_t kGatewayWatchWaitMs = 5;
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
     return ready ? JsLock::kNoLimit : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+}
+
+// The plugins' startup sync (core/js.cpp cinder_js_start). It takes the JS lock once per plugin, so a
+// click, a menu, a REST body or a gateway rewrite waiting for the lock gets in between two plugins
+// rather than after all of them (the rewrite then runs the plugins started so far). READY alone must
+// see every plugin started: fakeNitro, Experiments and ShowHiddenChannels change it for the whole
+// session. Its flux job is ordered already (the JS thread starts after the sync); its rewrite waits
+// here (js_lock_after_startup).
+class JsStartup {
+public:
+    void begin() {
+        std::lock_guard<std::mutex> lk(mu_);
+        running_ = true;
+    }
+    void end() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            running_ = false;
+        }
+        cv_.notify_all();
+    }
+    bool running() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return running_;
+    }
+    void wait() {
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_.wait(lk, [this] { return !running_; });
+    }
+
+private:
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool running_ = false;
+};
+
+// READY's lock: take(), which takes the JS lock (true) or gives up (false), once no startup sync
+// runs. A sync that began between the wait and the lock (it then waits for the lock before its first
+// plugin) is let go first and waited for again.
+template <class Take>
+bool js_lock_after_startup(JsStartup& startup, JsLock& lock, Take&& take) {
+    for (;;) {
+        startup.wait();
+        if (!take()) return false;
+        if (!startup.running()) return true;
+        lock.unlock();
+    }
 }

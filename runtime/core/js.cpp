@@ -73,6 +73,8 @@ JSContext* g_ctx = nullptr;
 // The JS lock (core/js_lock.h). Never freed, as jsq(): Phoenix's threads may still wait for it
 // when the process exits.
 JsLock& g_mu = *new JsLock;
+// The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
+JsStartup& g_startup = *new JsStartup;
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
@@ -1068,10 +1070,10 @@ void register_plugins() {
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
 // its own: QuickJS's interrupt (a start() that runs past its budget) cannot be caught in JS, so one
 // runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
-// yield (the JS thread): a thread waiting for the JS lock goes first, between two plugins.
-void sync_plugins(bool yield) {
+// Called without the JS lock held: a thread waiting for it goes first, between two plugins.
+void sync_plugins() {
     for (const JsPlugin& p : g_js_plugins) {
-        if (yield) g_mu.yield();
+        g_mu.yield();
         JsScope js(3000);
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
@@ -1158,7 +1160,7 @@ void js_thread() {
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; sync_plugins(true); }
+        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
         if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
         g_mu.yield();
         std::string next;
@@ -1329,12 +1331,12 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    // Under one hold of the lock: a READY that arrives meanwhile waits for every plugin to start,
-    // rather than being rewritten by the few started so far.
-    {
-        std::lock_guard<JsLock> lk(g_mu);
-        sync_plugins(false);
-    }
+    // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
+    // sync; a READY that arrives meanwhile waits for every plugin to start (g_startup), rather than
+    // being rewritten by the few started so far.
+    g_startup.begin();
+    sync_plugins();
+    g_startup.end();
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1580,7 +1582,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
-// unchanged. READY waits without a bound, as it did before the wait was bounded. CINDER_DIAG reports
+// unchanged. READY waits without a bound, as it did before the wait was bounded, and for the startup
+// sync first (js_lock_after_startup; that part is not in the reported wait). CINDER_DIAG reports
 // the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
 static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
@@ -1619,7 +1622,8 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         rewrites = rewrites_locked(type);
     }
     bool ready = type == "READY";
-    if (!gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready)) return {};
+    auto take = [&] { return gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready); };
+    if (!(ready ? js_lock_after_startup(g_startup, g_mu, take) : take())) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string text((const char*)frame, len), res;
     {
