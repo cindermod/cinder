@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ViewRaw (Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna).
  * "View Raw" opens Vencord's modal (content and data, each with a Copy button) from the server,
  * channel, thread, group DM, user, role (dev menu) and message menus. Phoenix has no message popover

@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's NoTrack (Devs.Cyn, Devs.Ven, Devs.Nuckyz, Devs.Arrow, Devs.Cramber).
  * Vencord stubs the analytics store; Phoenix sends its analytics as REST batches, so with badge
  * tracking off they are blocked, and with it on only badge events are kept. A batch left with none
