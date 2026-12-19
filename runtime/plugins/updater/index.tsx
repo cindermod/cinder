@@ -176,7 +176,10 @@ export function UpdaterPage() {
                         : "Download new Cinder releases in the background; they install when you close Discord. Off: Cinder asks first."}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
-                    onChange={(v: boolean) => { N.updateSetMode?.(v ? "auto" : "notify"); N.requestRedraw?.(); }}
+                    onChange={(v: boolean) => {
+                        if (!N.updateSetMode?.(v ? "auto" : "notify")) showToast("Cinder could not change launcher.json (see Cinder's log).", Toasts.Type.FAILURE);
+                        N.requestRedraw?.();
+                    }}
                     hideBorder
                 />
             </div>
@@ -272,7 +275,8 @@ export default definePlugin({
     settings,
 
     start() {
-        readInfo();   // logs "updater ui: settings pages off on this build" there (core/updater_native.cpp)
+        // The first updateInfo() (here, 15 s in, once the settings pages are set up) logs "updater ui:
+        // settings pages off on this build" where they are off (core/updater_native.cpp).
         setTimeout(tellNow, 15000);              // after start-up, not over the splash
         tellTimer = setInterval(tellNow, 10 * 60 * 1000);
     },
