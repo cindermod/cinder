@@ -22,6 +22,10 @@
 // array: an array of their modules, in one bundle (so they share the js/ modules).
 // imports: modules imported first for their side effects (BOOT_IMPORTS: what core/js.cpp loads at
 // startup). plugins: extra esbuild plugins. Each call is a fresh bundle, so a fresh plugin module.
+// Plugin code is compiled as tools/build_plugins.mjs compiles it: the files under runtime/plugins/
+// and the { ts } sources (a test's own plugins) get tools/plugin_syntax.mjs's lowering (async/await
+// as .then, so code after an await keeps its owner plugin; js/cinder.js "owners"), also when an
+// onLoad of `plugins` gave their contents. Cinder's js/ modules keep native async, as embedded.
 //
 // check(name, got, want, key = JSON.stringify): passes when key(got) === key(want).
 // ok(name, pass, extra): passes when pass is truthy; extra is printed when it fails.
@@ -32,6 +36,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { supported as pluginSyntax } from "../tools/plugin_syntax.mjs";
 
 export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -100,17 +105,44 @@ export function tempDir() {
     return dir;
 }
 
+const JSX = { jsx: "transform", jsxFactory: "__cinder.h", jsxFragment: "__cinder.Fragment" };
+const LOADERS = { ".ts": "ts", ".tsx": "tsx", ".js": "js", ".jsx": "jsx" };
+
+// An esbuild plugin that lowers plugin sources (isPlugin(path)) as tools/build_plugins.mjs does.
+// esbuild's `supported` applies to a whole bundle, so each plugin file is transformed on its own.
+// wrap(p): p with its onLoad results for plugin sources lowered too (the first onLoad wins).
+function pluginLowering(transform, isPlugin) {
+    const lower = async (contents, loader, file) => ({
+        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, supported: pluginSyntax })).code,
+        loader: "js", resolveDir: path.dirname(file),
+    });
+    const filter = /\.(tsx?|jsx?)$/;
+    return {
+        lowering: { name: "cinder-plugin-syntax", setup(b) {
+            b.onLoad({ filter }, a => isPlugin(a.path) ? lower(fs.readFileSync(a.path), LOADERS[path.extname(a.path)], a.path) : undefined);
+        } },
+        wrap: p => ({ ...p, setup: b => p.setup(new Proxy(b, { get: (t, k) => k !== "onLoad" ? (typeof t[k] === "function" ? t[k].bind(t) : t[k])
+            : (o, cb) => t.onLoad(o, async a => {
+                const r = await cb(a);
+                return r?.contents != null && isPlugin(a.path) && filter.test(a.path) ? { ...r, ...await lower(r.contents, r.loader ?? LOADERS[path.extname(a.path)], a.path) } : r;
+            }) })) }),
+    };
+}
+
 export async function bundle(specs, { imports = [], plugins = [] } = {}) {
-    const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+    const { build, transform } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-test-"));
     try {
         const alias = { cinder: path.join(R, "js/cinder") };
         for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
         const list = Array.isArray(specs) ? specs : [specs];
+        const inline = new Set();   // the { ts } sources' files
         const source = (s, i) => {
-            if (typeof s === "object") { const f = path.join(tmp, `m${i}.ts`); fs.writeFileSync(f, s.ts); return f; }
+            if (typeof s === "object") { const f = path.join(tmp, `m${i}.ts`); fs.writeFileSync(f, s.ts); inline.add(f); return f; }
             return /^(plugins|js)\//.test(s) ? path.join(R, s) : s;
         };
+        const pluginsDir = path.join(R, "plugins") + path.sep;
+        const { lowering, wrap } = pluginLowering(transform, f => f.startsWith(pluginsDir) || inline.has(f));
         const entry = path.join(tmp, "entry.js"), out = path.join(tmp, "bundle.mjs");
         fs.writeFileSync(entry, [
             ...imports.map(m => `import ${JSON.stringify(m)};`),
@@ -120,10 +152,9 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
             // platform and mainFields as tools/build_plugins.mjs: an npm library (gifenc, ...) resolves to
             // the same file in tests as in Cinder's build.
             entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: "neutral", mainFields: ["module", "main"],
-            jsx: "transform", jsxFactory: "__cinder.h",
-            jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
+            ...JSX, alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
             nodePaths: [path.join(R, "tools", "node_modules")],
-            plugins: [...plugins, {   // js/cinder/version.js is written by tools/embed_js.py at build time
+            plugins: [...plugins.map(wrap), lowering, {   // js/cinder/version.js is written by tools/embed_js.py at build time
                 name: "cinder-version",
                 setup(b) {
                     b.onResolve({ filter: /^cinder\/version$/ }, () => ({ path: "version", namespace: "cinder-test" }));

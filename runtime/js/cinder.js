@@ -74,8 +74,8 @@
     // Promise continuations: .then/.catch/.finally callbacks added under an owner run under it, so
     // `fetch(...).then(() => setTimeout(...))` in a plugin gives the plugin's timer. `await` does not
     // look up .then on a native promise, so tools/build_plugins.mjs compiles plugins' async
-    // functions to generators driven by .then (esbuild's lowering); user plugins loaded as plain JS
-    // keep native await, whose continuations run unowned.
+    // functions to generators driven by .then (esbuild's lowering, tools/plugin_syntax.mjs); user
+    // plugins loaded as plain JS keep native await, whose continuations run unowned.
     const promiseThen = Promise.prototype.then;
     const bindTo = (f, o) => typeof f === "function" ? function (v) { return runAs(o, f, this, v); } : f;
     Promise.prototype.then = function then(onFulfilled, onRejected) {
