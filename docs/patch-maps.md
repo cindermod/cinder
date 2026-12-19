@@ -106,7 +106,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 ## Making maps: `tools/mappipeline.py`
 
-Maps are made on one of Inimi's machines, not in GitHub Actions. The script is plain Python and runs on any OS; the scan needs `patcher/requirements-scan.txt` and `fetch` needs `brotli`.
+Maps are made on one of Inimi's machines, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt` and `fetch` needs `brotli`.
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
@@ -122,15 +122,26 @@ python tools/mappipeline.py index maps/
   - the map applied to each stock file (`mapapply.apply_file`) must give its `patched_sha256`.
   - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
 - **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
-- **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest Windows x64 build of each channel. For each build that has no map in `--out` yet, it:
+- **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest build of every channel, platform and arch it serves. For each target an adapter can scan, and that has no map in `--out` yet, it:
   - downloads the full `.distro` and checks its sha256;
-  - unpacks it (a brotli tar; the app is under `files/`) into `<work>/stock/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
+  - unpacks it in Python (a brotli tar; the app is under `files/`) into `<work>/stock/<platform>-<arch>/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
   - builds the map.
+  - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.
 - **`sign`** is Inimi's step and never automatic.
   - It asks for the password of the Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", without echo. The seed is its SHA-256 and stays in memory.
   - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
   - It uses the pure-Python Ed25519 in `patcher/ed25519.py`, so it needs no PyNaCl.
-- Only Windows x64 builds can be scanned so far.
+- **Platforms** are adapters in `tools/mapplatforms.py`, one per OS. Each adapter has:
+  - `arches` and `check(arch)`, which raises `NotScannable` with the reason for an arch it can't scan;
+  - `available()`, which says whether this host has what its scan needs (Python packages, a native helper such as `cinder-scan`) and why not;
+  - `unpack(distro, dest)` with `wants(rel)`. Only the files it needs are written: regular files only, so links are skipped, and nothing outside the folder;
+  - `exe(stock)`, the main executable, relative to the stock folder;
+  - `read_sections(path)`, which defaults to PE or ELF;
+  - `scan(stock, work)`, which returns a folder with `build.json` and `vp-symbols.json`. A symbols-only platform may leave the edits empty; its files then keep their stock hash as the patched one;
+  - `apply_file(stock, edits)` and `old_bytes_ok(data, edit)` for the gate.
+- **Which targets are wired in:**
+  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
+  - `linux` and `osx` are stubs that raise `NotScannable` until their scans are ported. Linux needs the `cinder-scan` helper. osx arm64 maps will be symbols and fields only, with Mach-O segments for `read_sections`. osx x64 isn't possible yet, because `patcher/macho.py` and the runtime are arm64-only.
 - Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download.
 
 ## Installing from a map
