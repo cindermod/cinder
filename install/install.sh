@@ -2232,6 +2232,9 @@ install_offered() {
    steps=0
    step "Download Phoenix $pick_version from Discord"
    step "Unpack and install Phoenix"
+   # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
+   # can decode the package), so it stops before downloading, not while unpacking.
+   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
    phoenix_room
    draw_plan "Updating Phoenix"
    get_phoenix 1 2

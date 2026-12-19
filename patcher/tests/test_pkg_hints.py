@@ -75,7 +75,7 @@ def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
     command or node. `python3 -m venv DIR` makes DIR/bin/python, which can import brotli."""
     d = os.path.join(t, "bin")
     os.makedirs(d)
-    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod"):
+    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr"):
         real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         if real.startswith("/"):
             os.symlink(real, os.path.join(d, tool))
@@ -118,6 +118,22 @@ def test_venv_only_when_a_download_has_no_other_brotli_decoder():
     for want, tools, miss in cases:
         with tempfile.TemporaryDirectory() as t:
             assert preflight_miss(t, want, **tools) == miss, (want, tools)
+
+
+def test_a_late_discord_download_checks_for_venv_first():
+    """--check-update can download Discord too (install_offered, after "Update Discord"): the same
+    preflight runs before it, so a missing python3-venv stops it before the download, with the
+    command that installs it, not in the middle of unpacking."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t, py_brotli=False, py_venv=False)
+        offers = os.path.join(t, "offers")
+        with open(offers, "w") as f:
+            f.write("Latest|2.0.1|https://example.invalid/full.distro|abc\n")
+        stubs = ("head_size() { echo 1; }; phoenix_room() { :; }; draw_plan() { :; }; end_plan() { :; }; "
+                 "get_phoenix() { echo DOWNLOADED; }; say() { printf '%s\\n' \"$*\"; }; ")
+        out = install_sh(path, f"{stubs} os=linux dry_run= gui=1 yes=1 want_phoenix= offers={offers} "
+                               f"channel=stable state_dir={t}/state; install_offered 2>&1")
+        assert "DOWNLOADED" not in out and "python3-venv" in out, out
 
 
 def test_the_brotli_venv_is_not_in_the_temp_folder():
