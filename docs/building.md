@@ -93,8 +93,14 @@ for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
 
-`.github/workflows/ci.yml` runs all of them, the Linux build and the C++ tests plain and under
-`CINDER_SANITIZE=address,undefined`.
+`.github/workflows/ci.yml` runs them in three jobs, kept small to save Actions minutes:
+- **tests**, on every PR and push to main: the JS, Python and installer tests (about a minute);
+- **linux-runtime**, on pushes to main and by hand: the Linux build and the C++ tests;
+- **linux-runtime-sanitize**, by hand only (Actions → ci → Run workflow): the same under
+  `CINDER_SANITIZE=address,undefined`.
+
+Commit titles aren't checked in CI; run `node tools/commit-title.mjs --range origin/main..HEAD`
+before pushing.
 
 ## Python packages
 
