@@ -138,22 +138,47 @@ pub struct Found {
     pub errors: Vec<(String, String)>,
 }
 
+/// What the scan reports while it runs (linux.py feeds it to progress_text.ScanReport).
+pub enum Progress<'a> {
+    /// About to look for the i-th of n symbols.
+    Look(usize, usize, &'a str),
+    /// Found a symbol.
+    Hit(&'a str, u64),
+}
+
+/// Runs one finder. A panic (a bug in a finder, or a build shaped in a way it never expected)
+/// becomes that finder's error, so it turns one feature off instead of the whole scan.
+pub fn guarded<T>(what: &str, f: impl FnOnce() -> R<T>) -> R<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p.downcast_ref::<&str>().map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
+            Err(Miss::Error(format!("{what}: internal error in cinder-scan: {msg}")))
+        }
+    }
+}
+
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
 /// checking one group.
-pub fn scan(img: &crate::image::Elf, only: Option<&[String]>) -> Found {
+pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, progress: &mut dyn FnMut(Progress)) -> Found {
     let s = Scan::new(img);
     let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new() };
-    for &(name, f) in SYMBOLS {
-        if only.is_some_and(|o| !o.iter().any(|n| n == name)) { continue; }
-        match f(&s, name) {
-            Ok(rva) => found.symbols.push((name.to_string(), rva, s.head(rva))),
+    let todo: Vec<_> = SYMBOLS.iter().filter(|(n, _)| only.is_none_or(|o| o.iter().any(|x| x == n))).collect();
+    for (i, &&(name, f)) in todo.iter().enumerate() {
+        progress(Progress::Look(i, todo.len(), name));
+        match guarded(name, || f(&s, name)) {
+            Ok(rva) => {
+                found.symbols.push((name.to_string(), rva, s.head(rva)));
+                progress(Progress::Hit(name, rva));
+            }
             Err(Miss::Absent(_)) => {}
             Err(Miss::Error(m)) => found.errors.push((name.to_string(), m)),
         }
     }
     if only.is_none() {
         for f in FIELDS {
-            match f(&s) {
+            match guarded("fields", || f(&s)) {
                 Ok(fs) => {
                     for (k, v) in fs {
                         match found.fields.iter_mut().find(|(n, _)| *n == k) {
@@ -167,4 +192,35 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>) -> Found {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_finder_becomes_its_error() {
+        std::panic::set_hook(Box::new(|_| {}));
+        let r: R<u64> = guarded("ui_div", || { let v: Vec<u64> = Vec::new(); Ok(v[3]) });
+        let _ = std::panic::take_hook();
+        match r {
+            Err(Miss::Error(m)) => assert!(m.starts_with("ui_div: internal error in cinder-scan: index out of bounds"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_finder_result_passes_through() {
+        assert_eq!(guarded("x", || Ok(5u64)), Ok(5));
+        assert_eq!(guarded::<u64>("x", || Err(Miss::Absent("no".into()))), Err(Miss::Absent("no".into())));
+    }
+
+    #[test]
+    fn symbols_are_unique_and_89() {
+        let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
+        assert_eq!(n.len(), 89);
+        n.sort();
+        n.dedup();
+        assert_eq!(n.len(), 89);
+    }
 }

@@ -51,28 +51,42 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json]`: the symbol map as
-/// patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"}, indent 2).
+/// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
+/// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
+/// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
+/// {"names": [...]} first, then {"look": [i, n, name]} before and {"hit": [name, rva]} after each
+/// symbol found, for linux.py's progress_text.ScanReport.
 fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = &args[0];
-    let (mut only, mut out, mut errs) = (None, None, None);
+    let (mut only, mut out, mut errs, mut progress, mut given_sha) = (None, None, None, false, None::<String>);
     let mut i = 1;
     while i < args.len() {
+        if args[i] == "--progress" { progress = true; i += 1; continue; }
         let v = args.get(i + 1).cloned().ok_or("missing value")?;
         match args[i].as_str() {
             "--only" => only = Some(v.split(',').map(str::to_string).collect::<Vec<_>>()),
             "--out" => out = Some(v),
             "--errors" => errs = Some(v),
+            // the binary's sha256 when the caller already has it (linux.py keeps it cached)
+            "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
             a => return Err(format!("unknown option {a}").into()),
         }
         i += 2;
     }
+    if progress && out.is_none() { return Err("--progress needs --out".into()); }
     let t = Instant::now();
     let img = Elf::open(path)?;
-    let found = cinder_scan::finders::scan(&img, only.as_deref());
+    let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
+    let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
+        .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
+    emit(serde_json::json!({"names": names}));
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), &mut |p| match p {
+        cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
+        cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
+    });
     let t_scan = t.elapsed().as_secs_f64();
     // The file's own hash (the mapping has the relocations applied), as linux.py names the build.
-    let sha = {
+    let sha = if let Some(h) = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())) { h } else {
         use std::io::Read;
         let (mut f, mut h, mut buf) = (std::fs::File::open(path)?, Sha256::new(), vec![0u8; 1 << 20]);
         loop { let n = f.read(&mut buf)?; if n == 0 { break; } h.update(&buf[..n]); }
@@ -101,7 +115,7 @@ fn main() {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json]\n       cinder-scan dump-index <phoenix binary> [strings...]");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]\n       cinder-scan dump-index <phoenix binary> [strings...]");
             std::process::exit(2)
         }
     };
