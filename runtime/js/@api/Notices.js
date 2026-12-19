@@ -35,7 +35,8 @@ export async function popNotice() {
         currentNotice = undefined;
         await dismissNotice(notice);
     }
-    nextNotice();
+    // A notice shown meanwhile (showNotice while this awaited) stays.
+    if (!currentNotice) nextNotice();
 }
 
 export function nextNotice() {
@@ -84,7 +85,7 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
                 if (currentNotice === fullNotice) {
                     currentNotice = undefined;
                     await dismissNotice(fullNotice);
-                    nextNotice();
+                    if (!currentNotice) nextNotice();
                 }
             };
             if (notice.callback) notice.callback({ event, dismiss });
