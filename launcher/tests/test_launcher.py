@@ -374,6 +374,7 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     started, boxes = [], []
     a = e.args()
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
          mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
          mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append((text, timeout))):
         assert cinder.installing_now(a)
@@ -381,6 +382,9 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     assert boxes[0][1]                                         # closes by itself: it runs from app\
     with mock.patch.object(cinder.updater, "lock_held", lambda p: False):
         assert not cinder.installing_now(a)                      # nobody installing: a normal start
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "idle"}):
+        assert not cinder.installing_now(a)                      # a lock without an install under way
 
 
 def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
@@ -416,7 +420,12 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
     with mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder.time, "sleep", lambda s: None):
         cinder.updater.write_json(paths.state, {"state": "idle", "restart": True})
         assert cinder.idle(0.3, step=0.1) is None                # a stale restart flag does not spin
-        cinder.updater.write_json(paths.state, {"state": "staged", "restart": True})
+        cinder.updater.write_json(paths.state, {"state": "staged", "restart": True, "latest": "0.15.0"})
+        assert cinder.idle(0.3, step=0.1) is None                # the stage is gone: no busy wake-ups
+        d = paths.stage("0.15.0")
+        os.makedirs(os.path.join(d, "app"))
+        open(os.path.join(d, "app", "Cinder.exe"), "w").close()
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0"})
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
