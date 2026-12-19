@@ -1,7 +1,8 @@
 // Hover tooltips for what Cinder paints into Phoenix's UI: an icon inside text (core/inline_icons.cpp)
 // whose plugin put it in a Tooltip (PlatformIndicators' "Desktop" in the member list). For now the
-// member list and DM rows' decorators only (js/cinder.js iconOf). Hit-testing is by position only:
-// a popup over the icon does not hide its bubble.
+// member list and DM rows' decorators only (js/cinder.js iconOf). Hit-testing is by position only;
+// while one of Phoenix's user, channel, group DM or server context menus is open (its builder ran
+// since the last click or key: tooltip_note_menu) none is shown. Popouts and modals are not known.
 //
 // Phoenix's own tooltips (leyline) are hosted by the element they belong to: one is attached to a
 // Div with an element id while it is built (the message time's "game-message-tip"), and nothing in
@@ -9,28 +10,34 @@
 // Cinder's, drawn as the JS Tooltip draws its bubble (js/@webpack/common.js: same colours and size).
 //
 //   cinder_tooltip_region(bounds, tip): from paint, each icon with a tooltip as it is drawn, in
-//     window pixels. Kept until a wheel scrolls (and at most kRegions).
+//     window pixels, with when it was drawn.
 //   The host: the account panel (ui/ui_inject.cpp), always on screen in the main window, wrapped the
 //     way its context menu is (native_page_wrap_bottom: an overlay over it, absolute, inset 0). The
 //     overlay gets a mouse-move listener (ui/click_actions.cpp), which gpui calls for every move in
 //     the window with the overlay's hitbox: where the mouse is and where the host is.
-//   On a move, the region under the mouse (the last one drawn there) is the target. When it changes
-//     (enter, leave, another icon) Phoenix redraws everything (app_refresh_windows, at most once per
-//     kMinGapMs). The bubble is shown only once the target has been drawn again since it was chosen
-//     (that redraw draws it), so a region left over from an earlier frame never shows one: at most
-//     it costs a redraw. Then the host's next render puts the bubble in the overlay: a zero-size box
-//     at the icon's top centre (relative to the host) holding a deferred layer, so it is painted
-//     over everything and centred on the icon.
-//   Hidden: on a wheel (the regions go too), when the mouse leaves the icon, when Phoenix's window is
-//     no longer in front or the mouse left it (checked every kWatchMs while one is shown), and when
-//     its icon is gone: while one is shown everything is redrawn every kVerifyMs, and an icon that
-//     redraw did not draw again (its row moved, its plugin stopped) loses its bubble and its region.
+//   On a move, the region under the mouse (the last one drawn there) is the target. Showing it costs
+//     one full redraw (app_refresh_windows: Phoenix's cached views render again, the host puts the
+//     bubble in its overlay, a zero-size box at the icon's top centre holding a deferred layer), and
+//     hiding it one more. A leave followed by an enter within kLeaveMs is one redraw, and so is
+//     moving from one icon straight onto another. The first show waits for the mouse to rest
+//     kDwellMs (a sweep across the list costs nothing); once one was shown, the next shows at once
+//     for kWarmMs.
+//   A region not drawn well after the last click, key, wheel or button release may be stale
+//     (Phoenix's cached views don't paint again until something changes, so a region stays where its
+//     icon was; a drag or an animated scroll paints positions it then leaves): its first redraw is a
+//     check, and only if that redraw draws it again is it shown (one redraw more). Every full
+//     redraw also expires what it did not draw: kSettleMs after it, the regions older than it go.
+//     So a stale region costs at most one redraw, once.
+//   Hidden: when the mouse leaves the icon, on a wheel (the regions go too), when Phoenix's window
+//     is no longer in front or the mouse left it (checked every kWatchMs while one is shown, without
+//     redrawing), and when the redraw that showed it did not draw its icon.
 //
 // What can't be checked before it runs: the hitbox's bounds at +8 ({x, y, w, h} after the HitboxId)
 // and the mouse-move event's position at +0 (as the mouse-down event's, ui/click_actions.cpp). Each
 // move checks them against what is known: the host is exactly as tall as it was made, and while
-// gpui says its hitbox is hovered the mouse is inside it. After kMaxMismatch misses tooltips turn off
-// for the session (logged once).
+// gpui says its hitbox is hovered the mouse is inside it (bounds and content mask swapped would fail
+// the height check: the mask is the sidebar's or the window's). After kMaxMismatch misses in the
+// session tooltips turn off (logged once).
 #include "ui/tooltip.h"
 
 #ifdef _WIN32
@@ -61,7 +68,7 @@ struct Region {
 };
 constexpr size_t kRegions = 1024;
 // kSettleMs: how long a full redraw is given before what it did not draw counts as gone.
-constexpr ULONGLONG kMinGapMs = 50, kWatchMs = 200, kSettleMs = 400, kVerifyMs = 1000;
+constexpr ULONGLONG kMinGapMs = 50, kWatchMs = 200, kSettleMs = 400, kDwellMs = 250, kWarmMs = 600, kLeaveMs = 100;
 constexpr int kMaxMismatch = 3;
 constexpr size_t kEvPosition = 0x00, kHitboxBounds = 0x08;
 // The bubble, as the JS Tooltip's: #111214 on #dbdee1, 14px, weight 500, radius 4, 7/12 padding,
@@ -71,20 +78,34 @@ constexpr float kTipH = 32, kTipGap = 8, kTipRow = 600;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;
 
-std::mutex g_mu;                 // the UI thread is the only user; held where state is read or changed
-std::vector<Region> g_regions;   // drawn since the last wheel, newest last
-bool g_target_set = false, g_confirmed = false;
+// The target's state. WAIT: the mouse rests on it (kDwellMs). CHECK: a full redraw was asked to see
+// whether it is still drawn. SHOWN: the host puts its bubble in. IDLE: nothing to do (a menu is
+// open, or the check found it gone).
+enum class State { NONE, WAIT, CHECK, SHOWN, IDLE };
+
+// Everything runs on Phoenix's UI thread (paint, listeners, the hook and the thread timers); g_mu
+// only keeps that true if a caller from elsewhere is ever added.
+std::mutex g_mu;
+std::vector<Region> g_regions;   // newest last
+bool g_target_set = false;
 Region g_target;                 // its `seen`: when it was last drawn
-ULONGLONG g_verify_at = 0;       // while one is shown: when everything was last redrawn to check it
+State g_state = State::NONE;
+ULONGLONG g_asked_at = 0;        // CHECK / SHOWN: when its redraw was asked for
+ULONGLONG g_dirty_at = 0;        // the last click, key or resize: what was drawn before may have moved
+ULONGLONG g_warm_until = 0;      // after a bubble the mouse rested for: the next shows without waiting
+bool g_rested = false;           // the shown bubble is one the mouse rested for (not shown warm)
+ULONGLONG g_expire_at = 0;       // a full redraw whose undrawn regions are still to go (0: none)
+std::atomic<bool> g_menu_open{false};
 float g_host[2] = {}, g_host_h = 0;
 bool g_host_known = false;
 std::atomic<bool> g_any{false};   // a region was ever drawn: the host is wrapped from then on
 std::atomic<bool> g_off{false};
+std::atomic<bool> g_no_listener{false};
 int g_mismatch = 0;
 bool g_inited = false;
 void* g_app = nullptr;
 ULONGLONG g_last_refresh = 0;
-UINT_PTR g_refresh_timer = 0, g_watch_timer = 0;
+UINT_PTR g_refresh_timer = 0, g_watch_timer = 0, g_dwell_timer = 0;
 HHOOK g_hook = nullptr;
 
 bool same(const Region& a, const Region& b) {
@@ -95,29 +116,43 @@ bool inside(const float* b, const float* p, float slack) {
     return p[0] >= b[0] - slack && p[0] < b[0] + b[2] + slack && p[1] >= b[1] - slack && p[1] < b[1] + b[3] + slack;
 }
 
+void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD);
+void ensure_watch() {
+    if (!g_watch_timer) g_watch_timer = SetTimer(nullptr, 0, (UINT)kWatchMs, &watch_timer);
+}
+
+// A full redraw (Phoenix's cached views render again): only pushes the request, which the next
+// update applies. Its undrawn regions expire kSettleMs later (watch_timer).
+void issue(void* app) {
+    ULONGLONG t = GetTickCount64();
+    g_last_refresh = t;
+    g_expire_at = t;
+    g_refresh(app);
+    ensure_watch();
+}
+
 void CALLBACK refresh_timer(HWND, UINT, UINT_PTR id, DWORD);
-// Redraws everything (bypassing Phoenix's cached views), at most once per kMinGapMs. `now`: from a
-// gpui event (its update flushes the request); else later, from a timer, with a frame request so
-// gpui runs an update that does.
-void refresh(void* app, bool now) {
+// Redraws everything, at most once per kMinGapMs. delay 0 with `app` (from a gpui event or paint,
+// whose update applies it): now. Else from a timer (with a frame request so gpui runs an update), at
+// least `delay` later; a redraw already waiting covers this one.
+void refresh(void* app, ULONGLONG delay) {
     if (!g_refresh) return;
     if (app) g_app = app;
-    ULONGLONG t = GetTickCount64();
-    if (now && app && !g_refresh_timer && t - g_last_refresh >= kMinGapMs) {
-        g_last_refresh = t;
-        g_refresh(app);
+    ULONGLONG t = GetTickCount64(), since = t - g_last_refresh;
+    if (!delay && app && !g_refresh_timer && since >= kMinGapMs) {
+        issue(app);
         return;
     }
     if (!g_refresh_timer) {
-        ULONGLONG wait = t - g_last_refresh >= kMinGapMs ? USER_TIMER_MINIMUM : kMinGapMs - (t - g_last_refresh);
+        ULONGLONG wait = std::max<ULONGLONG>(delay, since >= kMinGapMs ? 0 : kMinGapMs - since);
         g_refresh_timer = SetTimer(nullptr, 0, (UINT)std::max<ULONGLONG>(wait, USER_TIMER_MINIMUM), &refresh_timer);
     }
 }
 void CALLBACK refresh_timer(HWND, UINT, UINT_PTR id, DWORD) {
     KillTimer(nullptr, id);
     if (id == g_refresh_timer) g_refresh_timer = 0;
-    g_last_refresh = GetTickCount64();
-    if (g_app && g_refresh) g_refresh(g_app);
+    if (!g_app || !g_refresh) return;
+    issue(g_app);
     native_page_request_redraw();
 }
 
@@ -134,56 +169,111 @@ bool window_ok() {
     return GetCursorPos(&p) && GetWindowRect(h, &r) && PtInRect(&r, p);
 }
 
-void hide_locked(bool regions) {
-    if (regions) g_regions.clear();
-    if (!g_target_set) return;
-    g_target_set = g_confirmed = false;
-    refresh(nullptr, false);
+void stop_dwell() {
+    if (g_dwell_timer) KillTimer(nullptr, g_dwell_timer);
+    g_dwell_timer = 0;
 }
 
-// While one is shown: hidden when Phoenix is no longer in front or the mouse left its window, and
-// when its icon was not drawn again by the last full redraw (the row moved, the plugin stopped...).
-// Then everything is redrawn again to check it (every kVerifyMs). Regions that redraw missed go.
-void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    ULONGLONG t = GetTickCount64();
-    bool checked = g_target_set && g_confirmed && g_verify_at && t - g_verify_at >= kSettleMs;   // that redraw is done
-    bool stale = checked && g_target.seen < g_verify_at;
-    if (checked) {
-        ULONGLONG at = g_verify_at;
-        g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
-    }
-    if (g_target_set && g_confirmed && !stale && window_ok()) {
-        if (!g_verify_at || t - g_verify_at >= kVerifyMs) {
-            g_verify_at = t;
-            refresh(nullptr, false);
-        }
-        return;
-    }
+// Under g_mu: forgets the target. True when its bubble was showing (a redraw takes it away).
+bool drop_target() {
+    bool shown = g_state == State::SHOWN;
+    // Warm only after a bubble the mouse rested for: a sweep from it does not redraw per icon.
+    if (shown && g_rested) g_warm_until = GetTickCount64() + kWarmMs;
+    stop_dwell();
+    g_target_set = false;
+    g_state = State::NONE;
+    return shown;
+}
+
+// Under g_mu: the target is to be shown. A region drawn well after the last click, key, wheel or
+// release (kSettleMs: a drag or an animated scroll paints after its input) is where it was drawn,
+// so it is shown with this redraw (and hidden by watch_timer if the redraw did not draw it). Any
+// other is checked first: shown by the redraw after the one that draws it. True when a redraw is
+// wanted.
+bool start_show(bool rested) {
+    stop_dwell();
+    g_rested = rested;
+    if (g_menu_open.load(std::memory_order_relaxed)) { g_state = State::IDLE; return false; }
+    g_state = g_target.seen > g_dirty_at + kSettleMs ? State::SHOWN : State::CHECK;
+    g_asked_at = GetTickCount64();
+    ensure_watch();
+    return true;
+}
+
+void CALLBACK dwell_timer(HWND, UINT, UINT_PTR id, DWORD) {
     KillTimer(nullptr, id);
-    if (id == g_watch_timer) g_watch_timer = 0;
-    g_verify_at = 0;
-    hide_locked(false);
+    bool want = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (id != g_dwell_timer) return;
+        g_dwell_timer = 0;
+        if (g_target_set && g_state == State::WAIT) want = start_show(true);
+    }
+    if (want) refresh(nullptr, 0);
 }
 
-// Wheels on Phoenix's UI thread: what was drawn moves, so the bubble and the regions go.
+// Every kWatchMs while there is something to watch: the regions a full redraw did not draw go once
+// it has settled; a check that did not see its icon drops it; a shown bubble goes when Phoenix is
+// no longer in front, the mouse left its window, a menu opened, or the redraw that showed it did not
+// draw its icon. Never redraws to check.
+void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
+    bool hide = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        ULONGLONG t = GetTickCount64();
+        if (g_expire_at && t - g_expire_at >= kSettleMs) {
+            ULONGLONG at = g_expire_at;
+            g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
+            g_expire_at = 0;
+        }
+        if (g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs) g_state = State::IDLE;   // not drawn: gone
+        if (g_target_set && g_state == State::SHOWN &&
+            (!window_ok() || g_menu_open.load(std::memory_order_relaxed) || (t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at)))
+            hide = drop_target();
+        bool busy = g_expire_at || (g_target_set && (g_state == State::CHECK || g_state == State::SHOWN));
+        if (!busy) {
+            KillTimer(nullptr, id);
+            if (id == g_watch_timer) g_watch_timer = 0;
+        }
+    }
+    if (hide) refresh(nullptr, 0);
+}
+
+// Phoenix's UI thread's input: a wheel moves what was drawn (the bubble and the regions go); a
+// click, key or resize may (what was drawn before is checked before it is shown), and closes a menu
+// (Escape, a click elsewhere; a right-click opens the next one, which its builder reports).
 LRESULT CALLBACK msg_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
         UINT m = ((const MSG*)lp)->message;
-        if (m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL || m == 0x024E /* WM_POINTERWHEEL */ || m == 0x024F /* WM_POINTERHWHEEL */) {
-            std::lock_guard<std::mutex> lk(g_mu);
-            hide_locked(true);
+        bool wheel = m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL || m == 0x024E /* WM_POINTERWHEEL */ || m == 0x024F /* WM_POINTERHWHEEL */;
+        bool input = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN || m == WM_XBUTTONDOWN ||
+                     m == WM_NCLBUTTONDOWN || m == 0x0246 /* WM_POINTERDOWN */ || m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+        // A release ends a drag (a scrollbar, a resize): what it moved was painted until then.
+        bool release = m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP || m == WM_NCLBUTTONUP || m == 0x0247 /* WM_POINTERUP */;
+        if (wheel || input || release) {
+            bool hide = false;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                g_dirty_at = GetTickCount64();
+                if (input) g_menu_open.store(false, std::memory_order_relaxed);
+                if (wheel) {
+                    g_regions.clear();
+                    if (g_target_set) hide = drop_target();
+                }
+            }
+            if (hide) refresh(nullptr, 0);
         }
     }
     return CallNextHookEx(g_hook, code, wp, lp);
 }
 
+// Under g_mu.
 void turn_off(const char* why) {
     if (g_off.exchange(true)) return;
     vp_log("tooltips: %s; hover tooltips are off", why);
-    g_target_set = g_confirmed = false;
+    bool shown = g_target_set && drop_target();
     g_regions.clear();
-    refresh(nullptr, false);
+    if (shown) refresh(nullptr, 0);
 }
 
 bool read_move(const uint8_t* ev, const uint8_t* hitbox, float* pos, float* hb) {
@@ -196,28 +286,32 @@ bool read_move(const uint8_t* ev, const uint8_t* hitbox, float* pos, float* hb) 
     }
 }
 
-bool target_changed(const float* pos, const float* hb, int hovered, const void* window);
+// What a move asks for: nothing, a redraw now, or one kLeaveMs later (a bubble left: an enter
+// before then shares it).
+enum class Redraw { NONE, NOW, LATER };
+Redraw target_changed(const float* pos, const float* hb, int hovered, const void* window);
 void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app) {
     if (g_off.load(std::memory_order_relaxed)) return;
     float pos[2], hb[4];
     if (!read_move(ev, hitbox, pos, hb)) return;
+    Redraw r;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!target_changed(pos, hb, hovered, window)) return;
+        r = target_changed(pos, hb, hovered, window);
     }
-    refresh(app, true);   // outside the lock: gpui may draw from it
+    if (r != Redraw::NONE) refresh(app, r == Redraw::NOW ? 0 : kLeaveMs);   // outside the lock
 }
 
-// Under g_mu: checks the move, keeps where the host is and picks the target. True when it changed.
-bool target_changed(const float* pos, const float* hb, int hovered, const void* window) {
+// Under g_mu: checks the move, keeps where the host is and picks the target.
+Redraw target_changed(const float* pos, const float* hb, int hovered, const void* window) {
     bool sane = std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(hb[0]) && std::isfinite(hb[1]) &&
                 std::fabs(hb[3] - g_host_h) <= 0.5f && hb[2] > 0 && hb[2] < 100000 && (hovered != 1 || inside(hb, pos, 1));
     if (!sane) {
         if (++g_mismatch <= kMaxMismatch)
-            vp_log("tooltips: unexpected move (mouse %.1f,%.1f, host %.1f,%.1f %.1fx%.1f, want height %.1f, hovered %d)",
-                   pos[0], pos[1], hb[0], hb[1], hb[2], hb[3], g_host_h, hovered);
+            vp_log("tooltips: unexpected move %d of %d before they turn off (mouse %.1f,%.1f, host %.1f,%.1f %.1fx%.1f, want height %.1f, hovered %d)",
+                   g_mismatch, kMaxMismatch, pos[0], pos[1], hb[0], hb[1], hb[2], hb[3], g_host_h, hovered);
         if (g_mismatch >= kMaxMismatch) turn_off("the hitbox or the mouse position is not where expected");
-        return false;
+        return Redraw::NONE;
     }
     g_host[0] = hb[0];
     g_host[1] = hb[1];
@@ -225,60 +319,76 @@ bool target_changed(const float* pos, const float* hb, int hovered, const void* 
     const Region* hit = nullptr;
     for (size_t i = g_regions.size(); i-- > 0;) if (g_regions[i].window == window && inside(g_regions[i].b, pos, 0)) { hit = &g_regions[i]; break; }
     bool changed = hit ? !g_target_set || !same(*hit, g_target) : g_target_set;
-    if (!changed) return false;
-    if (hit) {
-        g_target = *hit;
-        g_target_set = true;
-    } else {
-        g_target_set = false;
+    if (!changed) return Redraw::NONE;
+    bool was_shown = g_target_set && drop_target();
+    if (!hit) return was_shown ? Redraw::LATER : Redraw::NONE;
+    g_target = *hit;
+    g_target_set = true;
+    if (was_shown || GetTickCount64() < g_warm_until) {
+        // Straight from one bubble to the next (or soon after one): shown with the redraw that
+        // hides the other.
+        if (start_show(false) || was_shown) return Redraw::NOW;
+        return Redraw::NONE;
     }
-    g_confirmed = false;   // shown once it is drawn again
-    g_verify_at = 0;
+    g_state = State::WAIT;
+    g_dwell_timer = SetTimer(nullptr, 0, (UINT)kDwellMs, &dwell_timer);
+    return Redraw::NONE;
+}
+
+// Inside the host's wrap (SEH-guarded, no lock held): the listener, and the bubble if one is shown.
+void host_decorate(uint8_t* div, void* ctx) {
+    if (!click_actions_add_move(div, &on_move)) {
+        g_no_listener.store(true, std::memory_order_relaxed);
+        return;
+    }
+    const nlohmann::json* node = (const nlohmann::json*)ctx;
+    if (!node) return;
+    alignas(16) uint8_t any[0x40] = {};
+    if (native_tree_build(*node, any, nullptr)) native_div_append(div, any);
+}
+
+// 1 wrapped, 0 not (not ready), -1 faulted.
+int wrap_guarded(void* sret, float height, const nlohmann::json* node) {
+    SEH_TRY {
+        return native_page_wrap_bottom(sret, height, &host_decorate, (void*)node) ? 1 : 0;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+// Under g_mu: the bubble for the host's render, or null when none is shown.
+bool bubble(nlohmann::json& node) {
+    if (!g_target_set || g_state != State::SHOWN || !g_host_known || g_off) return false;
+    if (!window_ok() || g_menu_open.load(std::memory_order_relaxed)) { drop_target(); return false; }   // this render hides it
+    float left = g_target.b[0] + g_target.b[2] / 2 - g_host[0] - kTipRow / 2, top = g_target.b[1] - g_host[1];
+    nlohmann::json b = {
+        {"st", {{"bg", 0x111214ffu}, {"color", 0xdbdee1ffu}, {"size", 14}, {"weight", 500}, {"radius", 4},
+                {"p", {7, 12, 7, 12}}, {"h", kTipH}, {"m", {-(kTipH + kTipGap), 0, 0, 0}}}},
+        {"c", nlohmann::json::array({{{"t", "text"}, {"s", g_target.tip}}})},
+    };
+    nlohmann::json layer = {{"dir", "row"}, {"st", {{"justify", 4}, {"w", kTipRow}, {"h", 0}, {"layer", 1000}}},
+                            {"c", nlohmann::json::array({b})}};
+    node = {{"st", {{"pos", 1}, {"inset", {top, nullptr, nullptr, left}}, {"w", kTipRow}, {"h", 0}}},
+            {"c", nlohmann::json::array({layer})}};
     return true;
 }
 
-void host_decorate(uint8_t* div, void*) {
-    if (!click_actions_add_move(div, &on_move)) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        turn_off("no mouse-move listeners on this build");
-        return;
-    }
-    nlohmann::json node;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_target_set || !g_confirmed || !g_host_known || g_off) return;
-        if (!window_ok()) { hide_locked(false); return; }
-        if (!g_watch_timer) {
-            g_verify_at = 0;   // the first tick redraws everything to check it
-            g_watch_timer = SetTimer(nullptr, 0, (UINT)kWatchMs, &watch_timer);
-        }
-        float left = g_target.b[0] + g_target.b[2] / 2 - g_host[0] - kTipRow / 2, top = g_target.b[1] - g_host[1];
-        nlohmann::json bubble = {
-            {"st", {{"bg", 0x111214ffu}, {"color", 0xdbdee1ffu}, {"size", 14}, {"weight", 500}, {"radius", 4},
-                    {"p", {7, 12, 7, 12}}, {"h", kTipH}, {"m", {-(kTipH + kTipGap), 0, 0, 0}}}},
-            {"c", nlohmann::json::array({{{"t", "text"}, {"s", g_target.tip}}})},
-        };
-        nlohmann::json layer = {{"dir", "row"}, {"st", {{"justify", 4}, {"w", kTipRow}, {"h", 0}, {"layer", 1000}}},
-                                {"c", nlohmann::json::array({bubble})}};
-        node = {{"st", {{"pos", 1}, {"inset", {top, nullptr, nullptr, left}}, {"w", kTipRow}, {"h", 0}}},
-                {"c", nlohmann::json::array({layer})}};
-    }
-    alignas(16) uint8_t any[0x40] = {};
-    if (native_tree_build(node, any, nullptr)) native_div_append(div, any);
-}
-
-// Once, on Phoenix's UI thread: what redraws everything, and the wheel hook.
+// Once, on Phoenix's UI thread: what redraws everything, and the input hook.
 bool init() {
     if (g_inited) return g_refresh != nullptr;
     g_inited = true;
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
-    if (!g_refresh) {
+    // No host on this build (its account panel site not found): no region is kept either.
+    const char* missing = !g_refresh ? "app_refresh_windows not found on this build"
+                          : !cinder_symbol_opt("ui_site_account_panel") ? "the account panel (their host) not found on this build" : nullptr;
+    if (missing) {
+        g_refresh = nullptr;
         std::lock_guard<std::mutex> lk(g_mu);
-        turn_off("app_refresh_windows not found on this build");
+        turn_off(missing);
         return false;
     }
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, &msg_hook, nullptr, GetCurrentThreadId());
-    vp_log("tooltips: on (hosted by the account panel)%s", g_hook ? "" : ", no wheel hook");
+    vp_log("tooltips: on (hosted by the account panel)%s", g_hook ? "" : ", no input hook");
     return true;
 }
 
@@ -289,14 +399,14 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
     if (!g_any.exchange(true, std::memory_order_relaxed)) {
         // The first: the host (wrapped from now on) renders again to get its listener.
         if (!init()) return;
-        refresh(app, true);
+        refresh(app, 0);
     }
     Region r;
     memcpy(r.b, bounds, sizeof r.b);
     r.tip = tip;
     r.window = window;
     r.seen = GetTickCount64();
-    bool confirmed = false;
+    bool show = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         for (size_t i = 0; i < g_regions.size(); i++)
@@ -305,21 +415,48 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
         g_regions.push_back(r);
         if (g_target_set && same(r, g_target)) {
             g_target.seen = r.seen;
-            if (!g_confirmed) confirmed = g_confirmed = true;   // drawn again since it was chosen: shown
+            if (g_state == State::CHECK) {   // the check drew it: shown by the next redraw
+                if (g_menu_open.load(std::memory_order_relaxed)) {
+                    g_state = State::IDLE;
+                } else {
+                    g_state = State::SHOWN;
+                    g_asked_at = r.seen;
+                    show = true;
+                }
+            }
         }
     }
-    if (confirmed) refresh(app, true);   // from paint: applied when this update ends, the host shows it
+    if (show) refresh(app, 0);   // from paint: applied when this update ends, the host shows it
 }
 
 bool tooltip_host(void* sret, float height) {
     if (!sret || g_off.load(std::memory_order_relaxed) || !g_any.load(std::memory_order_relaxed) || !native_page_ready())
         return false;
     if (!init()) return false;
-    g_host_h = height;
-    return native_page_wrap_bottom(sret, height, &host_decorate, nullptr);
+    nlohmann::json node;
+    bool has = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_host_h = height;
+        has = bubble(node);
+    }
+    int w = wrap_guarded(sret, height, has ? &node : nullptr);
+    if (w < 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        turn_off("wrapping the account panel faulted");
+    } else if (g_no_listener.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        turn_off("no mouse-move listeners on this build");
+    }
+    return w > 0;
+}
+
+void tooltip_note_menu() {
+    if (g_any.load(std::memory_order_relaxed)) g_menu_open.store(true, std::memory_order_relaxed);
 }
 
 #else
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
 bool tooltip_host(void*, float) { return false; }
+void tooltip_note_menu() {}
 #endif

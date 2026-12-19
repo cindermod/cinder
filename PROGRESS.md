@@ -114,7 +114,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | KeepCurrentChannel | ✅ |  | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
 | LoadingQuotes | ⚠️ |  | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip, Windows only (`@api/LoadingQuotes`, `core/loading_quotes.cpp`); saved for the next start so the first screen has them. replaceEvents does nothing (Phoenix has no event quotes). Not checked live yet |
 | MemberCount | ✅ | ⭐ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
-| MemberListDecoratorsAPI | ⚠️ | ⭐ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows) |
+| MemberListDecoratorsAPI | ⚠️ | ⭐ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows; hover not checked live yet) |
 | MentionAvatars | ❌ |  | Shows user avatars and role icons inside mentions | Triage: render-only |
 | MessageAccessoriesAPI | 🧩 | ⭐ | API to add message accessories. | Slot per message row, plus Cinder's above-the-text slot |
 | MessageClickActions | ✅ | ⭐ | Hold Backspace and click to delete, double click to edit/reply | Double-click edit/reply, Backspace+click delete; not on macOS yet |
@@ -159,7 +159,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PictureInPicture | ⌛ | ⭐ | Adds picture in picture to videos (next to the Download button) | Needs video player UI hooks |
 | PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories; categories have no headers yet |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
-| PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips in messages, and on hover in the member list and DMs on Windows |
+| PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips in messages, and on hover in the member list and DMs on Windows (hover not checked live yet) |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
 | QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
 | QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live. No jump to an off-screen message |
@@ -280,7 +280,7 @@ What Cinder gives plugins, next to what Vencord's `src/api` has. Built-in plugin
 | Commands | 🧩 | `@api/Commands`, subcommands included; not listed in Phoenix's command picker |
 | ContextMenu | ✅ | `@api/ContextMenu`, `openContextMenu` |
 | DataStore | ✅ | `@api/DataStore` |
-| MemberListDecorators | ⚠️ | `@api/MemberListDecorators`: member list and DM rows, icon tooltips on hover on Windows |
+| MemberListDecorators | ⚠️ | `@api/MemberListDecorators`: member list and DM rows, icon tooltips on hover on Windows (not checked live yet) |
 | MessageAccessories | ✅ | `@api/MessageAccessories`, plus `{ top: true }` to draw above the message text |
 | MessageDecorations | ✅ | `@api/MessageDecorations` |
 | MessageEvents | ✅ | `@api/MessageEvents` |

@@ -3,6 +3,8 @@
 //
 // Text can't carry an icon, so a decorator's icon becomes a marker in its text:
 //     U+2003 EM SPACE, U+E0100+n (variation selector 17+n: the icon's slot), U+2009 THIN SPACE
+// An icon with a tooltip has a second selector after the first, U+E0100+k: its text's slot in a pool
+// of its own (g_tips), so tooltip texts never take icon slots.
 // The spaces reserve room (about 1.2em) and draw nothing; the selector is invisible. When gpui's
 // TextLayout paints a line (text_paint, see plugins/messageLogger/render.cpp, ctx 0) we find the
 // marker's glyph and paint the slot's SVG there with gpui's Window::paint_svg, tinted like
@@ -56,19 +58,19 @@ PaintSvg g_paint = nullptr;
 
 constexpr int kSlots = 240;
 struct Slot {
-    std::string key;    // dedupe: path or svg + colour + size + tip
+    std::string key;    // dedupe: path or svg + colour + size
     std::string path;   // sprite key / asset path (never freed: Phoenix's atlas keeps pointers to it)
     std::string svg;    // markup, empty for one of Phoenix's assets
     float hsla[4];      // a == 0: the text's own colour
     float size;         // wanted size in px (0: fit the line)
-    std::string tip;    // the Tooltip around it ("": none), shown on hover (ui/tooltip.cpp)
 };
 Slot* g_slots[kSlots];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
-// Slots with a tooltip (under g_mu): at most kTipSlots, and never the last kPlainReserve.
-constexpr int kTipSlots = 96, kPlainReserve = 48;
-int g_tip_slots = 0;
+// Tooltip texts (the Tooltip around an icon, shown on hover, ui/tooltip.cpp): a pool of their own,
+// published as icon slots are. Never freed (a marker in a cached line may still name one).
+std::string* g_tips[kSlots];
+std::atomic<int> g_tip_count{0};
 volatile LONG g_errors = 0, g_faults = 0, g_painted = 0, g_img_painted = 0;
 
 void rgb_to_hsla(uint32_t rgba, float out[4]) {
@@ -96,25 +98,34 @@ bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
     return false;
 }
 
-// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ optional
-// THIN SPACE). Returns the slot or -1; *img says which kind. An image marker followed by an EM SPACE
-// is an image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as
-// icons are, instead of drawing at its own size.
-int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit) {
-    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
-    *img = t[i + 2] == 0x87;
-    const uint8_t* v = t + i + 3;
-    if (v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
+// A variation selector U+E0100..U+E01EF at v (4 bytes, n left): its index, or -1.
+int selector_at(const uint8_t* v, size_t n) {
+    if (n < 4 || v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
     uint32_t cp = ((v[0] & 0x07u) << 18) | ((v[1] & 0x3Fu) << 12) | ((v[2] & 0x3Fu) << 6) | (v[3] & 0x3Fu);
-    if (cp < 0xE0100 || cp >= 0xE0100 + kSlots) return -1;
-    *len = 7;
-    *fit = false;
-    if (i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x89) *len = 10;
-    else if (*img && i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x83) { *len = 10; *fit = true; }
-    return (int)(cp - 0xE0100);
+    return cp >= 0xE0100 && cp < 0xE0100 + (uint32_t)kSlots ? (int)(cp - 0xE0100) : -1;
 }
 
-struct Draw { float b[4]; int slot; float hsla[4]; bool img; };
+// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ an icon's
+// tooltip text, a second selector) (+ optional THIN SPACE). Returns the slot or -1; *img says which
+// kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
+// image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
+// instead of drawing at its own size. *room: the trailing space is there (the marker is wider).
+int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room) {
+    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
+    *img = t[i + 2] == 0x87;
+    int slot = selector_at(t + i + 3, n - i - 3);
+    if (slot < 0) return -1;
+    size_t e = i + 7;
+    *tip = *img ? -1 : selector_at(t + e, n - e);
+    if (*tip >= 0) e += 4;
+    *fit = *room = false;
+    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) { e += 3; *room = true; }
+    else if (*img && e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x83) { e += 3; *room = *fit = true; }
+    *len = e - i;
+    return slot;
+}
+
+struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
@@ -193,8 +204,9 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < cap; i++) {
         size_t mlen;
-        bool img = false, fit = false;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit);
+        bool img = false, fit = false, room = false;
+        int tip = -1;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
         if (slot < 0) continue;
         if (img ? slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
@@ -242,6 +254,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             }
             d.slot = slot;
             d.img = true;
+            d.tip = -1;
             got++;
             i += mlen - 1;
             continue;
@@ -258,6 +271,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         d.b[2] = d.b[3] = size;
         d.slot = slot;
         d.img = false;
+        d.tip = tip;
         memcpy(d.hsla, s->hsla, 16);
         if (d.hsla[3] == 0 && !run_color(v, i, d.hsla)) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         got++;
@@ -346,21 +360,13 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
 std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
                                    const std::string& tip) {
     if (!g_paint || (path.empty() && svg.empty())) return "";
-    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4)) + '\n' + tip;
-    int slot = -1;
-    bool tipless = false;
+    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4));
+    int slot = -1, tip_slot = -1;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         int n = g_count.load();
         for (int i = 0; i < n; i++) if (g_slots[i]->key == key) { slot = i; break; }
-        // Each tooltip text takes a slot of its own: a few kept for icons without, and a tip that
-        // would need one of those (or past kTipSlots) goes, the icon is drawn without it.
-        if (slot < 0 && !tip.empty() && (g_tip_slots >= kTipSlots || n >= kSlots - kPlainReserve)) {
-            static bool warned = false;
-            if (!warned) { warned = true; vp_log("inline icons: %d icon tooltips, further icons are drawn without theirs", g_tip_slots); }
-            tipless = true;
-        }
-        if (slot < 0 && !tipless) {
+        if (slot < 0) {
             if (n >= kSlots) {
                 static bool warned = false;
                 if (!warned) { warned = true; vp_log("inline icons: all %d icon slots used, further icons are not drawn", kSlots); }
@@ -374,19 +380,38 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
             if (rgba & 0xff) rgb_to_hsla(rgba, s->hsla);
             else memset(s->hsla, 0, sizeof s->hsla);
             s->size = size;
-            s->tip = tip;
-            if (!tip.empty()) g_tip_slots++;
             g_slots[n] = s;
             g_count.store(n + 1, std::memory_order_release);
             slot = n;
         }
+        // The tooltip text: its own slot, shared by every icon with the same text. When the pool is
+        // full the icon is drawn without it.
+        if (!tip.empty()) {
+            int nt = g_tip_count.load();
+            for (int i = 0; i < nt; i++) if (*g_tips[i] == tip) { tip_slot = i; break; }
+            if (tip_slot < 0 && nt < kSlots) {
+                g_tips[nt] = new std::string(tip);
+                g_tip_count.store(nt + 1, std::memory_order_release);
+                tip_slot = nt;
+            }
+            if (tip_slot < 0) {
+                static bool warned = false;
+                if (!warned) { warned = true; vp_log("inline icons: all %d tooltip texts used, further icons are drawn without theirs", kSlots); }
+            }
+        }
     }
-    if (tipless) return inline_icon_marker_tip(path, svg, rgba, size, std::string());
-    uint32_t cp = 0xE0100 + slot;
-    char m[10] = {'\xE2', '\x80', '\x83',
-                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)),
-                  '\xE2', '\x80', '\x89'};
-    return std::string(m, sizeof m);
+    auto selector = [](std::string& out, int k) {
+        uint32_t cp = 0xE0100 + k;
+        out += (char)0xF3;
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    };
+    std::string m = "\xE2\x80\x83";   // EM SPACE
+    selector(m, slot);
+    if (tip_slot >= 0) selector(m, tip_slot);
+    m += "\xE2\x80\x89";             // THIN SPACE
+    return m;
 }
 
 namespace {
@@ -424,7 +449,8 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
         } else if (InterlockedIncrement(&g_painted) == 1) {
             vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
         }
-        if (!err && !s->tip.empty()) cinder_tooltip_region(draws[i].b, s->tip, window, app);   // hover shows it
+        int tip = draws[i].tip;   // hover shows it
+        if (!err && tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) cinder_tooltip_region(draws[i].b, *g_tips[tip], window, app);
     }
 }
 
@@ -609,8 +635,9 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < 32; i++) {
         size_t mlen;
-        bool img = false, fit = false;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit);
+        bool img = false, fit = false, room = false;
+        int tip = -1;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
         if (slot < 0) continue;
         if (img ? !fit || slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
@@ -626,7 +653,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         if (!(x1 > x0))
             for (size_t k = k0 + 1; k < ng; k++)
                 if (g[k].idx >= i + mlen && g[k].x > x0 && g[k].y == base) { x1 = g[k].x; break; }
-        float adv = x1 > x0 ? x1 - x0 : font_size * (mlen == 10 ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
+        float adv = x1 > x0 ? x1 - x0 : font_size * (room ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
         // Centred where text_paint centres it: on the line box, whose middle sits about 0.35em above
         // the baseline for Discord's fonts (gg sans: ascent ~0.93em, descent ~0.24em).
         float mid = base - font_size * 0.35f;
@@ -654,6 +681,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
             if (d.hsla[3] == 0) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         }
         d.slot = slot;
+        d.tip = img ? -1 : tip;
         if (got == 0 && first) { memcpy(first, d.b, 16); first[4] = base; }
         got++;
         i += mlen - 1;
