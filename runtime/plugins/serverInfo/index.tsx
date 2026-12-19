@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ServerInfo (Devs.Ven, Devs.Nuckyz).
  *
  * "Server Info" in the server menu opens Vencord's modal: the Server Info tab (owner, creation and

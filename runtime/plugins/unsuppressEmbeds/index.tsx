@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's UnsuppressEmbeds (Devs.rad, Devs.HypedDomi).
  * The message menu gets "Unsuppress Embeds" / "Suppress Embeds"; the change is saved with
  * Discord's API through Phoenix's client (PATCH /channels/:id/messages/:id, as in Vencord).

@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's OnePingPerDM (Devs.ProffDea).
  * Vencord patches the notification store; Cinder marks later DM messages as silent
  * (SUPPRESS_NOTIFICATIONS) while the DM already has unread messages, so Phoenix does not ping.

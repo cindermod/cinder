@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ReplaceGoogleSearch (Devs.Moxxie, Devs.Ethan).
  * Phoenix gives plugins no text selection, so the items search the whole message text.
  */

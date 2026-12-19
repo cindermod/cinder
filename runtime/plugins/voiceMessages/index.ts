@@ -1,10 +1,17 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VoiceMessages (Devs.Ven, Devs.Vap, Devs.Nickyux).
  *
  * Phoenix has no attach menu to extend, so the plugin adds a /voicemessage command: it opens the
  * Windows file picker and sends the chosen Ogg Opus file as a voice message (flag 1 << 13, the
- * waveform and duration in the attachment, as Vencord sends it). Recording is not available yet
- * (Vencord records through the browser or Discord's native voice module, which Phoenix lacks).
+ * waveform and duration in the attachment, as Vencord sends it). Recording is Phoenix's own: it
+ * records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder,
+ * and the two recording options below only apply to Vencord's recorder.
  *
  * The duration is read from the Ogg stream. Vencord computes the waveform from the decoded audio
  * (the RMS of 100 ms slices, eased); Phoenix gives plugins no audio decoder. For audio in Opus's CELT
@@ -26,12 +33,12 @@ import { FluxDispatcher, MessageActions, PendingReplyStore, showToast, Toasts } 
 const settings = definePluginSettings({
     noiseSuppression: {
         type: OptionType.BOOLEAN,
-        description: "Noise Suppression (for recording, not on Cinder yet)",
+        description: "Noise Suppression (Vencord's recorder only; Phoenix records voice messages itself)",
         default: true,
     },
     echoCancellation: {
         type: OptionType.BOOLEAN,
-        description: "Echo Cancellation (for recording, not on Cinder yet)",
+        description: "Echo Cancellation (Vencord's recorder only; Phoenix records voice messages itself)",
         default: true,
     },
 });

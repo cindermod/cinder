@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's CopyEmojiMarkdown (Devs.HappyEnderman, Devs.Vishnya).
  * The item goes in Phoenix's emoji picker menu ("expression-picker"). There is no DOM target, so
  * Cinder passes the emoji as target.dataset and an <img>-like firstChild whose src says whether the

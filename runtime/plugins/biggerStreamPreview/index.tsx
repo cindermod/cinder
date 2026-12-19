@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's BiggerStreamPreview (Devs.phil).
  * "View Stream Preview" in the user menu of someone who is live (Go Live): the stream's preview
  * image (GET /streams/<key>/preview), opened in your browser since Phoenix's image viewer cannot be
