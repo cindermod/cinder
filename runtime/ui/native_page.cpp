@@ -1083,24 +1083,6 @@ void add_div(DivBuf& parent, DivBuf& child) {
     memcpy(parent.b, t.b, kDiv);
 }
 
-// A child with "layer" (CSS zIndex) goes in as gpui's deferred(child).with_priority(layer): laid
-// out in place, painted after everything else (over Phoenix's own elements drawn later).
-void add_layered(DivBuf& parent, DivBuf& child, const nlohmann::json& st) {
-    auto it = st.find("layer");
-    if (it == st.end() || !it->is_number() || !g_fn[F_DEFERRED_ANY]) { add_div(parent, child); return; }
-    AnyBuf any;
-    fn<DivIntoAny>(F_DIV_INTO_ANY)(any.b, child.b);
-    alignas(16) uint8_t deferred[0x28];
-    memcpy(deferred, any.b, 0x20);
-    double layer = it->get<double>();
-    uint64_t priority = layer > 0 ? (uint64_t)layer : 0;
-    memcpy(deferred + 0x20, &priority, 8);
-    fn<DivIntoAny>(F_DEFERRED_ANY)(any.b, deferred);
-    DivBuf t;
-    fn<DivChild>(F_CHILD_ANY)(t.b, parent.b, any.b);
-    memcpy(parent.b, t.b, kDiv);
-}
-
 void add_switch(DivBuf& parent, const char* id, bool checked, const char* label, const char* desc, uint64_t action) {
     SwitchBuf a, b;
     fn<SwNew>(F_SW_NEW)(a.b, id, strlen(id), checked ? 1 : 0);
@@ -2881,7 +2863,7 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
 // absolute, inset 0) rather than the wrapper: painted after the element, its hitbox is the topmost
 // one there, so it is "hovered" whenever the element is visible under the mouse (it does not
 // occlude, so the element keeps its own hover and clicks), and not under a modal or popout.
-// StyleRefinement on 2.0.101321 (see tree_style): position Option<Position> at 0x275 (Relative 0,
+// StyleRefinement on 2.0.101321 (see GpuiWidgets::style): position Option<Position> at 0x275 (Relative 0,
 // Absolute 1, None 2), inset Edges<Option<Length>> at 0x1c8 (top, right, bottom, left; {u32 tag,
 // f32}, tag 0 = px, 0xfffffffe = None), height at 0x1f0.
 // Replaces one of Phoenix's Divs (kDiv bytes, in place) with a column holding it, so more can go
@@ -3148,206 +3130,348 @@ void native_page_request_redraw() {
 // Plugin elements in Phoenix's UI (ui/ui_inject.cpp): a description made by js/cinder/ui.js,
 //   {"t":"div","dir":"row"|"col","st":{...},"click":id,"c":[...]} or {"t":"text","s":"...","st":{...}}
 // built from the same Div functions as the pages.
-namespace {
+//
+// Two halves: the interpreter (element_tree::Tree) reads the description and says what to build in
+// widget terms (a row, a text, a style, an input), and knows nothing of Phoenix's memory; the
+// widget adapter (GpuiWidgets, below) builds it out of Phoenix's Div functions and writes the
+// StyleRefinement bytes. A test can drive the interpreter with a fake adapter.
+namespace element_tree {
 
-size_t g_tree_strings = 0;
-const char* tree_text(const std::string& s) {
-    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
-    // renders ever-changing text stops getting new text past the cap instead of growing forever.
-    if (g_tree_strings > 20000) return "";
-    size_t before = g_pool_keys.size();
-    const char* p = pooled(s);
-    if (g_pool_keys.size() != before) g_tree_strings++;
-    return p;
-}
+// "st" of a node, read once: every key the adapter can apply. Unset keys stay unset (the Div keeps
+// its default). Values are taken as the description gives them; ranges are checked here.
+struct TreeStyle {
+    struct Edges { bool set[4] = {}; float v[4] = {}; };
+    bool any = false;   // the description had an "st" with at least one key
+    bool has_color = false, has_size = false, has_weight = false, has_w = false, has_h = false, has_bg = false,
+         has_radius = false, has_maxh = false, has_layer = false, has_gap = false;
+    uint32_t color = 0, bg = 0;
+    float size = 0, weight = 0, w = 0, h = 0, radius = 0, maxh = 0, gap = 0;
+    double layer = 0;
+    Edges p, m, inset;
+    bool full_width = false, center = false, pointer = false, clip = false, scroll = false;
+    int justify = -1, align = -1, pos = -1;   // -1: unset
+    char sid[24] = {};                         // scroll id, at most 23 bytes ("" = none)
+};
 
-void bare_row(DivBuf& out) {
-    fn<DivNew>(F_DIV)(out.b, &kLoc);
-    div_map(out, F_FLEX);
-    div_map(out, F_ITEMS_CENTER);
-}
-
-void set_gap(DivBuf& d, float px) {
-    DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
-    memcpy(d.b, t.b, kDiv);
-}
-
-void tree_style(DivBuf& d, const nlohmann::json& st);   // below
-
-// Text inputs in element trees ({"t":"input","id":..,"ph":..,"v":..}): one Phoenix text field per
-// id, made the first time the id is drawn and kept (like the settings fields). Every build compares
-// the field's text with the last text reported: a change is typing and goes to the listener (JS
-// onChange); a "v" from JS that differs from both is pushed into the field (a controlled value).
-// Needs the App and Window of the render (native_tree_set_context); without them the placeholder
-// is drawn as text.
-// "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
-// has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
-std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
-void* g_tree_app = nullptr;
-void* g_tree_window = nullptr;
-void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
-
-void tree_input(DivBuf& out, const nlohmann::json& n) {
-    static const nlohmann::json kEmpty = nlohmann::json::object();
-    std::string id = n.value("id", std::string());
-    std::string ph = n.value("ph", std::string());
-    bool has_v = n.contains("v") && n["v"].is_string();
-    std::string v = has_v ? n["v"].get<std::string>() : std::string();
-    void* app = g_tree_app;
-    if (id.empty() || !app || !g_tree_window || !g_text_fields) {
-        if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
-        return;
-    }
-    TreeInput*& f = g_tree_inputs[id];
-    if (!f) {
-        f = new TreeInput{};
-        fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
-        WATCH_FIELD(f->entity);
-        if (!v.empty()) entity_field_set(app, f->entity, v);
-        f->synced = f->pushed = v;
-    } else {
-        std::string cur;
-        if (entity_field_text(app, f->entity, cur)) {
-            bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
-            if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
-            if (cur != f->synced) {
-                f->synced = cur;
-                f->sent.push_back(cur);
-                if (f->sent.size() > 8) f->sent.pop_front();
-                if (g_tree_input_cb) g_tree_input_cb(id, cur);
-                if (has_v) f->pushed = v;
-            } else if (has_v && v != f->pushed && v != cur && !echo) {
-                entity_field_set(app, f->entity, v);
-                f->synced = f->pushed = v;
-                f->sent.clear();
-            } else if (has_v) {
-                f->pushed = v;
-            }
-        }
-    }
-    InputBuf a, b;
-    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr phs = sstr(tree_text(ph));
-    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
-    DivBuf box, t;
-    column(box, 0);
-    fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
-    memcpy(box.b, t.b, kDiv);
-    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
-    tree_style(box, st);
-    add_div(out, box);
-}
-
-void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
-    static const nlohmann::json kEmpty = nlohmann::json::object();
-    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
-    if (n.value("dir", std::string("col")) == "row") bare_row(out); else column(out, 0);
-    if (st.contains("gap") && st["gap"].is_number()) set_gap(out, st["gap"].get<float>());
-    if (n.contains("c") && n["c"].is_array() && depth < 24) {
-        for (const auto& c : n["c"]) {
-            if (!c.is_object()) continue;
-            if (c.value("t", std::string()) == "text") {
-                std::string s = c.value("s", std::string());
-                if (s.empty()) continue;
-                const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
-                if (cst.value("upper", 0)) for (auto& ch : s) ch = (char)toupper((unsigned char)ch);
-                if (cst.empty()) { add_text(out, tree_text(s)); continue; }
-                DivBuf span;   // styled text: its own box carrying the text style (a column, so
-                column(span, 0);   // the text takes the parent's width and wraps)
-                add_text(span, tree_text(s));
-                tree_style(span, cst);
-                add_div(out, span);
-            } else if (c.value("t", std::string()) == "input") {
-                tree_input(out, c);
-            } else {
-                DivBuf cd;
-                build_tree(cd, c, depth + 1, click);
-                add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
-            }
-        }
-    }
-    uint64_t id = n.value("click", (uint64_t)0);
-    tree_style(out, st);
-    if (id && click) {
-        // "ptr": onClick / onContextMenu (pointer cursor, mouse-down listener); "hv": onMouseEnter /
-        // onMouseLeave (mouse-move listener). Older descriptions have neither: a click.
-        bool ptr = n.value("ptr", 1) != 0, hv = n.value("hv", 0) != 0;
-        if (ptr) {
-            click(out.b, id);
-            uint8_t* inter = *(uint8_t**)(out.b + 8);
-            uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;   // kStyleBox
-            if (S) S[0x27d] = 5;   // kCursor: pointer
-        }
-        if (hv) ui_inject_add_hover(out.b, id);
-    }
-}
-
-bool num(const nlohmann::json& st, const char* k, float& out) {
+inline bool num(const nlohmann::json& st, const char* k, float& out) {
     auto it = st.find(k);
     if (it == st.end() || !it->is_number()) return false;
     out = it->get<float>();
     return true;
 }
-void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
+inline void edges(TreeStyle::Edges& e, const nlohmann::json& st, const char* k) {
     auto it = st.find(k);
     if (it == st.end() || !it->is_array() || it->size() != 4) return;
-    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + off + i * 8, 0, (*it)[i].get<float>());
+    for (int i = 0; i < 4; i++)
+        if ((*it)[i].is_number()) { e.set[i] = true; e.v[i] = (*it)[i].get<float>(); }
 }
 
-void tree_style(DivBuf& d, const nlohmann::json& st) {
-#ifdef __APPLE__
-    // macOS: only the StyleRefinement fields checked on this build (docs/mac-ui-abi.md): text
-    // colour +0x88, font size +0x38, padding +0x198. The other keys are dropped.
-    if (!native_tree_style_ok()) {
-        nlohmann::json f = nlohmann::json::object();
-        for (const char* k : {"color", "size", "p"})
-            if (auto it = st.find(k); it != st.end()) f[k] = *it;
-        if (f.size() < st.size()) { tree_style(d, f); return; }
-    }
-#endif
-    uint8_t* inter = *(uint8_t**)(d.b + 8);
-    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
-    if (!S) return;
+inline TreeStyle parse_style(const nlohmann::json& st) {
+    TreeStyle s;
+    if (!st.is_object() || st.empty()) return s;
+    s.any = true;
     float v;
-    if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
-    if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
-    if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
-    edges(S, kPadding, st, "p");
-    edges(S, kMargin, st, "m");
-    if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
-    else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
-    if (num(st, "h", v)) put_len(S + kHeight, 0, v);
-    if (num(st, "bg", v)) {
-        memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
-    }
-    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
-    if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
+    if (num(st, "color", v)) { s.has_color = true; s.color = st["color"].get<uint32_t>(); }
+    if (num(st, "size", v)) { s.has_size = true; s.size = v; }
+    if (num(st, "weight", v)) { s.has_weight = true; s.weight = v; }
+    edges(s.p, st, "p");
+    edges(s.m, st, "m");
+    s.full_width = st.value("fullWidth", 0) != 0;
+    if (num(st, "w", v)) { s.has_w = true; s.w = v; }
+    if (num(st, "h", v)) { s.has_h = true; s.h = v; }
+    if (num(st, "bg", v)) { s.has_bg = true; s.bg = st["bg"].get<uint32_t>(); }
+    if (num(st, "radius", v)) { s.has_radius = true; s.radius = v; }
+    s.center = st.value("center", 0) != 0;
     // taffy's enums: JustifyContent start 0, end 1, flex-start 2, flex-end 3, center 4, stretch 5,
     // space-between 6, space-evenly 7, space-around 8; AlignItems ... center 4, baseline 5, stretch 6.
-    float jv, av;
-    if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
-    if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
-    if (st.value("pointer", 0)) S[kCursor] = 5;
-    if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
-    if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
+    if (num(st, "justify", v) && v >= 0 && v <= 8) s.justify = (int)(uint8_t)v;
+    if (num(st, "align", v) && v >= 0 && v <= 6) s.align = (int)(uint8_t)v;
+    s.pointer = st.value("pointer", 0) != 0;
+    if (num(st, "maxh", v)) { s.has_maxh = true; s.maxh = v; }
+    if (num(st, "pos", v) && (v == 0 || v == 1)) s.pos = (int)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
-        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
-    if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
-    // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
-    // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
+        for (int i = 0; i < 4; i++)
+            if ((*it)[i].is_number()) { s.inset.set[i] = true; s.inset.v[i] = (*it)[i].get<float>(); }
+    s.clip = st.value("clip", 0) != 0;
+    // Scrolling needs a stable id (from cinder/ui.js), at most 23 bytes so it stays inline.
     std::string sid = st.value("sid", std::string());
-    if (st.value("scroll", 0) && kElementId && !sid.empty() && sid.size() < 0x18) {
-        if (inter[kElementId] == 0xff) {
-            memset(inter + kElementId, 0, 0x20);
-            inter[kElementId] = 2;
-            inter[kElementId + 8] = (uint8_t)sid.size();
-            memcpy(inter + kElementId + 9, sid.data(), sid.size());
-        }
-        S[kOverflowY] = 3;
+    if (st.value("scroll", 0) && !sid.empty() && sid.size() < sizeof s.sid) {
+        s.scroll = true;
+        memcpy(s.sid, sid.data(), sid.size());
     }
+    if (auto it = st.find("layer"); it != st.end() && it->is_number()) { s.has_layer = true; s.layer = it->get<double>(); }
+    if (st.contains("gap") && st["gap"].is_number()) { s.has_gap = true; s.gap = st["gap"].get<float>(); }
+    return s;
+}
+
+// A text input's two-way sync with JS ({"t":"input","id":..,"ph":..,"v":..}). Every build compares
+// the field's text with the last text reported: a change is typing and goes to JS (onChange); a "v"
+// from JS that differs from both is pushed into the field (a controlled value). "sent" holds the
+// last texts reported: a "v" found there is JS catching up with typing that has gone further since,
+// not a new value, and must not overwrite the field.
+struct InputSync {
+    std::string synced, pushed;
+    std::deque<std::string> sent;
+    enum Act { kNone, kReport, kPush };
+    // cur: the field's text now; v: the description's value when has_v.
+    Act step(const std::string& cur, bool has_v, const std::string& v) {
+        bool echo = has_v && std::find(sent.begin(), sent.end(), v) != sent.end();
+        if (has_v && !sent.empty() && v == sent.back()) sent.clear();   // JS caught up
+        if (cur != synced) {
+            synced = cur;
+            sent.push_back(cur);
+            if (sent.size() > 8) sent.pop_front();
+            if (has_v) pushed = v;
+            return kReport;
+        }
+        if (has_v && v != pushed && v != cur && !echo) {
+            synced = pushed = v;
+            sent.clear();
+            return kPush;
+        }
+        if (has_v) pushed = v;
+        return kNone;
+    }
+};
+
+using Click = void (*)(uint8_t* div, uint64_t id);
+constexpr int kMaxDepth = 24;
+
+// The interpreter, over a widget adapter W:
+//   W::Box (a box being built), W::Field (a text field's entity, kept for the session),
+//   column(Box&), row(Box&), gap(Box&, float), text(Box&, const std::string&),
+//   add(Box& parent, Box& child, const TreeStyle& child_style), style(Box&, const TreeStyle&),
+//   press(Box&, uint64_t id, Click), pointer(Box&) (a pointer cursor), hover(Box&, uint64_t id),
+//   fields(app, window), field_new(Field&, app, window), field_text(app, Field&, std::string&),
+//   field_set(app, Field&, const std::string&), input(Box& parent, Field&, placeholder, const TreeStyle&).
+// One instance lives for the session (its text inputs are kept by id).
+template <class W>
+class Tree {
+public:
+    explicit Tree(W& w) : w_(w) {}
+    void set_context(void* app, void* window) { app_ = app; window_ = window; }
+    void set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { input_cb_ = fn; }
+
+    // Builds n into out; returns n's style (its parent needs "layer").
+    TreeStyle build(typename W::Box& out, const nlohmann::json& n, int depth, Click click) {
+        static const nlohmann::json kEmpty = nlohmann::json::object();
+        const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+        TreeStyle s = parse_style(st);
+        if (n.value("dir", std::string("col")) == "row") w_.row(out); else w_.column(out);
+        if (s.has_gap) w_.gap(out, s.gap);
+        if (n.contains("c") && n["c"].is_array() && depth < kMaxDepth) {
+            for (const auto& c : n["c"]) {
+                if (!c.is_object()) continue;
+                if (c.value("t", std::string()) == "text") {
+                    std::string text = c.value("s", std::string());
+                    if (text.empty()) continue;
+                    const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
+                    if (cst.value("upper", 0)) for (auto& ch : text) ch = (char)toupper((unsigned char)ch);
+                    TreeStyle ts = parse_style(cst);
+                    if (!ts.any) { w_.text(out, text); continue; }
+                    typename W::Box span;   // styled text: its own box carrying the text style (a
+                    w_.column(span);        // column, so the text takes the parent's width and wraps)
+                    w_.text(span, text);
+                    w_.style(span, ts);
+                    w_.add(out, span, TreeStyle{});
+                } else if (c.value("t", std::string()) == "input") {
+                    input(out, c);
+                } else {
+                    typename W::Box cd;
+                    TreeStyle cs = build(cd, c, depth + 1, click);
+                    w_.add(out, cd, cs);
+                }
+            }
+        }
+        uint64_t id = n.value("click", (uint64_t)0);
+        w_.style(out, s);
+        if (id && click) {
+            // "ptr": onClick / onContextMenu (pointer cursor, mouse-down listener); "hv": onMouseEnter /
+            // onMouseLeave (mouse-move listener). Older descriptions have neither: a click.
+            if (n.value("ptr", 1) != 0) {
+                w_.press(out, id, click);
+                w_.pointer(out);
+            }
+            if (n.value("hv", 0) != 0) w_.hover(out, id);
+        }
+        return s;
+    }
+
+    // A text input: one field per id, made the first time the id is drawn and kept (like the
+    // settings fields). Without the App and Window of the render (set_context) the placeholder, or
+    // the value, is drawn as text.
+    void input(typename W::Box& out, const nlohmann::json& n) {
+        static const nlohmann::json kEmpty = nlohmann::json::object();
+        std::string id = n.value("id", std::string());
+        std::string ph = n.value("ph", std::string());
+        bool has_v = n.contains("v") && n["v"].is_string();
+        std::string v = has_v ? n["v"].get<std::string>() : std::string();
+        if (id.empty() || !app_ || !window_ || !w_.fields(app_, window_)) {
+            if (!ph.empty() || !v.empty()) w_.text(out, v.empty() ? ph : v);
+            return;
+        }
+        Input*& f = inputs_[id];
+        if (!f) {
+            f = new Input{};
+            w_.field_new(f->field, app_, window_);
+            if (!v.empty()) w_.field_set(app_, f->field, v);
+            f->sync.synced = f->sync.pushed = v;
+        } else {
+            std::string cur;
+            if (w_.field_text(app_, f->field, cur)) {
+                switch (f->sync.step(cur, has_v, v)) {
+                    case InputSync::kReport: if (input_cb_) input_cb_(id, cur); break;
+                    case InputSync::kPush: w_.field_set(app_, f->field, v); break;
+                    case InputSync::kNone: break;
+                }
+            }
+        }
+        const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+        w_.input(out, f->field, ph, parse_style(st));
+    }
+
+private:
+    struct Input { typename W::Field field; InputSync sync; };
+    W& w_;
+    std::unordered_map<std::string, Input*> inputs_;   // id -> field (kept for the session)
+    void* app_ = nullptr;
+    void* window_ = nullptr;
+    void (*input_cb_)(const std::string& id, const std::string& text) = nullptr;
+};
+
+}  // namespace element_tree
+
+namespace {
+
+// The widget adapter: element_tree's boxes, texts and styles out of Phoenix's Div functions.
+struct GpuiWidgets {
+    using Box = DivBuf;
+    struct alignas(16) Field { uint8_t entity[0x20]; };
+    size_t strings = 0;
+
+    void column(Box& b) { ::column(b, 0); }
+    void row(Box& b) {
+        fn<DivNew>(F_DIV)(b.b, &kLoc);
+        div_map(b, F_FLEX);
+        div_map(b, F_ITEMS_CENTER);
+    }
+    void gap(Box& b, float px) {
+        DivBuf t;
+        fn<DivGap>(F_GAP)(t.b, b.b, px);
+        memcpy(b.b, t.b, kDiv);
+    }
+    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
+    // renders ever-changing text stops getting new text past the cap instead of growing forever.
+    const char* keep(const std::string& s) {
+        if (strings > 20000) return "";
+        size_t before = g_pool_keys.size();
+        const char* p = pooled(s);
+        if (g_pool_keys.size() != before) strings++;
+        return p;
+    }
+    void text(Box& b, const std::string& s) { add_text(b, keep(s)); }
+    // A child with "layer" (CSS zIndex) goes in as gpui's deferred(child).with_priority(layer): laid
+    // out in place, painted after everything else (over Phoenix's own elements drawn later).
+    void add(Box& parent, Box& child, const element_tree::TreeStyle& st) {
+        if (!st.has_layer || !g_fn[F_DEFERRED_ANY]) { add_div(parent, child); return; }
+        AnyBuf any;
+        fn<DivIntoAny>(F_DIV_INTO_ANY)(any.b, child.b);
+        alignas(16) uint8_t deferred[0x28];
+        memcpy(deferred, any.b, 0x20);
+        uint64_t priority = st.layer > 0 ? (uint64_t)st.layer : 0;
+        memcpy(deferred + 0x20, &priority, 8);
+        fn<DivIntoAny>(F_DEFERRED_ANY)(any.b, deferred);
+        DivBuf t;
+        fn<DivChild>(F_CHILD_ANY)(t.b, parent.b, any.b);
+        memcpy(parent.b, t.b, kDiv);
+    }
+    void style(Box& d, const element_tree::TreeStyle& in) {
+        const element_tree::TreeStyle* st = &in;
+#ifdef __APPLE__
+        // macOS: only the StyleRefinement fields checked on this build (docs/mac-ui-abi.md): text
+        // colour +0x88, font size +0x38, padding +0x198. The other keys are dropped.
+        element_tree::TreeStyle checked;
+        if (!native_tree_style_ok()) {
+            checked.any = in.any;
+            checked.has_color = in.has_color; checked.color = in.color;
+            checked.has_size = in.has_size; checked.size = in.size;
+            checked.p = in.p;
+            st = &checked;
+        }
+#endif
+        if (!st->any) return;
+        uint8_t* inter = *(uint8_t**)(d.b + 8);
+        uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+        if (!S) return;
+        if (st->has_color) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st->color); }
+        if (st->has_size) put_len(S + kFontSize, 0, st->size);
+        if (st->has_weight) put_len(S + kFontWeight, 1, st->weight);   // Option<f32>: tag 1 = Some
+        for (int i = 0; i < 4; i++) {
+            if (st->p.set[i]) put_len(S + kPadding + i * 8, 0, st->p.v[i]);
+            if (st->m.set[i]) put_len(S + kMargin + i * 8, 0, st->m.v[i]);
+        }
+        if (st->full_width) put_len(S + kWidth, 2, 1.0f);
+        else if (st->has_w) put_len(S + kWidth, 0, st->w);
+        if (st->has_h) put_len(S + kHeight, 0, st->h);
+        if (st->has_bg) {
+            memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+            put_hsla(S + kBackground + 8, st->bg);
+        }
+        if (st->has_radius) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, st->radius);
+        if (st->center) { S[kJustify] = 4; S[kAlignItems] = 4; }
+        if (st->justify >= 0) S[kJustify] = (uint8_t)st->justify;
+        if (st->align >= 0) S[kAlignItems] = (uint8_t)st->align;
+        if (st->pointer) S[kCursor] = 5;
+        if (st->has_maxh) put_len(S + kMaxHeight, 0, st->maxh);
+        if (st->pos >= 0) S[kPosition] = (uint8_t)st->pos;
+        for (int i = 0; i < 4; i++) if (st->inset.set[i]) put_len(S + kInset + i * 8, 0, st->inset.v[i]);
+        if (st->clip) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
+        // Scrolling (Overflow::Scroll on y) needs an element id: Name, an inline SmolStr.
+        if (st->scroll && kElementId) {
+            size_t n = strlen(st->sid);
+            if (inter[kElementId] == 0xff) {
+                memset(inter + kElementId, 0, 0x20);
+                inter[kElementId] = 2;
+                inter[kElementId + 8] = (uint8_t)n;
+                memcpy(inter + kElementId + 9, st->sid, n);
+            }
+            S[kOverflowY] = 3;
+        }
+    }
+    void press(Box& b, uint64_t id, element_tree::Click click) { click(b.b, id); }
+    void pointer(Box& b) {   // after press (the interpreter asks in that order)
+        uint8_t* inter = *(uint8_t**)(b.b + 8);
+        uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+        if (S) S[kCursor] = 5;   // CursorStyle::PointingHand
+    }
+    void hover(Box& b, uint64_t id) { ui_inject_add_hover(b.b, id); }
+    bool fields(void* app, void* window) { return app && window && g_text_fields; }
+    void field_new(Field& f, void* app, void* window) {
+        fn<FieldNew>(F_FIELD_NEW)(f.entity, app, window);
+        WATCH_FIELD(f.entity);   // typing in it redraws the view that draws it (Linux)
+    }
+    bool field_text(void* app, Field& f, std::string& out) { return entity_field_text(app, f.entity, out); }
+    void field_set(void* app, Field& f, const std::string& v) { entity_field_set(app, f.entity, v); }
+    void input(Box& out, Field& f, const std::string& placeholder, const element_tree::TreeStyle& st) {
+        InputBuf a, b;
+        fn<InputNew>(F_INPUT_NEW)(a.b, f.entity);
+        SStr phs = sstr(keep(placeholder));
+        fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
+        DivBuf box, t;
+        ::column(box, 0);
+        fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+        memcpy(box.b, t.b, kDiv);
+        style(box, st);
+        add_div(out, box);
+    }
+};
+
+GpuiWidgets g_gpui;   // the adapter (g_widgets, above, says whether the settings widgets were found)
+element_tree::Tree<GpuiWidgets> g_tree(g_gpui);
+
+// The Plugins page's COMPONENT settings (add_component, above).
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    g_tree.build(out, n, depth, click);
 }
 
 }  // namespace
@@ -3393,36 +3517,28 @@ bool native_page_debug_expand(const std::string& plugin, bool open) {
     }
     return false;
 }
-void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
-void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
+void native_tree_set_context(void* app, void* window) { g_tree.set_context(app, window); }
+void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree.set_input_listener(fn); }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {
     if (!g_ready || !any_out || !node.is_object()) return false;
     DivBuf d;
-    build_tree(d, node, 0, click);
+    g_tree.build(d, node, 0, click);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
     return true;
 }
 
-// any = column [any, node] (after) or [node, any].
+// any = column [any, node] (after) or [node, any]; horizontal: a row, items centred.
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
                       bool horizontal) {
     if (!g_ready || !any || !node.is_object()) return false;
     DivBuf d, t, ours;
-    if (horizontal) {
-        fn<DivNew>(F_DIV)(d.b, &kLoc);
-        div_map(d, F_FLEX);
-        div_map(d, F_ITEMS_CENTER);
-    } else {
-        column(d, 0);
-    }
-    build_tree(ours, node, 0, click);
-    static const nlohmann::json kNone = nlohmann::json::object();
-    const nlohmann::json& st = node.contains("st") && node["st"].is_object() ? node["st"] : kNone;
-    if (!after) add_layered(d, ours, st);
+    if (horizontal) g_gpui.row(d); else g_gpui.column(d);
+    element_tree::TreeStyle st = g_tree.build(ours, node, 0, click);
+    if (!after) g_gpui.add(d, ours, st);
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     memcpy(d.b, t.b, kDiv);
-    if (after) add_layered(d, ours, st);
+    if (after) g_gpui.add(d, ours, st);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any, d.b);
     return true;
 }

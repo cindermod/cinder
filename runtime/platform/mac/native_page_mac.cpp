@@ -136,11 +136,11 @@ void native_page_request_redraw() {
     });
 }
 
-// Whether ui/native_page.cpp's tree_style may write every StyleRefinement field it knows. Its
+// Whether ui/native_page.cpp's GpuiWidgets::style may write every StyleRefinement field it knows. Its
 // offsets are constants (the Windows layout); the patcher reads this build's layout out of gpui's
 // derived Debug impls (patcher/mac_ui_symbols.py _style_layout, docs/mac-ui-abi.md) and the map
 // carries it as fields. Full styles only when every one is found and equals the constant
-// tree_style uses; otherwise it keeps the checked colour, font size and padding.
+// GpuiWidgets::style uses; otherwise it keeps the checked colour, font size and padding.
 bool native_tree_style_ok() {
     static const bool ok = [] {
         static const struct { const char* name; int64_t want; } kFields[] = {

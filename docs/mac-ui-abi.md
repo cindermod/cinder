@@ -153,8 +153,8 @@ Offsets used by native_page.cpp that were checked in mac code:
 * `ui_switch_row` is `div(Location in discord-desktop-kit/src/forms.rs)`, then 0x9b438cc, 0xa00ac5c,
   `spacing(12)`, `0x9b226cc` (gap), `memcpy(0x258)`, `child::<Switch>`.
 
-Checked on the mac (2.0.101652) from the `ui_style_mut` callers first, the subset tree_style keeps
-when the full layout is not in the map (see "The whole StyleRefinement layout" below):
+Checked on the mac (2.0.101652) from the `ui_style_mut` callers first, the subset
+`GpuiWidgets::style` (ui/native_page.cpp) keeps when the full layout is not in the map (see "The whole StyleRefinement layout" below):
 
 * text colour: tag 1 at +0x88, then the four floats at +0x8c (e.g. after the call at
   0x4a35c10): Option tag 1 at **+0x88**, Hsla at +0x8c. Same as Windows.
@@ -243,7 +243,7 @@ on branch paths is followed: a linear walk got SizeRefinement wrong). The nested
 are read the same way from each field's vtable (`fmt` at +0x18). Enum values are checked by
 name from the enums' own Debug impls (`_enum_names`: a u16/u8 offset table into a blob of
 names, a pointer table with a length table, or a csel between two names). `_style_layout`
-raises unless every field tree_style writes is found and the inner orders hold (SizeRefinement
+raises unless every field `GpuiWidgets::style` writes is found and the inner orders hold (SizeRefinement
 width +0 / height +8; EdgesRefinement top, right, bottom, left 8 apart; overflow x, y one byte
 apart; Overflow Hidden 2 / Scroll 3; Position Relative 0 / Absolute 1; JustifyContent and
 AlignItems in taffy's order, Center 4, SpaceBetween 6, Stretch 6; CursorStyle PointingHand 5).
