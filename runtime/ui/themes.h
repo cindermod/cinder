@@ -33,3 +33,9 @@ void themes_apply(void* app);
 std::vector<ThemeInfo> themes_list();
 void themes_set_enabled(const std::string& file, bool on);
 std::wstring themes_dir();
+
+// Plugin colours (ClientTheme): token names and the dark theme's defaults as JSON {names, dark}
+// ("" before themes are ready), and a plugin's {token, 0xRRGGBBAA} list for the dark-family themes
+// (empty clears it; theme files still win). Returns how many tokens were known, -1 when not ready.
+std::string themes_defaults_json();
+int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& colours);

@@ -45,6 +45,8 @@ void themes_apply(void*) {}
 std::vector<ThemeInfo> themes_list() { return {}; }
 void themes_set_enabled(const std::string&, bool) {}
 std::wstring themes_dir() { return {}; }
+std::string themes_defaults_json() { return {}; }
+int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
 // ui/click_actions.cpp
 bool click_actions_last_press(float*, float*) { return false; }
 void click_actions_run_later(const std::string&) {}
