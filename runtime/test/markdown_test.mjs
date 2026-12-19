@@ -45,7 +45,7 @@ const check = (name, got, want) => {
 const kids = el => [].concat(el?.props?.children ?? []).filter(x => x != null && x !== false);
 const textOf = el => typeof el === "string" ? el : kids(el).map(textOf).join("");
 // The parse as [text, style] per block.
-const blocks = (src, state) => kids(Parser.parse(src, false, state)).map(b => [textOf(b), b.props.style ?? {}]);
+const blocks = (src, state) => kids(Parser.parse(src, false, state)[0]).map(b => [textOf(b), b.props.style ?? {}]);
 const words = (src, state) => Parser.inlineText(src, state);
 
 check("plain lines, one block each", blocks("hello\nworld").map(b => b[0]), ["hello", "world"]);
@@ -77,17 +77,53 @@ check("code block: its lines, no fences, a box", blocks("before\n```js\nconst a 
 check("code block: markdown inside is left alone", blocks("```\n**x** <@7>\n```")[0][0], "**x** <@7>");
 check("one-line code block", blocks("```inline code```")[0][0], "inline code");
 check("unclosed code block runs to the end", blocks("```\na\nb")[0][0], "a\nb");
-const q = kids(Parser.parse("> quoted **line**\n> two\nafter"));
+const q = kids(Parser.parse("> quoted **line**\n> two\nafter")[0]);
 check("quote: a bar and the quoted lines; then the rest", [kids(q[0]).length, textOf(kids(q[0])[1]), textOf(q[1])], [2, "quoted linetwo", "after"]);
-check(">>> quotes everything after", textOf(kids(kids(Parser.parse("a\n>>> b\nc"))[1])[1]), "bc");
+check(">>> quotes everything after", textOf(kids(kids(Parser.parse("a\n>>> b\nc")[0])[1])[1]), "bc");
 check("headings", blocks("# One\n## Two\n### Three").map(b => [b[0], b[1].fontSize, b[1].fontWeight]), [["One", 24, 700], ["Two", 20, 700], ["Three", 16, 700]]);
 check("#hashtag isn't a heading", blocks("#general")[0][0], "#general");
 check("subtext", blocks("-# small print")[0], ["small print", { fontSize: 12, color: "var(--text-muted)" }]);
 check("lists", blocks("- one\n* two\n  - nested\n1. first").map(b => [b[0], b[1].paddingLeft]), [["• one", 8], ["• two", 8], ["• nested", 16], ["1. first", 8]]);
 check("blank lines dropped", blocks("a\n\n\nb").length, 2);
-check("inline mode: one run, newlines as spaces", textOf(Parser.parse("a\n**b**", true)), "a b");
+check("inline mode: one run, newlines as spaces", textOf(Parser.parse("a\n**b**", true)[0]), "a b");
 check("empty and null", [blocks("").length, blocks(null).length], [0, 0]);
 
+// ---- the review's cases (#115)
+check("M1: ```code on the fence line: all of it is code, no word taken for a language",
+    blocks("```const x = 1;\ny```")[0][0], "const x = 1;\ny");
+check("M1: a language only when the line ends after it", blocks("```js\nlet a\n```")[0][0], "let a");
+check("L2: text after a closing fence on the same line goes on as text",
+    blocks("```\ncode\n``` after it").map(b => b[0]), ["code", " after it"]);
+check("M2: a spoiler over several lines stays hidden", blocks("a ||secret\nmore secret|| b").map(b => b[0]).join("|").includes("secret"), false);
+check("M2: and inside a code block the bars are code", blocks("```\n||x\ny||\n```")[0][0], "||x\ny||");
+const quoteKids = src => kids(kids(kids(Parser.parse(src)[0])[0])[1]);
+check("M3: quotes don't nest: > inside a quote is text", quoteKids("> > deeper").map(textOf), ["> deeper"]);
+const deep = Parser.parse(Array.from({ length: 5000 }, () => ">").join(" ") + " x");
+check("M3: 5000 levels of > : one quote, no stack overflow", textOf(kids(kids(deep[0])[0])[1]).endsWith("x"), true);
+check("L1: >:( is text, not a quote", blocks(">:( no")[0][0], ">:( no");
+check("L3: parse returns an array (Vencord's ReactNode[])", Array.isArray(Parser.parse("x")), true);
+const surface = ["parse", "parseTopic", "parseEmbedTitle", "parseEmbedTitleWithoutLinks", "parseInlineReply", "parseGuildVerificationFormRule",
+    "parseGuildEventDescription", "parseAutoModerationSystemMessage", "parseForumPostGuidelines", "parseForumPostMostRecentMessage",
+    "parseVoiceChannelStatus", "parseToAST", "parseTopicToAST", "parseEmbedTitleToAST", "parseEmbedTitleWithoutLinksToAST",
+    "parseInlineReplyToAST", "parseAutoModerationSystemMessageToAST", "reactParserFor"];
+check("L3: Vencord's whole Parser surface, each giving an array", surface.filter(k => typeof Parser[k] !== "function"
+    || !Array.isArray(k === "reactParserFor" ? Parser[k]({})("x") : Parser[k]("x"))), []);
+check("L3: parseGuildEventDescription draws blocks", textOf(kids(Parser.parseGuildEventDescription("# Party\n**bring** food")[0])[1]), "bring food");
+check("L3: the rule tables read and call without throwing",
+    [typeof Parser.defaultRules.link.react, Parser.defaultRules.text.react({ content: "hi" }), Parser.guildEventRules.em.match("x"), Parser.defaultRules.text.html({ content: "<b>" })],
+    ["function", "hi", null, "&#60;b&#62;"]);
+check("L3: *ToAST: text nodes with the words", Parser.parseToAST("**a** <@7>"), [{ type: "text", content: "a @Alice" }]);
+check("L4: roles by state.channelId's guild", words("<@&5>", { channelId: "300" }), "@Mods");
+check("L5: the placeholder can't be faked by the text", words("x \uE0000\uE000 <@7>"), "x \uFFFD0\uFFFD @Alice");
+check("L5: and the old NUL one is plain text now", words("a \u00000\u0000 b"), "a \u00000\u0000 b");
+check("L6: _ only at word edges", [words("a_b_ c"), words("_x_ y"), words("snake_case_name")], ["a_b_ c", "x y", "snake_case_name"]);
+check("nit: an ordered list is numbered on from its first number", blocks("1. a\n1. b\n1. c").map(b => b[0]), ["1. a", "2. b", "3. c"]);
+check("L7: the same message parses once (the cached nodes come back)", Parser.parse("cache me **now**") === Parser.parse("cache me **now**"), true);
+check("L7: a timestamp isn't cached (relative ones change)", Parser.parse("<t:100:R>") === Parser.parse("<t:100:R>"), false);
+const before = textOf(Parser.parse("hi <@9>")[0]);
+C.flux("GUILD_MEMBER_ADD", JSON.stringify({ op: 0, t: "GUILD_MEMBER_ADD", d: { guild_id: "77", user: { id: "9", username: "bob" }, roles: [] } }));
+check("L7: a mention not known yet isn't cached: it reads right once the user is known", [before, textOf(Parser.parse("hi <@9>")[0])], ["hi @unknown-user", "hi @bob"]);
+check("nit: and starts again after other text", blocks("3. a\n3. b\ntext\n1. c").map(b => b[0]), ["3. a", "4. b", "text", "1. c"]);
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
