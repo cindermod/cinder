@@ -35,7 +35,7 @@ def control(version, installed_kb):
     return (f"Package: {PACKAGE}\n"
             f"Version: {version}\n"
             "Architecture: all\n"
-            "Maintainer: Cinder <https://github.com/InimicalPart/cinder>\n"
+            "Maintainer: Cinder <git@inimi.dev>\n"
             f"Installed-Size: {installed_kb}\n"
             f"Depends: {DEPENDS}\n"
             "Section: net\n"
