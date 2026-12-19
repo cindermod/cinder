@@ -1,22 +1,19 @@
 """phxpatch._masked_link_trusted (the trusted-protocol check, an anchor), _masked_link_domain
-(masked_link_domain_trusted, masked_link_domain_trusted_ret and _ret2), sym_masked_link_download_warning, _masked_link_download_ret_of (masked_link_download_ret and
-masked_link_download_attachment_ret), _masked_link_click_classify_ret and
-_masked_link_attachment_click_ret (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp).
+(masked_link_domain_trusted, masked_link_domain_trusted_ret and _ret2), sym_masked_link_download_warning
+and _masked_link_download_ret (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp), and
+_download_call_ret on its own.
 
 On code made up here in the shape of 2.0.101989's:
 - getOnClick: `call external; nop; mov r12d, eax; test al, al; je; mov rcx, rdi; call trusted; nop;
-  mov r15d, eax`, and `lea rcx, [out]; call download; nop; cmp qword ptr [out], -1`;
+  mov r15d, eax`, `lea rcx, [out]; call download; nop; cmp qword ptr [out], -1`, then the
+  trusted-domain check (`call; nop; test al, al; jne`, or 2.0.101989's two calls, the first
+  `nop; jmp` to the second's test);
 - the download check: `mov rsi, rcx; mov qword ptr [rsi], -1; mov rax, rsi`;
-- the trusted check: four pushes, three calls, `nop; mov bl, al`, a fourth call, `mov eax, ebx`;
-- its other caller, the protocol dialog's save: `call trusted; test al, al; jne`;
-- the trusted-domain check, called by getOnClick (`call; nop; test al, al; jne`, or 2.0.101989's
-  two calls, the first `nop; jmp` to the second's test) and by the domain dialog's save, which has
-  the same callers (the dialogs' confirm handlers) as the protocol one;
-- the attachment link's click (the "attachment link: URL refresh failed" string) calling the
-  attachment classifier, whose call of the download check is tested for None (-1), as getOnClick's,
-  and markup's layout as its other caller;
-- getOnClick's one caller, the small link classifier, called by the chat link click (the "a link's
-  warning has no host to open on" string) and by the link warning modal ("MALFORMED_LINK_BODY").
+- the protocol check: four pushes, three calls, `nop; mov bl, al`, a fourth call, `mov eax, ebx`;
+- its other caller, the protocol dialog's save: `call trusted; test al, al; jne`, and the domain
+  dialog's save, with the same callers (the dialogs' confirm handlers), asking the domain check;
+- another caller of the download check whose out is tested for None, as getOnClick's (and
+  2.0.101321's attachment classifier, which loads it, drops the Option, then compares).
 That the finders take them, and what they refuse. The strings and the suspicious_download.rs panic
 Location are the string and Location helpers' work, stubbed here; the
 real builds are checked in test_build_scans.py (CINDER_TEST_PHOENIX).
@@ -29,8 +26,8 @@ sys.path.insert(0, PATCHER)
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
-(GOC, TRUSTED, DIALOG, DOWNLOAD, STUB, TRUSTED2, EXTRA, OTHER, CLASSIFIER, ATTACH, LAYOUT, CLASSIFY, CHATCLICK,
- MODAL, DOMAIN, DSAVE, CONFIRM, CONFIRM2, DOMAIN2) = (0x1000 * n for n in range(1, 20))
+(GOC, TRUSTED, DIALOG, DOWNLOAD, STUB, TRUSTED2, EXTRA, OTHER, CLASSIFIER, DOMAIN, DSAVE, CONFIRM, CONFIRM2,
+ DOMAIN2) = (0x1000 * n for n in range(1, 15))
 OUT = "488d4d58"                                 # lea rcx, [rbp + 0x58]
 NONE_TEST = "48837d58ff"                         # cmp qword ptr [rbp + 0x58], -1
 EXTERNAL = STUB
@@ -100,10 +97,6 @@ def classifier(at=CLASSIFIER, after=("90", NONE_TEST), calls=1, out=OUT):
 CLASSIFIER_321 = ("90", "488d4dd8", "488b39", ("call", STUB), "90", "31c0", "4883ffff")
 
 
-def attach_click(targets=(CLASSIFIER,), at=ATTACH):
-    return lambda: code(at, [("call", t) for t in targets] + ["c3"])
-
-
 class FakeImage:
     def __init__(self, funcs):
         self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -124,11 +117,10 @@ class FakeImage:
                 if i.mnemonic == "call" and i.op_str == f"{target:#x}"}
 
 
-def run(find, funcs, goc=(GOC,), located=(DOWNLOAD,), attach=(ATTACH,), modal=(MODAL,), nohost=(CHATCLICK,)):
+def run(find, funcs, goc=(GOC,), located=(DOWNLOAD,)):
     img = FakeImage(funcs)
     saved = P.funcs_referencing, P._location_funcs_any, P._callers
-    texts = {"getOnClick": goc, "attachment link: URL refresh failed": attach, "MALFORMED_LINK_BODY": modal,
-             "a link's warning has no host to open on": nohost}
+    texts = {"getOnClick": goc}
     P.funcs_referencing = lambda im, text: {im.func_of(g) for g in texts.get(text, ()) if g in im.code}
     P._location_funcs_any = lambda im, path: set(located) if path.endswith("\\suspicious_download.rs") else set()
     P._callers = lambda im, target: im.callers(target)
@@ -146,18 +138,7 @@ def refused(find, funcs, **kw):
     return None
 
 
-def click(img):
-    return P._masked_link_download_ret_of(img, "click")
-
-
-def attachment(img):
-    return P._masked_link_download_ret_of(img, "attachment")
-
-
 REAL = {GOC: get_on_click(), TRUSTED: trusted(), DIALOG: dialog(), DOWNLOAD: download(), CLASSIFIER: classifier(),
-        ATTACH: attach_click(), LAYOUT: lambda: code(LAYOUT, [("call", CLASSIFIER), "c3"]),
-        CLASSIFY: lambda: code(CLASSIFY, [("call", GOC), "c3"]), CHATCLICK: lambda: code(CHATCLICK, ["90", ("call", CLASSIFY), "c3"]),
-        MODAL: lambda: code(MODAL, [("call", CLASSIFY), "c3"]),
         DOMAIN: lambda: code(DOMAIN, ["31c0" "c3"]), DSAVE: dialog(DOMAIN, DSAVE), CONFIRM: confirm(CONFIRM),
         CONFIRM2: confirm(CONFIRM2)}
 DOMAIN_RET = GOC + 0x2d                          # after getOnClick's call of the domain check
@@ -194,15 +175,23 @@ def test_found():
     got = run(P._masked_link_trusted, REAL)
     assert got == {"fn": TRUSTED, "ret": GOC + 0x15}                    # the address after getOnClick's call
     assert run(P.sym_masked_link_download_warning, REAL) == DOWNLOAD
-    assert run(click, REAL) == GOC + 0x22
-    assert run(attachment, REAL) == CLASSIFIER + 0x9
-    assert run(attachment, {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321, out=CLASSIFIER_321_OUT)}) == CLASSIFIER + 0x9
+    assert run(P._masked_link_download_ret, REAL) == GOC + 0x22
+
+
+def call_ret(funcs, fn=CLASSIFIER):
+    return run(lambda img: P._download_call_ret(img, fn, DOWNLOAD), funcs)
+
+
+def test_download_call_ret():
+    assert call_ret(REAL) == CLASSIFIER + 0x9
+    assert call_ret({**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321, out=CLASSIFIER_321_OUT)}) == CLASSIFIER + 0x9
     # out passed in a register: mov rcx, rbx; call; cmp qword ptr [rbx], -1 (2.0.101989's video caller)
-    assert run(attachment, {**REAL, CLASSIFIER: classifier(out="4889d9", after=("48833bff",))}) == CLASSIFIER + 0x8
-    assert run(P._masked_link_click_classify_ret, REAL) == CHATCLICK + 0x6
-    assert run(P._masked_link_attachment_click_ret, REAL) == ATTACH + 0x5
-    # markup's layout calling the classifier too doesn't matter: the click is the anchored one
-    assert run(P._masked_link_attachment_click_ret, {**REAL, EXTRA: lambda: code(EXTRA, [("call", CLASSIFIER), "c3"])}) == ATTACH + 0x5
+    assert call_ret({**REAL, CLASSIFIER: classifier(out="4889d9", after=("48833bff",))}) == CLASSIFIER + 0x8
+    for funcs in ({**REAL, CLASSIFIER: classifier(after=("90",))},          # no None test
+                  {**REAL, CLASSIFIER: classifier(calls=2)},                # two calls of it
+                  {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)},   # 321's, other slot
+                  {**REAL, CLASSIFIER: classifier(out="90")}):              # out not set
+        assert call_ret(funcs) is None
 
 
 def test_domain_found():
@@ -241,25 +230,12 @@ def test_domain_refusals():
     assert "found 2" in refused(find, two_saves)                                          # two such checks
 
 
-def test_download_rets_refusals():
-    # Each fails alone: the other path's return address is still found.
-    no_none = {**REAL, GOC: get_on_click(none="90")}                                     # getOnClick: no None test
-    assert "click call" in refused(click, no_none)
-    assert run(attachment, no_none) == CLASSIFIER + 0x9
-    other_slot = {**REAL, GOC: get_on_click(none="48837d60ff")}                          # cmp [rbp + 0x60]: not out
-    assert "click call" in refused(click, other_slot)
-    assert run(attachment, other_slot) == CLASSIFIER + 0x9
-    for funcs, kw, why in (({**REAL, CLASSIFIER: classifier(after=("90",))}, {}, "attachment call"),  # no None test
-                           ({**REAL, CLASSIFIER: classifier(calls=2)}, {}, "attachment call"),     # two calls of it
-                           ({**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)}, {}, "attachment call"),  # 321's, other slot
-                           ({**REAL, CLASSIFIER: classifier(out="90")}, {}, "attachment call"),    # out not set
-                           ({**REAL, ATTACH: attach_click(())}, {}, "found 0"),                     # no classifier called
-                           (REAL, {"attach": ()}, "found 0"),                                       # no attachment click
-                           ({**REAL, EXTRA: classifier(EXTRA), ATTACH: attach_click((CLASSIFIER, EXTRA))}, {}, "found 2")):
-        assert why in refused(attachment, funcs, **kw)
-        assert run(click, funcs, **kw) == GOC + 0x22
-    # the attachment click's other callees that don't call the download check don't count
-    assert run(attachment, {**REAL, ATTACH: attach_click((STUB, CLASSIFIER))}) == CLASSIFIER + 0x9
+def test_download_ret_refusals():
+    find = P._masked_link_download_ret
+    assert "expected shape" in refused(find, {**REAL, GOC: get_on_click(none="90")})          # no None test
+    assert "expected shape" in refused(find, {**REAL, GOC: get_on_click(none="48837d60ff")})  # cmp [rbp + 0x60]: not out
+    # the domain answer doesn't depend on it
+    assert run(P._masked_link_domain, {**REAL, GOC: get_on_click(none="48837d60ff")}) == {"fn": DOMAIN, "rets": [DOMAIN_RET]}
 
 
 def test_trusted_refusals():
@@ -294,27 +270,6 @@ def test_download_abi_refusals():
     find = P.sym_masked_link_download_warning
     assert "found 0" in refused(find, {**REAL, DOWNLOAD: download(ret="4889f8")})      # returns rdi, not out
     assert "found 0" in refused(find, {**REAL, DOWNLOAD: lambda: code(DOWNLOAD, ["55" "4889ce" "4889f0" "5d" "c3"])})  # no None
-
-
-def test_click_classify_refusals():
-    find = P._masked_link_click_classify_ret
-    assert "found 0" in refused(find, REAL, modal=())                                      # no modal
-    assert "found 0" in refused(find, REAL, nohost=())                                     # the click not pinned
-    assert "found 0" in refused(find, REAL, nohost=(MODAL,))                               # only the modal has it
-    assert "callers, expected 2" in refused(find, {**REAL, EXTRA: lambda: code(EXTRA, [("call", CLASSIFY), "c3"])})
-    assert "found 2" in refused(find, {**REAL, EXTRA: lambda: code(EXTRA, [("call", GOC), "c3"])})  # getOnClick: 2 callers
-    big = lambda: code(CLASSIFY, [("call", GOC)] + ["90"] * 0x80 + ["c3"])
-    assert "small link classifier" in refused(find, {**REAL, CLASSIFY: big})
-    assert "found 2" in refused(find, {**REAL, CHATCLICK: lambda: code(CHATCLICK, [("call", CLASSIFY)] * 2 + ["c3"])})
-    # each is found by its own string
-    assert run(find, REAL, modal=(CHATCLICK,), nohost=(MODAL,)) == MODAL + 0x5
-
-
-def test_attachment_click_refusals():
-    find = P._masked_link_attachment_click_ret
-    assert "found 2" in refused(find, {**REAL, ATTACH: attach_click((CLASSIFIER, CLASSIFIER))})  # two calls of it
-    assert "found 0" in refused(find, REAL, attach=())                                     # no attachment click
-    assert "found 2" in refused(find, {**REAL, EXTRA: attach_click(at=EXTRA)}, attach=(ATTACH, EXTRA))  # two clicks
 
 
 if __name__ == "__main__":

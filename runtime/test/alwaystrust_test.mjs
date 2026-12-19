@@ -39,20 +39,16 @@ check("domain: only getOnClick's calls of the domain check are answered",
         decls.includes(`("masked_link_domain_trusted_ret", "w", "")`), decls.includes(`("masked_link_domain_trusted_ret2", "w", "")`),
         native.includes(`return g_orig_trusted(ctx, url, url_len, key);`), /cinder_hook\("masked_link_trusted"/.test(native)],
     [true, true, true, true, true, true, false]);
-// file: only links a user clicked in chat skip the warning, unlike Vencord's. getOnClick's call is
-// answered only with the chat link click above it on the stack (the link warning modal asks getOnClick too,
-// for links other paths hand it); the attachment classifier's only with the attachment link click
-// above it. The stack is walked only on those calls, 10 frames deep. Each is optional, and with
-// neither the hook is not installed.
-check("file: only a chat click's getOnClick call and an attachment click's classifier call are answered",
-    [["masked_link_download_ret", "masked_link_click_classify_ret", "masked_link_download_attachment_ret",
-        "masked_link_attachment_click_ret"]
-        .every(sym => native.includes(`cinder_symbol_opt("${sym}")`) && decls.includes(`("${sym}", "w", "")`)),
-        /bool chat = from == g_download_ret && g_click_classify_ret;\s*bool attachment = from == g_download_attachment_ret && g_attachment_click_ret;\s*if \(\(chat \|\| attachment\) && \(settings\(\) & kFile\)\) \{\s*bool clicked = frame_above\(from, chat \? g_click_classify_ret : g_attachment_click_ret\);/.test(native),
-        /void\* frames\[10\];\s*USHORT n = RtlCaptureStackBackTrace\(0, 10, frames, nullptr\);[\s\S]*?for \(USHORT i = 0; i < n; i\+\+\) \{\s*if \(\(uint8_t\*\)frames\[i\] != ret\) continue;\s*for \(USHORT j = i \+ 1; j < n; j\+\+\)\s*if \(\(uint8_t\*\)frames\[j\] == want\) return true;\s*return false;\s*\}\s*return false;/.test(native),
-        /if \(clicked\) \{\s*log_once\(g_logged_file, [\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;/.test(native),
-        /if \(\(g_download_ret && g_click_classify_ret\) \|\| \(g_download_attachment_ret && g_attachment_click_ret\)\)\s*cinder_hook\("masked_link_download_warning"/.test(native)],
-    [true, true, true, true, true]);
+// file: as in Vencord, getOnClick's call of the download check is answered with no warning, with no
+// check of how the link was reached (no stack walk); the check's other callers keep Phoenix's answer.
+// Without the return address the hook is not installed.
+check("file: getOnClick's call of the download check is answered, nothing else",
+    [native.includes(`g_download_ret = cinder_symbol_opt("masked_link_download_ret");`),
+        decls.includes(`("masked_link_download_ret", "w", "")`),
+        /if \(from == g_download_ret\) \{\s*if \(settings\(\) & kFile\) \{\s*log_once\(g_logged_file, [\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;\s*return out;/.test(native),
+        /if \(g_download_ret\)\s*cinder_hook\("masked_link_download_warning"/.test(native),
+        /RtlCaptureStackBackTrace|frame_above|click_classify_ret|attachment_click_ret|download_attachment_ret/.test(native + decls)],
+    [true, true, true, true, false]);
 check("off: Phoenix's own answers",
     [/return g_orig_trusted\(ctx, url, url_len, key\);/.test(native), /return g_orig_download\(out, url, url_len\);/.test(native)],
     [true, true]);
