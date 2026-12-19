@@ -16,10 +16,8 @@ static int g_checks = 0, g_failed = 0;
 using Clock = std::chrono::steady_clock;
 static double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-static void post(JsQueue& q, std::function<void()> fn) {
-    { std::lock_guard<std::mutex> lk(q.mu); q.jobs.push_back(std::move(fn)); q.wake = true; }
-    q.cv.notify_one();
-}
+static void post(JsQueue& q, std::function<void()> fn) { js_post(q, std::move(fn)); }
+static size_t queued(JsQueue& q) { std::lock_guard<std::mutex> lk(q.mu); return q.jobs.size(); }
 
 // A burst of jobs (a busy channel, a reconnect replay): each holds JS for job_ms. The JS thread runs
 // them as core/js.cpp's js_thread does; meanwhile a gateway thread asks for the lock `tries` times
@@ -132,6 +130,47 @@ int main() {
         CHECK(left == 0);
         CHECK(refused == 1000);
         CHECK(held.use_count() == 1);
+    }
+
+    // A pass runs the jobs that were queued when it began (L1). Jobs that queue more jobs, and jobs
+    // another thread queues meanwhile, wait for the next pass: the JS thread's timers and plugin
+    // sync run between passes, so a steady stream of jobs never holds them off.
+    {
+        JsLock lock;
+        JsQueue q;
+        std::vector<int> order;
+        std::atomic<bool> go{false};
+        for (int i = 0; i < 5; i++)
+            post(q, [&, i] {
+                go = true;
+                order.push_back(i);
+                post(q, [&, i] { order.push_back(100 + i); });   // a job that queues another
+            });
+        std::atomic<bool> stop{false};
+        std::atomic<int> outside{0};
+        std::thread poster([&] {   // a busy channel: jobs keep arriving while the pass runs
+            while (!go) std::this_thread::yield();
+            while (!stop) { post(q, [&] { outside++; }); std::this_thread::sleep_for(std::chrono::microseconds(200)); }
+        });
+        auto in_scope = [&](const auto& job) {
+            std::lock_guard<JsLock> lk(lock);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            job();
+        };
+        unsigned first = js_run_queued(lock, q, in_scope);
+        std::vector<int> after_first = order;
+        stop = true;
+        poster.join();
+        size_t left = queued(q);
+        printf("L1: the first pass ran %u job(s) (%zu ran: %s), %zu left for the next\n", first, after_first.size(),
+               after_first == std::vector<int>{0, 1, 2, 3, 4} ? "the 5 queued before it, in order" : "others too", left);
+        CHECK(first == 5);
+        CHECK((after_first == std::vector<int>{0, 1, 2, 3, 4}));
+        CHECK(left >= 5);   // the five follow-ups, and what the poster queued
+        unsigned second = js_run_queued(lock, q, in_scope);
+        CHECK(second == left);
+        CHECK((std::vector<int>(order.begin() + 5, order.begin() + 10) == std::vector<int>{100, 101, 102, 103, 104}));
+        CHECK(queued(q) == 0);
     }
 
     // The lock stays recursive: a thread that holds it gets it again at once.

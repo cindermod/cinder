@@ -306,13 +306,13 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (ms > 1000) ms = 1000;
     uint64_t want = plat::now_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
-    std::deque<std::function<void()>> work;
+    std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
         jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !jsq().jobs.empty(); });
         work.swap(jsq().jobs);
     }
-    for (auto& fn : work) fn();
+    for (auto& job : work) job.fn();
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
@@ -1144,14 +1144,16 @@ void dev_reload() {
 // ---- the JS thread ---------------------------------------------------------------------------------
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
-// hold it for its whole length.
+// hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
+// run in the next one, after the plugin sync and the timers.
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(jsq().mu);
-            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake; });
+            // (jobs left by the last pass, queued while it ran, have set wake)
+            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake || !jsq().jobs.empty(); });
             jsq().wake = false;
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
