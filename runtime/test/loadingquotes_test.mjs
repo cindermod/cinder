@@ -8,9 +8,13 @@ const stored = new Map();
 const sent = [];
 let supported = true;
 let enabled = true;
+let windows = true;
+const warnings = [];
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    loadingQuotesPlatform: () => windows,
+    log: (level, msg) => { if (/warn/i.test(String(level)) || /no quotes shown/.test(String(msg))) warnings.push(String(msg)); },
     loadingQuotes: json => {
         if (json === undefined) return supported;
         sent.push(JSON.parse(json));
@@ -67,5 +71,12 @@ supported = false;
 enabled = true;
 C.sync();
 check("unsupported build: still sent (saved for later), reported as not shown", [!!mine(), api.loadingQuotesSupported()], [true, false]);
+check("unsupported Windows build: says the build lacks it", warnings.some(w => /not found on this Discord build/.test(w)), true);
+
+// Linux / macOS: the plugin says Windows only, not "not found on this build".
+windows = false;
+warnings.length = 0;
+Plugin.settings.store.additionalQuotes = "on linux";
+check("other platforms: Windows only", [api.loadingQuotesPlatformSupported(), warnings.some(w => /Windows only/.test(w)), warnings.some(w => /not found/.test(w))], [false, true, false]);
 
 done();

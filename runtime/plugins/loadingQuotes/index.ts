@@ -12,7 +12,7 @@
  * changes nothing, every tip is replaced.
  */
 
-import { setLoadingQuotes, removeLoadingQuotes } from "@api/LoadingQuotes";
+import { loadingQuotesPlatformSupported, removeLoadingQuotes, setLoadingQuotes } from "@api/LoadingQuotes";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -39,7 +39,10 @@ function apply() {
     if (!running) return;
     try {
         const { quotes, discord } = quotePool(settings.store);
-        if (!setLoadingQuotes("LoadingQuotes", quotes, { discord }))
+        if (setLoadingQuotes("LoadingQuotes", quotes, { discord })) return;
+        if (!loadingQuotesPlatformSupported())
+            logger.warn("Loading screen quotes are Windows only for now: no quotes shown");
+        else
             logger.warn("Phoenix's connecting screen tips are not found on this Discord build: no quotes shown");
     } catch (e) {
         logger.error("Failed to mutate quotes", e);

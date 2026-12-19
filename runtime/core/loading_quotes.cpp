@@ -30,10 +30,18 @@ struct Pool {
 using tip_fn = void*(__fastcall*)(uint8_t* out, uint64_t idx);
 tip_fn g_orig = nullptr;
 std::atomic<bool> g_on{false};
-// The pool the detour reads. Pools are never freed: the detour may still be reading the old one
-// while JS sets a new one, and they change only when a plugin's settings do.
+// The pool the detour reads. A replaced pool is retired, not freed at once: a detour that loaded
+// it may still be reading it. g_readers counts detours between entering and finishing with their
+// pool; both it and g_pool are seq_cst, so once a setter has swapped g_pool and then sees
+// g_readers at 0, no detour holds a retired pool (one entering later loads the new one) and the
+// retired pools are freed. Detours take microseconds, so the setter waits a little for that; if
+// it never sees 0, the retired pools wait for the next set, and past kMaxRetired the new pool is
+// refused instead of piling up.
 std::atomic<const Pool*> g_pool{nullptr};
-std::mutex g_set_mu;
+std::atomic<int> g_readers{0};
+std::mutex g_set_mu;                    // guards g_retired and the settings write
+std::vector<const Pool*> g_retired;
+constexpr size_t kMaxRetired = 16;
 uint64_t g_seed = 0;
 uint64_t g_discord_count = 0;   // Discord's tips: the bound loading_tip_text checks idx against, plus 1
 uint64_t g_installed_ms = 0;
@@ -84,7 +92,11 @@ void* __fastcall hook_tip(uint8_t* out, uint64_t idx) {
     if (!seen.exchange(true))
         vp_log("loading quotes: first connecting-screen tip at +%llu ms (hook on at +%llu ms)",
                (unsigned long long)since_start_ms(), (unsigned long long)g_installed_ms);
-    const Pool* p = g_pool.load(std::memory_order_acquire);
+    struct Reader {
+        Reader() { g_readers.fetch_add(1); }
+        ~Reader() { g_readers.fetch_sub(1); }
+    } reading;
+    const Pool* p = g_pool.load();
     if (!p || p->quotes.empty()) return g_orig(out, idx);
     uint64_t n = p->quotes.size(), total = n + (p->discord ? g_discord_count : 0);
     uint64_t k = mix(idx ^ g_seed) % total;
@@ -97,6 +109,17 @@ void* __fastcall hook_tip(uint8_t* out, uint64_t idx) {
 
 // The pool of the sources in `all` ({"<plugin>": {"quotes": [...], "discord": bool}}). At start
 // (`enabled_only`), only those of plugins that are on: the saved list may name one turned off since.
+// Frees the retired pools once no detour can hold one (see g_pool). Caller holds g_set_mu.
+void reclaim() {
+    if (g_retired.empty()) return;
+    for (int spin = 0; g_readers.load() != 0; spin++) {
+        if (spin >= 200) return;   // ~0.2 s and still busy: leave them for the next set
+        Sleep(spin < 20 ? 0 : 1);
+    }
+    for (const Pool* r : g_retired) delete r;
+    g_retired.clear();
+}
+
 const Pool* make_pool(const nlohmann::json& all, bool enabled_only) {
     auto* p = new Pool();
     if (!all.is_object()) return p;
@@ -131,7 +154,7 @@ void loading_quotes_install() {
     g_discord_count = tip_count(fn);
     if (g_discord_count < 8) { vp_log("loading quotes: loading_tip_text does not start as expected, off"); return; }
     g_seed = mix((uint64_t)std::chrono::steady_clock::now().time_since_epoch().count() ^ ((uint64_t)GetCurrentProcessId() << 32));
-    g_pool.store(make_pool(cinder_setting("Cinder", "loadingQuotes"), true), std::memory_order_release);
+    g_pool.store(make_pool(cinder_setting("Cinder", "loadingQuotes"), true));
     if (!cinder_hook("loading_tip_text", (void*)&hook_tip, (void**)&g_orig)) return;
     g_installed_ms = since_start_ms();
     g_on = true;
@@ -148,7 +171,14 @@ bool loading_quotes_set(const std::string& json) {
     std::lock_guard<std::mutex> lk(g_set_mu);
     if (cinder_setting("Cinder", "loadingQuotes") != all) cinder_setting_set("Cinder", "loadingQuotes", all);
     if (!g_on) return false;
-    g_pool.store(make_pool(all, false), std::memory_order_release);
+    reclaim();
+    if (g_retired.size() >= kMaxRetired) {
+        vp_log("loading quotes: %zu old quote lists still possibly in use, new list not applied", g_retired.size());
+        return false;
+    }
+    const Pool* old = g_pool.exchange(make_pool(all, false));
+    if (old) g_retired.push_back(old);
+    reclaim();
     return true;
 }
 
