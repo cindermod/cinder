@@ -264,6 +264,8 @@ GROUPS = [
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("gif_picker_new", "w", ""),                   # betterGifPicker
+        ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles
         ("profile_roles_section", "wm", ""),

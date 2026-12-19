@@ -4117,6 +4117,111 @@ def sym_hover_bar_render(img):
     return hits[0]
 
 
+_GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
+
+
+def _gif_task_callers(img, closure):
+    """The functions that start one of GifPicker's tasks. Each task's future is named by its
+    closure's type name ("GifPicker::load_favorites::{{closure}}"); the one function referring to
+    that name is called once, by the task's spawner, and the spawner's callers are the methods."""
+    names = img.strings(_GIF_PICKER + closure + "::{{closure}}")
+    refs = {img.func_of(r)[0] for s in names for r in img.refs(s)}
+    if len(refs) != 1:
+        raise PatchError(f"gif picker: {len(refs)} functions name the {closure} task")
+    spawners = {img.func_of(c)[0] for c in _call_sites(img, refs.pop())}
+    if len(spawners) != 1:
+        raise PatchError(f"gif picker: {len(spawners)} spawners of the {closure} task")
+    return [(c, img.func_of(c)[0]) for c in _call_sites(img, spawners.pop())]
+
+
+def _gif_picker(img):
+    """BetterGifPicker: GifPicker::new and its "favourites" view value.
+
+    - load_favorites(self, query: String, track: bool, cx) is the one caller of the
+      load_favorites task's spawner.
+    - new(out, _, init, window, cx) is the one caller of the fetch_front_page task's spawner; it
+      also loads the favourites (track = 0).
+    - The category tiles' click handler opens the Favorites tile with
+      `mov byte ptr [self + V], 4; ...; mov al, 1; mov byte ptr [self + V + 1], al; ...;
+      mov r8b, 1; call load_favorites`. V is the picker's view (0 = the front page; the render
+      shows "gif-favorites-list" at 4). The symbol view_store is that first mov: the runtime reads
+      V from it.
+
+    0x2f2e4f7 / 0x2f31a1b (V = 0x4d7) on 2.0.101989, 0x3867213 / 0x386a787 (0x48e) on 2.0.101652,
+    0x365d0ab / 0x365fd37 (0x48e) on 2.0.101321."""
+    cache = img.__dict__.setdefault("_gif_picker_cache", {})
+    if "map" in cache:
+        return cache["map"]
+    import re
+    loads = {f for _, f in _gif_task_callers(img, "load_favorites")}
+    if len(loads) != 1:
+        raise PatchError(f"gif picker: {len(loads)} callers of the load_favorites spawner")
+    load = loads.pop()
+    news = {f for _, f in _gif_task_callers(img, "fetch_front_page")}
+    if len(news) != 1:
+        raise PatchError(f"gif picker: {len(news)} callers of the fetch_front_page spawner")
+    new = news.pop()
+    sites = _call_sites(img, load)
+    try:
+        if not any(img.func_of(c)[0] == new for c in sites):
+            raise Refused("gif_picker_new does not load the favourites")
+        b, e = img.func_of(new)
+        head = img.disasm(b, min(e, b + 0x60))
+        pushes = 0
+        for x in head:
+            if x.mnemonic != "push":
+                break
+            pushes += 1
+        frame = None
+        for k, x in enumerate(head):
+            if x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+                frame = int(x.op_str.split(", ")[1], 16)
+            elif x.mnemonic == "sub" and x.op_str == "rsp, rax" and k >= 2 and head[k - 2].op_str.startswith("eax, 0x"):
+                frame = int(head[k - 2].op_str.split(", ")[1], 16)
+            elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x"):
+                if frame is None:
+                    break
+                arg6 = 0x30 + frame + 8 * pushes - int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+                disp = re.compile(r"\[rbp \+ (0x[0-9a-f]+)\]")
+                for y in img.disasm(b, e):
+                    m = disp.search(y.op_str)
+                    if m and int(m.group(1), 16) >= arg6:
+                        raise Refused(f"gif_picker_new reads a 6th argument at {y.address:#x}")
+                break
+        else:
+            raise Refused("gif_picker_new: no rbp frame")
+        if frame is None:
+            raise Refused("gif_picker_new: no rbp frame")
+
+        store = re.compile(r"byte ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], 4")
+        found = []
+        for c in sites:
+            f = img.func_of(c)[0]
+            ins = [x for x in img.disasm(max(f, c - 0x100), c + 5) if x.address <= c]
+            if not ins or ins[-1].address != c or not any(x.op_str == "r8b, 1" for x in ins[-6:-1]):
+                continue
+            k = next((i for i in range(len(ins) - 1, -1, -1)
+                      if ins[i].mnemonic == "mov" and store.fullmatch(ins[i].op_str)), None)
+            if k is None:
+                raise Refused(f"gif picker: the favourites load at {c:#x} sets no view")
+            reg, view = store.fullmatch(ins[k].op_str).groups()
+            view = int(view, 16)
+            nxt = [i for i in range(k + 1, len(ins))
+                   if ins[i].op_str == f"byte ptr [{reg} + {view + 1:#x}], al"]
+            if len(nxt) != 1 or ins[nxt[0] - 1].op_str != "al, 1":
+                raise Refused(f"gif picker: the favourites view at {ins[k].address:#x} is not followed by 1")
+            found.append((ins[k].address, view))
+        if len(found) != 1:
+            raise Refused(f"gif picker: {len(found)} favourites tile handlers")
+        at, view = found[0]
+        if not 0x100 <= view <= 0x2000:
+            raise Refused(f"gif picker: view offset {view:#x}")
+    except (ValueError, StopIteration, IndexError) as ex:
+        raise Refused(f"gif picker: unexpected code ({ex})")
+    cache["map"] = {"new": new, "view_store": at, "view": view}
+    return cache["map"]
+
+
 def _char_count_host_callers(img, path=None):
     """Functions calling one of the composer's "char-count-host" element builders (with a panic
     Location in `path`, if given)."""
@@ -5054,6 +5159,10 @@ SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "di
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
+# BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
+# the view's offset from it).
+SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
+SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
