@@ -242,16 +242,16 @@ impl<'a> Scan<'a> {
     /// `_lx_scan(img, pattern, max_size, max_into)`: functions containing a match of the byte regex
     /// `pattern` in .text, {function start: [match rvas]}; matches outside functions, in functions
     /// larger than max_size, or more than max_into bytes into them are left out. `pattern` uses
-    /// Rust regex syntax (see `bre`).
+    /// Rust regex syntax (see `bre`), and is found with `find_bytes`.
     pub fn lx_scan(&self, pattern: &str, max_size: Option<u64>, max_into: Option<u64>) -> BTreeMap<u64, Vec<u64>> {
         let d = self.img.text_bytes();
         let t0 = self.img.text.0;
         let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let t = std::time::Instant::now();
-        let ms: Vec<usize> = bre(pattern).find_iter(d).map(|m| m.start()).collect();
+        let ms = find_bytes(self.img.pool(), pattern, d);
         let t_re = t.elapsed().as_secs_f64();
         let n = ms.len();
-        for start in ms {
+        for (start, _) in ms {
             let rva0 = start;
             let rva = t0 + rva0 as u64;
             let Some((b, e)) = self.lx_fn(rva) else { continue };
@@ -457,7 +457,12 @@ pub static SCAN_STATS: Mutex<Vec<(String, f64, f64, usize)>> = Mutex::new(Vec::n
 /// depend on the order items run in (a loop's tally or `?` stays in the caller, over the results
 /// in order).
 pub fn par_map<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    crate::image::sweep_by(pool, items.len(), 16, |r| items[r].iter().map(&f).collect())
+    par_map_by(pool, items, 16, f)
+}
+
+/// `par_map` with at least `min` items per thread, for fewer items that each cost more.
+pub fn par_map_by<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], min: usize, f: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    crate::image::sweep_by(pool, items.len(), min, |r| items[r].iter().map(&f).collect())
 }
 
 /// A compiled byte regex, Rust syntax, in `(?s-u)` mode (phxpatch: `re.finditer(rb"...", d, re.S)`):
@@ -466,6 +471,17 @@ pub fn par_map<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], f: impl
 pub fn bre(pattern: &str) -> regex::bytes::Regex {
     static M: OnceLock<Mutex<HashMap<String, regex::bytes::Regex>>> = OnceLock::new();
     cache(&M, pattern, || regex::bytes::Regex::new(&format!("(?s-u){pattern}")).unwrap_or_else(|e| panic!("bad byte regex {pattern:?}: {e}")))
+}
+
+/// Every match of the byte regex `pattern` (`bre`'s syntax) in `hay` as (start, end): exactly
+/// `bre(pattern).find_iter(hay)`, found with crate::pat when it takes the pattern (on the pool's
+/// threads, much faster on patterns that start with common bytes).
+pub fn find_bytes(pool: &crate::image::Pool, pattern: &str, hay: &[u8]) -> Vec<(usize, usize)> {
+    static M: OnceLock<Mutex<HashMap<String, Option<Arc<crate::pat::Pat>>>>> = OnceLock::new();
+    match cache(&M, pattern, || crate::pat::Pat::parse(pattern).map(Arc::new)) {
+        Some(p) => p.find(pool, hay),
+        None => bre(pattern).find_iter(hay).map(|m| (m.start(), m.end())).collect(),
+    }
 }
 
 /// `re.escape(raw)` for a byte regex: every byte as `\xHH`.

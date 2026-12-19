@@ -3,3 +3,4 @@
 pub mod dis;
 pub mod finders;
 pub mod image;
+pub mod pat;

@@ -116,15 +116,39 @@ pub fn sweep<T: Send>(pool: &Pool, n: usize, f: impl Fn(std::ops::Range<usize>) 
     sweep_by(pool, n, 1 << 20, f)
 }
 
-/// `sweep`, with at least `min` items per thread (fewer items, fewer threads). The calling thread
-/// takes the first range; the others go to the pool's spare threads, if any.
+/// `sweep`, with at least `min` items per piece (fewer items, fewer pieces). The range is cut into
+/// up to 4 pieces per thread, taken one at a time: the calling thread works through them, and
+/// before each it asks the pool for a spare thread, which then takes pieces too. So a thread that
+/// comes free mid-sweep (its chain ended, or it waits for this sweep's index: `Pool::once`) joins
+/// in, where a sweep that only asked when it started would run on alone.
 pub fn sweep_by<T: Send>(pool: &Pool, n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let lease = pool.lease(piece_count(n, min, pool.threads()) - 1);
-    let ps = pieces(n, min, 1 + lease.len());
-    if ps.len() == 1 { return f(0..n); }
-    let f = &f;
-    let parts: Vec<Vec<T>> = run_all(ps.into_iter().map(|r| move || f(r)).collect());
-    drop(lease);
+    let ps = pieces(n, min, 4 * pool.threads());
+    if ps.len() == 1 || pool.threads() == 1 { return f(0..n); }
+    let slots: Vec<std::sync::Mutex<Option<Vec<T>>>> = ps.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let take = || {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= ps.len() { return false; }
+        let v = f(ps[i].clone());
+        *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+        true
+    };
+    std::thread::scope(|sc| {
+        let mut helpers = Vec::new();
+        loop {
+            // a helper only while two pieces or more are left (one is the caller's next)
+            if ps.len().saturating_sub(next.load(Ordering::Relaxed)) >= 2 {
+                let lease = pool.lease(1);
+                if !lease.is_empty() {
+                    let take = &take;
+                    helpers.push(sc.spawn(move || { let _lease = lease; while take() {} }));
+                }
+            }
+            if !take() { break; }
+        }
+        for h in helpers { h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)); }
+    });
+    let parts: Vec<Vec<T>> = slots.into_iter().map(|s| s.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every piece ran")).collect();
     let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
     for p in parts { out.extend(p); }
     out
