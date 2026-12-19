@@ -165,7 +165,11 @@ stays). On Linux a switch undoes the old mode's extras only after `linux.py --in
 every install passes the mode's desktop id (`com.discord.libdiscord` or `none`), so a switch that
 failed halfway is put right by running the installer again. A line of `installer-undo` that cannot be
 undone (an error, not "Discord rewrote it") stays in the file, and its backup stays in `backup/`, also
-with `--purge`; the lines that worked are removed. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+with `--purge`; the lines that worked are removed. `install.sh` and `linux.py` undo by the same
+rules. A `remove` line deletes a file that still contains its marker, or a link whose own text
+contains it (dangling or not). A link to a file with the marker stays: the installer writes files,
+never such a link, so someone else made it. A `restore` line moves the backup back only when nothing
+is at the target, and a link there (dangling or not) counts as something. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no

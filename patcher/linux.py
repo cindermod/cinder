@@ -688,8 +688,12 @@ def discord_running(phoenix):
 
 def undo_installer_extras(root):
     """Works through <root>/installer-undo (written by install/install.sh), last line first:
-      remove<TAB>path<TAB>marker     delete path if it still contains marker (so it is still ours)
+      remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker, or a
+                                     link whose own text does (a link to a file with the marker is
+                                     not the installer's, which writes files: it stays)
       restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now
+                                     (a link counts, dangling or not)
+    install.sh undo_extras follows the same rules.
     A line that fails stays in the file (the rest go), so its backup is not lost with the list;
     returns those lines."""
     path = os.path.join(root, "installer-undo")
@@ -703,9 +707,10 @@ def undo_installer_extras(root):
         try:
             if parts[0] == "remove" and len(parts) == 3:
                 target, marker = parts[1], parts[2]
-                if os.path.islink(target) and marker in os.readlink(target):
-                    os.remove(target)
-                    log(f"removed {target}")
+                if os.path.islink(target):
+                    if marker in os.readlink(target):
+                        os.remove(target)
+                        log(f"removed {target}")
                 elif os.path.isfile(target) and marker in open(target, errors="replace").read():
                     os.remove(target)
                     log(f"removed {target}")

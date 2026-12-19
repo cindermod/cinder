@@ -118,6 +118,40 @@ def test_undo_keeps_what_it_could_not_undo():
         assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"]
         assert os.path.isfile(backup)
 
+
+def test_undo_links():
+    """The same cases as install/tests/run_sh.sh (linux-real-undo-links): a link whose own text
+    carries the marker is the installer's and goes (also dangling); a link to a file with the
+    marker is not (the installer writes files, never such a link) and stays, as does a file
+    without it. A restore treats a link, dangling or not, as there."""
+    with temp_home() as h:
+        b = os.path.join(h.home, "bin")
+        backup = os.path.join(h.root, "backup")
+        os.makedirs(b)
+        os.makedirs(backup)
+        write(os.path.join(h.home, "ours-file"), "# cinder-install\n")
+        os.symlink(os.path.join(h.home, "gone", "cinder-install-wrapper"), os.path.join(b, "ours-link"))
+        write(os.path.join(h.home, "their-copy"), "# cinder-install\n")
+        os.symlink(os.path.join(h.home, "their-copy"), os.path.join(b, "their-link"))
+        write(os.path.join(b, "their-file"), "# the user own\n")
+        os.symlink(os.path.join(h.home, "gone", "original"), os.path.join(backup, "dangling"))
+        os.symlink(os.path.join(h.home, "gone", "theirs"), os.path.join(b, "taken"))
+        write(os.path.join(backup, "taken"), "x\n")
+        lines = [f"remove\t{os.path.join(h.home, f)}\tcinder-install"
+                 for f in ("ours-file", "bin/ours-link", "bin/their-link", "bin/their-file")]
+        lines += [f"restore\t{os.path.join(backup, 'dangling')}\t{os.path.join(b, 'restored')}",
+                  f"restore\t{os.path.join(backup, 'taken')}\t{os.path.join(b, 'taken')}"]
+        write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert linux.undo_installer_extras(h.root) == []
+        assert not os.path.lexists(os.path.join(h.home, "ours-file"))
+        assert not os.path.lexists(os.path.join(b, "ours-link"))
+        assert os.path.islink(os.path.join(b, "their-link"))
+        assert os.path.isfile(os.path.join(b, "their-file"))
+        assert os.readlink(os.path.join(b, "restored")) == os.path.join(h.home, "gone", "original")
+        assert os.readlink(os.path.join(b, "taken")) == os.path.join(h.home, "gone", "theirs")
+
+
 def run_main(*argv):
     """linux.main() with these arguments; an exec is caught and returned as ("exec", file, args, env)."""
     saved_argv, saved_exec = sys.argv, os.execvpe

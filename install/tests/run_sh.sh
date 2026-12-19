@@ -192,6 +192,37 @@ if [ "$(uname -s)" = Linux ]; then
    else printf 'FAIL  %-26s installer-undo or its backup lost, see %s\n' linux-real-undo "$out/linux-real-undo.sh.txt"; fail=$((fail + 1)); fi
 fi
 
+# The undo rules for links, the same cases as patcher/tests/test_linux_install.py
+# (test_undo_links): a link whose own text carries the marker is the installer's and goes (also
+# dangling); a link to a file with the marker is not (the installer writes files, never such a
+# link) and stays, as does a file without it. A restore treats a link, dangling or not, as there.
+if [ "$(uname -s)" = Linux ]; then
+   lh="$out/home-real-undo-links"; ld="$lh/.local/share/cinder"
+   rm -rf "$lh"; mkdir -p "$lh/bin" "$ld/app/patcher" "$ld/backup"
+   printf 'version=0.8.1+old\nmode=replace\n' >"$ld/install.conf"
+   : >"$ld/app/patcher/linux.py"
+   printf '# cinder-install\n' >"$lh/ours-file"
+   ln -s "$lh/gone/cinder-install-wrapper" "$lh/bin/ours-link"
+   printf '# cinder-install\n' >"$lh/their-copy"; ln -s "$lh/their-copy" "$lh/bin/their-link"
+   printf '# the user own\n' >"$lh/bin/their-file"
+   ln -s "$lh/gone/original" "$ld/backup/dangling"
+   ln -s "$lh/gone/theirs" "$lh/bin/taken"; printf 'x\n' >"$ld/backup/taken"
+   {
+      for f in ours-file bin/ours-link bin/their-link bin/their-file; do printf 'remove\t%s\tcinder-install\n' "$lh/$f"; done
+      printf 'restore\t%s\t%s\n' "$ld/backup/dangling" "$lh/bin/restored" "$ld/backup/taken" "$lh/bin/taken"
+   } >"$ld/installer-undo"
+   env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$lh" CINDER_TEST_HOME="$lh" sh "$script" --uninstall --yes >"$out/linux-real-undo-links.sh.txt" 2>&1
+   ul_bad=
+   [ -e "$lh/ours-file" ] && ul_bad="$ul_bad ours-file"
+   [ -L "$lh/bin/ours-link" ] && ul_bad="$ul_bad ours-link"
+   [ -L "$lh/bin/their-link" ] || ul_bad="$ul_bad their-link"
+   [ -f "$lh/bin/their-file" ] || ul_bad="$ul_bad their-file"
+   [ "$(readlink "$lh/bin/restored" 2>/dev/null)" = "$lh/gone/original" ] || ul_bad="$ul_bad restored"
+   [ "$(readlink "$lh/bin/taken" 2>/dev/null)" = "$lh/gone/theirs" ] || ul_bad="$ul_bad taken"
+   if [ -z "$ul_bad" ]; then printf 'ok    %-26s links undone by the same rules as linux.py\n' linux-real-undo-links
+   else printf 'FAIL  %-26s wrong:%s, see %s\n' linux-real-undo-links "$ul_bad" "$out/linux-real-undo-links.sh.txt"; fail=$((fail + 1)); fi
+fi
+
 # install_phoenix for real (Linux; the script's functions, sourced): Discord's package is unpacked
 # next to its target, so the swap is a rename on one filesystem, not a copy out of the temp folder.
 if [ "$(uname -s)" = Linux ]; then

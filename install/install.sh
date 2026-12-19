@@ -1649,8 +1649,8 @@ linux_mode() {
    undo=$state_dir/installer-undo
    if [ "$mode" = replace ]; then
       cmd=$bindir/discord
-      if [ -e "$cmd" ] || [ -L "$cmd" ]; then
-         if grep -q 'cinder-install' "$cmd" 2>/dev/null; then :
+      if there "$cmd"; then
+         if ours "$cmd" cinder-install; then :
          else
             act mkdir -p "$state_dir/backup/bin"
             act mv "$cmd" "$state_dir/backup/bin/discord"
@@ -1691,8 +1691,21 @@ add_undo() {
    grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null || printf '%s\n' "$1" >>"$state_dir/installer-undo"
 }
 
-# Same rules as linux.py's undo_installer_extras, last line first. A line that fails stays in the
-# list (its backup with it: linux.py --uninstall keeps backup/ then); the rest go.
+# ours PATH MARKER: PATH is the installer's: a file that contains MARKER, or a link whose own text
+# does. A link to a file with the marker is not (the installer writes files, never such a link).
+ours() {
+   if [ -L "$1" ]; then
+      case $(readlink "$1" 2>/dev/null) in *"$2"*) return 0 ;; *) return 1 ;; esac
+   fi
+   [ -f "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
+}
+
+# there PATH: something is at PATH, a link too (dangling or not).
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+
+# Same rules as linux.py's undo_installer_extras, last line first: remove what is still ours (see
+# ours), restore a backup unless something is there now. A line that fails stays in the list (its
+# backup with it: linux.py --uninstall keeps backup/ then); the rest go.
 undo_extras() {
    undo=$state_dir/installer-undo
    [ -f "$undo" ] || return 0
@@ -1701,8 +1714,8 @@ undo_extras() {
    sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
       ue_rc=0
       case $what in
-         remove) if [ -f "$a" ] && grep -q "$b" "$a" 2>/dev/null; then act rm -f "$a" || ue_rc=1; fi ;;
-         restore) if [ -e "$a" ] && [ ! -e "$b" ]; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
+         remove) if ours "$a" "$b"; then act rm -f "$a" || ue_rc=1; fi ;;
+         restore) if there "$a" && ! there "$b"; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
       esac
       [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
    done
