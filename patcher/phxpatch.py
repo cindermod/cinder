@@ -4400,9 +4400,10 @@ def _typing_dots(img):
     before `test eax, eax; sete al; and al, byte ptr [props]`; the three dots pulse only while it
     answers running (1), and are drawn still otherwise. The driver's own no-animation exit drops
     the id and answers 0 without scheduling a frame; it is taken when the spec's Duration at +0
-    (secs u64, nanos u32 at +8) is zero and the Option<Duration> at +0x10 is None (nanos at +0x18
-    holding the niche 1_000_000_000). Checked here, since the plugin hands the dots' call such a
-    spec (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
+    (secs u64, nanos u32 at +8) is zero, or when the three-state value at +0x10 (a Duration, or one
+    of two states without data niched into its nanos at +0x18 as 1_000_000_000 and 1_000_000_001)
+    is in its first state. Checked here, since the plugin hands the dots' call a copy of its spec
+    with both set (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
     the driver and the return address of the render's call to it."""
     cache = img.__dict__.setdefault("_typing_dots", {})
     if "v" in cache:
@@ -4423,13 +4424,34 @@ def _typing_dots(img):
         call = next((j for j in range(k - 3, max(0, k - 8), -1) if ins[j].mnemonic == "call"), None)
         if call is None or not ins[call].op_str.startswith("0x"):
             continue
-        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size))
+        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size, call))
     if len(hits) != 1:
         raise PatchError(f"typing_dots: expected 1 `anim(); test eax, eax; sete al; and al, [props]`, found {len(hits)}")
-    anim, ret = hits[0]
+    anim, ret, call = hits[0]
+    _typing_dots_check_spec(ins, call)
     _typing_dots_check_anim(img, anim)
     cache["v"] = {"anim": anim, "anim_ret": ret}
     return cache["v"]
+
+
+def _typing_dots_check_spec(ins, call):
+    """The spec the render hands the driver is 0x50 bytes (the plugin copies that much): right
+    before the call, `lea rdx, [R + X]` and five 16-byte stores filling [R + X, R + X + 0x50)
+    (`movaps xmmword ptr [R + X + 0x10 * i], xmm`), the same on 2.0.101321 to 2.0.101989."""
+    import re
+    before = ins[max(0, call - 24):call]
+    lea = next((m for i in reversed(before) if i.mnemonic == "lea"
+                for m in [re.match(r"^rdx, \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\]$", i.op_str)] if m), None)
+    if lea is None:
+        raise PatchError("typing_dots: the spec is not `lea rdx, [r + X]` before the driver call")
+    base, at = lea.group(1), int(lea.group(2), 16)
+    stored = set()
+    for i in before:
+        m = re.match(r"^xmmword ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], xmm\d+$", i.op_str)
+        if i.mnemonic in ("movaps", "movups", "movdqa", "movdqu") and m and m.group(1) == base:
+            stored.add(int(m.group(2), 16) - at)
+    if not {0, 0x10, 0x20, 0x30, 0x40} <= stored or 0x50 in stored:
+        raise PatchError(f"typing_dots: the spec is not 0x50 bytes (stores at {sorted(hex(o) for o in stored)})")
 
 
 def _typing_dots_check_anim(img, anim):
@@ -4776,8 +4798,10 @@ def _win_redraw(img):
     token (`lea eax, [r - 0x401]; cmp eax, 0x13; ...; mov e?x, MASK; bt e?x, eax`):
     2.0.101321 and 2.0.101652 compare it inline (`cmp rdx, [rcx + T]`, rcx the window's RcBox);
     2.0.101989 hands the window (RcBox + 0x10) to a function that compares it first
-    (`cmp r9, [rcx + T]`) and has the jump table. The message is the one validated case that only
-    draws: `mov r8b, 1` (force) and a direct call. {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
+    (`cmp r9, [rcx + T]`) and has the jump table; the window is handed over with `add rcx, imm` or
+    `lea rcx, [rcx + imm]`. The message is the one validated case that only draws: before its first
+    branch, `mov r8b, 1` (force) and a direct call to the draw function, the one function the same
+    code calls both forced and unforced (`xor r8d, r8d`, the paint path). {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
     "ui_redraw_token": T from the RcBox (0x1ac8 on 2.0.101652, 0x1b20 on 2.0.101989)}."""
     cache = img.__dict__.setdefault("_win_redraw", {})
     if "v" not in cache:
@@ -4827,15 +4851,17 @@ def _win_redraw_find(img):
     if mask is None:
         raise PatchError("redraw: no validated-message mask")
     token = cases = None
-    base = 0
+    base, owner = 0, ins
     for j in range(k + 1, min(len(ins), k + 12)):
         x = ins[j]
         m = tok.match(x.op_str)
         if x.mnemonic == "cmp" and m:                                   # checked inline
             token, cases = int(m.group(1), 16), table(ins, j)
             break
-        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str)
-        if x.mnemonic == "add" and a:
+        # the window handed to the callee: `add rcx, imm` or `lea rcx, [rcx + imm]`
+        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "add" else \
+            re.match(r"^rcx, \[rcx \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "lea" else None
+        if a:
             base = int(a.group(1), 16)
         if x.mnemonic == "call" and x.op_str.startswith("0x"):         # checked in a callee
             h = img.disasm(*img.func_of(int(x.op_str, 16)))
@@ -4844,19 +4870,48 @@ def _win_redraw_find(img):
                 if y.mnemonic == "cmp" and m and y.op_str.startswith("r9, "):
                     hk = dispatch(h, i)
                     if hk is not None:
-                        token, cases = base + int(m.group(1), 16), table(h, hk)
+                        token, cases, owner = base + int(m.group(1), 16), table(h, hk), h
                     break
             break
     if token is None or not cases:
         raise PatchError("redraw: no window token check before the message cases")
+    # The draw function: the one function the cases' function calls both forced (`mov r8b, 1`) and
+    # unforced (`xor r8d, r8d`, the paint path), r8 set within the 4 instructions before the call
+    # and after any earlier call or branch; the force-draw case must call that one.
+    def r8_at(i):
+        for y in reversed(owner[max(0, i - 4):i]):
+            if y.mnemonic == "call" or y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                return None
+            if re.match(r"^r8[bdw]?, ", y.op_str):
+                return (y.mnemonic, y.op_str)
+        return None
+
+    plain, forced_calls = set(), set()
+    for i, x in enumerate(owner):
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            r8 = r8_at(i)
+            if r8 == ("xor", "r8d, r8d"):
+                plain.add(int(x.op_str, 16))
+            elif r8 == ("mov", "r8b, 1"):
+                forced_calls.add(int(x.op_str, 16))
+    draw = _one(plain & forced_calls, "redraw: draw function (called forced and unforced)")
     draws = []
     for msg, at in cases.items():
         if not mask >> (msg - 0x401) & 1:
             continue
-        head = img.disasm(at, at + 0x20)[:5]
-        if any(y.mnemonic == "mov" and y.op_str == "r8b, 1" for y in head) and \
-                any(y.mnemonic == "call" and y.op_str.startswith("0x") for y in head):
-            draws.append(msg)
+        head = []
+        for y in img.disasm(at, at + 0x20)[:5]:
+            if y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                break
+            head.append(y)
+        forced = False
+        for y in head:
+            if y.mnemonic == "mov" and y.op_str == "r8b, 1":
+                forced = True
+            elif y.mnemonic == "call":
+                if forced and y.op_str.startswith("0x") and int(y.op_str, 16) == draw:
+                    draws.append(msg)
+                break
     msg = _one(set(draws), "ui_redraw_msg (force-draw case)")
     if not 0x1000 <= token < 0x10000:
         raise PatchError(f"redraw: token offset {token:#x} out of range")
