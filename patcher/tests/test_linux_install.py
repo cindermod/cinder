@@ -152,6 +152,19 @@ def test_undo_links():
         assert os.readlink(os.path.join(b, "taken")) == os.path.join(h.home, "gone", "theirs")
 
 
+def test_choose_phoenix_among_several():
+    """The layouts of install/tests/make_fixtures.py several_phoenix, which run_sh.sh gives
+    install.sh find_phoenix: both pick the same install (the newest binary by whole seconds, ties
+    by path; before the search the installer's download folder and the last install)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(PATCHER), "install", "tests"))
+    import make_fixtures
+    for how in (None, "owned", "last"):
+        with temp_home() as h:
+            want = make_fixtures.several_phoenix(h.home, how)
+            got, _ = linux.choose_phoenix(None, h.root)
+            assert got == os.path.join(os.path.realpath(h.home), want), (how, got, want)
+
+
 def run_main(*argv):
     """linux.main() with these arguments; an exec is caught and returned as ("exec", file, args, env)."""
     saved_argv, saved_exec = sys.argv, os.execvpe

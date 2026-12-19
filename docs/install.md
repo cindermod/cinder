@@ -64,6 +64,22 @@ exists yet.
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
 
+Which Phoenix (Linux): `install.sh` and `linux.py` (which the launcher runs when the Phoenix it knows
+is gone) take the first of these that holds one:
+1. `--phoenix`;
+2. `$CINDER_PHOENIX`;
+3. the last install: `linux.json`'s `"phoenix"`, then `install.conf`'s. `install.sh` reads a
+   `linux.json` path only when JSON did not escape it (a quote, a backslash, not ASCII), so for
+   such a path it goes on to `install.conf`'s;
+4. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, else
+   `~/.local/opt/cinder-phoenix`);
+5. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
+   and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
+   on a tie the one whose real path sorts first bytewise.
+
+The tests run both sides on the same layouts: `make_fixtures.py several_phoenix`, used by `run_sh.sh`
+and `test_linux_install.py`.
+
 On Linux without a prebuilt bundle the script points at the source build (`install-linux.sh` in a
 clone). The architecture comes from the Phoenix binary when there is one (ELF `e_machine`, Mach-O via
 `file`, PE machine field), else `uname -m` / `PROCESSOR_ARCHITECTURE` (`PROCESSOR_ARCHITEW6432` under

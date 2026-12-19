@@ -36,9 +36,10 @@ execs Discord right away when nothing changed. After a Discord update it scans t
 (phxpatch; a couple of minutes, with a notification) and caches the result per binary hash.
 
 PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or any executable in
-it. Without it: $CINDER_PHOENIX, then the install chosen last time, then a search of the usual
-places (~/Applications, ~/.local/share, ~/.local/opt, ~/opt, /opt, ~/Downloads, ~). When the chosen
-install is gone (moved or replaced), the launcher finds it again and rewrites itself.
+it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the folder install.sh
+downloads Phoenix to, then a search of the usual places (~/Applications, ~/.local/share, ~/.local/opt,
+~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
+chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
 import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 
@@ -151,33 +152,49 @@ def phoenix_binary(path):
 
 
 def find_phoenix():
-    """Phoenix installs in the usual places (two levels deep), newest first."""
+    """Phoenix installs in the usual places (two levels deep), newest first: by the binary's mtime
+    in whole seconds, ties by path (bytewise), each once (by its real path). install.sh
+    linux_phoenix_search orders them the same way."""
     home = os.path.expanduser("~")
     bases = [os.path.join(home, d) for d in ("Applications", ".local/share", ".local/opt", "opt", "Downloads")]
     bases += ["/opt", home]
-    found = set()
+    found = {}
     for b in bases:
         for pkg in glob.glob(os.path.join(glob.escape(b), "*", "discord-packaging.json")) + \
                    glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json")):
             exe = phoenix_binary(os.path.dirname(pkg))
-            if exe:
-                found.add(exe)
-    return sorted(found, key=lambda p: os.path.getmtime(p), reverse=True)
+            if exe and exe not in found:
+                try:
+                    found[exe] = int(os.stat(exe).st_mtime)
+                except OSError:
+                    pass
+    return sorted(found, key=lambda p: (-found[p], p))
+
+
+def existing_phoenix(path):
+    """phoenix_binary of a path that exists, else None (install.sh linux_phoenix_binary too)."""
+    return phoenix_binary(path) if path and os.path.exists(os.path.expanduser(path)) else None
 
 
 def choose_phoenix(arg, root):
-    """(binary, how): --phoenix, $CINDER_PHOENIX, the last install (linux.json), then a search."""
+    """(binary, how), in the order install.sh find_phoenix takes too: --phoenix, $CINDER_PHOENIX, the
+    last install (linux.json, then the one-line installer's install.conf), the folder the one-line
+    installer downloads Phoenix to (install.conf phoenix_owned, else ~/.local/opt/cinder-phoenix),
+    then a search (find_phoenix: the newest)."""
     for cand, how in ((arg, "--phoenix"), (os.environ.get("CINDER_PHOENIX"), "$CINDER_PHOENIX")):
         if cand:
-            exe = phoenix_binary(cand)
+            exe = existing_phoenix(cand)
             if not exe:
                 sys.exit(f"cinder: no Phoenix executable in {cand} ({how})")
             return exe, how
-    last = load_conf(root).get("phoenix")
-    if last:
-        exe = phoenix_binary(last)
+    installer = install_conf(root)
+    for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
+        exe = existing_phoenix(last)
         if exe:
             return exe, "last install"
+    exe = existing_phoenix(installer.get("phoenix_owned") or os.path.expanduser("~/.local/opt/cinder-phoenix"))
+    if exe:
+        return exe, "the installer's download"
     found = find_phoenix()
     if not found:
         sys.exit("cinder: no Phoenix install found (looked in ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
@@ -782,16 +799,23 @@ def uninstall(root, purge, force):
     return 0
 
 
-def owned_phoenix(root):
-    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None."""
+def install_conf(root):
+    """install.sh's install.conf (key=value lines; the last of a key counts, as its conf_get reads it)."""
+    conf = {}
     try:
-        for line in open(os.path.join(root, "install.conf")):
-            if line.startswith("phoenix_owned="):
-                d = line.rstrip("\n").partition("=")[2]
-                return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
+        for line in open(os.path.join(root, "install.conf"), errors="replace"):
+            k, sep, v = line.rstrip("\n").partition("=")
+            if sep:
+                conf[k] = v
     except OSError:
         pass
-    return None
+    return conf
+
+
+def owned_phoenix(root):
+    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None."""
+    d = install_conf(root).get("phoenix_owned")
+    return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
 def update(root):
@@ -990,7 +1014,7 @@ def main():
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime} (reinstall: install-linux.sh)")
     relocated = False
-    if conf and conf.get("phoenix") != phoenix and how == "search" and conf.get("python"):
+    if conf and conf.get("phoenix") != phoenix and how not in ("--phoenix", "$CINDER_PHOENIX") and conf.get("python"):
         log(f"Phoenix moved: now {phoenix}")
         conf["phoenix"] = phoenix
         save_conf(root, conf)
