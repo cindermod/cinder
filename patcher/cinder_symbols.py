@@ -270,6 +270,8 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
+        ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),

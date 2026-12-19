@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 32 · 🚧 0 · ⌛ 17 · ❌ 21 · 🏠 5 · 🚫 30 · ➖ 5
+✅ 77 · 🧩 9 · ⚠️ 33 · 🚧 0 · ⌛ 17 · ❌ 20 · 🏠 5 · 🚫 30 · ➖ 5
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -141,7 +141,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoProfileThemes | ✅ |  | Completely removes Nitro profile themes from everyone but yourself | Strips others' Nitro themes from profiles; not checked live yet |
 | NoReplyMention | ✅ |  | Disables reply pings by default | Decided as the reply is sent; Shift is never seen |
 | NormalizeMessageLinks | 🏠 | ⭐ | Rewrites ptb./canary. Discord message links to plain discord.com links | Equicord plugin; Phoenix already copies discord.com links |
-| NoServerEmojis | ❌ |  | Do not show server emojis in the autocomplete menu. | Triage: autocomplete UI |
+| NoServerEmojis | ⚠️ |  | Do not show server emojis in the autocomplete menu. | Server emoji left out of the `:` autocomplete (onlyUnicode / currentServer / all, as Vencord). Off on 2.0.101321 (its row drop is not found). Windows only. Not checked live yet |
 | NoSystemBadge | ⌛ |  | Disables the taskbar and system tray unread count badge. | Needs a hook on the taskbar/tray badge |
 | NoticesAPI | 🧩 | ⭐ | Fixes notices being automatically dismissed | `@api/Notices` in Phoenix's notice bar |
 | NotificationVolume | ⌛ |  | Save your ears and set a separate volume for notifications and in-app sounds | Needs control of Phoenix's sound volume |
