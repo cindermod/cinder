@@ -941,10 +941,9 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     if not entries:
         return []
     dirs = [os.path.normcase(os.path.abspath(d)).rstrip("\\/") + os.sep for d in stock_dirs if d]
-    st = load_state(state_path)
-    seen = st.setdefault("shortcuts", {})
+    seen = load_state(state_path).get("shortcuts")
     if not isinstance(seen, dict):
-        seen = st["shortcuts"] = {}
+        seen = {}
     done = []
     for path, backup in entries:
         now = sha(path)
@@ -967,7 +966,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
                 log.warning("watch: could not take %s back: %s", path, e)
                 continue
         seen[path] = now
-    save_state(st, state_path)
+    update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)   # under the state lock
     return done
 
 
