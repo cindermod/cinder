@@ -117,7 +117,10 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
             ...list.map((s, i) => `export * as m${i} from ${JSON.stringify(source(s, i))};`),
         ].join("\n"));
         await build({
-            entryPoints: [entry], bundle: true, format: "esm", outfile: out, jsx: "transform", jsxFactory: "__cinder.h",
+            // platform and mainFields as tools/build_plugins.mjs: an npm library (gifenc, ...) resolves to
+            // the same file in tests as in Cinder's build.
+            entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: "neutral", mainFields: ["module", "main"],
+            jsx: "transform", jsxFactory: "__cinder.h",
             jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
             nodePaths: [path.join(R, "tools", "node_modules")],
             plugins: [...plugins, {   // js/cinder/version.js is written by tools/embed_js.py at build time
