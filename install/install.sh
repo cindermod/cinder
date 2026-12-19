@@ -1547,6 +1547,7 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
    [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
    run_step "$s_rec" save_record
    end_plan
+   [ "$os" = linux ] && patch_source
    undo_note
    summary_install
 }
@@ -1799,6 +1800,18 @@ linux_install() {
    if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
    act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
    scan_replay
+}
+
+# How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
+# ($CINDER_MAP_URL, or the bundle's maps folder) when one matches the binary, else the local scan
+# (experimental). linux.py writes the line to runtime/patch-source.txt.
+patch_source() {
+   if [ -n "$dry_run" ]; then
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the bundle's maps folder} if it is signed and matches this Discord build, else the local scan (experimental)"
+      return 0
+   fi
+   [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
+   return 0
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on

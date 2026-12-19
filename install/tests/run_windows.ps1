@@ -37,11 +37,14 @@ $runs = [ordered]@{
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    # a patch map named in CINDER_MAP_URL: the log says it is used if it verifies, else the scan
+    'win-map'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
 }
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
+    'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
@@ -186,6 +189,7 @@ $logWant = [ordered]@{
     'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')
     'win-replace'     = @('"url_handler":', '"protocol_before":')
+    'win-map'         = @("would build with the patch map at $(Join-Path $Fixtures 'fixtures\patch-map.json') if it is signed and matches this Discord build, else with the local scan (experimental)")
     'win-no-decoder'  = @('with cinder', 'Cinder.exe --expand-brotli: ', 'would: create ')
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
     # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)

@@ -13,7 +13,7 @@ function, the fields, and what is missing. `build` reads the folder's build.json
 vp-symbols.json, which the patcher writes, with "signature": null. `sign` signs signing_bytes()
 (the map without "signature", as canonical JSON) with Ed25519: the private key is a base64 32-byte
 seed, from --key FILE or the CINDER_MAP_SIGNING_KEY environment variable. `verify-signature` checks
-it against --pubkey or tools/map_pubkey.py. Signing needs PyNaCl (tools/requirements-maps.txt);
+it against --pubkey or patcher/map_pubkey.py. Signing needs PyNaCl (tools/requirements-maps.txt);
 everything else is stdlib.
 
 `verify` checks a map against an installed build: each file must hash to its stock or its patched
@@ -30,20 +30,10 @@ import os
 import struct
 import sys
 
-FORMAT = 1
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+from mapapply import FORMAT, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, signing_bytes  # noqa: E402,F401
+
 STATUSES = ("supported", "experimental")
-
-
-# --- canonical JSON (what a signature covers)
-
-def canonical_json(obj):
-    """The bytes a signature covers: UTF-8 JSON with sorted keys and no whitespace."""
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def signing_bytes(m):
-    """canonical_json of a map without its "signature" field."""
-    return canonical_json({k: v for k, v in m.items() if k != "signature"})
 
 
 # --- executable sections
@@ -170,7 +160,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
 
     missing = sorted(w["patch"].split(":", 1)[1] for w in info.get("warnings", [])
                      if w.get("patch", "").startswith("symbol:"))
-    return {
+    m = {
         "format": FORMAT,
         "status": status,
         "discord": {"build": build, "platform": platform, "arch": arch, "channel": channel},
@@ -183,42 +173,12 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "checks": checks or {},
         "signature": None,
     }
-
-
-# --- apply (the reference for what a map's edits mean)
-
-def apply_file(stock, edits):
-    """The patched bytes of one file from its stock bytes and the map's edits for it, in this order:
-    strip_cert (cut the file at the certificate; the blob's hash must match), the byte edits (at their
-    file offsets; the old bytes must match), then append_section (zero-pad to its offset, write the
-    body, zero-pad to raw_size)."""
-    out = bytearray(stock)
-    for e in edits:
-        if e.get("kind") == "strip_cert":
-            off = _int(e["offset"])
-            if len(out) != e["file_size"] or hashlib.sha256(out[off:off + e["size"]]).hexdigest() != e["blob_sha256"]:
-                raise ValueError("strip_cert: the certificate isn't the one the map was made from")
-            del out[off:]
-    for e in edits:
-        if "kind" not in e:
-            off, old = _int(e["offset"]), bytes.fromhex(e["old"])
-            if out[off:off + len(old)] != old:
-                raise ValueError(f"{e['patch']}: bytes at {e['offset']} are not the expected old bytes")
-            out[off:off + len(old)] = bytes.fromhex(e["new"])
-    for e in edits:
-        if e.get("kind") == "append_section":
-            off, body = _int(e["offset"]), bytes.fromhex(e["body"])
-            if off < len(out):
-                raise ValueError(f"append_section {e['name']}: offset {e['offset']} is inside the file")
-            out += b"\0" * (off - len(out)) + body + b"\0" * (e["raw_size"] - len(body))
-        elif e.get("kind") not in (None, "strip_cert"):
-            raise ValueError(f"unknown edit kind {e['kind']!r}")
-    return bytes(out)
+    check_plain(m)        # the canonical JSON rule: ASCII keys and strings, ints, lists, objects, null
+    return m
 
 
 # --- signing (Ed25519, PyNaCl)
 
-SIG_PREFIX = "ed25519:"
 KEY_ENV = "CINDER_MAP_SIGNING_KEY"
 
 
@@ -254,20 +214,6 @@ def sign_map(m, seed):
 
 def public_key_of(seed):
     return base64.b64encode(bytes(_nacl().signing.SigningKey(seed).verify_key)).decode()
-
-
-def check_signature(m, pubkey_b64):
-    """True when the map's signature is valid for the base64 public key."""
-    nacl = _nacl()
-    sig = m.get("signature")
-    if not pubkey_b64 or not isinstance(sig, str) or not sig.startswith(SIG_PREFIX):
-        return False
-    try:
-        key = nacl.signing.VerifyKey(base64.b64decode(pubkey_b64, validate=True))
-        key.verify(signing_bytes(m), base64.b64decode(sig[len(SIG_PREFIX):], validate=True))
-        return True
-    except (nacl.exceptions.BadSignatureError, ValueError, TypeError):
-        return False
 
 
 # --- verify
@@ -347,7 +293,7 @@ def main(argv=None):
     sg.add_argument("-o", "--out", help="write here instead of over the map")
     vs = sub.add_parser("verify-signature", help="check a map's signature")
     vs.add_argument("map")
-    vs.add_argument("--pubkey", help="base64 public key (default: tools/map_pubkey.py)")
+    vs.add_argument("--pubkey", help="base64 public key (default: patcher/map_pubkey.py)")
     a = ap.parse_args(argv)
     if a.cmd == "sign":
         with open(a.map, encoding="utf-8") as f:
@@ -358,10 +304,9 @@ def main(argv=None):
     if a.cmd == "verify-signature":
         pub = a.pubkey
         if pub is None:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from map_pubkey import PUBLIC_KEY as pub
         if not pub:
-            print("no public key: tools/map_pubkey.py is empty and no --pubkey was given")
+            print("no public key: patcher/map_pubkey.py is empty and no --pubkey was given")
             return 2
         with open(a.map, encoding="utf-8") as f:
             ok = check_signature(json.load(f), pub)
