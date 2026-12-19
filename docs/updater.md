@@ -167,7 +167,7 @@ The order is fixed, and each step can fail without leaving the user without Disc
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
 4. **Patch**: the new launcher builds the current Discord. `update.py` builds into
    `phoenix-<ver>.partial` and swaps it in only when it is complete; with this change a failed
-   build no longer overwrites the good one (its record goes to `phoenix-<ver>.failed.json`).
+   build no longer overwrites the good one (its record goes to `phoenix-<ver>/build.failed.json`).
 5. **Confirm**: the build is usable (`check_build`). The next start of Discord is the second
    check: it must survive its first 90 seconds (crash detection, below).
 6. **Roll back** when 4 or 5 fails: `app.prev` back into place, its build is still there and
@@ -187,7 +187,7 @@ or the patcher):
 | cause | detected by | told how (Windows / Linux / macOS) |
 |---|---|---|
 | no Cinder release supports the build (paused) | the update gate | the gate's own window when it asks |
-| the patch or scan failed | `check_build` / `--scan-only` exit | window / notify-send / dialog, once per build |
+| the patch or scan failed (the patcher's own failed record for these inputs) | `check_build` / `--scan-only` exit | window / notify-send / dialog, once per build |
 | the runtime cannot load (Linux glibc) | `ldd` in the scan (#86) | notify-send |
 | **Discord with Cinder crashes at start twice in a row** | the launcher waits up to 90 s for the started process | window / notify-send / dialog |
 
@@ -195,11 +195,24 @@ or the patcher):
 lock, so another start is not held up). Exiting in that time with a crash status (Windows: an
 NTSTATUS such as `0xC0000005`, `0xC0000409`, or Rust's panic exit 101; Linux/macOS: killed by a
 signal) counts one crash for the key (build, Discord binary SHA-256, runtime SHA-256). Exit 0 is
-not a crash: a second Discord hands its link to the first one and exits. Still running after 90
-seconds counts as a good start and clears the count. Two crashes in a row and the next start goes
-to stock Discord and says: "Discord <ver> closed twice right after starting with Cinder, so it
-starts without Cinder. Cinder tries again when Discord or Cinder updates." The window offers
-"Try with Cinder anyway". The record lives in `launcher-state.json` (`crashes`, `failed`).
+not a crash: a second Discord hands its link to the first one and exits. A kill from outside
+(Windows: Task Manager / Stop-Process `0xFFFFFFFF`, Ctrl+C `0xC000013A`) is neither a crash nor a
+good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
+crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
+Discord or Cinder updates; No clears the count and starts Cinder again.
+
+**Failed builds.** Only a failure the patcher itself recorded (`build.json`, or
+`build.failed.json` next to a kept good build, with status failed and the current Discord,
+runtime, patcher and settings) is remembered, so the next start does not rescan for minutes to
+fail the same way. Files in use, an exception (out of memory, disk full, antivirus locks),
+missing dependencies or an unfinished run leave no record and are simply retried.
+
+**A way back.** While Discord falls back, each fallback start says "Discord started without
+Cinder: <why>" once a session (at most once a day), and there is a "Cinder (try again)" entry
+(Windows: Start Menu, `Cinder.exe --retry`) that forgets the failures and crashes and starts with
+Cinder; it goes away once Cinder runs again. The record lives in `launcher-state.json`
+(`crashes`, `failed`, `told`), written under a lock and atomically; a broken file is read as
+empty, never as a reason not to start Discord.
 
 **Entry points while falling back.** When Cinder itself starts stock Discord (paused build,
 fallback), stock re-registers `discord://` to itself. Cinder notes that it started stock
