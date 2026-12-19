@@ -6,6 +6,7 @@
 // --spawn` once when there is no socket, spd-say when there is still none, and a stalled speechd:
 // speak() never blocks and drops past 64 queued.
 // Run: runtime/test/linux_vcnarrator_test.sh (Linux only).
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -65,7 +66,8 @@ static std::vector<std::string> lines_of(const std::string& file) {
 }
 
 // ---- the fake speech-dispatcher: one connection at a time, every line received kept.
-enum Mode { OK, FAIL_SPEAK, STALL };
+// STALL: answers nothing; STALL_AFTER_TEXT: takes SPEAK and the text, never confirms it.
+enum Mode { OK, FAIL_SPEAK, STALL, STALL_AFTER_TEXT };
 struct Server {
     std::string path;
     std::atomic<Mode> mode{OK};
@@ -120,10 +122,12 @@ struct Server {
                 { std::lock_guard<std::mutex> lk(mu); got.push_back(line); }
                 if (mode == STALL) continue;
                 if (data) {
-                    if (line == ".") { data = false; spoken++; say("225-21\r\n225 OK MESSAGE QUEUED\r\n"); }
+                    if (line == ".") { data = false; spoken++; if (mode != STALL_AFTER_TEXT) say("225-21\r\n225 OK MESSAGE QUEUED\r\n"); }
                 } else if (line == "SPEAK") {
                     if (mode == FAIL_SPEAK) { say("401 ERR NOT ALLOWED\r\n"); }
                     else { data = true; say("230 OK RECEIVING DATA\r\n"); }
+                } else if (line == "CANCEL SELF") {
+                    say("210 OK CANCELED\r\n");
                 } else if (line.rfind("SET SELF ", 0) == 0) {
                     say("208 OK SET\r\n");
                 } else {
@@ -152,9 +156,28 @@ static std::string join(const std::vector<std::string>& v) {
     return s;
 }
 
-int main() {
+// A fresh process whose first speechd accepts the connection and never answers: it gives up after
+// one 2 s wait, without spawning another speechd (that used to cost ~63 s of silence).
+static int fresh_stall(const std::string& sock) {
+    Server srv;
+    srv.mode = STALL;
+    srv.start(sock);
+    auto t0 = std::chrono::steady_clock::now();
+    speak("hello");
+    bool gave_up = wait_for([] { return has_log("refused or did not answer"); }, 10000);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    check("fresh stall: gives up after one reply timeout (under 3 s)", gave_up && ms < 3000);
+    check("fresh stall: no speech-dispatcher spawned (one already answered the connect)", lines_of("speech-dispatcher.log").empty());
+    check("fresh stall: one connection", srv.connections == 1);
+    printf("\n%d/%d passed\n", n - bad, n);
+    fflush(stdout);
+    _exit(bad ? 1 : 0);
+}
+
+int main(int argc, char** argv) {
     std::string dir = getenv("FAKE_DIR");
     std::string sock = dir + "/speech-dispatcher/speechd.sock";
+    if (argc > 1 && std::string(argv[1]) == "fresh-stall") return fresh_stall(sock);
     Server srv;
     srv.start(sock);
 
@@ -162,8 +185,8 @@ int main() {
 
     check("speak queues and returns at once", speak("hello there"));
     wait_for([&] { return srv.spoken == 1; });
-    check("SSIP: client name, rate 0, volume 100, SPEAK, the text, the end",
-          join(srv.take()) == "SET SELF CLIENT_NAME user:cinder:vcnarrator|SET SELF RATE 0|SET SELF VOLUME 100|SPEAK|hello there|.");
+    check("SSIP: client name, message priority (queued, not cancelling), rate 0, volume 100, SPEAK, the text, the end",
+          join(srv.take()) == "SET SELF CLIENT_NAME user:cinder:vcnarrator|SET SELF PRIORITY message|SET SELF RATE 0|SET SELF VOLUME 100|SPEAK|hello there|.");
 
     speak("again");
     wait_for([&] { return srv.spoken == 2; });
@@ -171,8 +194,8 @@ int main() {
 
     speak(".\n.hidden\nline\r\nlast", 0.5, 2);
     wait_for([&] { return srv.spoken == 3; });
-    check("new rate (2x: 50) and volume (0.5: 0); lines starting with . escaped",
-          join(srv.take()) == "SET SELF RATE 50|SET SELF VOLUME 0|SPEAK|..|..hidden|line|last|.");
+    check("new rate (2x: 63, log3 as on Windows) and volume (0.5: 0); lines starting with . escaped",
+          join(srv.take()) == "SET SELF RATE 63|SET SELF VOLUME 0|SPEAK|..|..hidden|line|last|.");
 
     for (int i = 0; i < 5; i++) speak("n" + std::to_string(i));
     wait_for([&] { return srv.spoken == 8; });
@@ -193,6 +216,24 @@ int main() {
           srv.connections == 3 && join(srv.take()).find("SET SELF RATE 0|SET SELF VOLUME 100|SPEAK|back") != std::string::npos);
     check("nothing else logged", lines_of("vp.log").size() == 1);
 
+    // speechd took the text, then never confirmed it: not sent again (it would be said twice).
+    srv.mode = STALL_AFTER_TEXT;
+    int conns = srv.connections;
+    speak("only once");
+    wait_for([&] { return srv.connections > conns || srv.spoken == 10; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(2600));   // past the 2 s reply timeout
+    int copies = 0;
+    for (auto& l : srv.take()) copies += l == "only once";
+    check("accepted then no reply: the text sent once, no retry", copies == 1 && srv.connections == conns);
+    srv.mode = OK;
+    speak("then");
+    wait_for([&] { return srv.spoken == 11; });
+    srv.take();
+
+    // stop(): the queue dropped, speechd told to cancel ours.
+    helpers()["stop"](json::array());
+    check("stop: CANCEL SELF sent", wait_for([&] { for (auto& l : srv.take()) if (l == "CANCEL SELF") return true; return false; }));
+
     // No socket: `speech-dispatcher --spawn` once; the fake marks it, the test starts listening.
     srv.halt();
     std::thread([&] {
@@ -200,9 +241,15 @@ int main() {
         srv.start(sock);
     }).detach();
     int before = srv.spoken;
+    // A descriptor Phoenix left open without close-on-exec: the spawned speechd must not get it.
+    dup2(open("/dev/null", O_RDONLY), 77);
     speak("after spawn");
     check("no socket: speech-dispatcher --spawn, then the socket", wait_for([&] { return srv.spoken == before + 1; }, 6000));
-    check("spawned with --spawn", join(lines_of("speech-dispatcher.log")) == "--spawn");
+    bool leaked = false;
+    for (auto& l : lines_of("fds.log")) leaked |= l == "77";
+    check("the spawned speechd got none of Phoenix's other descriptors", !lines_of("fds.log").empty() && !leaked);
+    check("spawned (SPEECHD_CMD) with --spawn on the socket looked for",
+          join(lines_of("speech-dispatcher.log")) == "--spawn --communication-method unix_socket --socket-path " + sock);
 
     srv.halt();
     size_t spd = lines_of("spd-say.log").size();

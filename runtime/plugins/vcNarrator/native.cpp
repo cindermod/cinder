@@ -216,16 +216,25 @@ json speak(const json& args) {
     return true;
 }
 
+// The plugin stopped: SAPI drops what it is saying and what is queued.
+json stop(const json&) {
+    post([](ISpVoice* v) { if (v) v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr); });
+    return true;
+}
+
 #else   // Linux: speech-dispatcher
 
 // speech-dispatcher (what Chromium's speechSynthesis uses on Linux), over its SSIP socket: one
 // connection on the narrator thread, kept open, so an announcement costs a few lines on a socket
-// instead of a process. No socket: `speech-dispatcher --spawn` is started once (what spd-say's
-// autospawn does) and the socket tried again for a few seconds. Still none: that message goes
+// instead of a process, at "message" priority so announcements queue instead of cancelling each
+// other. No socket: speechd (SPEECHD_CMD, else speech-dispatcher) is started once with --spawn on
+// that socket (what spd-say's autospawn does) and the socket tried again for a few seconds; a
+// speechd that took the connection but didn't answer is not spawned over. Still none: that message goes
 // through spd-say (some distros set speechd up differently), and the socket is tried again on the
 // next one. A kept connection that fails gets one fresh one (speechd restarted). speechd reached
 // but refusing or not answering (2 s): the message is dropped (spd-say would wait on the same
-// speechd), logged once. The JS thread only queues: a stalled speechd fills the queue (64), and
+// speechd), logged once; once speechd has taken the text it is never sent again (no repeats).
+// stop() drops the queue and sends CANCEL SELF. The JS thread only queues: a stalled speechd fills the queue (64), and
 // what does not fit is dropped and logged once.
 constexpr size_t kMaxQueue = 64;
 constexpr int kTimeoutMs = 2000;
@@ -244,7 +253,15 @@ bool have(const char* prog) {
 }
 // Looked up once (a static's first use is thread-safe: the JS and narrator threads both ask).
 bool have_spd_say() { static const bool h = have("spd-say"); return h; }
-bool have_speechd() { static const bool h = have("speech-dispatcher"); return h; }
+// speech-dispatcher itself: SPEECHD_CMD (libspeechd's own variable: a path) or the one on PATH.
+const char* speechd_cmd() {
+    const char* c = std::getenv("SPEECHD_CMD");
+    return c && *c ? c : "speech-dispatcher";
+}
+bool have_speechd() {
+    static const bool h = std::strchr(speechd_cmd(), '/') ? access(speechd_cmd(), X_OK) == 0 : have(speechd_cmd());
+    return h;
+}
 
 // The SSIP socket: SPEECHD_ADDRESS "unix_socket:PATH" (speechd's own variable), else
 // $XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock. "" when speechd is not reached over a unix
@@ -259,7 +276,7 @@ std::string socket_path() {
     return run && *run ? std::string(run) + "/speech-dispatcher/speechd.sock" : "";
 }
 
-struct Job { std::string text; int rate, volume; };
+struct Job { std::string text; int rate, volume; bool cancel = false; };
 struct Queue {
     std::mutex mu;
     std::condition_variable cv;
@@ -329,7 +346,9 @@ bool try_connect(const std::string& path) {
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
     g_fd = fd;
-    if (command("SET SELF CLIENT_NAME user:cinder:vcnarrator")) return true;
+    // "message" priority: announcements queue behind each other, where speechd's default "text"
+    // would cancel the one being spoken (three joins at once: only the last heard).
+    if (command("SET SELF CLIENT_NAME user:cinder:vcnarrator") && command("SET SELF PRIORITY message")) return true;
     disconnect();
     return false;
 }
@@ -338,15 +357,18 @@ bool ensure_connected() {
     g_reached = false;
     if (g_fd >= 0) return true;
     std::string path = socket_path();
-    if (path.empty()) return false;
+    if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path)) return false;   // spd-say then
     if (try_connect(path)) return true;
-    if (g_spawned || !have_speechd()) return false;
+    // speechd is there but didn't answer: starting another one won't help (and would cost seconds).
+    if (g_reached || g_spawned || !have_speechd()) return false;
     g_spawned = true;   // once per run, as spd-say's autospawn
-    const char* argv[] = {"speech-dispatcher", "--spawn", nullptr};
+    // On the socket looked for (SPEECHD_ADDRESS may name another than speechd's default).
+    const char* argv[] = {speechd_cmd(), "--spawn", "--communication-method", "unix_socket", "--socket-path", path.c_str(), nullptr};
     if (!os_spawn(argv)) return false;
     for (int i = 0; i < 30; i++) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (try_connect(path)) return true;
+        if (g_reached) return false;   // it answered the connect but not the client name
     }
     return false;
 }
@@ -367,17 +389,19 @@ std::string ssip_data(const std::string& text) {
     return out + ".\r\n";
 }
 
-bool speak_once(const Job& j) {
-    bool ok = (j.rate == g_rate || command("SET SELF RATE " + std::to_string(j.rate))) &&
-              (j.volume == g_volume || command("SET SELF VOLUME " + std::to_string(j.volume))) &&
-              command("SPEAK", 2) && send_all(ssip_data(j.text)) && reply() / 100 == 2;
-    if (ok) {
+// SENT: SPEAK was accepted, so speechd has (or may have) the text even if what followed failed.
+enum Once { DONE, BEFORE, SENT };
+Once speak_once(const Job& j) {
+    bool ready = (j.rate == g_rate || command("SET SELF RATE " + std::to_string(j.rate))) &&
+                 (j.volume == g_volume || command("SET SELF VOLUME " + std::to_string(j.volume))) &&
+                 command("SPEAK", 2);
+    if (ready && send_all(ssip_data(j.text)) && reply() / 100 == 2) {
         g_rate = j.rate;
         g_volume = j.volume;
-        return true;
+        return DONE;
     }
     disconnect();
-    return false;
+    return ready ? SENT : BEFORE;
 }
 
 enum Result { SPOKEN, UNREACHABLE, FAILED };
@@ -386,10 +410,12 @@ Result connect_result() { return g_reached ? FAILED : UNREACHABLE; }
 Result speak_ssip(const Job& j) {
     bool kept = g_fd >= 0;   // a kept connection may be stale (speechd restarted): one fresh try
     if (!ensure_connected()) return connect_result();
-    if (speak_once(j)) return SPOKEN;
-    if (!kept) return FAILED;
+    Once r = speak_once(j);
+    if (r == DONE) return SPOKEN;
+    // Only a failure before speechd took the text is tried again: after, it would say it twice.
+    if (r == SENT || !kept) return FAILED;
     if (!ensure_connected()) return connect_result();
-    return speak_once(j) ? SPOKEN : FAILED;
+    return speak_once(j) == DONE ? SPOKEN : FAILED;
 }
 
 void speak_spd_say(const Job& j) {
@@ -407,6 +433,10 @@ void worker() {
             q().cv.wait(lk, [] { return !q().jobs.empty(); });
             j = std::move(q().jobs.front());
             q().jobs.pop_front();
+        }
+        if (j.cancel) {   // stop(): what speechd is saying or has queued from us goes too
+            if (g_fd >= 0 && !command("CANCEL SELF")) disconnect();
+            continue;
         }
         Result r = speak_ssip(j);
         if (r == UNREACHABLE) {
@@ -463,15 +493,29 @@ json speak(const json& args) {
     if (text.empty() || !have_speech()) return false;
     double factor = arg_num(args, 3, 1);
     // SSIP and spd-say: rate and volume -100..100, 0 normal.
-    int rate = factor > 0 ? std::clamp((int)std::lround(50 * std::log2(factor)), -100, 100) : 0;
+    // log3, as the Windows path and Chromium's tts: 3x is the fastest, 1/3 the slowest.
+    int rate = factor > 0 ? std::clamp((int)std::lround(100 * std::log(factor) / std::log(3.0)), -100, 100) : 0;
     int volume = std::clamp((int)std::lround(arg_num(args, 2, 1) * 200 - 100), -100, 100);
     return post({std::move(text), rate, volume});
+}
+
+// The plugin stopped: announcements still queued are dropped, and speechd cancels ours.
+json stop(const json&) {
+    std::lock_guard<std::mutex> lk(q().mu);
+    q().jobs.clear();
+    if (!q().started) return true;
+    Job c{};
+    c.cancel = true;
+    q().jobs.push_back(std::move(c));
+    q().cv.notify_one();
+    return true;
 }
 
 #endif
 
 static NativeHelper h_voices{"VcNarrator", "voices", voices, true};
 static NativeHelper h_speak{"VcNarrator", "speak", speak, true};
+static NativeHelper h_stop{"VcNarrator", "stop", stop, true};
 
 }   // namespace
 

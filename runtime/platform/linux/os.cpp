@@ -41,6 +41,11 @@ static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
     posix_spawn_file_actions_adddup2(&fa, in_fd >= 0 ? in_fd : devnull, 0);
     posix_spawn_file_actions_adddup2(&fa, out_fd >= 0 ? out_fd : devnull, 1);
     posix_spawn_file_actions_adddup2(&fa, devnull, 2);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+    // Phoenix's own descriptors that aren't close-on-exec stay out of the child (a spawned
+    // speech-dispatcher outlives Discord holding them otherwise). glibc 2.34; Phoenix needs 2.35.
+    posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#endif
     std::vector<char*> env = child_env();
     int rc = posix_spawnp(pid, argv[0], &fa, nullptr, (char* const*)argv, env.data());
     posix_spawn_file_actions_destroy(&fa);
