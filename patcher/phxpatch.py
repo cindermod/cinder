@@ -4822,17 +4822,21 @@ def sym_masked_link_download_warning(img):
     return _one(hits, "suspicious download check")
 
 
-def sym_masked_link_trusted(img):
+def _masked_link_trusted(img):
     """AlwaysTrust: the masked link store's trusted-domain check (web `isTrustedDomain`, which
     Vencord's AlwaysTrust makes answer true), trusted(ctx, url, url_len) -> bool in al: it takes the
-    MaskedLinkStore, makes the url's domain key and looks it up in the store's trusted set; it
-    records nothing. 0xf132af3 on 2.0.101321, 0x109ba8f2 on 2.0.101652, 0x1121867c on 2.0.101989.
-    Two callers: getOnClick, which asks it right after asking whether the link leaves Discord
-        call external; [nop]; mov r, eax; test al, al; je ..   ...   call trusted; [nop]; mov r, eax
-    and handleClick's own "trusted, or else the Leaving Discord dialog" (`test al, al; jne` past
-    the dialog). Found as the first call after that `external` test in getOnClick, checked for its
-    shape: a small function of three calls before `mov bl, al` and `mov eax, ebx`, with exactly
-    those two callers."""
+    MaskedLinkStore (the only caller of its getter besides the protocol check's), makes the url's
+    domain key and looks it up in the store's trusted set; it records nothing. 0xf132af3 on
+    2.0.101321, 0x109ba8f2 on 2.0.101652, 0x1121867c on 2.0.101989. Two callers:
+    - getOnClick, which asks it right after asking whether the link leaves Discord
+          call external; [nop]; mov r, eax; test al, al; je ..   ...   call trusted; [nop]; mov r, eax
+      (the return address after that call is masked_link_trusted_ret, the one caller to answer);
+    - the dialog's "trust this domain" (989 0x1121840b, from the confirm handler when its tick is
+      set): `call trusted; test al, al; jne done`, else it adds the domain to the trusted set. Its
+      answer must stay Phoenix's, or the domain is never saved.
+    Found as the first call after that `external` test in getOnClick, checked for its shape: a small
+    function of three calls before `mov bl, al` and `mov eax, ebx`, with exactly those two callers.
+    Returns {"fn", "ret"}."""
     goc = _get_on_click(img)
     b, e = img.func_of(goc)
     ins = list(img.disasm(b, e))
@@ -4844,7 +4848,7 @@ def sym_masked_link_trusted(img):
             k += 1
         return k + 1 if k < len(ops) and ops[k][0] == "mov" and ops[k][1].endswith(", eax") else None
 
-    hits = set()
+    hits = {}
     for k, (m, o) in enumerate(ops):
         if m != "call" or not o.startswith("0x"):
             continue
@@ -4856,8 +4860,12 @@ def sym_masked_link_trusted(img):
             continue
         fn = int(ops[t][1], 16)
         if _masked_link_trusted_shape(img, fn, goc):
-            hits.add(fn)
-    return _one(hits, "trusted link domain check")
+            hits[fn] = {"fn": fn, "ret": ins[t].address + ins[t].size}
+    return hits[_one(set(hits), "trusted link domain check")]
+
+
+def sym_masked_link_trusted(img):
+    return _masked_link_trusted(img)["fn"]
 
 
 def _masked_link_trusted_shape(img, fn, goc):
@@ -5520,6 +5528,7 @@ SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 SYMBOLS.append(("masked_link_trusted", sym_masked_link_trusted, "discord.exe"))
+SYMBOLS.append(("masked_link_trusted_ret", lambda img: _masked_link_trusted(img)["ret"], "discord.exe"))
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
 
 
