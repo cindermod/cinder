@@ -2,7 +2,7 @@
 
 Where Cinder (a Vencord-style mod for Discord's native "Phoenix" client) stands, plugin by plugin and part by part.
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
 
 ## Legend
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 75 · 🧩 9 · ⚠️ 26 · 🚧 0 · ⌛ 18 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
+✅ 75 · 🧩 9 · ⚠️ 27 · 🚧 0 · ⌛ 18 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 6
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -83,7 +83,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | DynamicImageModalAPI | 🚫 | ⭐ | Allows you to omit either width or height when opening an image modal | React modals |
 | EditUsers | ⌛ |  | Customize how users appear in your Discord client. | Parked: needs native hooks (avatars from URLs, role colour) |
 | Experiments | ✅ | ⭐ | Enable Access to Experiments & other dev-only features in Discord! | Unlocks Phoenix's DevTools sidebar (Ctrl+Shift+I) |
-| ExpressionManager | ✅ | ⭐ | Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers | Was ExpressionCloner. Clone emoji and stickers through Vencord's dialog (#48, checked live) |
+| ExpressionManager | ⚠️ | ⭐ | Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers | Was ExpressionCloner. Clone emoji and stickers through Vencord's dialog (#48, checked live); no sticker items in the picker, Remove From Recents or Edit |
 | F8Break | 🚫 |  | Pause the client when you press F8 with DevTools (+ breakpoints) open. | JS devtools only |
 | FakeNitro | ✅ | ⭐ | Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality | Ported |
 | FakeProfileThemes | ⚠️ |  | Allows profile theming by hiding the colors in your bio thanks to invisible 3y3 encoding | 3y3 themes shown on profiles; no editor section; not checked live |
