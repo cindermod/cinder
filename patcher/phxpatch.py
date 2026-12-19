@@ -4809,33 +4809,95 @@ def _get_on_click(img):
     return _one({b for b, _ in funcs_referencing(img, "getOnClick")}, "getOnClick")
 
 
+def _download_abi(img, fn):
+    """Whether fn is check(out, url, url_len) -> out, with None as -1 in out's first qword: it keeps
+    rcx in a register R early (`mov R, rcx`), writes `mov qword ptr [R], -1` on its None exits and
+    returns `mov rax, R`. True of the check on 2.0.101321, 2.0.101652 and 2.0.101989."""
+    import re
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and re.fullmatch(r"r\w+, rcx", i.op_str)]
+    if len(keep) != 1:
+        return False
+    r = keep[0]
+    ops = [(i.mnemonic, i.op_str) for i in ins]
+    return ("mov", f"qword ptr [{r}], 0xffffffffffffffff") in ops and ("mov", f"rax, {r}") in ops
+
+
 def sym_masked_link_download_warning(img):
     """AlwaysTrust: markup's suspicious_download check (web's, the one Vencord's AlwaysTrust makes
-    return null), check(out, url, url_len): writes Some(the warning) to *out for a link to a file
-    type that can run code (or a known file host's download), None (-1 in the first qword)
-    otherwise; every caller tests `cmp qword ptr [out], -1`. 0xaec3480 on 2.0.101321, 0xe2d5b80 on
-    2.0.101652, 0xe8325d0 on 2.0.101989. Found as the one function with a panic Location in
-    markup/src/suspicious_download.rs, that getOnClick calls."""
+    return null), check(out, url, url_len) -> out: writes Some(the warning, 24 bytes) to *out for a
+    link to a file type that can run code (or a known file host's download), None (-1 in the first
+    qword) otherwise. Its callers test that first qword for None, most with `cmp qword ptr [out], -1`
+    (2.0.101321's attachment classifier loads it, drops the Option, then compares the register).
+    0xaec3480 on 2.0.101321, 0xe2d5b80 on 2.0.101652, 0xe8325d0 on 2.0.101989. Found as the one
+    function with a panic Location in markup/src/suspicious_download.rs, that getOnClick calls, and
+    with that ABI (_download_abi)."""
     goc = _get_on_click(img)
     path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/markup/src\\suspicious_download.rs"
-    hits = {f for f in _location_funcs_any(img, path) if goc in _callers(img, f)}
+    hits = {f for f in _location_funcs_any(img, path) if goc in _callers(img, f) and _download_abi(img, f)}
     return _one(hits, "suspicious download check")
 
 
 def _download_call_ret(img, fn, dl):
-    """The return address of fn's one `call dl`, when the caller then tests the Option it got for
-    None within 8 instructions (`cmp qword ptr [..], -1`, or on 2.0.101321's attachment classifier
-    its first qword loaded into a register, the Option dropped, then `cmp reg, -1`); else None."""
+    """The return address of fn's one `call dl`, when its out pointer is set just before the call
+    (`lea rcx, [M]` or `mov rcx, R`) and that same out is tested for None within the next 8
+    instructions: `cmp qword ptr [out], -1`, or (2.0.101321's attachment classifier, whose compare is
+    the 7th) its first qword loaded through a pointer to out, the Option dropped, then `cmp reg, -1`.
+    Else None."""
+    import re
     b, e = img.func_of(fn)
     ins = list(img.disasm(b, e))
     sites = [k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == f"{dl:#x}"]
     if len(sites) != 1:
         return None
     k = sites[0]
-    after = [(i.mnemonic, i.op_str) for i in ins[k + 1:k + 9]]
-    if not any(m == "cmp" and o.endswith(", -1") for m, o in after):
+    out = None
+    for i in reversed(ins[max(0, k - 6):k]):
+        if i.mnemonic == "lea" and i.op_str.startswith("rcx, ["):
+            out = i.op_str[5:]
+            break
+        if i.mnemonic == "mov" and re.fullmatch(r"rcx, r\w+", i.op_str):
+            out = f"[{i.op_str[5:]}]"
+            break
+        if i.op_str.startswith("rcx") or i.mnemonic == "call":
+            return None
+    if out is None:
         return None
-    return ins[k].address + ins[k].size
+    mems, loaded = {out}, set()
+    for i in ins[k + 1:k + 9]:
+        m, o = i.mnemonic, i.op_str
+        if m == "cmp" and (o == f"qword ptr {out}, -1" or o.split(",")[0] in loaded) and o.endswith(", -1"):
+            return ins[k].address + ins[k].size
+        if m == "lea" and o.split(", ", 1)[1] == out:
+            mems.add(f"[{o.split(',')[0]}]")
+        elif m == "mov" and ", qword ptr [" in o and o.split(", qword ptr ", 1)[1] in mems:
+            loaded.add(o.split(",")[0])
+    return None
+
+
+def _masked_link_click_classify_ret(img):
+    """AlwaysTrust: the return address of the chat link click's call of getOnClick's one caller,
+    the link classifier (0x11218850 on 2.0.101989). The classifier has two callers: the chat link
+    click (chat/links.rs; 0x610ccc0 on 2.0.101989) and the link warning modal (deep_links.rs, the
+    one referencing "MALFORMED_LINK_BODY"; 0x8d2bae3), which asks getOnClick what to show for a
+    link another path hands it (the workspace's open-URL handler, and maybe Activities' requests).
+    The download hook answers getOnClick's call only when this address is two frames up, so a
+    link that reaches getOnClick through the modal keeps its warning. 0x6da6fe7 on 2.0.101321,
+    0x71e9344 on 2.0.101652, 0x610ce4b on 2.0.101989."""
+    goc = _get_on_click(img)
+    classify = _one(set(_callers(img, goc)), "getOnClick's caller")
+    b, e = img.func_of(classify)
+    if b != classify or e - b > 0x80:
+        raise PatchError("getOnClick's caller is not the small link classifier")
+    callers = set(_callers(img, classify))
+    if len(callers) != 2:
+        raise PatchError(f"the link classifier has {len(callers)} callers, expected 2")
+    modal = {f for f, _ in funcs_referencing(img, "MALFORMED_LINK_BODY")} & callers
+    click = _one(callers - {_one(modal, "link warning modal")}, "chat link click")
+    cb, ce = img.func_of(click)
+    sites = [i for i in img.disasm(cb, ce) if i.mnemonic == "call" and i.op_str == f"{classify:#x}"]
+    return _one({i.address + i.size for i in sites}, "chat link click's classify call")
 
 
 def _masked_link_download_ret_of(img, which):
@@ -4845,7 +4907,9 @@ def _masked_link_download_ret_of(img, which):
     answer: an embedded app opening an .exe link without a warning is a risk that Vencord parity is
     not worth.
     - "click": getOnClick's own call (0xf1258eb on 2.0.101321, 0x109ac24a on 2.0.101652,
-      0x10c2bd1a on 2.0.101989): chat links, embeds, link buttons and menus.
+      0x10c2bd1a on 2.0.101989): chat links, embeds, link buttons and menus. getOnClick is also
+      asked by the link warning modal, so the hook answers it only on the chat link click's stack
+      (_masked_link_click_classify_ret).
     - "attachment": the attachment link classifier's call (0xf1262d8 / 0x109acec2 / 0x10c2b79b),
       used by the attachment link's click and by markup's attachment link rule. The classifier is
       the one function that a function referencing "attachment link: URL refresh failed" calls
@@ -4869,6 +4933,10 @@ def _masked_link_download_ret_of(img, which):
                 if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
                     classifiers.add(t)
         fn = _one(classifiers, "attachment link classifier")
+        # Pinned to chat content: its callers are the attachment link's click and markup's
+        # attachment link rule (text.rs layout), nothing a link from elsewhere goes through.
+        if len(set(_callers(img, fn))) != 2:
+            raise PatchError("the attachment link classifier does not have exactly 2 callers")
     ret = _download_call_ret(img, fn, dl)
     if ret is None:
         raise PatchError(f"the {which} call of the suspicious download check is not in its expected shape")
@@ -4908,7 +4976,7 @@ def _masked_link_trusted(img):
         j = result(k)
         if j is None or j + 1 >= len(ops) or ops[j] != ("test", "al, al") or ops[j + 1][0] != "je":
             continue
-        t = next((n for n in range(j + 2, min(j + 16, len(ops))) if ops[n][0] == "call"), None)
+        t = next((n for n in range(j + 2, min(j + 8, len(ops))) if ops[n][0] == "call"), None)
         if t is None or not ops[t][1].startswith("0x") or result(t) is None:
             continue
         fn = int(ops[t][1], 16)
@@ -5585,6 +5653,7 @@ SYMBOLS.append(("masked_link_trusted_ret", lambda img: _masked_link_trusted(img)
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
 SYMBOLS.append(("masked_link_download_ret", lambda img: _masked_link_download_ret_of(img, "click"), "discord.exe"))
 SYMBOLS.append(("masked_link_download_attachment_ret", lambda img: _masked_link_download_ret_of(img, "attachment"), "discord.exe"))
+SYMBOLS.append(("masked_link_click_classify_ret", _masked_link_click_classify_ret, "discord.exe"))
 
 
 def _workspace_hooks(img):
