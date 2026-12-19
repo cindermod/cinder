@@ -4694,12 +4694,108 @@ def _win_element_id(img):
     return off
 
 
+def _win_redraw(img):
+    """How Cinder asks a GPUI window to draw again (native_page_request_redraw): GPUI's own
+    "force update window" message, posted with the window's validation token as wParam. The window
+    procedure takes WM_USER + 1..0x14 through a jump table, the ones in a bit mask only with the
+    token (`lea eax, [r - 0x401]; cmp eax, 0x13; ...; mov e?x, MASK; bt e?x, eax`):
+    2.0.101321 and 2.0.101652 compare it inline (`cmp rdx, [rcx + T]`, rcx the window's RcBox);
+    2.0.101989 hands the window (RcBox + 0x10) to a function that compares it first
+    (`cmp r9, [rcx + T]`) and has the jump table. The message is the one validated case that only
+    draws: `mov r8b, 1` (force) and a direct call. {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
+    "ui_redraw_token": T from the RcBox (0x1ac8 on 2.0.101652, 0x1b20 on 2.0.101989)}."""
+    cache = img.__dict__.setdefault("_win_redraw", {})
+    if "v" not in cache:
+        try:
+            cache["v"] = _win_redraw_find(img)
+        except PatchError as e:
+            cache["v"] = e
+    if isinstance(cache["v"], PatchError):
+        raise cache["v"]
+    return cache["v"]
+
+
+def _win_redraw_find(img):
+    import re
+    tok = re.compile(r"^r[a-z0-9]+, qword ptr \[rcx \+ (0x[0-9a-f]+)\]$")
+
+    def dispatch(ins, start):
+        """(index of the bt, mask) after `lea eax, [r - 0x401]; cmp eax, 0x13` at or after start."""
+        for k in range(start, len(ins) - 1):
+            x = ins[k]
+            if x.mnemonic == "lea" and re.match(r"^eax, \[r[a-z0-9]+ - 0x401\]$", x.op_str) and \
+                    any(y.mnemonic == "cmp" and y.op_str == "eax, 0x13" for y in ins[k + 1:k + 3]):
+                return k
+        return None
+
+    def table(ins, k):
+        for j in range(k, min(len(ins) - 1, k + 16)):
+            if ins[j].mnemonic == "lea" and ins[j + 1].mnemonic == "movsxd" and "rax*4" in ins[j + 1].op_str:
+                jt = rip_target(ins[j])
+                if jt is not None:
+                    off = img.rva_to_off(jt)
+                    return {0x401 + i: (jt + struct.unpack_from("<i", img.data, off + 4 * i)[0]) & 0xFFFFFFFF
+                            for i in range(0x14)}
+        return None
+
+    w = sym_ui_gpui_wndproc(img)
+    ins = img.disasm(*img.func_of(w))
+    k = dispatch(ins, 0)
+    if k is None:
+        raise PatchError("redraw: no WM_USER dispatch in the window procedure")
+    mask = None
+    for j in range(k, min(len(ins) - 1, k + 8)):
+        m = re.match(r"^(e[a-z]+), (0x[0-9a-f]+)$", ins[j].op_str)
+        if ins[j].mnemonic == "mov" and m and ins[j + 1].mnemonic == "bt" and ins[j + 1].op_str == f"{m.group(1)}, eax":
+            mask, k = int(m.group(2), 16), j + 1
+            break
+    if mask is None:
+        raise PatchError("redraw: no validated-message mask")
+    token = cases = None
+    base = 0
+    for j in range(k + 1, min(len(ins), k + 12)):
+        x = ins[j]
+        m = tok.match(x.op_str)
+        if x.mnemonic == "cmp" and m:                                   # checked inline
+            token, cases = int(m.group(1), 16), table(ins, j)
+            break
+        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str)
+        if x.mnemonic == "add" and a:
+            base = int(a.group(1), 16)
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):         # checked in a callee
+            h = img.disasm(*img.func_of(int(x.op_str, 16)))
+            for i, y in enumerate(h[:16]):
+                m = tok.match(y.op_str)
+                if y.mnemonic == "cmp" and m and y.op_str.startswith("r9, "):
+                    hk = dispatch(h, i)
+                    if hk is not None:
+                        token, cases = base + int(m.group(1), 16), table(h, hk)
+                    break
+            break
+    if token is None or not cases:
+        raise PatchError("redraw: no window token check before the message cases")
+    draws = []
+    for msg, at in cases.items():
+        if not mask >> (msg - 0x401) & 1:
+            continue
+        head = img.disasm(at, at + 0x20)[:5]
+        if any(y.mnemonic == "mov" and y.op_str == "r8b, 1" for y in head) and \
+                any(y.mnemonic == "call" and y.op_str.startswith("0x") for y in head):
+            draws.append(msg)
+    msg = _one(set(draws), "ui_redraw_msg (force-draw case)")
+    if not 0x1000 <= token < 0x10000:
+        raise PatchError(f"redraw: token offset {token:#x} out of range")
+    return {"ui_redraw_msg": msg, "ui_redraw_token": token}
+
+
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
 # Linux reads the same names from linux_fields.
 DERIVED_FIELDS.update(_win_widget_fields())
 DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
     "ui_element_id": _win_element_id,
+    "ui_redraw_msg": lambda img: _win_redraw(img)["ui_redraw_msg"],
+    "ui_redraw_token": lambda img: _win_redraw(img)["ui_redraw_token"],
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "listeners_mouse_move": _listener_mouse_move,
