@@ -457,8 +457,12 @@ u64 __fastcall finish_a_hook(ARGS20) {
 
 // ---- server menu (0x488-byte records, clicks by id)
 // A record's disabled flag ("Mark As Read" with nothing unread stores !unread there): +0x476 of
-// 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9).
-size_t guild_disabled_offset() { return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : 0; }
+// 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
+// 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
+// three such sites on 2.0.101652).
+size_t guild_disabled_offset() {
+    return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
+}
 std::mutex g_guild_mu;
 struct GuildAction { std::string plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run

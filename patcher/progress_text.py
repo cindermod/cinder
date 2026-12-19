@@ -59,6 +59,7 @@ DESCRIPTIONS = {
     "icon_names": "Discord's list of icons",
     # Message context menu
     "message_menu_item": "the message right-click menu",
+    "message_menu_entry_item": "the message right-click menu",
     "message_menu_next": "the message menu's item list",
     "message_menu_collect": "the message menu builder",
     # Settings

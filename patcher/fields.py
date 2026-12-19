@@ -183,6 +183,12 @@ def find(img, P, func, spec):
     return v
 
 
+# A function a field is read from, and the one that replaced it on a later build (same code around
+# the field): 2.0.101989's message menu builder takes its entry by reference but reads the
+# context as 2.0.101652's does.
+FUNC_ALIASES = {"message_menu_item": "message_menu_entry_item"}
+
+
 def fields(img, syms):
     """{name: value} for every field whose window is found; errors as (name, why)."""
     import phxpatch as P
@@ -192,7 +198,7 @@ def fields(img, syms):
         return {}, []
     out, errors = {}, []
     for name, spec in FIELDS.items():
-        s = syms.get(spec["func"])
+        s = syms.get(spec["func"]) or syms.get(FUNC_ALIASES.get(spec["func"], ""))
         if not s:
             errors.append((name, f"function {spec['func']} not found"))
             continue
