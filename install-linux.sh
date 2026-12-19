@@ -10,13 +10,14 @@ cd "$(dirname "$0")"
 
 say() { printf 'cinder: %s\n' "$*" >&2; }
 
-# Package names per package manager for: compiler, node, npm, python, venv, git: the names of
-# patcher/linux.py PKGS (patcher/tests/test_pkg_hints.py compares them; this script runs before any Python).
+# Package names per package manager for: compiler, node, npm, python, cargo (the scanner), git: the
+# names of patcher/linux.py PKGS (patcher/tests/test_pkg_hints.py compares them; this script runs before
+# any Python).
 pkgs_for() {
-    if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 python3-venv git"
-    elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed gcc nodejs npm python git"
-    elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install gcc-c++ nodejs npm python3 git"
-    elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install gcc-c++ nodejs npm python3 git"
+    if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 cargo git"
+    elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed gcc nodejs npm python rust git"
+    elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install gcc-c++ nodejs npm python3 cargo git"
+    elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install gcc-c++ nodejs npm python3 cargo git"
     else echo ""; fi
 }
 
@@ -29,9 +30,9 @@ command -v node >/dev/null 2>&1 || missing="$missing node"
 command -v npm >/dev/null 2>&1 || missing="$missing npm"
 command -v python3 >/dev/null 2>&1 || missing="$missing python3"
 command -v git >/dev/null 2>&1 || missing="$missing git"
+command -v cargo >/dev/null 2>&1 || missing="$missing cargo"
 if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || missing="$missing python3>=3.9"
-    python3 -c 'import venv, ensurepip' 2>/dev/null || missing="$missing python3-venv"
 fi
 if [ -n "$missing" ]; then
     say "missing:$missing"
@@ -43,6 +44,12 @@ if command -v node >/dev/null 2>&1; then
     major=$(node -p 'process.versions.node.split(".")[0]')
     [ "$major" -ge 18 ] || { say "node $major is too old (18 or newer needed for the plugin bundler)"; exit 1; }
 fi
+# The scanner (scanner/Cargo.toml rust-version). Older distributions ship an older Rust: rustup has a current one.
+rust=$(rustc --version 2>/dev/null | awk '{ split($2, v, "."); print v[1] "." v[2], (v[1] > 1 || (v[1] == 1 && v[2] >= 85)) }')
+case $rust in
+    *" 1") ;;
+    *) say "Rust ${rust% *} is too old for the scanner (1.85 or newer): install a current one with https://rustup.rs"; exit 1 ;;
+esac
 
 # Third-party sources (MinHook, QuickJS, JSON) are git submodules.
 if [ ! -f runtime/third_party/quickjs/quickjs.c ]; then
@@ -57,6 +64,9 @@ fi
 
 say "building the runtime"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)} sh runtime/build.sh
+
+say "building the scanner"
+cargo build --release --locked --manifest-path scanner/Cargo.toml
 
 say "installing"
 python3 patcher/linux.py --install "$@"

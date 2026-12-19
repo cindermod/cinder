@@ -64,7 +64,7 @@ def test_package_hints_agree():
                     # what sudo runs installs the same packages, without questions
                     packages = want[len(linux.INSTALL_CMD[pm]):].split()
                     assert cmd.split()[-len(packages):] == packages, (pm, cmd)
-                assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "venv", "git"]), pm
+                assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "cargo", "git"]), pm
             finally:
                 os.environ["PATH"] = saved
 

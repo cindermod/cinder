@@ -255,22 +255,22 @@ def distro():
 # What to install per package manager: feature -> package (None: the program comes with the base;
 # python's venv module comes with python3 except on Debian/Ubuntu). install/install.sh (pkg_names,
 # pkg_cmd: python, venv, tar, dialog, brotli) and install-linux.sh (pkgs_for: the build's cxx, node,
-# npm, python, venv, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
+# npm, python, cargo, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
 PKGS = {
     "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
-               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-bin",
+               "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-bin",
                "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
     "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
-               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "node": "nodejs", "npm": "npm", "git": "git", "cargo": "rust", "notify": "libnotify",
                "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
                "curl": "curl"},
     "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
-               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify",
+               "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify",
                "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl"},
     "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
-               "node": "nodejs", "npm": "npm", "git": "git", "notify": "libnotify-tools",
+               "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-tools",
                "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
 }
@@ -297,11 +297,11 @@ def install_hint(features):
 
 def scanner_binary():
     """The cinder-scan binary: $CINDER_SCAN, else the one next to patcher/ (an installed app or a
-    release bundle), else a build in the checkout (scanner/out from build_release.sh, then cargo's
-    target/release). None when there is none."""
+    release bundle), else a build in the checkout (cargo's target/release, as install-linux.sh
+    builds it, then scanner/out from build_release.sh). None when there is none."""
     cands = [os.environ.get("CINDER_SCAN"), os.path.join(REPO, SCANNER),
-             os.path.join(REPO, "scanner", "out", SCANNER),
-             os.path.join(REPO, "scanner", "target", "release", SCANNER)]
+             os.path.join(REPO, "scanner", "target", "release", SCANNER),
+             os.path.join(REPO, "scanner", "out", SCANNER)]
     return next((c for c in cands if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
 
 

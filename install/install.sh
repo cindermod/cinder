@@ -1722,7 +1722,7 @@ pkg_hint() {
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
-# Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv). With a terminal the
+# Linux needs Python 3.9+ (linux.py) with venv (brotli_python's fallback; the scanner is cinder-scan). With a terminal the
 # installer offers to install what is missing through the distribution's package manager (sudo asks
 # for the password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
@@ -1788,7 +1788,8 @@ source_fallback() {
 linux_unpack() {
    mkdir -p "$work/bundle"
    tar -xzf "$main_file" -C "$work/bundle" || return 1
-   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] || { echo "bundle is incomplete"; return 1; }
+   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] && [ -x "$work/bundle/cinder-scan" ] ||
+      { echo "bundle is incomplete"; return 1; }
    vlog "bundle: $(cat "$work/bundle/VERSION" 2>/dev/null)"
 }
 
