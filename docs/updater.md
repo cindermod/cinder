@@ -84,8 +84,9 @@ keeps working:
 - Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
   install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
-  `CinderInstaller.exe` installs have no `app\version.txt`: the installed version is its Apps &
-  Features `DisplayVersion`, and its own copy in `app\` (the uninstaller) is kept across updates.
+  The installed version is `app\version.txt` (both installers write it), else the Apps & Features
+  `DisplayVersion`; `CinderInstaller.exe`'s own copy in `app\` (its uninstaller) is kept across
+  updates.
 
 Files are fetched relative to the manifest's URL. If the host redirects the manifest (to storage
 or a CDN, possibly under a URL without the file name), the last URL of the redirect chain that
@@ -95,7 +96,8 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 ## Checks
 
 1. HTTPS only, redirects only to HTTPS (`file:` and local folders only with
-   `CINDER_ALLOW_LOCAL=1` or a dry run, as the installers do today).
+   `CINDER_ALLOW_LOCAL=1`, which the launcher reads as the installers do; the installers also
+   allow them in a dry run).
 2. The manifest must be schema 1, name `cinder`, and newer than what is installed.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
@@ -119,7 +121,6 @@ notice and the Updater page, and by `cinder --status` on Linux:
 {
   "schema": 1,
   "mode": "notify",
-  "channel": "stable",
   "state": "staged",
   "current": "0.14.0+abc1234",
   "latest": "0.15.0",
@@ -127,12 +128,30 @@ notice and the Updater page, and by `cinder --status` on Linux:
   "notes": "...",
   "notes_url": "https://github.com/InimicalPart/cinder/releases/tag/v0.15.0",
   "checked": "2026-12-19T10:00:00Z",
+  "checked_at": 1797645600,
   "error": null,
+  "wanted": true,
+  "restart": true,
   "attempts": {"version": "0.15.0", "count": 1},
   "retry_after": 1797650000,
+  "applying": {"version": "0.15.0", "from": "0.14.0+abc1234", "at": "...", "swapped": true},
+  "rollback_tries": 1,
+  "rollback_after": 1797645660,
+  "confirm": true,
   "last": {"version": "0.15.0", "discord": "2.0.7", "result": "ok|retry|rolled-back", "why": "...", "at": "..."}
 }
 ```
+
+- `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
+- `wanted`: the user asked for this release (or Cinder is paused for this Discord build and the
+  release supports it); in `notify` mode nothing is downloaded or installed without it.
+- `restart`: the user chose Restart; the watcher installs as soon as Discord closes and starts
+  it again. Dropped when nothing is staged or updates are `off`.
+- `attempts`, `retry_after`: tries of one release, and when the next may start.
+- `applying`: what the applier is doing (kept until it finishes); `rollback_tries` /
+  `rollback_after`: the backoff for finishing a cut-short install.
+- `confirm`: set by a successful install; the next good start of Discord (90 s) deletes
+  `app.prev`, only if `last` is that install and no install is under way.
 
 | state | meaning | what the user sees |
 |---|---|---|
@@ -142,7 +161,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
 | `downloading` | files are being fetched and checked | page shows progress |
 | `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice: "Cinder 0.15.0 is ready: it installs when you close Discord" with Restart now |
 | `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed); a Discord started meanwhile starts without Cinder this once, with a note saying why, instead of waiting on a launcher inside `app` |
-| `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | the next watcher round starts the staged copy to finish it; `app` is never missing meanwhile |
+| `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | a watcher round starts the staged copy to finish it (after 1 minute, again after 1 minute, then every 30 minutes); checks and installs wait meanwhile; `app` is never missing |
 | `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
 
 `last` records the result of the most recent install. A failed patch always rolls back; what
@@ -152,14 +171,20 @@ happens next depends on why it failed:
   runtime, patcher, settings) as failed. `last.result` is `rolled-back` with `last.discord` the
   Discord build, and that release is not offered again for that Discord build. A new Discord
   build (or a newer release) offers it again.
-- Any other failure (exit 1: files in use, out of memory; a patch over 30 minutes is killed; the
-  applier copy dying at once): `last.result` is `retry`, the release stays staged and is tried
-  again after 30 minutes. After 3 tries it is given up like the case above.
+- Any other failure (exit 1: files in use, out of memory; a patch over 30 minutes is killed):
+  `last.result` is `retry`, the release stays staged and is tried again after 30 minutes. After 3
+  tries it is given up like the case above.
+- The applier copy dying at once (antivirus, a broken download): the watcher keeps running (it
+  exits only if the copy is still alive after 10 s) and tries again after 30 minutes; after 3 tries
+  the release is given up, and if the user had chosen Restart, Discord is started again.
 
 **Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`notify` (default until releases are signed: check every 6 hours and tell, install on request),
-`auto` (check, download, install when Discord with Cinder is not running), `off` (never check;
-`-Update` still works).
+`notify` (default until releases are signed: check every 6 hours and tell, install on request;
+also without a request when Cinder is paused for the installed Discord build and the release
+supports it, since stock Discord has no Cinder to ask with), `auto` (check, download, install when
+Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
+request from the page is still answered, `install` and `restart` are ignored; `-Update` still
+works).
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
 page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`),
@@ -174,14 +199,16 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 1. **Stage** (Discord may be running): download and check the files into
    `updates/<version>/`; unpack there; write `staged.json` last. A half-written stage has no
-   `staged.json` and is deleted at the next check.
+   `staged.json` and is deleted at watcher start or by the next stage.
 2. **Wait** until no Discord started by Cinder is running (or a `restart` request).
 3. **Swap**: the new app goes in as `app.new` and is renamed into place; the old one is kept as
    `app.prev` (not deleted). A swap cut short (power loss) is finished or undone at the next start
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
-4. **Patch**: the new launcher builds the current Discord. `update.py` builds into
-   `phoenix-<ver>.partial` and swaps it in only when it is complete; with this change a failed
-   build no longer overwrites the good one (its record goes to `phoenix-<ver>/build.failed.json`).
+4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
+   first when the release lists that build, and put back on a rollback). The patcher (#94, not the
+   updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
+   failed build does not overwrite the good one (its record goes to
+   `phoenix-<ver>/build.failed.json`).
 5. **Confirm**: the build is usable (`check_build`). The next start of Discord is the second
    check: it must survive its first 90 seconds (crash detection, below).
 6. **Roll back** when 4 or 5 fails: `app.prev` back into place, its build is still there and
@@ -254,16 +281,23 @@ stock while it has to.
   - updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
-  `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits.
+  `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
+  if that copy is still running 10 s later.
   The applier waits for the old watcher to end, swaps `app`, runs the new `app\Cinder.exe
   --build-only`, then starts `app\Cinder.exe --watch` (or rolls back and starts the old one). It
   also updates `install.json` `version`, the Apps & Features `DisplayVersion` and the saved
   `install.ps1`.
-- **Install script**: `-Update` keeps working by hand. Run by the watcher (`-CheckUpdate -Gui`)
-  it never installs: it clears `paused` / the pin when a release supports the new Discord build,
-  records the build, and leaves the install to the launcher's updater (which honours the mode and
-  rolls back). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
-  `update.json` and `update-request.json`, and closes an applier running from `updates\`.
+- **Install script**: `-Update` keeps working by hand (and a fresh install removes `app.prev` and
+  `update.json`, so no old rollback state applies to it). Run by the watcher (`-CheckUpdate -Gui`)
+  it never installs Cinder. When a release supports the new Discord build: if the installed Cinder
+  supports it too, `paused` / the pin are cleared; if only the new release does, Cinder stays
+  paused for that build (unless a pin keeps an older build) and `update-request.json` asks the
+  launcher's updater to install the release, which lifts the pause once it is in. It records the
+  build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
+  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
+  `update.json`, `update.json.lock`, `update-request.json` and `update.lock`, and closes an applier
+  running from `updates\`; `CinderInstaller.exe`'s uninstall does the same, and its install
+  resets them like `-Update`.
 - **Stale stages**: at watcher start, stages no state points at are deleted.
 - **Notify**: the runtime shows the update notice in Discord (below). Outside Discord (stock while
   paused or falling back) the launcher's window is the only message, once per cause.
@@ -318,7 +352,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).
-7. Runtime: `updateState` / `updateRequest` and the Updater plugin (page where settings pages
+7. Runtime: `updateInfo` / `updateRequest` and the Updater plugin (page where settings pages
    work, notice and toast elsewhere).
 
 Linux and macOS follow 2, 6 and 7 with the same files and states.
