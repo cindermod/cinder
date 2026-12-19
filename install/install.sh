@@ -721,6 +721,9 @@ detect_system() {
       [ -n "${CINDER_TEST_HOME:-}" ] && state_dir=$data_home/cinder
       owned_default=$home/.local/opt/cinder-phoenix
       bindir=$home/.local/bin
+      # The official Discord app's per-user Phoenix builds (linux.py official_dir)
+      official_root=${XDG_CONFIG_HOME:-$home/.config}/discord
+      [ -n "${CINDER_TEST_HOME:-}" ] && official_root=$home/.config/discord
    else
       state_dir="$home/Library/Application Support/Cinder"
       owned_default=$home/Applications
@@ -1071,9 +1074,10 @@ find_phoenix() {
       fi
       # The order linux.py choose_phoenix takes too: --phoenix, $CINDER_PHOENIX, the last install
       # (linux.json, then install.conf), the folder this script downloads Phoenix to, a search.
+      # A build of the official app is followed to the one its phoenix.toml names for the next start.
       for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$(json_last_phoenix)" "$prev_phoenix" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
-         b=$(linux_phoenix_binary "$cand") || continue
+         b=$(linux_official_follow "$cand") || b=$(linux_phoenix_binary "$cand") || continue
          phx=$b
          [ "$cand" = "$phoenix_arg" ] && phx_how="--phoenix" || phx_how="found"
          break
@@ -1134,17 +1138,70 @@ json_last_phoenix() {
    sed -n 's/^ *"phoenix": *"\([^"\\]*\)",\{0,1\} *$/\1/p' "$state_dir/linux.json" 2>/dev/null | head -n 1
 }
 
-# linux_phoenix_search: the Phoenix installs in the usual places (two levels deep), the newest
-# binary (mtime in whole seconds; ties: the real path, bytewise), as linux.py find_phoenix orders them.
+# linux_phoenix_search: the Phoenix installs in the usual places (two levels deep) and the official
+# app's current build (while its launcher_settings.toml selects Phoenix), the newest binary (mtime in
+# whole seconds; ties: the real path, bytewise), as linux.py find_phoenix orders them.
 linux_phoenix_search() {
-   for base in "$home/Applications" "$home/.local/share" "$home/.local/opt" "$home/opt" "$home/Downloads" /opt "$home"; do
-      for pkg in "$base"/*/discord-packaging.json "$base"/*/*/discord-packaging.json; do
-         [ -f "$pkg" ] || continue
-         ls_b=$(linux_phoenix_binary "$(dirname "$pkg")") || continue
-         ls_m=$(stat -Lc %Y "$ls_b" 2>/dev/null || stat -Lf %m "$ls_b" 2>/dev/null) || continue
-         printf '%s\t%s\t%s\n' "$ls_m" "$(readlink -f "$ls_b" 2>/dev/null || printf '%s' "$ls_b")" "$ls_b"
+   {
+      for base in "$home/Applications" "$home/.local/share" "$home/.local/opt" "$home/opt" "$home/Downloads" /opt "$home"; do
+         for pkg in "$base"/*/discord-packaging.json "$base"/*/*/discord-packaging.json; do
+            [ -f "$pkg" ] || continue
+            linux_phoenix_binary "$(dirname "$pkg")" && echo
+         done
       done
+      linux_official_selected && linux_official_phoenix && echo
+   } | while IFS= read -r ls_b; do
+      [ -n "$ls_b" ] || continue
+      ls_m=$(stat -Lc %Y "$ls_b" 2>/dev/null || stat -Lf %m "$ls_b" 2>/dev/null) || continue
+      printf '%s\t%s\t%s\n' "$ls_m" "$(readlink -f "$ls_b" 2>/dev/null || printf '%s' "$ls_b")" "$ls_b"
    done | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 | head -n 1 | cut -f3 | grep .
+}
+
+# The official Discord app (/usr/bin/discord; linux.py official_*): Phoenix per user in
+# $official_root/phoenix-<ver>, install-state/phoenix.toml `next` naming the build for the next start
+# (an update keeps the old folder), launcher_settings.toml `distribution = "phoenix"` choosing Phoenix
+# over its Electron app. Only read.
+linux_official_selected() {
+   grep -q -E "^[[:space:]]*distribution[[:space:]]*=[[:space:]]*[\"']phoenix[\"'][[:space:]]*(#.*)?\$" \
+      "$official_root/launcher_settings.toml" 2>/dev/null
+}
+
+# linux_official_version PATH: "2.0.101989" for a path inside $official_root/phoenix-2.0.101989/.
+linux_official_version() {
+   ov_r=$(readlink -f "$official_root" 2>/dev/null) && [ -n "$ov_r" ] || return 1
+   ov_p=$(readlink -f "$1" 2>/dev/null) || return 1
+   case $ov_p in "$ov_r"/phoenix-*/*) ;; *) return 1 ;; esac
+   ov_f=${ov_p#"$ov_r"/phoenix-}
+   ov_f=${ov_f%%/*}
+   linux_version3 "$ov_f" && printf '%s' "$ov_f"
+}
+
+# linux_version3 V: V is N.N.N (buildinfo.parse_version)
+linux_version3() {
+   case $1 in '' | *[!0-9.]* | .* | *. | *..*) return 1 ;; esac
+   [ "$(printf '%s' "$1" | tr -cd . | wc -c)" -eq 2 ]
+}
+
+# linux_official_phoenix: the binary for the next start: the build phoenix.toml names when its folder
+# holds one, else the newest complete phoenix-<ver> (by version, not name).
+linux_official_phoenix() {
+   op_v=$(sed -n 's/^[[:space:]]*next[[:space:]]*=[[:space:]]*"\([^"][^"]*\)".*/\1/p' "$official_root/install-state/phoenix.toml" 2>/dev/null | head -n 1)
+   if linux_version3 "$op_v" && op_b=$(linux_phoenix_binary "$official_root/phoenix-$op_v") && linux_official_version "$op_b" >/dev/null; then
+      printf '%s' "$op_b"; return 0
+   fi
+   for op_d in "$official_root"/phoenix-*; do
+      [ -d "$op_d" ] || continue
+      op_v=${op_d##*/phoenix-}
+      linux_version3 "$op_v" || continue
+      op_b=$(linux_phoenix_binary "$op_d") && linux_official_version "$op_b" >/dev/null || continue
+      printf '%s\t%s\n' "$op_v" "$op_b"
+   done | LC_ALL=C sort -t . -k1,1nr -k2,2nr -k3,3nr | head -n 1 | cut -f2 | grep .
+}
+
+# linux_official_follow PATH: for a path in one of the official app's builds, the build for the next
+# start (the last install may name the old folder, which an update keeps); fails for any other path.
+linux_official_follow() {
+   linux_official_version "$1" >/dev/null && linux_official_phoenix
 }
 
 linux_phoenix_root() {

@@ -38,8 +38,17 @@ execs Discord right away when nothing changed. After a Discord update it scans t
 PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or any executable in
 it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the folder install.sh
 downloads Phoenix to, then a search of the usual places (~/Applications, ~/.local/share, ~/.local/opt,
-~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
-chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
+~/opt, /opt, ~/Downloads, ~) and of the official Discord install, the newest binary first. install.sh
+picks by the same rules. When the chosen install is gone (moved or replaced), the launcher finds it
+again and rewrites itself.
+
+The official Discord app (/usr/bin/discord) keeps Phoenix per user, a folder per build:
+  ~/.config/discord/phoenix-<ver>/bin/discord-phoenix
+  ~/.config/discord/install-state/phoenix.toml   (next = "<ver>": the build for the next start)
+  ~/.config/discord/launcher_settings.toml       (distribution = "phoenix", else it runs Electron)
+Cinder follows phoenix.toml: after an update the launcher moves to the new build by itself, at the
+next start; the old build keeps running until Discord fully restarts, and its folder stays. These
+files are only read. Without distribution = "phoenix" the install stops and says so.
 """
 import argparse, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
@@ -160,22 +169,25 @@ def phoenix_binary(path):
 
 
 def find_phoenix():
-    """Phoenix installs in the usual places (two levels deep), newest first: by the binary's mtime
-    in whole seconds, ties by path (bytewise), each once (by its real path). install.sh
-    linux_phoenix_search orders them the same way."""
+    """Phoenix installs in the usual places (two levels deep) and the official app's current build
+    (official_phoenix, only while launcher_settings.toml selects Phoenix), newest first: by the
+    binary's mtime in whole seconds, ties by path (bytewise), each once (by its real path).
+    install.sh linux_phoenix_search orders them the same way."""
     home = os.path.expanduser("~")
     bases = [os.path.join(home, d) for d in ("Applications", ".local/share", ".local/opt", "opt", "Downloads")]
     bases += ["/opt", home]
     found = {}
-    for b in bases:
-        for pkg in glob.glob(os.path.join(glob.escape(b), "*", "discord-packaging.json")) + \
-                   glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json")):
-            exe = phoenix_binary(os.path.dirname(pkg))
-            if exe and exe not in found:
-                try:
-                    found[exe] = int(os.stat(exe).st_mtime)
-                except OSError:
-                    pass
+    exes = [phoenix_binary(os.path.dirname(pkg)) for b in bases
+            for pkg in glob.glob(os.path.join(glob.escape(b), "*", "discord-packaging.json")) +
+                       glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json"))]
+    if official_selected():
+        exes.append(official_phoenix())
+    for exe in exes:
+        if exe and exe not in found:
+            try:
+                found[exe] = int(os.stat(exe).st_mtime)
+            except OSError:
+                pass
     return sorted(found, key=lambda p: (-found[p], p))
 
 
@@ -184,19 +196,123 @@ def existing_phoenix(path):
     return phoenix_binary(path) if path and os.path.exists(os.path.expanduser(path)) else None
 
 
+# ------------------------------------------------------------------ the official Discord app
+# Discord's own Linux app (Arch's `discord` package 1:1.0.174 and later): /usr/bin/discord runs a
+# launcher (/usr/share/discord/discord) that starts either the Electron app (app-<ver>/Discord) or
+# Phoenix, by ~/.config/discord/launcher_settings.toml (distribution = "phoenix"). Phoenix lives per
+# user, one folder per build:
+#   ~/.config/discord/phoenix-<ver>/bin/discord-phoenix    the binary (Discord next to it: a sh wrapper)
+#   ~/.config/discord/install-state/phoenix.toml           next = "<ver>": the build the NEXT start runs
+#   ~/.config/discord/phoenix/                             data, shared by every build (app.lock)
+# An update unpacks phoenix-<new> next to the old folder (which stays) and rewrites phoenix.toml; it
+# applies at the next real start only. Until Discord fully restarts the old build keeps running, and
+# starts in between hand off to it (single instance). Cinder only reads these files.
+
+def official_dir():
+    """Where the official app keeps its per-user Phoenix builds ($XDG_CONFIG_HOME/discord)."""
+    return os.path.join(config_dir(), "discord")
+
+
+def official_state():
+    return os.path.join(official_dir(), "install-state", "phoenix.toml")
+
+
+def official_settings():
+    return os.path.join(official_dir(), "launcher_settings.toml")
+
+
+def official_present():
+    """True when the official app's launcher has set up this user (install-state or its settings);
+    a plain ~/.config/discord is just the Electron app's data."""
+    return os.path.isdir(os.path.join(official_dir(), "install-state")) or os.path.isfile(official_settings())
+
+
+def official_selected():
+    """True when launcher_settings.toml says distribution = "phoenix". Without that line (or the file)
+    the official launcher starts the Electron app."""
+    try:
+        with open(official_settings(), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return re.search(r'^\s*distribution\s*=\s*["\']phoenix["\']\s*(#.*)?$', text, re.M) is not None
+
+
+def official_version(phoenix):
+    """"2.0.101989" for a binary in the official app's phoenix-2.0.101989 folder, else ""."""
+    base = os.path.realpath(official_dir()) + os.sep
+    p = os.path.realpath(phoenix or "")
+    if not p.startswith(base):
+        return ""
+    folder = p[len(base):].split(os.sep)[0]
+    return folder[len("phoenix-"):] if buildinfo.parse_version(folder) and os.sep in p[len(base):] else ""
+
+
+def is_official(phoenix):
+    """True for a path inside one of the official app's phoenix-<ver> folders."""
+    return bool(official_version(phoenix))
+
+
+def phoenix_watch(phoenix):
+    """A file whose change means another Phoenix build may be current (the official app's
+    phoenix.toml), or "" when the binary itself is all there is to watch."""
+    return official_state() if is_official(phoenix) else ""
+
+
+def official_builds():
+    """[(version tuple, binary)] of the official app's complete phoenix-<ver> folders, newest first."""
+    base = official_dir()
+    out = []
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return []
+    for name in names:
+        v = buildinfo.parse_version(name)
+        exe = v and phoenix_binary(os.path.join(base, name))
+        if exe and official_version(exe):
+            out.append((v, exe))
+    return sorted(out, reverse=True)
+
+
+def official_phoenix():
+    """The official app's Phoenix for the next start: the build install-state/phoenix.toml names
+    (`next`) when its folder holds the binary, else the newest complete phoenix-<ver>. None without
+    one. install.sh linux_official_phoenix picks the same."""
+    want = buildinfo.committed_version(official_dir())
+    if want and buildinfo.parse_version(buildinfo.folder_name(want)):
+        exe = phoenix_binary(os.path.join(official_dir(), buildinfo.folder_name(want)))
+        if exe and official_version(exe):
+            return exe
+    builds = official_builds()
+    return builds[0][1] if builds else None
+
+
+def official_electron_message():
+    return (f"the official Discord app is set to the Electron client; Cinder needs Phoenix. "
+            f"{official_settings()} does not say distribution = \"phoenix\" (Cinder only reads that file). "
+            "Switch the official app to Phoenix there, start Discord once so it installs Phoenix, and install "
+            "Cinder again; or pass --phoenix PATH to another Phoenix install.")
+
+
 def choose_phoenix(arg, root):
     """(binary, how), in the order install.sh find_phoenix takes too: --phoenix, $CINDER_PHOENIX, the
     last install (linux.json, then the one-line installer's install.conf), the folder the one-line
     installer downloads Phoenix to (install.conf phoenix_owned, else ~/.local/opt/cinder-phoenix),
-    then a search (find_phoenix: the newest)."""
+    then a search (find_phoenix: the newest). A build of the official app is followed to the one its
+    phoenix.toml names for the next start (official_phoenix): an update keeps the old folder."""
     for cand, how in ((arg, "--phoenix"), (os.environ.get("CINDER_PHOENIX"), "$CINDER_PHOENIX")):
         if cand:
             exe = existing_phoenix(cand)
             if not exe:
                 sys.exit(f"cinder: no Phoenix executable in {cand} ({how})")
-            return exe, how
+            return (official_phoenix() or exe) if is_official(exe) else exe, how
     installer = install_conf(root)
     for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
+        if last and is_official(last):
+            exe = official_phoenix()
+            if exe:
+                return exe, "official" if os.path.realpath(last) != exe else "last install"
         exe = existing_phoenix(last)
         if exe:
             return exe, "last install"
@@ -205,8 +321,10 @@ def choose_phoenix(arg, root):
         return exe, "the installer's download"
     found = find_phoenix()
     if not found:
+        if official_present() and not official_selected():
+            sys.exit(f"cinder: {official_electron_message()}")
         sys.exit("cinder: no Phoenix install found (looked in ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
-                 "/opt, ~/Downloads and ~). Pass --phoenix PATH to your Phoenix folder.")
+                 f"/opt, ~/Downloads, ~ and the official app's {official_dir()}). Pass --phoenix PATH to your Phoenix folder.")
     if len(found) > 1:
         log("several Phoenix installs found, using the newest (pass --phoenix to choose):")
         for f in found:
@@ -424,11 +542,17 @@ def symbol_map(phoenix, cache_path, rescan=False):
 
 
 def stamp(phoenix, runtime):
-    """What the shell launcher compares before its fast path: `stat -Lc '%s %Y %i'` of both."""
+    """What the shell launcher compares before its fast path: `stat -Lc '%s %Y %i'` of both, and
+    of phoenix_watch() too, so an update of the official app leaves the fast path."""
     def one(p):
-        st = os.stat(p)
+        try:
+            st = os.stat(p)
+        except OSError:
+            return ""
         return f"{st.st_size} {int(st.st_mtime)} {st.st_ino}"
-    return f"{one(phoenix)}|{one(runtime)}"
+    s = f"{one(phoenix)}|{one(runtime)}"
+    watch = phoenix_watch(phoenix)
+    return s + f"|{one(watch)}" if watch else s
 
 
 def runtime_load_problem(so):
@@ -513,12 +637,14 @@ py={python}
 cli={cli}
 bin={phoenix}
 so={runtime}
+state={state}
 rt="$data/runtime"
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so exec straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
+[ -n "$state" ] && want="$want|$(stat -Lc '%s %Y %i' "$state" 2>/dev/null)"   # the official app's phoenix.toml
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
@@ -634,7 +760,8 @@ def write_launcher(conf, root):
     q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
-                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
+                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
+                           state=q(phoenix_watch(conf["phoenix"])))
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)
@@ -714,6 +841,9 @@ def install(a, root):
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
     phoenix, how = choose_phoenix(a.phoenix, root)
+    if is_official(phoenix) and not official_selected():
+        # The official launcher would start the Electron app and no longer update this build.
+        sys.exit(f"cinder: {official_electron_message()}")
     python = ensure_scan_python(root)
     conf = load_conf(root)
     old_desktop = desktop_files(conf)
@@ -749,6 +879,10 @@ def install(a, root):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
     write_desktop(root, launcher, conf)
     log(f"Phoenix: {phoenix} ({how})")
+    running = running_phoenix(phoenix)
+    if running and running != os.path.realpath(phoenix):
+        log(f"the official app's older build {official_version(running) or running} is still running; "
+            "Cinder starts with the build above once Discord fully restarts")
     log(f"installed Cinder {conf['version']}: {launcher}"
         + (f", the Discord menu entry and discord:// links ({desktop_id(conf)})" if desktop_files(conf) else
            " (menu entries left alone: --desktop-id none)"))
@@ -761,15 +895,41 @@ def install(a, root):
     return rc
 
 
-def discord_running(phoenix):
+def proc_exes():
+    """The executables of running processes (real paths; a deleted file's " (deleted)" cut off)."""
+    out = set()
     for pid in os.listdir("/proc"):
         if pid.isdigit():
             try:
-                if os.path.realpath(f"/proc/{pid}/exe") == os.path.realpath(phoenix):
-                    return True
+                exe = os.readlink(f"/proc/{pid}/exe")
             except OSError:
-                pass
-    return False
+                continue
+            out.add(exe[:-len(" (deleted)")] if exe.endswith(" (deleted)") else exe)
+    return out
+
+
+def running_phoenix(phoenix):
+    """The binary of a running Discord for this install, or None: phoenix itself, or for the official
+    app any of its builds. After an official update the old build keeps running until Discord fully
+    restarts (starts in between hand off to it), while linux.json already names the new one."""
+    if not phoenix:
+        return None
+    mine = os.path.realpath(phoenix)
+    want = {mine} | ({exe for _, exe in official_builds()} if is_official(phoenix) else set())
+    running = proc_exes() & want
+    return mine if mine in running else min(running) if running else None
+
+
+def discord_running(phoenix):
+    return running_phoenix(phoenix) is not None
+
+
+def build_name(phoenix, root=None):
+    """How status and doctor name a Phoenix build: the official app's folder version and Discord's
+    release id, or the release id alone, or (root given) the binary's short hash."""
+    rel = phoenix_release(phoenix) or (f"sha256-{phoenix_sha256(phoenix, root)[:12]}" if root else "")
+    ver = official_version(phoenix)
+    return f"{ver} ({rel})" if ver and rel else ver or rel or "?"
 
 
 def undo_installer_extras(root):
@@ -926,11 +1086,21 @@ def status(root):
     ph = conf.get("phoenix", "")
     ok = os.path.isfile(ph)
     print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
+    running = running_phoenix(ph) if ok else None
     if ok:
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
-        print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
-        if phoenix_expired(ph):
+        later = running and running != os.path.realpath(ph)
+        print(f"             Discord build {build_name(ph, root)}{' (from the next start)' if later else ''}")
+        for line in official_notes(ph):
+            print(f"             {line}")
+        if later:
+            # Phoenix's log is the running build's: an expiry there is the old build's, which the
+            # build above replaces.
+            if phoenix_expired(running):
+                print("             the running older build says it has expired; the build above replaces it "
+                      "when Discord fully restarts")
+        elif phoenix_expired(ph):
             print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
@@ -951,10 +1121,29 @@ def status(root):
     if why:
         print(f"  runtime    CANNOT LOAD on this system, so Discord starts without Cinder: {why[:160]}")
         print("             a Cinder release built for this system fixes it: cinder --update")
-    print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
+    if running and running != os.path.realpath(ph):
+        # The official app updated while Discord ran: the old build runs on (with the Cinder it started
+        # with) until Discord fully restarts.
+        print(f"  running    yes, the older build {build_name(running)} ({running}); "
+              "the build above starts when Discord fully restarts")
+    else:
+        print(f"  running    {'yes' if running else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
     return 0
+
+
+def official_notes(ph):
+    """status/doctor lines about the official app's Phoenix: Electron selected, an update waiting."""
+    if not is_official(ph):
+        return []
+    out = [f"the official Discord app's Phoenix: follows {official_state()}"]
+    if not official_selected():
+        out.append("WARNING: " + official_electron_message())
+    nxt = official_phoenix()
+    if nxt and nxt != os.path.realpath(ph):
+        out.append(f"update installed: {build_name(nxt)}; Cinder scans it and moves to it at the next start")
+    return out
 
 
 # vpcore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
@@ -1025,12 +1214,20 @@ def doctor(root):
     print(f"  {'ok  ' if scan_ok else 'MISS'}  scanner packages ({' '.join(SCAN_PACKAGES)}) in {py}")
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
+    running = running_phoenix(ph) if os.path.isfile(ph) else None
+    later = running and running != os.path.realpath(ph)   # the official app's old build runs on
     if not os.path.isfile(ph):
         print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: pass --phoenix PATH to install-linux.sh")
-    elif phoenix_expired(ph):
+    elif not later and phoenix_expired(ph):
         print(f"  MISS  Discord (Phoenix): Discord says this build has expired; update your Phoenix install")
     else:
         print(f"  ok    Discord (Phoenix): {ph}")
+    if os.path.isfile(ph):
+        for line in official_notes(ph):
+            print(f"  {'warn' if line.startswith('WARNING') else '--  '}  {line}")
+        if later:
+            print(f"  --    running: the older build {build_name(running)}, until Discord fully restarts"
+                  f"{' (it says it has expired)' if phoenix_expired(running) else ''}")
     launcher = launcher_path(conf)
     print(f"  {'ok  ' if os.path.isfile(launcher) else 'MISS'}  launcher {launcher}")
     handler = ""
@@ -1097,11 +1294,17 @@ def main():
         sys.exit(f"cinder: missing {runtime} (reinstall: install-linux.sh)")
     relocated = False
     if conf and conf.get("phoenix") != phoenix and how not in ("--phoenix", "$CINDER_PHOENIX") and conf.get("python"):
-        log(f"Phoenix moved: now {phoenix}")
+        log(f"Discord updated (install-state/phoenix.toml): now {phoenix}" if how == "official" else
+            f"Phoenix moved: now {phoenix}")
         conf["phoenix"] = phoenix
         save_conf(root, conf)
         write_launcher(conf, root)
         relocated = True
+        if a.scan_only and not a.rescan:
+            # The launcher runs again, rewritten for this binary, before anything is scanned: its
+            # update check and pause then concern this build (after an official update, the paused
+            # file names the new binary), and a paused build is never scanned.
+            return EXIT_RELOCATED
     if a.rescan:
         ensure_scan_python(root)
     so = prepare(phoenix, runtime, root, a.rescan)

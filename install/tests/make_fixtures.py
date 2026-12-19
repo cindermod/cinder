@@ -167,7 +167,10 @@ def main(out):
           "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\n")
     installed_homes(out)
     for name, how in (("home-linux-several", None), ("home-linux-several-owned", "owned"),
-                      ("home-linux-several-last", "last")):
+                      ("home-linux-several-last", "last"), ("home-linux-several-official", "official"),
+                      ("home-linux-several-official-last", "official-last"),
+                      ("home-linux-several-official-electron", "official-electron"),
+                      ("home-linux-several-official-garbled", "official-garbled")):
         several_phoenix(os.path.join(out, name), how)
     scan_records(out)
     # installed some other way: by the GUI installer (macOS) or install-linux.sh (no install.conf)
@@ -247,7 +250,16 @@ def several_phoenix(h, how=None):
                older than all: it comes before the search.
       "last"   also the last install: linux.json names ~/Applications/discord-phoenix, install.conf
                ~/.local/share/phoenix-z; linux.json's comes first (linux.py writes it on every
-               install, the checkout's too)."""
+               install, the checkout's too).
+      "official"           also the official app (official_discord), newer than all: the search
+                           takes its build for the next start (phoenix.toml), not the old one, whose
+                           binary is newer still.
+      "official-last"      the same, and linux.json names the official app's OLD build (an update
+                           kept its folder): both follow phoenix.toml to the new one.
+      "official-electron"  the official app without distribution = "phoenix": the search leaves its
+                           builds out, newest or not.
+      "official-garbled"   as "official-last", with a phoenix.toml that is not UTF-8 and names no
+                           build: the newest build by version, 2.0.101989."""
     h = h.replace("\\", "/")
     def phoenix(rel, mtime):
         for name, (data, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
@@ -271,7 +283,70 @@ def several_phoenix(h, how=None):
             ("version", "0.8.1+old"), ("mode", "replace"),
             ("phoenix", os.path.join(h, ".local/share/phoenix-z/bin/discord-phoenix")))))
         return "Applications/discord-phoenix/bin/discord-phoenix"
+    if how and how.startswith("official"):
+        bins = official_discord(h, distribution=None if how == "official-electron" else "phoenix",
+                                nxt=b'\xff\xfenext = "2.0.\xff"\n[[' if how == "official-garbled" else OFFICIAL_NEW,
+                                mtimes={OFFICIAL_OLD: SEVERAL_NEW + 20, OFFICIAL_NEW: SEVERAL_NEW + 10})
+        if how in ("official-last", "official-garbled"):
+            write(os.path.join(h, ".local", "share", "cinder", "linux.json"),
+                  json.dumps({"phoenix": os.path.join(h, bins[OFFICIAL_OLD])}, indent=2))
+        if how != "official-electron":
+            return bins[OFFICIAL_NEW]
     return newest
+
+
+# The official app's builds in official_discord: as text 2.0.99999 sorts after 2.0.101989, as a
+# version before it.
+OFFICIAL_OLD, OFFICIAL_NEW = "2.0.99999", "2.0.101989"
+
+
+def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt=OFFICIAL_NEW, distribution="phoenix",
+                     mtimes=None):
+    """The official Discord app's per-user files under h/.config/discord, as seen on Arch (package
+    `discord` 1:1.0.174, launcher 0.1.3, Dec 2026), with stand-in binaries:
+      phoenix-<ver>/        bin/discord-phoenix (ELF), Discord (sh wrapper, which
+                            discord-packaging.json names as runtime_executable), lib/discord-phoenix/,
+                            share/doc/; one per version in versions (an update keeps the old one)
+      install-state/        phoenix.toml next = nxt (None: no file; bytes: written as they are),
+                            app.toml next = "1.0.176"
+      launcher_settings.toml  distribution = "<distribution>" (None: no such line)
+      phoenix/              the data folder shared by every build (boot-state, app.lock)
+      app-1.0.176/Discord and the Discord link to it (the Electron app), download-phoenix/<sha256>,
+      incoming/, updater_launcher.log
+    mtimes: {version: binary mtime}. Returns {version: binary path relative to h}."""
+    h = h.replace("\\", "/")
+    cfg = os.path.join(h, ".config", "discord")
+    out = {}
+    for v in versions:
+        d = os.path.join(cfg, f"phoenix-{v}")
+        exe = write(os.path.join(d, "bin", "discord-phoenix"), ELF_X64 + b"fake official phoenix " + v.encode() +
+                    b"\0discord-desktop-phoenix@2.0.20261217224052.105+gc0d8104\0", 0o755)
+        write(os.path.join(d, "Discord"), '#!/bin/sh\nexec "$(dirname "$0")/bin/discord-phoenix" "$@"\n', 0o755)
+        write(os.path.join(d, "discord-packaging.json"), json.dumps(
+            {"channel": "stable", "platform": "linux", "runtime_executable": "Discord", "version": 2}))
+        write(os.path.join(d, "lib", "discord-phoenix", "libdiscord_media.so"), ELF_X64)
+        if v == OFFICIAL_NEW:
+            write(os.path.join(d, "lib", "discord-phoenix", "integrity.json"), "{}")
+        write(os.path.join(d, "share", "doc", "discord-phoenix", "README"), "fake\n")
+        if mtimes and v in mtimes:
+            os.utime(exe, (mtimes[v], mtimes[v]))
+        out[v] = os.path.relpath(exe, h)
+    state = os.path.join(cfg, "install-state")
+    if nxt is not None:
+        write(os.path.join(state, "phoenix.toml"), nxt if isinstance(nxt, bytes) else f'next = "{nxt}"\n')
+    write(os.path.join(state, "app.toml"), 'next = "1.0.176"\n')
+    write(os.path.join(cfg, "launcher_settings.toml"),
+          f'distribution = "{distribution}"\n' if distribution else "# no distribution chosen\n")
+    write(os.path.join(cfg, "phoenix", "boot-state"), f"{versions[0]}\n")
+    write(os.path.join(cfg, "phoenix", "app.lock"), "")
+    electron = write(os.path.join(cfg, "app-1.0.176", "Discord"), ELF_X64 + b"fake electron", 0o755)
+    if not os.path.lexists(os.path.join(cfg, "Discord")):
+        os.symlink(electron, os.path.join(cfg, "Discord"))
+    write(os.path.join(cfg, "download-phoenix", "0" * 64), b"delta")
+    os.makedirs(os.path.join(cfg, "incoming"), exist_ok=True)
+    write(os.path.join(cfg, "updater_launcher.log"),
+          f"selected {cfg}/phoenix-{versions[-1]}/Discord from install-state: no legacy pointer\n")
+    return out
 
 
 def installed_homes(out):

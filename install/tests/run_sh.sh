@@ -128,18 +128,24 @@ lacks linux-runtime-exe "download Discord's new desktop app"
 
 # Several Phoenix installs (make_fixtures.py several_phoenix): install.sh and linux.py pick the same
 # one: --phoenix, $CINDER_PHOENIX, the last install (linux.json, then install.conf), the folder the
-# installer downloads to, then a search for the newest binary (whole seconds, ties by path).
+# installer downloads to, then a search for the newest binary (whole seconds, ties by path). The
+# official app's builds (~/.config/discord/phoenix-<ver>) are followed to the one phoenix.toml names,
+# and searched only while its launcher_settings.toml selects Phoenix.
 # patcher/tests/test_linux_install.py checks linux.py on the same layout.
 sed '$d' "$script" >"$out/install-lib.sh"
 # (not under Git Bash: Python names the paths with backslashes there, so they never compare equal)
 case $(uname -s) in MINGW* | MSYS* | CYGWIN*) sv_list= ;; *) sv_list=1 ;; esac
 [ -n "$sv_list" ] && for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
-          home-linux-several-last:Applications/discord-phoenix; do
+          home-linux-several-last:Applications/discord-phoenix \
+          home-linux-several-official:.config/discord/phoenix-2.0.101989 \
+          home-linux-several-official-last:.config/discord/phoenix-2.0.101989 \
+          home-linux-several-official-electron:Downloads/phoenix-y \
+          home-linux-several-official-garbled:.config/discord/phoenix-2.0.101989; do
    sv_h="$out/${sv%%:*}"
    sv_want="$sv_h/${sv#*:}/bin/discord-phoenix"
-   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
+   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
       . "$1"; dry_run=1 phoenix_arg= dir_arg= log=/dev/null verbose=; detect_system; find_phoenix; printf "%s" "$phx"' sh "$out/install-lib.sh" 2>&1)
-   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
+   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
 import sys; sys.path.insert(0, sys.argv[1]); import linux
 print(linux.choose_phoenix(None, linux.data_dir())[0])' "$here/../../patcher" 2>/dev/null)
    if [ "$sv_sh" = "$sv_want" ] && [ "$sv_py" = "$sv_want" ]; then printf 'ok    %-26s both pick %s\n' "${sv%%:*}" "${sv#*:}"
