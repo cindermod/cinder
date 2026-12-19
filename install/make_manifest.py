@@ -174,8 +174,11 @@ def collect(dist):
     return done
 
 
-def make(dist, out, compat_path, version=None, build=None, now=None):
+def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None):
     """Writes the release into out. Returns the manifest dict."""
+    if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
+        # launchers read it with parse_version: anything else would be ignored, silently
+        raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
     if version is None:
         version, build = cinder_version()
     build = build or version
@@ -207,6 +210,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None):
         "missing": [k for k in OS_ARCHES if k not in have],
         "discord": compat,
     }
+    if min_updater:   # older launchers only tell about this release (launcher/updater.py)
+        manifest["min_updater"] = min_updater
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
@@ -256,13 +261,14 @@ def main(argv=None):
     ap.add_argument("--compat", default=os.path.join(HERE, "compat.json"), help="default: install/compat.json")
     ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
+    ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
     a = ap.parse_args(argv)
     if a.collect:
         collect(a.collect)
         return 0
     if not (a.dist and a.out):
         ap.error("--dist and --out are needed (or --collect DIST)")
-    m = make(a.dist, a.out, a.compat, a.version, a.build)
+    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")
