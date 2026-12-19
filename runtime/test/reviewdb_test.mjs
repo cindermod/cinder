@@ -16,7 +16,8 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-reviewdb-"));
 const entry = path.join(tmp, "entry.js");
 fs.writeFileSync(entry, [
-    `export { default as Plugin, getReviews, logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
+    `export { default as Plugin, getReviews, logout, loggedIn, loadToken, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
+    `export * as DataStore from "@api/DataStore";`,
     `export { renderAll } from "cinder/ui";`,
 ].join("\n"));
 const alias = { cinder: path.join(R, "js/cinder") };
@@ -90,7 +91,8 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const { Plugin, getReviews, renderAll } = await import(pathToFileURL(bundle).href);
+const { Plugin, getReviews, renderAll, loggedIn, loadToken, DataStore } = await import(pathToFileURL(bundle).href);
+const savedToken = async uid => ((await DataStore.get("rdb-auth")) ?? {})[uid]?.token ?? "";
 C.sync();
 // READY with a blocked user (relationship type 2).
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, relationships: [{ id: "8", type: 2, user: { id: "8", username: "blocked" } }], guilds: [{ id: "77", name: "Forge", channels: [] }] } }));
@@ -211,9 +213,10 @@ await click(modal, "Authorize");
 check("ReviewDB refuses the code: its message, no token", [toasts.at(-1), Plugin.settings.store.token], [["Invalid code", 2], ""]);
 authLocation = "https://manti.vendicated.dev/api/reviewdb/auth?code=good";
 await click(modal, "Authorize");
-check("login: code traded at ReviewDB's redirect, token in the hidden setting",
-    [fetched.filter(u => u.includes("/auth?")).at(-1), Plugin.settings.store.token, toasts.find(x => x[0] === "Logged in to ReviewDB")?.[1]],
+check("login: code traded at ReviewDB's redirect, token in DataStore under your account (as Vencord's rdb-auth)",
+    [fetched.filter(u => u.includes("/auth?")).at(-1), await savedToken("1"), toasts.find(x => x[0] === "Logged in to ReviewDB")?.[1]],
     ["https://manti.vendicated.dev/api/reviewdb/auth?code=good&clientMod=cinder", "rdb-secret-token", 1]);
+check("never in settings.json (Backup & Restore exports it)", Plugin.settings.store.token, "");
 check("token setting is hidden", Plugin.settings.def.token?.hidden ?? Plugin.options?.token?.hidden, true);
 
 // ---- logged in
@@ -326,13 +329,35 @@ modalsWork = true;
 rdbMe = { ...rdbMe, notification: null };
 
 // ---- log out
-logout();
-check("the token is never logged or shown (to the end)", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")) || notices.some(x => x[0].includes("rdb-secret-token")), false);
-check("Log out clears the token and your account", [Plugin.settings.store.token, currentRdbUser()], ["", null]);
+await logout();
+check("the token is never logged or shown (to the end)", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
+check("Log out clears the token and your account", [await savedToken("1"), loggedIn(), Plugin.settings.store.token, currentRdbUser()], ["", false, "", null]);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 modal = slotOf("modal:");
 check("logged out again: read-only", [nodes(tree(modal)).some(x => x.t === "input"), t().includes("Log in to ReviewDB to write a review")], [false, true]);
+
+// ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
+await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });
+const readyAs = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "u" + id }, relationships: [], guilds: [] } }));
+readyAs("2");
+await settle();
+check("switched to account 2: its own login", loggedIn(), true);
+const writesBefore = writes.length;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+check("and its token is the one sent", writes.slice(writesBefore).find(w => w[1] === "/users/42/reviews/votes")?.[3], "tok-two");
+await DataStore.set("rdb-auth", { 1: { token: "tok-one" } });
+readyAs("2");
+await settle();
+check("an account without a login is logged out, not using another's", loggedIn(), false);
+
+// ---- a token an earlier build left in settings.json moves to DataStore
+await DataStore.set("rdb-auth", {});
+Plugin.settings.store.token = "legacy-token";
+readyAs("1");
+await loadToken();
+check("legacy setting: moved to DataStore, emptied in settings", [await savedToken("1"), Plugin.settings.store.token, loggedIn()], ["legacy-token", "", true]);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
