@@ -399,6 +399,17 @@ class GitHub:
     def __init__(self, repo, token, api=None):
         self.repo, self._token, self.api = repo, token, (api or API).rstrip("/")
 
+    def scrub(self, text):
+        """text with the token taken out (also as repr shows it, and any Bearer header value)."""
+        text = str(text)
+        for form in {self._token, repr(self._token)[1:-1], repr(self._token.encode())[2:-1]}:
+            if form:
+                text = text.replace(form, "[token]")
+        return re.sub(r"Bearer\s+\S+", "Bearer [token]", text)
+
+    def error(self, text):
+        return GitHubError(self.scrub(text))
+
     def token_ok_for(self, url):
         if url.startswith(self.api + "/"):
             return True
@@ -410,7 +421,7 @@ class GitHub:
         where = f"{method} {urllib.parse.urlsplit(url).path}"
         if not self.token_ok_for(url):
             parts = urllib.parse.urlsplit(url)
-            raise GitHubError(f"{where}: not sending the token to {parts.scheme}://{parts.netloc}")
+            raise self.error(f"{where}: not sending the token to {parts.scheme}://{parts.netloc}")
         data, hdrs = None, {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cinder-release"}
         if isinstance(body, (dict, list)):
             data = json.dumps(body).encode()
@@ -427,11 +438,11 @@ class GitHub:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
             except NET_ERRORS + (AttributeError,):
                 msg = ""
-            raise GitHubError(f"{where}: HTTP {e.code} {msg}".strip()) from None
+            raise self.error(f"{where}: HTTP {e.code} {msg}".strip()) from None
         except urllib.error.URLError as e:
-            raise GitHubError(f"{where}: {e.reason}") from None
+            raise self.error(f"{where}: {e.reason}") from None
         except NET_ERRORS as e:
-            raise GitHubError(f"{where}: {e.__class__.__name__}: {e}") from None
+            raise self.error(f"{where}: {e.__class__.__name__}: {e}") from None
         if raw:
             return resp
         try:
@@ -439,7 +450,7 @@ class GitHub:
                 text = resp.read().decode()
             return json.loads(text) if text else None
         except NET_ERRORS as e:
-            raise GitHubError(f"{where}: reading the answer: {e.__class__.__name__}: {e}") from None
+            raise self.error(f"{where}: reading the answer: {e.__class__.__name__}: {e}") from None
 
     def status(self, url):
         """The HTTP status of a GET (200 when it worked)."""
@@ -463,9 +474,10 @@ def _run_git(*args):
 
 
 def tree_changes(exclude=()):
-    """Paths git status reports as changed or untracked, skipping the given folders when they are
-    inside the repo (--out, --dl-out). None when git status cannot run."""
-    rc, out = _run_git("status", "--porcelain")
+    """Paths git status reports as changed or untracked, skipping the given folders (everything in
+    them) and files (just that file) when they are inside the repo: --dist, --out, --dl-out and the
+    --asset files. None when git status cannot run."""
+    rc, out = _run_git("status", "--porcelain", "--untracked-files=all")
     if rc != 0:
         return None
     skip = []
@@ -477,11 +489,12 @@ def tree_changes(exclude=()):
         except ValueError:   # another drive
             continue
         if rel != os.curdir and not rel.startswith(os.pardir) and not os.path.isabs(rel):
-            skip.append(rel.replace(os.sep, "/").rstrip("/") + "/")
+            rel = rel.replace(os.sep, "/").rstrip("/")
+            skip.append(rel if os.path.isfile(e) else rel + "/")
     changed = []
     for line in out.splitlines():
         path = line[3:].split(" -> ")[-1].strip().strip('"')
-        if not any((path.rstrip("/") + "/").startswith(s) for s in skip):
+        if not any(path == s if not s.endswith("/") else (path.rstrip("/") + "/").startswith(s) for s in skip):
             changed.append(path)
     return changed
 
@@ -505,7 +518,8 @@ def local_problems(plan, args):
                         "tools/version.py's history walk")
     if plan["version"] == "0.0.0":
         problems.append("the version is 0.0.0 (tools/version.py could not read the history)")
-    changes = tree_changes([plan["out"], args.dl_out, args.dist])   # inputs and outputs, not sources
+    assets = [a.partition("=")[0] for a in (args.asset or [])]
+    changes = tree_changes([plan["out"], args.dl_out, args.dist] + assets)   # inputs and outputs, not sources
     if changes is None:
         problems.append("could not run git status, so the tree may not be clean")
     elif changes or plan["dirty"]:
@@ -525,14 +539,41 @@ def local_problems(plan, args):
     return problems
 
 
+def github_repo_of(url):
+    """owner/name of a github.com remote URL (https, ssh:// or git@github.com:owner/name), else None."""
+    url = url.strip()
+    if "://" in url:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("https", "ssh", "git+ssh", "ssh+git"):
+            return None
+        host, path = (parts.hostname or "").lower(), parts.path
+    else:
+        m = re.fullmatch(r"(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!/)(.+)", url)   # scp-like
+        if not m:
+            return None
+        host, path = m[1].lower(), m[2]
+    if host != "github.com":
+        return None
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-len(".git")]
+    return path if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", path) else None
+
+
+def origin_is(url, repo):
+    """Whether a remote URL is exactly github.com/<repo> (GitHub names ignore case)."""
+    found = github_repo_of(url)
+    return found is not None and found.lower() == repo.lower()
+
+
 def default_branch(gh, args):
     """The repo's default branch, after fetching it and the tags from origin (so the notes start at
     the newest tag and the branch check sees what GitHub has). Raises GitHubError."""
     info = gh.request("GET", f"/repos/{args.repo}")
     branch = (info or {}).get("default_branch") or "main"
     rc, url = _run_git("remote", "get-url", "origin")
-    if rc != 0 or args.repo.lower() not in url.strip().lower().replace(":", "/"):
-        raise GitHubError(f"the git remote 'origin' is not {args.repo} ({url.strip() or 'none'})")
+    if rc != 0 or not origin_is(url, args.repo):
+        raise GitHubError(f"the git remote 'origin' is not github.com/{args.repo} ({url.strip() or 'none'})")
     rc, _ = _run_git("fetch", "-q", "--tags", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
     if rc != 0:
         raise GitHubError(f"git fetch --tags origin {branch} failed")
@@ -588,7 +629,7 @@ def upload_and_verify(gh, release, row, out=sys.stdout):
                 h.update(chunk)
                 n += len(chunk)
     except NET_ERRORS as e:
-        raise GitHubError(f"downloading it back: {e.__class__.__name__}: {e}") from None
+        raise gh.error(f"downloading it back: {e.__class__.__name__}: {e}") from None
     if n != row["size"] or h.hexdigest() != row["sha256"]:
         return f"downloaded back {n} bytes with sha256 {h.hexdigest()}, expected {row['size']} / {row['sha256']}"
     print(f"  {row['name']:<38} uploaded, {n} bytes, sha256 matches", file=out)
@@ -608,7 +649,7 @@ def make_draft(plan, args, gh, out=sys.stdout):
         try:
             why = upload_and_verify(gh, release, row, out)
         except (GitHubError,) + NET_ERRORS as e:   # keep going: the draft exists now, so say what it holds
-            why = str(e) if isinstance(e, GitHubError) else f"{e.__class__.__name__}: {e}"
+            why = gh.scrub(e if isinstance(e, GitHubError) else f"{e.__class__.__name__}: {e}")
         if why:
             bad.append(f"{row['name']}: {why}")
             print(f"  {row['name']:<38} FAILED: {why}", file=out)
@@ -646,6 +687,10 @@ def main(argv=None):
         if not token:
             print("error: --draft needs a token in GITHUB_TOKEN", file=sys.stderr)
             return 2
+        if not re.fullmatch(r"[A-Za-z0-9_]+", token):   # GitHub tokens are; anything else could end up in an error
+            print("error: GITHUB_TOKEN is not a GitHub token (only letters, digits and _); not using it",
+                  file=sys.stderr)
+            return 2
         early = override_problems(args)
         if early:
             print("not making the draft:", file=sys.stderr)
@@ -681,7 +726,7 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 1
     except NET_ERRORS as e:   # make_draft reports per asset; this is the release creation itself
-        print(f"error: {e.__class__.__name__}: {e}", file=sys.stderr)
+        print(f"error: {gh.scrub(f'{e.__class__.__name__}: {e}')}", file=sys.stderr)
         return 1
     if bad:
         print(f"\nThe draft {release.get('html_url')} has assets that do not match; fix or delete it on GitHub "
