@@ -115,6 +115,10 @@ let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
 // run when that changes.
 const hovered = new Set();
 const hoverFns = new Map();   // key -> the handlers from the latest render
+// A slot's elements are gone (the slot was removed): none of them is hovered any more.
+function forgetHovers(prefix) {
+    for (const k of hoverFns.keys()) if (k.startsWith(prefix + "/")) { hoverFns.delete(k); hovered.delete(k); }
+}
 // Leaving the window in one jump sends no move event to see it by: while something is hovered,
 // ask every 200 ms whether the pointer is still over one of Phoenix's windows.
 let leaveTimer = null;
@@ -311,6 +315,7 @@ export function removeSlotRenderer(slot, fn) {
         const prefix = prefixOf(slot, s);
         for (const id of inputFns.keys()) if (id.startsWith(prefix)) inputFns.delete(id);
         C.dropHookScope(prefix);
+        forgetHovers(prefix);
         if (s.last) N.uiSet?.(slot, "");
         slots.delete(slot);
     }
@@ -346,7 +351,7 @@ export function addSlotProvider(fn) { providers.set(fn, new Map()); schedule(); 
 export function removeSlotProvider(fn) {
     const had = providers.get(fn);
     providers.delete(fn);
-    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
+    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
 
 function renderProvider(fn, had) {
@@ -356,6 +361,7 @@ function renderProvider(fn, had) {
         if (want?.has(name)) continue;
         for (const id of s.clicks) forgetClick(id);
         C.dropHookScope(prefixOf(name, s));
+        forgetHovers(prefixOf(name, s));
         if (s.last) N.uiSet?.(name, "");
         had.delete(name);
     }
