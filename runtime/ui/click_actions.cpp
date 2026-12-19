@@ -400,8 +400,11 @@ bool click_actions_install() {
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
 #ifdef _WIN32
     // The listener Vec and App's propagate byte from the map (fields listeners_mouse_down and
-    // app_propagate: 0x198 and 0x5f0 on 2.0.101321 and 2.0.101652, 0x5f8 on 2.0.101989). The
-    // mouse-move Vec (0x1e0) and the Shift byte are only known for that older layout.
+    // app_propagate: 0x198 and 0x5f0 on 2.0.101321 and 2.0.101652, 0x198 and 0x5f8 on
+    // 2.0.101989). The mouse-move Vec (0x1e0) is known where Interactivity's listener Vecs are where
+    // they were (the mouse-down one at 0x198: 2.0.101989 moved App and Window, not Interactivity),
+    // and the Shift byte from the field window_modifiers (or the baseline's on the older layout).
+    bool old_layout = false;
     {
         int64_t down = cinder_field("listeners_mouse_down", kMouseDownList), prop = cinder_field("app_propagate", kAppPropagate);
         if (down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
@@ -410,11 +413,12 @@ bool click_actions_install() {
         }
         g_mouse_down_list = (size_t)down;
         g_app_propagate = (size_t)prop;
-        g_hover_ok = down == (int64_t)kMouseDownList && prop == (int64_t)kAppPropagate;
+        g_hover_ok = down == (int64_t)kMouseDownList;
+        old_layout = g_hover_ok && prop == (int64_t)kAppPropagate;
         if (!g_hover_ok) {
-            // 2.0.101989: plugin element clicks only (Hitbox::is_hovered, the mouse-down Vec and the
-            // propagate byte are checked there); the message row hook and its Reply/Edit handlers
-            // are not, and neither are the mouse-move Vec and the Shift byte.
+            // Interactivity moved: plugin element clicks only (Hitbox::is_hovered, the mouse-down
+            // Vec and the propagate byte are checked); message clicks, the mouse-move Vec and the
+            // Shift byte are not known.
             g_fn[S_HOVERED] = cinder_symbol_opt("click_hitbox_is_hovered");
             g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
             if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;
@@ -425,7 +429,7 @@ bool click_actions_install() {
             }
             g_push = &own_push;
             vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#zx, propagate at App+%#zx); "
-                   "gpui's layout moved on this build: message clicks, onMouseEnter/Leave and Shift for Reply off",
+                   "Interactivity moved on this build: message clicks, onMouseEnter/Leave and Shift for Reply off",
                    g_mouse_down_list, g_app_propagate);
             return false;
         }
@@ -456,7 +460,12 @@ bool click_actions_install() {
     // msg_command_mods starts with `mov eax, [r9 + disp32]` (the modifier block); Shift is 2 bytes in.
     // 2.0.101652 inlines it (the block is still at window+0x413e there).
 #ifdef _WIN32
-    g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : g_hover_ok ? kShiftBaseline : 0;
+    {
+        int64_t mods = cinder_field_opt("window_modifiers", 0);   // 0x413e, 0x43c8 on 2.0.101989
+        g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2
+                    : mods > 0 && mods < 0x10000 ? (size_t)mods + 2 : old_layout ? kShiftBaseline : 0;
+        if (!g_shift_off) vp_log("clicks: the window's Shift byte is unknown on this build, Reply always mentions");
+    }
 #else
     g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : kShiftBaseline;
 #endif

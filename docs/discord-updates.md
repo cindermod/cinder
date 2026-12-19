@@ -212,9 +212,23 @@ own check before they ship.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
-  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec (onMouseEnter/Leave,
-  tooltips), the Shift byte and the message row hook with its Reply/Edit handlers are not proven
-  on this build, so message clicks, hover and Shift stay off there; plugin elements still take clicks.
+  `app_propagate`, read from the listeners as on Linux). Interactivity's listener Vecs did not
+  move (the inline pushes per Vec offset have the same profile, 0x198 / 0x1b0 / 0x1e0 / 0x210 ...),
+  so the mouse-move Vec is still +0x1e0 and click_actions.cpp turns message clicks and hover on
+  wherever the mouse-down Vec is at 0x198. Window's modifier block moved from +0x413e to +0x43c8
+  (field `window_modifiers`: the offset every gpui Shift test `bt dword [r + M], 0x10` uses); Shift
+  is its third byte. The row hook (click_row_render), the row's message id (+0x7f8) and the
+  Reply/Edit handlers are found as on 2.0.101652; they run fault-guarded, and a fault turns message
+  clicks off.
+- The message body builder was split: the function using "age-verification-retry" is only the
+  second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
+  half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
+  message-top element row stay off.
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
+  offsets check only the debug probes wait. What keeps native plugin parts off on this build are
+  their own symbols: char_counter_render (CharacterCounter), dm_order_update (PinDMs),
+  profile_roles_section (AlwaysExpandRoles), rtc_panel_text (CallTimer) and
+  spotify_auto_pause_poll (SpotifyCrack) are not found.
 - paint_svg gained a 9th argument (an Option by reference, None = -1 at +8); the patcher takes the
   8-argument wrapper Phoenix itself uses, so the runtime's call is unchanged. A LineLayout's
   ShapedRun grew from 0x20 to 0x40 bytes (font id +0x18 to +0x38; glyphs still at +8/+0x10), field

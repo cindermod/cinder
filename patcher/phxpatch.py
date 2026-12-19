@@ -4296,6 +4296,24 @@ def _listener_fields(img):
     return cache["v"]
 
 
+def _window_modifiers(img):
+    """Window's modifier block (u32: Shift in its third byte), as gpui's Shift checks read it: the
+    offset of `bt dword ptr [r + M], 0x10` (Shift), the same in every such check. 0x413e on
+    2.0.101321 and 2.0.101652 (ui/click_actions.cpp reads Shift at M + 2), 0x43c8 on 2.0.101989."""
+    import re, collections
+    c = collections.Counter()
+    for m in re.finditer(rb"\x0f\xba[\xa0-\xa7](....)\x10", _text_bytes(img), re.S):
+        v = int.from_bytes(m.group(1), "little")
+        if 0x2000 <= v < 0x10000:
+            c[v] += 1
+    if not c:
+        raise PatchError("window modifiers: no Shift test")
+    (off, n), *rest = c.most_common(2)
+    if n < 5 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"window modifiers: {[(hex(o), k) for o, k in c.most_common(3)]}")
+    return off
+
+
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
 # Linux reads the same names from linux_fields.
 DERIVED_FIELDS.update(_win_widget_fields())
@@ -4303,6 +4321,7 @@ DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "window_modifiers": _window_modifiers,
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
 })
