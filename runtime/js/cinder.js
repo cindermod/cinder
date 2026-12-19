@@ -940,15 +940,23 @@
         }
         return 0;
     }
+    // An icon that can't be drawn (no icons in text on this build, or every icon slot used) is
+    // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
+        let marker = "";
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0) ?? "" : "";
+            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0) ?? "";
+        } else {
+            const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
+            const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
+            marker = N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size) ?? "";
         }
-        const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
-        const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-        return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size) ?? "";
+        if (marker) return marker;
+        const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
+        const label = p["aria-label"];
+        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
