@@ -44,6 +44,8 @@ def install_linux_sh(path):
 def test_package_hints_agree():
     """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
     name the same packages and the same command for each package manager."""
+    if os.name == "nt":
+        return   # (runs the shell scripts with /bin/sh)
     saved = os.environ.get("PATH", "")
     with tempfile.TemporaryDirectory() as t:
         for pm in PM_EXE:

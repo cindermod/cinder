@@ -239,6 +239,8 @@ def test_choose_phoenix_among_several():
     """The layouts of install/tests/make_fixtures.py several_phoenix, which run_sh.sh gives
     install.sh find_phoenix: both pick the same install (the newest binary by whole seconds, ties
     by path; before the search the installer's download folder and the last install)."""
+    if os.name == "nt":
+        return   # (POSIX paths and mtimes, as on Linux)
     sys.path.insert(0, os.path.join(os.path.dirname(PATCHER), "install", "tests"))
     import make_fixtures
     for how in (None, "owned", "last"):
