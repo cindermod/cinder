@@ -76,6 +76,7 @@ def pick_version(source):
 
 
 def sha256_file(path):
+    """The one copy (linux.py and install/make_manifest.py import it)."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(1 << 22):
@@ -83,10 +84,11 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def patcher_hash(root=HERE):
-    """One hash over the patcher sources: a changed patcher means builds are stale."""
+def patcher_hash(root=HERE, names=PATCHER_FILES):
+    """One hash over the patcher sources (these names in root): a changed patcher means builds are
+    stale. linux.py hashes every module of root with it, for its own cache."""
     h = hashlib.sha256()
-    for name in PATCHER_FILES:
+    for name in names:
         h.update(name.encode() + b"\0")
         with open(os.path.join(root, name), "rb") as f:
             h.update(f.read())

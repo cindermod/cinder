@@ -42,6 +42,14 @@ sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking 
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
   the entry goes back to installing it.
 
+`cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
+`<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
+same things as the script, including the Phoenix the script downloaded (asked; the default is to
+remove it). `linux.py`'s own uninstall deletes `install.conf`, the only record of that Phoenix. A
+checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which names a downloaded
+Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
+itself, so the handoff does not loop.
+
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
 under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
 refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
@@ -55,6 +63,22 @@ exists yet.
 | linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, patcher/*.py, VERSION) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ with venv on the machine (the scanner) |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
+
+Which Phoenix (Linux): `install.sh` and `linux.py` (which the launcher runs when the Phoenix it knows
+is gone) take the first of these that holds one:
+1. `--phoenix`;
+2. `$CINDER_PHOENIX`;
+3. the last install: `linux.json`'s `"phoenix"`, then `install.conf`'s. `install.sh` reads a
+   `linux.json` path only when JSON did not escape it (a quote, a backslash, not ASCII), so for
+   such a path it goes on to `install.conf`'s;
+4. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, else
+   `~/.local/opt/cinder-phoenix`);
+5. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
+   and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
+   on a tie the one whose real path sorts first bytewise.
+
+The tests run both sides on the same layouts: `make_fixtures.py several_phoenix`, used by `run_sh.sh`
+and `test_linux_install.py`.
 
 On Linux without a prebuilt bundle the script points at the source build (`install-linux.sh` in a
 clone). The architecture comes from the Phoenix binary when there is one (ELF `e_machine`, Mach-O via
@@ -72,7 +96,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
-| `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install |
+| `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
@@ -145,7 +169,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
-    (an existing one is moved to `backup/bin/` and put back).
+    (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
+    path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
   `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
@@ -153,7 +178,20 @@ download. macOS still asks ("Open Cinder when you open Discord?").
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
 mode switch, each item only while it still points at Cinder (if Discord rewrote it, Discord's version
-stays). On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+stays). On Linux a switch undoes the old mode's extras only after `linux.py --install` succeeded, and
+every install passes the mode's desktop id (`com.discord.libdiscord` or `none`), so a switch that
+failed halfway is put right by running the installer again. A line of `installer-undo` that cannot be
+undone (an error, not "Discord rewrote it") stays in the file, and its backup stays in `backup/`, also
+with `--purge`; the lines that worked are removed. `install.sh` and `linux.py` undo by the same
+rules. A `remove` line deletes a file that still contains its marker, or a link whose own text
+contains it (dangling or not). A link to a file with the marker stays: the installer writes files,
+never such a link, so someone else made it. A `restore` line moves the backup back only when nothing
+is at the target, and a link there (dangling or not) counts as something. A `remove` that fails
+also fails the `restore` lines for the same path. `linux_mode` writes the restore of the user's own
+`discord` before the remove of Cinder's, and undo runs last line first. Without this rule, the
+restore would see Cinder's file still there, drop its line, and leave the user's command only in
+`backup/`. When a line fails, the summary says so, naming `installer-undo` and `backup/`. A `--purge`
+that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no
@@ -185,7 +223,34 @@ after a brotli decoder:
 
 It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 (version, channel); the scripts replace or remove only folders with that marker and never touch
-Discord's own install. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
+Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
+(tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
+half done:
+- The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
+  `.<name>.cinder-download`.
+- It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
+  (the folder to `.old`, the new one in its place). Each rename is checked. When the first fails
+  (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
+  as it was. So does a `.old` left from before that cannot be deleted: the rename would move the
+  folder inside it. A stop between the two renames puts the old app back before the unpack folder
+  is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
+  before it looks for a Phoenix, which would otherwise find the app at its `.old` path. Only a
+  `.old` with Cinder's `.cinder-phoenix` marker is moved back. A package counts as a Phoenix when its binary is found as for an installed one
+  (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
+- The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
+  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
+- A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
+
+Before the download, `install.sh` checks the free space on that folder's filesystem (`df -Pk` on the
+nearest folder that exists). It needs room for the package plus the app, about 4 times the package
+(the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
+anything and says how much is needed and free ("Free some space, or pick another folder with
+`--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
+unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
+`--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
+default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
+script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
+it cannot be undone. `--keep-phoenix` always keeps it.
 
 ## Discord's access gate
 
@@ -211,10 +276,16 @@ runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
-  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches.
+  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. On Linux/macOS, when
+  Cinder needs that update, the pause is cleared only once the update is installed, so a failed
+  download leaves it paused.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
-     `"paused": "<build>"`, Linux/macOS `paused` in the Cinder data folder. Entry points stay with
+     `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
+     build; on Linux line 2 the binary's `stat -Lc '%s %Y %i'`). That file is the only record of a
+     pause: the launchers read it at every start, and install.sh reads it too. Scripts before it was
+     the only record also wrote a `paused=` line to `install.conf`. That line is ignored (without
+     the file the launcher never paused) and dropped at the next write. Entry points stay with
      Cinder; the launchers start stock Discord for the paused build. The next check after a release
      supports it clears the pause and patches.
   2. **Skip this Discord update for now**: a Phoenix the script installed stays where it is. For
@@ -222,7 +293,7 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
   3. **Update Discord and uninstall Cinder**.
 
-State: `install.conf` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
+State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
 
 On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on
@@ -375,6 +446,18 @@ real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
 real installs on Linux and macOS.
 
+What several files need is kept in one place where they can share code:
+- `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.
+- `patcher_hash` is one hasher in `buildinfo.py` over two file lists, because each list keys its own
+  cache. `linux.py` hashes every patcher module for `symbols-cache.json`. The Windows and macOS
+  builds hash `buildinfo.PATCHER_FILES` for `build.json`: the modules their scan runs, which the frozen
+  `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
+  `test_pkg_hints.py` pins both digests.
+- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table. `install.sh` (`pkg_names`, `pkg_cmd`)
+  and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
+  copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
+  compares the results.
+
 ### A real install from local files (testing only)
 
 `CINDER_ALLOW_LOCAL=1` lets a real (not dry) run take `CINDER_BASE_URL` as a local folder, or a
@@ -395,6 +478,15 @@ only. The facts say so ("source: CINDER_BASE_URL, for this run only (not saved)"
 A Cinder installed some other way (the GUI installer on macOS or Windows, `install-linux.sh`) shows
 its version with "(not installed by this script)". The version comes from `Cinder.app`'s
 Info.plist, `%LOCALAPPDATA%\Cinder\app\version.txt` or `linux.json`.
+
+On Linux the last install wins, by `linux.json`'s `"source"`. `install-linux.sh` from a checkout sets
+it and, once its install is saved (a failed one leaves them), deletes the script's saved `install.sh`
+and `paused`. Otherwise the launcher would run the
+release check at the next Discord or runtime change (with `--dev`, at every rebuild) and install the
+release over the checkout. It keeps `install.conf`, the only record of a Phoenix the script
+downloaded. The script's install drops `"source"`, so `cinder --update` updates the release and does
+not `git pull` an old checkout. While `"source"` is set, the script treats the install as not its
+own: `--update` installs the release over it, and `--check-update` leaves it alone.
 
 On macOS the installer's first build goes through Cinder.app. When macOS asks for the
 Files & Folders OK, the step's status line says "waiting for macOS permission: click Allow on the
