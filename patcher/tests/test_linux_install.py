@@ -73,9 +73,10 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
 
 
 def test_release_install_carries_the_scanner_and_no_venv():
-    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python
-    (no scanner venv), and the scan the install runs is linux.py --scan-only."""
+    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
+    the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""
     with temp_home() as h:
+        write(os.path.join(h.root, "venv", "bin", "python"), "#!/bin/sh\n", 0o755)   # the old scanner's
         fake_install(h, checkout=False)
         app = linux.app_dir(h.root)
         assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
