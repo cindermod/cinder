@@ -20,4 +20,14 @@ const plain = { options: [{ name: "user", type: 6, required: true }, { name: "co
 check("commands without subcommands: name:value options as before", parseArgs(plain, 'loud:yes user:<@123456789012345678> count:3'),
     [{ name: "user", type: 6, value: "123456789012345678", focused: undefined }, { name: "count", type: 4, value: 3, focused: undefined }, { name: "loud", type: T.BOOLEAN, value: true, focused: undefined }]);
 
+// ATTACHMENT options: named on their own ("image", "image:", or with any value), they come with no
+// value; runCommand asks for the file with the Open dialog before execute() (petpet_test.mjs).
+const att = { options: [{ name: "image", type: 11 }, { name: "url", type: T.STRING }, { name: "n", type: 4 }] };
+const A = [{ name: "image", type: 11, value: undefined, focused: undefined }];
+check("attachment named on its own", parseArgs(att, "image"), A);
+check("attachment as image:", parseArgs(att, "n:3 image:"), [...A, { name: "n", type: 4, value: 3, focused: undefined }]);
+check("attachment with a value", parseArgs(att, "image:x"), A);
+check("attachment not named", parseArgs(att, 'url:"an image" n:2'), [{ name: "url", type: T.STRING, value: "an image", focused: undefined }, { name: "n", type: 4, value: 2, focused: undefined }]);
+check("a bare word only names attachment options", parseArgs(att, "url n"), []);
+
 done();

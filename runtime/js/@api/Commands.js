@@ -14,10 +14,15 @@
 // the line. Otherwise options are written "name:value" (quotes allowed, `name:"two words"`); a USER
 // option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number. A command
 // with subcommands takes the subcommand's name first: "/tags delete greet".
+// An ATTACHMENT option is named on its own ("/petpet image", or "image:"): when the command runs,
+// the system Open dialog asks for the file, which execute() then finds as on Discord, in
+// UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand). Cancelling the
+// dialog leaves the option out. The files are cleared when execute() is done.
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
-import { ChannelStore, GuildStore } from "cinder/stores";
+import { addUpload, ChannelStore, DraftType, GuildStore, UploadManager } from "cinder/stores";
+import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 
 const C = globalThis.__cinder;
@@ -63,13 +68,16 @@ export function findOption(args, name, fallbackValue) {
 }
 
 // "name:value" tokens (value may be quoted) -> { name: rawValue }.
+const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
 function tokenize(rest) {
     const out = {};
-    const re = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
+    const re = new RegExp(TOKEN);
     let m;
     while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
     return out;
 }
+// The words outside "name:value" tokens ("image" and "image:" for an ATTACHMENT option).
+const bareWords = rest => new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
 
 function convert(opt, raw) {
     const T = ApplicationCommandOptionType;
@@ -105,8 +113,14 @@ export function parseArgs(cmd, rest) {
         return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
     }
     const raw = tokenize(rest);
+    const words = bareWords(rest);
     const args = [];
     for (const opt of opts) {
+        // Named, it is asked for when the command runs (askForFiles): its value is set then.
+        if (opt.type === T.ATTACHMENT && (raw[opt.name] !== undefined || words.has(opt.name) || words.has(`${opt.name}:`))) {
+            args.push({ name: opt.name, type: opt.type, value: undefined, focused: undefined });
+            continue;
+        }
         if (raw[opt.name] === undefined) {
             if (opt.required) throw `${opt.name} is required`;
             continue;
@@ -142,6 +156,34 @@ function findCommand(text) {
 
 C.hasCommand = text => !!findCommand(text);
 
+// The ATTACHMENT options in `args` (subcommands' too): each asks for its file with the Open dialog,
+// one after the other, and keeps it in UploadAttachmentStore for execute(); value = the file's name.
+// A cancelled dialog leaves the option out (an error if it is required).
+let uploadSeq = 0;
+const hasFiles = args => args.some(a => a.type === ApplicationCommandOptionType.ATTACHMENT || hasFiles(a.options ?? []));
+async function askForFiles(args, defs, command, channelId) {
+    const T = ApplicationCommandOptionType;
+    for (const arg of [...args]) {
+        const def = defs?.find(o => o.name === arg.name);
+        if (arg.type === T.SUB_COMMAND || arg.type === T.SUB_COMMAND_GROUP) { await askForFiles(arg.options ?? [], def?.options, command, channelId); continue; }
+        if (arg.type !== T.ATTACHMENT) continue;
+        const picked = await openFile({ title: `/${command.name} ${arg.name}${def?.description ? `: ${def.description}` : ""}` });
+        if (!picked) {
+            if (def?.required) throw `${arg.name} is required`;
+            args.splice(args.indexOf(arg), 1);
+            continue;
+        }
+        const mimeType = contentTypeOf(picked.name);
+        const file = new File([picked.data], picked.name, { type: mimeType });
+        addUpload(channelId, arg.name, DraftType.SlashCommand, {
+            id: String(uploadSeq++), filename: picked.name, mimeType, spoiler: false, description: null,
+            isImage: mimeType.startsWith("image/"), isVideo: mimeType.startsWith("video/"),
+            item: { file, platform: 1 },
+        });
+        arg.value = picked.name;
+    }
+}
+
 C.runCommand = (text, channelId) => {
     const found = findCommand(text);
     if (!found) return false;
@@ -152,7 +194,13 @@ C.runCommand = (text, channelId) => {
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
     C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         const args = parseArgs(command, rest);
-        const r = await command.execute(args, ctx);
+        // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
+        // is chained with .then (callbacks run under the owner they were added under).
+        const r = await (hasFiles(args)
+            ? askForFiles(args, command.options, command, channelId)
+                .then(() => command.execute(args, ctx))
+                .finally(() => UploadManager.clearAll(channelId, DraftType.SlashCommand))
+            : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
         if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
             await sendMessage(channelId, { content: r.content });
