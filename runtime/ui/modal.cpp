@@ -30,6 +30,7 @@
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/modal_queue.h"
 
 #include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
@@ -328,6 +329,7 @@ void drain() {
             std::lock_guard<std::mutex> lk(g_mu);
             todo.swap(g_requests);
         }
+        size_t requeued = 0;   // waiting opens put back in front this pass (modal_queue.h)
         for (auto& r : todo) {
             if (r.fn || r.open) {
                 void* w = g_window.load();
@@ -338,10 +340,10 @@ void drain() {
                         static bool told = false;
                         if (!told) { told = true; vp_log("modal: UI request waits for the workspace handle (first navigation)"); }
                         std::lock_guard<std::mutex> lk(g_mu);
-                        // A waiting open goes back in front: a close of its key queued meanwhile
-                        // (JS thread) must come after it to cancel it.
+                        // A waiting open goes back in front, after those put back before it this pass:
+                        // a close of its key queued meanwhile (JS thread) must come after it to cancel it.
                         if (r.fn) g_requests.push_back(std::move(r));
-                        else g_requests.push_front(std::move(r));
+                        else modal_requeue_open(g_requests, requeued, std::move(r));
                         retry_soon();
                     } else {
                         vp_log("modal: UI request dropped (no workspace handle yet)");
@@ -362,9 +364,7 @@ void drain() {
                 bool cancelled = false;
                 {
                     std::lock_guard<std::mutex> lk(g_mu);
-                    for (auto it = g_requests.begin(); it != g_requests.end();)
-                        if (!it->fn && it->open && it->key == r.key) { it = g_requests.erase(it); cancelled = true; }
-                        else ++it;
+                    cancelled = modal_cancel_waiting_opens(g_requests, requeued, r.key);
                 }
                 if (cancelled) closed_unopened(r.key);
                 ensure_ws();
