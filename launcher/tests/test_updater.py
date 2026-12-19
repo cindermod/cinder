@@ -752,6 +752,18 @@ def test_a_pending_rollback_without_its_stage_stays_pending():
     assert h.started == [] and len(w.asked) == asked                 # no hand-off, no check
 
 
+def test_an_applying_install_without_its_stage_becomes_rollback_pending():
+    h, w = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")                               # killed mid-patch
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
+    updater.save_state(h.paths, st)
+    shutil.rmtree(h.paths.stage("0.15.0"))
+    h.tick(w, now=10 ** 9)
+    st = h.state()
+    assert st["state"] == "rollback-pending" and "installer" in st["error"] and os.path.isdir(h.paths.prev)
+
+
 def test_a_restart_whose_copy_dies_starts_discord_and_waits():
     h, w = _staged_home()
 

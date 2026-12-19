@@ -1724,12 +1724,13 @@ function Update-OwnedPhoenix {
     End-Plan
 }
 
-# Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
+# A message in a window (the watcher runs -CheckUpdate -Gui hidden, so Say is not seen).
 function Gui-Note([string]$Text) {
     if ($DryRun) { Log "would show in a window: $Text"; return }
     try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'Cinder') } catch { Log "could not show a window: $_" }
 }
 
+# Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
 function Gui-Choice([string]$Text) {
     if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall); taking Pause"; return 1 }
     try {

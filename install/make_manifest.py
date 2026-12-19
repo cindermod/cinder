@@ -176,6 +176,9 @@ def collect(dist):
 
 def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None):
     """Writes the release into out. Returns the manifest dict."""
+    if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
+        # launchers read it with parse_version: anything else would be ignored, silently
+        raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
     if version is None:
         version, build = cinder_version()
     build = build or version

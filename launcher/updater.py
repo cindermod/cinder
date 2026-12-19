@@ -692,7 +692,8 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
         if os.path.isdir(paths.prev) and os.path.isdir(paths.app):
             # The release that failed is still in app\ and this watcher runs from it: only an
             # installer can put app.prev back. Stay unfinished (no install over it) and say so.
-            if not str(st.get("error") or "").startswith("could not finish"):
+            if st.get("state") != "rollback-pending" or not str(st.get("error") or "").startswith("could not finish"):
+                st["state"] = "rollback-pending"   # (also from "applying": the page then says why)
                 st["error"] = ("could not finish rolling back an update (its files are gone): run the Cinder "
                                "installer to repair; the previous release is in app.prev")
                 save_state(paths, st)
