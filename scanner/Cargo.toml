@@ -10,6 +10,8 @@ publish = false
 capstone = "0.14"
 memchr = "2"
 memmap2 = "0.9"
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+mimalloc = { version = "0.1", default-features = false }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

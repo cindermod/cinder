@@ -3,6 +3,28 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::time::Instant;
 
+// The release binary is static musl, whose allocator takes one lock: there the finder threads
+// spend their time waiting on each other's allocations, and 4 threads add CPU rather than speed.
+// mimalloc keeps a heap per thread (musl, 4 threads: 1.34 s and 3.7 s of CPU with it).
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// `mi_option_purge_delay` in mimalloc.h (15 in both 2.x and the 3.x built here; the Rust
+/// bindings do not name it).
+const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+
+/// Freed memory goes back to the system at once rather than after a delay: peak RSS 700 instead
+/// of 905 MiB at 4 threads, and no slower (the scan frees large index buffers as it builds them).
+/// Set only if the option there has its default (10 ms in 2.x, 1000 in 3.x), so another mimalloc
+/// cannot get a different option changed.
+fn purge_at_once() {
+    unsafe {
+        if matches!(libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY), 10 | 1000) {
+            libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+        }
+    }
+}
+
 fn status_kib(key: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines()
         .find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -142,6 +164,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    purge_at_once();
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),

@@ -150,8 +150,8 @@ impl<'a> Scan<'a> {
     }
 
     /// Every `opcode rel32` in .text as (target, site), in site order: those to `target` when
-    /// given, else those to .text (the index; `in_text` sends the other lookups here). Most 0xE8
-    /// bytes are not calls and point anywhere: keeping them would make the index ~10x larger.
+    /// given, else those to .text (the index; `in_text` sends the other lookups here). A third of
+    /// the 0xE8 bytes in .text are not calls and point outside it (2.7M bytes, 1.76M kept).
     fn rel32_sweep(&self, opcode: u8, target: Option<u64>) -> Vec<(i64, u32)> {
         let b = self.img.text_bytes();
         let t0 = self.img.text.0 as i64;
