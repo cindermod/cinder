@@ -237,7 +237,8 @@ own check before they ship.
   rcx the window inside its RcBox), and the token from RcBox+0x1ac8 to +0x1b20. The runtime's old
   byte scan found nothing, so nothing redrew: a View Raw body clipped but did not move under the
   wheel until something else drew. The patcher now reads both off the window procedure (fields
-  `ui_redraw_msg`, `ui_redraw_token`: the validated case that only calls the draw with force set);
+  `ui_redraw_msg`, `ui_redraw_token`: the validated case that, before its first branch, calls the
+  draw with force set, the draw being the function the same code also calls unforced);
   without them only the baseline scans for itself.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
