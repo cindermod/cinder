@@ -33,6 +33,7 @@ EXPECTED = {
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
+            "ui_site_account_panel": 0x663d229,
         },
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members"],
@@ -54,6 +55,7 @@ EXPECTED = {
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
             "menu_user_collect": 0x179c243, "menu_profile_actions_build": 0x178aa00,
+            "ui_site_account_panel": 0x7802448,
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
@@ -80,6 +82,8 @@ EXPECTED = {
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
+            # from discord-desktop-workspace's frame_regions/user_panel.rs (moved there on this build)
+            "ui_site_account_panel": 0x8d9b544,
         },
         # absent by design as on 2.0.101652
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
