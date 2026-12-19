@@ -146,8 +146,13 @@ def check_build(build, path):
             try:
                 got = resolvers[name](img)
                 bad.append(f"{build} {name}: found {got:#x}, want none")
-            except P.PatchError:
+            except P.Refused:
                 pass
+            except P.PatchError:
+                # Not refused: symbols() then tries the anchor rules, which must not find it either.
+                got, _ = P._anchor(img, name)
+                if got is not None:
+                    bad.append(f"{build} {name}: its anchor rules find {got:#x}, want none")
         for name, value in want["derived"].items():
             try:
                 got = P.DERIVED_FIELDS[name](img)
