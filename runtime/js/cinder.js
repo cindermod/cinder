@@ -542,6 +542,11 @@
     }
 
     function runFlux(type, makeAction) {
+        for (const _ of runFluxSteps(type, makeAction)) { }
+    }
+    // The same, one handler or listener per step: a big event (READY) is handed over in slices
+    // (core/flux_slices.h), and other threads may run JS between two steps.
+    function* runFluxSteps(type, makeAction) {
         const handlers = [];
         for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
         const subs = fluxListeners.get(type);
@@ -552,9 +557,11 @@
                 const r = runAs(p.name, fn, p, action);
                 if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
+            yield;
         }
         for (const fn of subs ?? []) {
             try { callOwned(fn, undefined, action); } catch (e) { report(`flux listener ${type}`, e); }
+            yield;
         }
     }
 
@@ -1157,19 +1164,66 @@
     function fluxIn(type, frameText) {
         let d;
         try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
+        for (const _ of fluxSteps(type, d)) { }
+    }
+    // Its steps: the stores (READY in many steps: cinder/stores.js storeSteps), then each handler.
+    function* fluxSteps(type, d) {
         // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
         // user was in before (oldChannelId), which the stores no longer know once they are fed.
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
         const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
-        globalThis.__cinder.storeFeed?.(type, d);
-        runFlux(type, () => fluxAction(type, d));
+        const feed = globalThis.__cinder.storeSteps?.(type, d);
+        if (feed) yield* feed;
+        yield;
+        yield* runFluxSteps(type, () => fluxAction(type, d));
         if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
         globalThis.__cinder.uiSchedule?.();
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
-        if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+        if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+    }
+
+    // A big gateway event handed over in slices by core/js.cpp (core/flux_slices.h): the frame comes
+    // in pieces, put back together here, then fluxStep runs fluxSteps a few ms at a time. Between two
+    // calls other threads may run JS (a gateway rewrite, a click): they find the stores partly fed.
+    let sliced = null;   // { type, stack, root, bad, task }
+    const FLUX_STEP_MS = 4;
+    const defineOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+    function fluxPiece(op, key, text) {
+        const s = sliced;
+        if (!s || s.bad) return;
+        const top = s.stack[s.stack.length - 1];
+        const name = key ? (key.includes("\\") ? JSON.parse(key) : key.slice(1, -1)) : undefined;
+        const add = (k, v) => Array.isArray(top) ? top.push(v) : defineOwn(top, k, v);
+        try {
+            switch (+op) {
+                case 0: { const o = JSON.parse(text); for (const k of Object.keys(o)) add(k, o[k]); break; }   // members (as JSON.parse: a key again keeps its place, takes the later value)
+                case 1: { for (const v of JSON.parse(text)) top.push(v); break; }   // elements
+                case 2: case 3: {   // an object / array opens
+                    const c = +op === 2 ? {} : [];
+                    if (top === undefined) s.root = c; else add(name, c);
+                    s.stack.push(c);
+                    break;
+                }
+                case 4:   // it closes: the frame is complete with the outermost
+                    s.stack.pop();
+                    if (!s.stack.length) s.task = fluxSteps(s.type, s.root?.d);
+                    break;
+            }
+        } catch (e) { s.bad = true; report(`flux ${s.type}: bad frame`, e); }
+    }
+    function fluxStep() {
+        const s = sliced;
+        if (!s?.task) { sliced = null; return ""; }
+        const end = N.now() + FLUX_STEP_MS;
+        for (;;) {
+            let r;
+            try { r = runAs(null, () => s.task.next()); } catch (e) { report(`flux ${s.type}`, e); r = { done: true }; }
+            if (r.done) { sliced = null; return ""; }
+            if (N.now() >= end) return "more";
+        }
     }
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
@@ -1249,6 +1303,13 @@
         // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
         // each handler and listener under its own owner.
         flux(type, frameText) { runAs(null, fluxIn, undefined, type, frameText); },
+        // A big gateway event in slices (core/js.cpp, core/flux_slices.h): fluxBegin, the pieces of
+        // its frame, then fluxStep until it returns "" (each a call of its own). fluxAbort: the frame
+        // did not cut; native hands it over whole (flux).
+        fluxBegin(type) { sliced = { type, stack: [], root: undefined, bad: false, task: null }; },
+        fluxPiece,
+        fluxAbort() { sliced = null; },
+        fluxStep,
 
         // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
         // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an

@@ -7,6 +7,10 @@
 // (a gateway rewrite, a REST body, a menu being built) counts as a waiter, and before each next job
 // the JS thread lets it in first: unlocking and locking again straight away would otherwise win the
 // lock back nearly every time.
+//
+// One job can still be long: a big gateway event (READY is megabytes) is parsed, fed to the stores and
+// handed to the plugins in slices (core/flux_slices.h), and between two slices the JS thread lets a
+// waiter in without leaving the job (yield_held).
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -21,19 +25,27 @@ public:
 
     // Lockable (std::lock_guard<JsLock>), recursive. A lock that has to wait counts as a waiter.
     void lock() { lock_for(kNoLimit); }
-    bool try_lock() { return mu_.try_lock(); }
-    void unlock() { mu_.unlock(); }
+    bool try_lock() {
+        if (!mu_.try_lock()) return false;
+        depth_++;
+        return true;
+    }
+    void unlock() {
+        depth_--;
+        mu_.unlock();
+    }
 
     // Waits at most wait_ms (kNoLimit: no bound) for the lock: a real timed wait, woken when it is
     // let go. waited_us: how long it waited (0 when the lock was free). False: not taken.
     bool lock_for(uint32_t wait_ms, uint32_t* waited_us = nullptr) {
         if (waited_us) *waited_us = 0;
-        if (mu_.try_lock()) return true;
+        if (try_lock()) return true;
         auto t0 = std::chrono::steady_clock::now();
         waiting_.fetch_add(1, std::memory_order_seq_cst);
         bool got = true;
         if (wait_ms == kNoLimit) mu_.lock();
         else got = mu_.try_lock_until(t0 + std::chrono::milliseconds(wait_ms));
+        if (got) depth_++;
         if (waiting_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
             std::lock_guard<std::mutex> lk(yield_mu_);   // (pairs with the predicate check in yield)
             yield_cv_.notify_all();
@@ -51,19 +63,43 @@ public:
         yield_cv_.wait_for(lk, std::chrono::milliseconds(max_ms), [this] { return waiting_.load(std::memory_order_seq_cst) == 0; });
     }
 
+    // The JS thread inside a long job, between two of its slices, with no JS on its stack: while
+    // another thread waits for the lock, let go of it, wait as yield() does, and take it back. Only
+    // when this thread holds the lock once (the job's own JsScope): held more deeply, a caller further
+    // up counts on it staying held, and nothing is let go (false). True: it let go.
+    bool yield_held(uint32_t max_ms = 250) {
+        if (waiting_.load(std::memory_order_seq_cst) == 0 || depth_ != 1) return false;
+        suspended_.store(true, std::memory_order_relaxed);
+        unlock();
+        yield(max_ms);
+        mu_.lock();
+        depth_ = 1;
+        suspended_.store(false, std::memory_order_relaxed);
+        return true;
+    }
+
+    // Whether the JS thread is in a job it left in yield_held: for a thread that holds the lock now,
+    // the job is half done (read under the lock; it changes only while the JS thread holds it).
+    bool suspended() const { return suspended_.load(std::memory_order_relaxed); }
+
     int waiting() const { return waiting_.load(std::memory_order_relaxed); }
 
 private:
     std::recursive_timed_mutex mu_;
+    int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
+    std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};
     std::mutex yield_mu_;
     std::condition_variable yield_cv_;
 };
 
-// One job of the JS thread: seq numbers the jobs in the order they were queued.
+// One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway
+// event handed to the stores and the plugins (core/js.cpp cinder_js_gateway_event); those run in the
+// order they came, on the JS thread only (js_take_io).
 struct JsJob {
     std::function<void()> fn;
     uint64_t seq = 0;
+    bool gateway = false;
 };
 
 // The JS thread's jobs. Never freed (see core/js.cpp jsq()).
@@ -77,11 +113,11 @@ struct JsQueue {
 };
 
 // Queues a job for the JS thread. False (the job is dropped) once the queue is closed.
-inline bool js_post(JsQueue& q, std::function<void()> fn) {
+inline bool js_post(JsQueue& q, std::function<void()> fn, bool gateway = false) {
     {
         std::lock_guard<std::mutex> lk(q.mu);
         if (q.closed) return false;
-        q.jobs.push_back({std::move(fn), q.next_seq++});
+        q.jobs.push_back({std::move(fn), q.next_seq++, gateway});
         q.wake = true;
     }
     q.cv.notify_one();
@@ -95,6 +131,22 @@ inline void js_queue_close(JsQueue& q) {
     std::lock_guard<std::mutex> lk(q.mu);
     q.closed = true;
     dropped.swap(q.jobs);
+}
+
+// __native.waitIO, which runs the completions it waits for itself, from any thread that holds the
+// JS lock: whether one is queued (under q.mu), and taking them all out of the queue (under q.mu).
+// Gateway events stay queued, in their order: run here they could overtake the rest of a big one that
+// the JS thread is still handing over in slices.
+inline bool js_has_io(const JsQueue& q) {
+    for (const JsJob& j : q.jobs)
+        if (!j.gateway) return true;
+    return false;
+}
+inline std::deque<JsJob> js_take_io(JsQueue& q) {
+    std::deque<JsJob> io, keep;
+    for (JsJob& j : q.jobs) (j.gateway ? keep : io).push_back(std::move(j));
+    q.jobs.swap(keep);
+    return io;
 }
 
 // Runs the jobs that were queued when it was called, one by one, each under the JS lock of its own:

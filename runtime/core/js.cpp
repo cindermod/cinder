@@ -38,6 +38,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/flux_slices.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -222,6 +223,20 @@ struct JsScope {
     }
 };
 
+// Between two slices of a long job on the JS thread (core/flux_slices.h): while another thread waits
+// for the JS lock, it takes it now and the job goes on once it has let go (core/js_lock.h yield_held).
+// Only with no JS on this thread's stack (a job run inline by __native.waitIO has its caller's), and
+// only when the lock is held once, by the job's own JsScope. The job's deadline moves by the time
+// away, and QuickJS's stack limit is this thread's again (the other thread's JsScope moved it).
+bool js_yield_between() {
+    if (!g_mu.waiting() || js_on_stack()) return false;
+    uint64_t t0 = plat::now_ms();
+    if (!g_mu.yield_held()) return false;
+    JS_UpdateStackTop(g_rt);
+    if (g_deadline) g_deadline = g_deadline + (plat::now_ms() - t0);
+    return true;
+}
+
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
     if (!d || plat::now_ms() <= d) return 0;
@@ -300,7 +315,8 @@ JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(fals
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
 // Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
 // here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
-// calls included) waits meanwhile, so keep it for short, opt-in waits.
+// calls included) waits meanwhile, so keep it for short, opt-in waits. Gateway events stay queued
+// for the JS thread (js_take_io).
 JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t ms = 50;
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
@@ -311,8 +327,8 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
-        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !jsq().jobs.empty(); });
-        work.swap(jsq().jobs);
+        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return js_has_io(jsq()); });
+        work = js_take_io(jsq());
     }
     for (auto& job : work) job.fn();
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
@@ -1534,7 +1550,29 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
-    post([type, text] { call_cinder("flux", {type, *text}); });
+    if (len < kFluxSlicedFrameBytes) {
+        js_post(jsq(), [type, text] { call_cinder("flux", {type, *text}); }, true);
+        return;
+    }
+    // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
+    // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
+    // Each call has the budget the whole job had: a handler that ran before runs now.
+    js_post(jsq(), [type, text] {
+        static std::atomic<unsigned> n_sliced{0};
+        uint64_t t0 = plat::now_ms();
+        unsigned calls = 0, yields = 0;
+        auto call = [&](const char* fn, std::initializer_list<std::string> args) {
+            calls++;
+            JsScope js(5000);
+            return call_cinder(fn, args);
+        };
+        auto between = [&] { yields += js_yield_between(); };
+        if (!flux_in_slices(type, *text, call, between)) call_cinder("flux", {type, *text});
+        unsigned n = ++n_sliced;
+        if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
+            vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
+                   type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
+    }, true);
 }
 
 bool cinder_js_wants(const std::string& key) {
