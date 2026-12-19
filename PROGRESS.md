@@ -214,7 +214,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VcNarrator | ✅ |  | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), spd-say on Linux; own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 |  | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 |  | Contains patches for Vesktop | Vesktop only |
-| ViewIcons | ⚠️ |  | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons; clicking avatars not ported; not checked live |
+| ViewIcons | ⚠️ |  | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
 | ViewRaw | ✅ | ⭐ | Copy and view the raw content/data of any message, channel or guild | Modal from server, channel, user, role and message menus |
 | VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
