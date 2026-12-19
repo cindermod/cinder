@@ -114,18 +114,20 @@ const memberColorProps = {
 };
 
 // Voice states (Vencord's VoiceStateStore): guildId ("@me" for calls) -> Map(userId -> state).
-// When this account joined its current voice channel (CallTimer): N.now() at the change, 0 if none.
+// When this client joined its current voice channel (CallTimer): N.now() at the change, 0 if none.
+// An account has one voice state: when it is another session's (the phone joined), this client is
+// not in voice, as getVoiceChannelId says.
 let myVoice = { channelId: null, since: 0 };
-function trackMyVoice(uid, channelId) {
+function trackMyVoice(uid, channelId, sessionId) {
     if (!me || uid !== me.id) return;
-    channelId = channelId || null;
+    channelId = mySessionId && sessionId && sessionId !== mySessionId ? null : channelId || null;
     if (channelId !== myVoice.channelId) myVoice = { channelId, since: channelId ? N.now() : 0 };
 }
 
 function putVoiceState(v, guildId) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
-    trackMyVoice(uid, v.channel_id);
+    trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
