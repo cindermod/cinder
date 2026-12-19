@@ -87,8 +87,14 @@ check("the first show waits for the mouse to rest", [/kDwellMs = 250/.test(cpp),
 check("leaving an unshown target redraws nothing; leaving a shown one redraws a little later",
     /if \(!hit\) return was_shown \? Redraw::LATER : Redraw::NONE;/.test(cpp), true);
 check("a redraw already waiting covers the next", [/if \(!g_refresh_timer\) \{\s*ULONGLONG wait = std::max<ULONGLONG>\(delay/.test(cpp), /refresh\(app, r == Redraw::NOW \? 0 : kLeaveMs\)/.test(cpp)], [true, true]);
-check("drawn well after the last input: shown with its first redraw, else checked first",
-    [/g_state = g_target\.seen > g_dirty_at \+ kSettleMs \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
+check("drawn after the last input: shown with its first redraw, else checked first",
+    [/g_state = g_target\.seen > g_dirty_at \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
+// integ19 live (2.0.101989): app_refresh_windows does not paint the DM rows again, so a check never
+// saw its icon and the regions expired after every redraw.
+check("a redraw that drew no icon expires nothing and hides nothing",
+    [/g_last_region_at < g_expire_at\) g_expire_at = 0;/.test(cpp), /g_target\.seen < g_asked_at && g_row_other;/.test(cpp), /g_last_region_at = r\.seen;/.test(cpp)],
+    [true, true, true]);
+check("a click or key hides a shown bubble", /bool moved = g_dirty_at > g_asked_at;/.test(cpp), true);
 check("warm only after a bubble the mouse rested for", [/if \(shown && g_rested\) g_warm_until/.test(cpp), /start_show\(true\)/.test(cpp), /start_show\(false\)/.test(cpp)], [true, true, true]);
 // M3: what a full redraw did not draw expires.
 check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /return r\.seen < at; \}/.test(cpp), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) \{[^}]*g_state = State::IDLE;\s*\}/.test(cpp)], [true, true, true]);

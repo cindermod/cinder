@@ -26,15 +26,17 @@
 //     moving from one icon straight onto another. The first show waits for the mouse to rest
 //     kDwellMs (a sweep across the list costs nothing); once one was shown, the next shows at once
 //     for kWarmMs.
-//   A region not drawn well after the last click, key, wheel or button release may be stale
-//     (Phoenix's cached views don't paint again until something changes, so a region stays where its
-//     icon was; a drag or an animated scroll paints positions it then leaves): its first redraw is a
-//     check, and only if that redraw draws it again is it shown (one redraw more). Every full
-//     redraw also expires what it did not draw: kSettleMs after it, the regions older than it go.
-//     So a stale region costs at most one redraw, once.
-//   Hidden: when the mouse leaves the icon, on a wheel (the regions go too), when Phoenix's window
-//     is no longer in front or the mouse left it (checked every kWatchMs while one is shown, without
-//     redrawing), and when the redraw that showed it did not draw its icon.
+//   A region drawn before the last click, key, wheel or button release may be stale (Phoenix's
+//     cached views don't paint again until something changes, so a region stays where its icon
+//     was; a drag paints positions it then leaves): its first redraw is a check, and only if that
+//     redraw draws it again is it shown (one redraw more). One drawn after the last input is where
+//     it was drawn: shown at once. Every full redraw also expires what it did not draw: kSettleMs
+//     after it, the regions older than it go. A redraw that drew no icon at all expires nothing:
+//     its views stayed cached (2.0.101989's DM rows don't paint again for app_refresh_windows), so
+//     their icons are still where they were drawn.
+//   Hidden: when the mouse leaves the icon, on a wheel (the regions go too), a click or key, when
+//     Phoenix's window is no longer in front or the mouse left it (checked every kWatchMs while one
+//     is shown, without redrawing), and when its row is drawn again with other icons but not its own.
 //
 // What can't be checked before it runs: the hitbox's bounds at +8 ({x, y, w, h} after the HitboxId)
 // and the mouse-move event's position at +0 (as the mouse-down event's, ui/click_actions.cpp). Each
@@ -102,6 +104,8 @@ ULONGLONG g_dirty_at = 0;        // the last click, key or resize: what was draw
 ULONGLONG g_warm_until = 0;      // after a bubble the mouse rested for: the next shows without waiting
 bool g_rested = false;           // the shown bubble is one the mouse rested for (not shown warm)
 ULONGLONG g_expire_at = 0;       // a full redraw whose undrawn regions are still to go (0: none)
+ULONGLONG g_last_region_at = 0;  // when any region was last drawn: a redraw that drew none kept its views cached
+bool g_row_other = false;        // SHOWN: its row was drawn again since, with other icons but not this one
 std::atomic<bool> g_menu_open{false};
 float g_host[2] = {}, g_host_h = 0;
 bool g_host_known = false;
@@ -205,11 +209,10 @@ bool drop_target() {
     return shown;
 }
 
-// Under g_mu: the target is to be shown. A region drawn well after the last click, key, wheel or
-// release (kSettleMs: a drag or an animated scroll paints after its input) is where it was drawn,
-// so it is shown with this redraw (and hidden by watch_timer if the redraw did not draw it). Any
-// other is checked first: shown by the redraw after the one that draws it. True when a redraw is
-// wanted.
+// Under g_mu: the target is to be shown. A region drawn after the last click, key, wheel or
+// release is where it was drawn, so it is shown with this redraw (and hidden by watch_timer if its
+// row is drawn again without it). Any other is checked first: shown by the redraw after
+// the one that draws it. True when a redraw is wanted.
 bool start_show(bool rested) {
     stop_dwell();
     g_rested = rested;
@@ -218,8 +221,9 @@ bool start_show(bool rested) {
         g_state = State::IDLE;
         return false;
     }
-    g_state = g_target.seen > g_dirty_at + kSettleMs ? State::SHOWN : State::CHECK;
+    g_state = g_target.seen > g_dirty_at ? State::SHOWN : State::CHECK;
     g_asked_at = GetTickCount64();
+    g_row_other = false;
     TIP_STEP("%s (drawn %llu ms ago, the last click, key or release %llu ms ago)",
              g_state == State::SHOWN ? "show: the next redraw puts the bubble in" : "check: a redraw first, to see the icon is still drawn",
              (unsigned long long)(g_asked_at - g_target.seen), (unsigned long long)(g_asked_at - g_dirty_at));
@@ -248,6 +252,8 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         ULONGLONG t = GetTickCount64();
+        // A redraw that drew no icon at all kept its views cached: what they drew stays.
+        if (g_expire_at && t - g_expire_at >= kSettleMs && g_last_region_at < g_expire_at) g_expire_at = 0;
         if (g_expire_at && t - g_expire_at >= kSettleMs) {
             ULONGLONG at = g_expire_at;
             g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
@@ -259,10 +265,14 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
         }
         if (g_target_set && g_state == State::SHOWN) {
             bool win = window_ok(), menu = g_menu_open.load(std::memory_order_relaxed);
-            bool gone = t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at;
-            if (!win || menu || gone) {
+            // Its icon gone: its row was drawn again since, without it. A redraw that left the row
+            // cached (2.0.101989's DM rows) or drew only other views' icons says nothing about it.
+            bool gone = t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at && g_row_other;
+            bool moved = g_dirty_at > g_asked_at;   // a click or key since: what it points at may have moved
+            if (!win || menu || gone || moved) {
                 TIP_STEP("hidden: %s", !win ? "Phoenix's window is not in front or the mouse left it"
-                                       : menu ? "a context menu opened" : "the redraw that showed it did not draw its icon");
+                                       : menu ? "a context menu opened" : moved ? "a click or key"
+                                       : "its row was drawn again without its icon");
                 hide = drop_target();
             }
         }
@@ -458,6 +468,10 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
     bool show = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        g_last_region_at = r.seen;
+        if (g_target_set && g_state == State::SHOWN && r.window == g_target.window && !same(r, g_target) &&
+            std::fabs((r.b[1] + r.b[3] / 2) - (g_target.b[1] + g_target.b[3] / 2)) < g_target.b[3] / 2)
+            g_row_other = true;
         if (g_log_regions < kLogFirst)
             vp_log("tooltips: region %d: %.1f,%.1f %.1fx%.1f, %zu byte(s) of text", ++g_log_regions, r.b[0], r.b[1], r.b[2], r.b[3], tip.size());
         // Icons are drawn, but the last full redraw (which renders every cached view again) did not
