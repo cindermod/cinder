@@ -3908,6 +3908,8 @@ def sym_char_counter_render(img):
     for host, _ in funcs_referencing(img, "char-count-host"):
         level, seen, found = {host}, {host}, set()
         for _depth in range(4):
+            if len(level) > 256:   # a wide fan-out is not the builder's chain: give up on this host
+                break
             nxt = set()
             for f in level:
                 try:
