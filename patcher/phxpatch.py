@@ -9,7 +9,7 @@ Usage:
   python phxpatch.py check  <Discord.exe>              # locate only, print plan
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
 """
-import sys, bisect, hashlib, struct
+import sys, bisect, hashlib, re, struct
 import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -4706,6 +4706,123 @@ def _masked_link_paste(img):
     return fn
 
 
+
+# NoSystemBadge: the tray icon's file names, in the order of its state (0 plain, 1 unread, ...).
+_TRAY_NAMES = (b"tray.png", b"tray-unread.png", b"tray-connected.png", b"tray-speaking.png",
+               b"tray-muted.png", b"tray-deafened.png")
+_RDX_ANY = re.compile(r"\b(dl|dh|dx|edx|rdx)\b")
+_RIP_REL = re.compile(r"\[rip ([+-]) (0x[0-9a-f]+|\d+)\]")
+
+
+def _rip_target(i):
+    """The address a `[rip +/- d]` operand of instruction i names, or None."""
+    m = _RIP_REL.search(i.op_str)
+    if not m:
+        return None
+    d = int(m.group(2), 0)
+    return i.address + i.size + (d if m.group(1) == "+" else -d)
+
+
+def _tray_icon_load(img):
+    """NoSystemBadge: the tray icon loader, load(out, state u8 in dl, scale in r8d, ..) (0x806e4f8 on
+    2.0.101321, 0x8c2f408 on 2.0.101652, 0x9b5e0c4 on 2.0.101989). It builds a table of the six
+    file names on its stack (each `lea reg, [rip + name]` with its length), picks one by the state
+    (`movzx eax, dl; shl eax, 4`: 16-byte (ptr, len) entries; 0 tray.png, 1 tray-unread.png, then
+    connected, speaking, muted, deafened), formats "tray/{name}" or "tray/{stem}@{scale}x.png" and
+    loads it through Phoenix's asset source. It is the one function that references the names,
+    which .rdata keeps back to back. It must take the state from dl at entry and use it for that
+    pick only: on every path from the function's start the state register is read by that movzx and
+    nothing else (no call, branch-out or other read) until it is overwritten, so the runtime can
+    change the state for this call (1 -> 0) without anything else in the function seeing it.
+    Returns its RVA."""
+    cache = img.__dict__.setdefault("_tray_icon_load", {})
+    if "v" in cache:
+        return cache["v"]
+    blob = b"".join(_TRAY_NAMES)
+    s = img.secs[".rdata"]
+    raw = bytes(img.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+    at = raw.find(blob)
+    if at < 0 or raw.find(blob, at + 1) >= 0:
+        raise PatchError("tray_icon_load: the tray file names are not in .rdata once")
+    base = s.VirtualAddress + at
+    names = []
+    off = 0
+    for n in _TRAY_NAMES:
+        names.append((base + off, len(n)))
+        off += len(n)
+    users = set()
+    for site in img.refs(base):
+        try:
+            users.add(img.func_of(site)[0])
+        except PatchError:
+            pass
+    fn = _one(sorted(users), "tray_icon_load: the function that references the tray file names")
+    beg, end = img.func_of(fn)
+    ins = list(img.disasm(beg, end))
+    ops = [(i.mnemonic, i.op_str) for i in ins]
+    # The table: every name loaded (lea of its address); the two the runtime swaps (0 plain,
+    # 1 unread) with their lengths stored as immediates (the others' may come from a register).
+    for k, (rva, ln) in enumerate(names):
+        if not any(i.mnemonic == "lea" and _rip_target(i) == rva for i in ins):
+            raise PatchError(f"tray_icon_load: {fn:#x} does not load the name at {rva:#x}")
+        if k < 2 and not any(m == "mov" and o.startswith("qword ptr [") and o.endswith(f", {ln:#x}" if ln > 9 else f", {ln}")
+                             for m, o in ops):
+            raise PatchError(f"tray_icon_load: {fn:#x} does not store the length {ln}")
+    picks = [k for k in range(len(ops) - 1) if ops[k] == ("movzx", "eax, dl") and ops[k + 1] == ("shl", "eax, 4")]
+    if len(picks) != 1:
+        raise PatchError(f"tray_icon_load: {fn:#x} does not pick a 16-byte entry by dl once")
+    pick = ins[picks[0]].address
+    # Entry 0 is tray.png and entry 1 tray-unread.png: the names' pointers are stored at the table
+    # base the pick reads from (`mov reg, qword ptr [base + rax + D]`) and 16 bytes on.
+    read = next((re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+)\]", o) for m, o in ops[picks[0] + 2:picks[0] + 4]
+                 if m == "mov" and re.fullmatch(r"\w+, qword ptr \[(\w+) \+ rax \+ (0x[0-9a-f]+)\]", o)), None)
+    if not read:
+        raise PatchError(f"tray_icon_load: {fn:#x} does not read the picked entry from its table")
+    table = (read.group(1), int(read.group(2), 16))
+    for k in (0, 1):
+        rva = names[k][0]
+        stored = set()
+        for j, i in enumerate(ins):
+            if i.mnemonic == "lea" and _rip_target(i) == rva:
+                reg = i.op_str.split(",")[0]
+                for x in ins[j + 1:j + 4]:
+                    w = re.fullmatch(r"qword ptr \[(\w+) \+ (0x[0-9a-f]+)\], (\w+)", x.op_str)
+                    if x.mnemonic == "mov" and w and w.group(3) == reg:
+                        stored.add((w.group(1), int(w.group(2), 16)))
+        if (table[0], table[1] + 16 * k) not in stored:
+            raise PatchError(f"tray_icon_load: {fn:#x} does not keep {_TRAY_NAMES[k].decode()} as table entry {k}")
+    # The state register on every path from entry: read only by the pick, then overwritten.
+    by_addr = {i.address: k for k, i in enumerate(ins)}
+    todo, seen = [0], set()
+    while todo:
+        k = todo.pop()
+        while k < len(ins) and k not in seen:
+            seen.add(k)
+            i = ins[k]
+            m, o = i.mnemonic, i.op_str
+            dst = o.split(",")[0].strip() if "," in o else ""
+            kills = m in ("mov", "lea", "movzx", "movsx", "movsxd", "pop") and dst in ("rdx", "edx") or \
+                (m == "xor" and o in ("edx, edx", "rdx, rdx"))
+            src = "" if m == "xor" and kills else (o.split(",", 1)[1] if "," in o else o)   # xor edx, edx reads nothing
+            if i.address != pick and (_RDX_ANY.search(src) or (not kills and _RDX_ANY.search(o))):
+                raise PatchError(f"tray_icon_load: {fn:#x} uses the state register at {i.address:#x} ({m} {o})")
+            if kills:
+                break
+            if m == "call" or m == "ret" or (m == "jmp" and not o.startswith("0x")):
+                raise PatchError(f"tray_icon_load: {fn:#x} reaches {m} at {i.address:#x} with the state still in rdx")
+            if m.startswith("j") and o.startswith("0x"):
+                t = int(o, 16)
+                if t not in by_addr:
+                    raise PatchError(f"tray_icon_load: {fn:#x} branches out at {i.address:#x} with the state in rdx")
+                todo.append(by_addr[t])
+                if m == "jmp":
+                    break
+            k += 1
+    if not any(ins[k].address == pick for k in seen):
+        raise PatchError(f"tray_icon_load: {fn:#x} does not reach its pick from the start")
+    cache["v"] = fn
+    return fn
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -5333,6 +5450,8 @@ SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "disc
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
+# NoSystemBadge: the tray icon loader (its state 1 is the unread icon)
+SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
 
 
 def _workspace_hooks(img):

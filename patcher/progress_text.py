@@ -201,6 +201,7 @@ DESCRIPTIONS = {
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "masked_link_paste": "pasting a link over selected text",
+    "tray_icon_load": "the tray icon",
     "loading_tip_text": "the connecting screen's tip",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
@@ -322,7 +323,7 @@ GROUPS = [
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
     ("themes", ("theme_",)),
-    ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
+    ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_", "tray_")),
     ("lists", ("member_row_", "dm_", "channel_list_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
