@@ -1,7 +1,9 @@
 # The suites that need no Discord: JS plugin tests, Python tests and installer dry runs (tests, about
 # a minute, on every PR and push to main), and the Linux runtime build with its C++ tests (on pushes
 # to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
-# Actions minutes. Phoenix itself is never downloaded here.
+# Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
+# release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
+# 14 days: `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
 name: ci
 
 on:
@@ -51,11 +53,12 @@ jobs:
   linux-runtime:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0   # tools/version.py walks main's history: the version in the lib and in VERSION
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -77,6 +80,18 @@ jobs:
             sh "$t" || rc=1
           done
           exit $rc
+      - name: Release build of libcinder.so (Phoenix's glibc floor)
+        # The build above binds to ubuntu-latest's newer glibc, which --collect refuses: compile again
+        # in Ubuntu 22.04 (docker) from the JS bundle already made, into runtime/out/libcinder.so.
+        run: CINDER_SKIP_JS=1 sh runtime/tools/build_linux_release.sh
+      - name: Collect the Linux release bundle
+        run: python3 install/make_manifest.py --collect "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinder-linux-x86_64
+          path: ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
   # The same build and C++ tests with AddressSanitizer and UndefinedBehaviorSanitizer (docs/building.md).
   linux-runtime-sanitize:
