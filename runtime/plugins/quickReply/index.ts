@@ -18,12 +18,16 @@
 
 // Cinder: Vencord listens for keydown on the page. Here the four combos are plugin keybinds, which
 // Cinder catches in Phoenix's window. Replies start through CREATE_PENDING_REPLY and edits through
-// MessageActions.startEditMessage, which run Phoenix's own Reply and Edit. Phoenix has no
-// CHANNEL_SELECT or DELETE_PENDING_REPLY for plugins, so the place is forgotten when the selected
-// channel changes, and after you send a message there (the reply went out) or the message being
-// edited changes (the edit was saved). Replies and edits you start yourself are not seen, so the
-// next keypress starts from the newest message. Going past the newest message does nothing (Phoenix's
-// reply bar is its own). Phoenix scrolls to the message itself, if it does at all.
+// MessageActions.startEditMessage, which run Phoenix's own Reply and Edit. The place is forgotten on
+// CHANNEL_SELECT (as Vencord), and, since Phoenix has no DELETE_PENDING_REPLY or MESSAGE_END_EDIT
+// for plugins, after you send a message there (the reply went out) or the message being edited
+// changes (the edit was saved). Replies and edits you start yourself are not seen, so the next
+// keypress starts from the newest message. Going past the newest message does nothing (Phoenix's
+// reply bar is its own).
+// Off-screen messages: Vencord measures the message on the page and jumps to it when it is out of
+// view. Phoenix doesn't tell plugins what is on screen, so here a message counts as off-screen when
+// more than OFFSCREEN_AFTER messages are newer than it in the channel; the jump goes through
+// MessageActions.jumpToMessage (Phoenix's discord:// handler).
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
@@ -64,6 +68,24 @@ const settings = definePluginSettings({
     }
 });
 
+export const OFFSCREEN_AFTER = 10;
+
+export function isOffScreen(channelId: string, messageId: string) {
+    const all: Message[] = MessageStore.getMessages(channelId)?._array ?? [];
+    const idx = all.findIndex(m => m.id === messageId);
+    return idx !== -1 && all.length - 1 - idx > OFFSCREEN_AFTER;
+}
+
+function jumpIfOffScreen(channelId: string, messageId: string) {
+    if (!isOffScreen(channelId, messageId)) return;
+    MessageActions.jumpToMessage({
+        channelId,
+        messageId,
+        flash: false,
+        jumpType: "INSTANT"
+    });
+}
+
 function reset() {
     currentlyReplyingId = null;
     currentlyEditingId = null;
@@ -100,6 +122,10 @@ export default definePlugin({
     },
 
     flux: {
+        CHANNEL_SELECT({ channelId }: any) {
+            reset();
+            trackedChannelId = channelId ?? null;
+        },
         MESSAGE_CREATE({ message }: any) {
             // Your own message in the channel: the reply was sent.
             if (message?.channel_id === trackedChannelId && message?.author?.id === UserStore.getCurrentUser()?.id)
@@ -194,6 +220,7 @@ function nextReply(isUp: boolean) {
         showMentionToggle: !channel?.isPrivate?.() && message.author.id !== meId,
         _isQuickReply: true
     });
+    jumpIfOffScreen(message.channel_id, message.id);
 }
 
 // handle next/prev edit
@@ -204,4 +231,5 @@ function nextEdit(isUp: boolean) {
     if (!message) return;
 
     MessageActions.startEditMessage(message.channel_id, message.id, message.content);
+    jumpIfOffScreen(message.channel_id, message.id);
 }

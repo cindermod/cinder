@@ -13,7 +13,8 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-quickreply-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/quickReply/index.ts"))};\n`);
+fs.writeFileSync(entry, `export * from ${JSON.stringify(path.join(R, "plugins/quickReply/index.ts"))};\n` +
+    `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/quickReply/index.ts"))};\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -23,14 +24,16 @@ await build({
 });
 
 const stored = new Map(), wants = new Map();
+const navigated = [];
 globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
+    navigate: p => { navigated.push(p); return true; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { Plugin, isOffScreen } = await import(pathToFileURL(bundle).href);
 C.sync();
 // What Phoenix would be asked to run. Core only takes these during a message click so far; the
 // keydown side is native work still to come, so the test takes them at any time.
@@ -51,7 +54,7 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     user: { id: "1", username: "me" },
     relationships: [{ id: "5", type: 2 }],
     guilds: [{ id: "g1", owner_id: "9", roles: [{ id: "g1", permissions: P([10, 11]) }],
-        channels: [{ id: "c1", type: 0 }, { id: "c2", type: 0 }, { id: "c1ro", type: 0, permission_overwrites: [{ id: "g1", type: 0, allow: "0", deny: P([11]) }] }] }],
+        channels: [{ id: "c1", type: 0 }, { id: "c2", type: 0 }, { id: "c3", type: 0 }, { id: "c1ro", type: 0, permission_overwrites: [{ id: "g1", type: 0, allow: "0", deny: P([11]) }] }] }],
     merged_members: [[{ user_id: "1", roles: [] }]],
     private_channels: [{ id: "dm", type: 1, recipient_ids: ["2"] }],
 } }));
@@ -96,6 +99,27 @@ Plugin.settings.store.ignoreBlockedAndIgnored = false;
 check("blocked users included when the setting is off", walk([UP, UP, UP, UP, UP]), ["reply 107", "reply 106", "reply 103", "reply 102", "reply 101"]);
 Plugin.settings.store.shouldMention = 0;
 check("Ping reply: Disabled", walk([UP, UP]), ["nothing", "reply 107 (no ping)"]);
+
+// Off-screen: more than 10 newer messages in the channel. c3: 15 messages by "2", 501 the oldest,
+// then 516 and 517 mine.
+for (let i = 1; i <= 15; i++) msg("c3", String(500 + i), "2");
+msg("c3", "516", "1"); msg("c3", "517", "1");
+Plugin.settings.store.shouldMention = 2;
+C.setSelected("c3");
+navigated.length = 0;
+const r = walk(Array(12).fill(UP));
+check("Ctrl+Up through c3: 517 down to 506", [r[0], r[11]], ["reply 517", "reply 506"]);
+check("the first 11 are on screen; the 12th (11 newer) is the one jump, in its server", navigated, ["/channels/g1/c3/506"]);
+check("isOffScreen: 10 newer is on screen, 11 newer is not", [isOffScreen("c3", "507"), isOffScreen("c3", "506")], [false, true]);
+check("a message not loaded: no jump", isOffScreen("c3", "999"), false);
+navigated.length = 0;
+press(UP, true); press(UP, true);
+check("edits near the bottom: no jump", navigated, []);
+
+// CHANNEL_SELECT forgets the place, as Vencord.
+press(UP);
+Plugin.flux.CHANNEL_SELECT({ type: "CHANNEL_SELECT", channelId: "c3", guildId: "g1" });
+check("CHANNEL_SELECT: the next Ctrl+Up starts at the newest", press(UP), "reply 517");
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
