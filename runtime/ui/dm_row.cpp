@@ -78,22 +78,50 @@ bool read_keys(const u64* vec, u64 old, const u64* begin, size_t n, u64* keys, u
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // The entries old..len: their keys read out (add == nullptr), or add[i] quarter units put onto
-// the height of each entry with a non-zero add[i].
-bool entries_io(const u64* acc, u64 old, u64* keys, size_t cap, const uint32_t* add, size_t* n) {
+// the height of each entry with a non-zero add[i]. Live on 2.0.101989 (0.35.8) a taller entry drew
+// its row lower but the rows after it stayed where they were: the u64 at +8 is taken to be each
+// entry's offset in the list (the heights before it), and is moved down by what was added above it
+// when the entries show that (every offset = the one before + its height). *shifted: they did.
+bool entries_io(const u64* acc, u64 old, u64* keys, size_t cap, const uint32_t* add, size_t* n, bool* shifted) {
     SEH_TRY {
         uint8_t* entries = (uint8_t*)acc[1];
         u64 len = acc[2];
         if (len < old || len - old > cap) return false;
         *n = (size_t)(len - old);
+        auto at = [&](size_t i) { return entries + (old + i) * 0x18; };
+        if (!add) {
+            for (size_t i = 0; i < *n; i++) keys[i] = *(const u64*)at(i);
+            return true;
+        }
+        bool prefix = *n >= 2;
+        for (size_t i = 1; i < *n && prefix; i++)
+            prefix = *(const u64*)(at(i) + 8) == *(const u64*)(at(i - 1) + 8) + *(const uint32_t*)(at(i - 1) + 0x10);
+        u64 below = 0;   // added to the entries above this one
         for (size_t i = 0; i < *n; i++) {
-            uint8_t* e = entries + (old + i) * 0x18;
-            if (!add) { keys[i] = *(const u64*)e; continue; }
+            uint8_t* e = at(i);
+            if (prefix) *(u64*)(e + 8) += below;
             if (!add[i]) continue;
             uint32_t* h = (uint32_t*)(e + 0x10);
             *h = *h > 0xffffffffu - add[i] ? 0xffffffffu : *h + add[i];
+            below += add[i];
         }
+        *shifted = prefix;
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The first entries as {+8, height}, for the log (SEH: nothing when unreadable).
+int entries_peek(const u64* acc, u64 old, u64* out, int max) {
+    SEH_TRY {
+        uint8_t* entries = (uint8_t*)acc[1];
+        u64 len = acc[2];
+        int k = 0;
+        for (u64 i = old; i < len && k < max; i++, k++) {
+            out[k * 2] = *(const u64*)(entries + i * 0x18 + 8);
+            out[k * 2 + 1] = *(const uint32_t*)(entries + i * 0x18 + 0x10);
+        }
+        return k;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 void __fastcall keys_hook(u64* vec, const u64* begin, const u64* end) {
@@ -119,16 +147,22 @@ void __fastcall heights_hook(u64* acc, void* iter) {
     constexpr size_t kMax = 20000;
     std::vector<u64> keys(kMax);
     size_t n = 0;
-    if (!entries_io(acc, old, keys.data(), kMax, nullptr, &n)) return;
+    bool shifted = false;
+    if (!entries_io(acc, old, keys.data(), kMax, nullptr, &n, &shifted)) return;
     std::vector<uint32_t> add(n, 0);
     int grown = 0;
     for (size_t i = 0; i < n; i++) {
         auto it = g_key_extra.find(keys[i]);
         if (it != g_key_extra.end()) { add[i] = it->second; grown++; }
     }
-    if (!grown || !entries_io(acc, old, keys.data(), kMax, add.data(), &n)) return;
+    u64 peek[8] = {};
+    int k = entries_peek(acc, old, peek, 4);
+    if (!grown || !entries_io(acc, old, keys.data(), kMax, add.data(), &n, &shifted)) return;
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 3) vp_log("dm row: %d DM list row(s) made taller for the slots above them", grown);
+    if (logged.fetch_add(1) < 3)
+        vp_log("dm row: %d DM list row(s) made taller for the slots above them, %s (first %d of %zu: +8/height %llu/%llu %llu/%llu %llu/%llu %llu/%llu)",
+               grown, shifted ? "rows below moved down" : "entries carry no offsets", k, n,
+               peek[0], peek[1], peek[2], peek[3], peek[4], peek[5], peek[6], peek[7]);
 }
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
