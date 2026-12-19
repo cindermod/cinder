@@ -1,0 +1,130 @@
+# The suites that need no Discord: JS plugin tests, Python tests and installer dry runs (tests, about
+# a minute, on every PR and push to main), and the Linux runtime build with its C++ tests (on pushes
+# to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
+# Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
+# release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
+# 14 days: `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to a PR replaces its run; main's runs all finish
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
+          cache: npm
+          cache-dependency-path: runtime/tools/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --prefix runtime/tools
+          # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
+          python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+      - name: JS plugin tests
+        run: node runtime/test/run_all.mjs
+      - name: Python tests
+        # test_sanitize_preload starts programs under ASan: see linux-runtime-sanitize for the sysctl
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py
+      - name: Installer dry runs
+        run: |
+          python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
+          sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+
+  linux-runtime:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0   # tools/version.py walks main's history: the version in the lib and in VERSION
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: runtime/tools/package-lock.json
+      - name: Build libcinder.so
+        run: |
+          npm ci --prefix runtime/tools
+          sh runtime/build.sh
+      - name: C++ tests
+        # fetch_test and linux_image_test load libcurl and libwebp at run time, as Cinder does
+        run: |
+          if ! ldconfig -p | grep -q 'libcurl\.so\.4 ' || ! ldconfig -p | grep -q 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          fi
+          rc=0
+          for t in runtime/test/*.sh; do
+            echo "== $t"
+            sh "$t" || rc=1
+          done
+          exit $rc
+      - name: Release build of libcinder.so (Phoenix's glibc floor)
+        # The build above binds to ubuntu-latest's newer glibc, which --collect refuses: compile again
+        # in Ubuntu 22.04 (docker) from the JS bundle already made, into runtime/out/libcinder.so.
+        run: CINDER_SKIP_JS=1 sh runtime/tools/build_linux_release.sh
+      - name: Collect the Linux release bundle
+        run: python3 install/make_manifest.py --collect "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinder-linux-x86_64
+          path: ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # The same build and C++ tests with AddressSanitizer and UndefinedBehaviorSanitizer (docs/building.md).
+  linux-runtime-sanitize:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CINDER_SANITIZE: address,undefined
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: runtime/tools/package-lock.json
+      - name: Build libcinder.so with the sanitizers
+        run: |
+          npm ci --prefix runtime/tools
+          sh runtime/build.sh
+          ldd runtime/out/libcinder.so | grep -q 'libasan\.so' || { echo "libcinder.so does not link libasan" >&2; exit 1; }
+      - name: C++ tests under the sanitizers
+        run: |
+          # ASan's shadow memory does not fit the runner's 32-bit mmap randomisation (random
+          # "AddressSanitizer:DEADLYSIGNAL" at start): use the usual 28 bits.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          if ! ldconfig -p | grep -q 'libcurl\.so\.4 ' || ! ldconfig -p | grep -q 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          fi
+          rc=0
+          for t in runtime/test/*.sh; do
+            echo "== $t"
+            sh "$t" || rc=1
+          done
+          exit $rc

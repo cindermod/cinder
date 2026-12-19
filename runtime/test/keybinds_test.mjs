@@ -2,17 +2,9 @@
 // it runs and dropped when it stops; core's keyDown reaches onKeyDown only for an exact combo match,
 // with a KeyboardEvent-like object, and returns the reply/edit commands the handlers started.
 // Run: node runtime/test/keybinds_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-keybinds-"));
-const src = path.join(tmp, "plugin.ts");
-fs.writeFileSync(src, `import definePlugin from "@utils/types";
+const plugin = { ts: `import definePlugin from "@utils/types";
 import { FluxDispatcher } from "@webpack/common";
 export const seen: any[] = [];
 export default definePlugin({
@@ -23,33 +15,20 @@ export default definePlugin({
         // F5 starts a reply, as QuickReply does.
         if (e.key === "F5") FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message: { id: "55" }, shouldMention: false });
     },
-});`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({ entryPoints: [src], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error" });
+});` };
 
 let enabled = true;
 const wants = new Map(), logs = [];
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => enabled, log: (lvl, msg) => logs.push(String(msg)),
-    keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
 const origErr = console.error; const errs = [];
 console.error = (...a) => errs.push(a.join(" "));
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { seen } = await import(pathToFileURL(bundle).href);
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => enabled, log: (lvl, msg) => logs.push(String(msg)),
+    keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
+}, { allowErrors: /unknown key "Nope"/ });   // the bad key the test declares
+const { seen } = await bundle(plugin);
 C.sync();
 console.error = origErr;
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const live = () => [...wants].filter(([, c]) => c > 0).map(([k]) => k).sort();
 const pick = e => e && { key: e.key, code: e.code, keyCode: e.keyCode, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, repeat: e.repeat };
 
@@ -81,6 +60,4 @@ enabled = true; console.error = () => { };
 C.sync();
 check("restart registers them again, once", [...wants.values()].filter(c => c > 0).length === 3 && [...wants.values()].every(c => c <= 1), true);
 
-fs.rmSync(tmp, { recursive: true, force: true });
-process.stdout.write(`${n - bad}/${n} passed\n`);
-process.exit(bad ? 1 : 0);
+done();

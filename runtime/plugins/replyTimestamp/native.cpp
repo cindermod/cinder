@@ -28,8 +28,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 int cinder_clock_hours();   // ui/message_header.cpp
 
 namespace {

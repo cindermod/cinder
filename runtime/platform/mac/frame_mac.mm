@@ -22,7 +22,7 @@
 #include <cstdint>
 #include <functional>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 using Frame = void (*)(void* env, uint8_t* options);
