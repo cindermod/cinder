@@ -13,9 +13,9 @@ What install.sh adds besides (a `discord` command, a Cinder menu entry) is liste
 For such an install (<data>/install.sh saved, no checkout in linux.json) `cinder --uninstall` and
 `cinder --update` hand off to that install.sh, which also knows the Phoenix it downloaded.
 
-Install (from a checkout, after runtime/build.sh; ../install-linux.sh does both):
+Install (from a checkout, after runtime/build.sh and a cargo build of ../scanner; ../install-linux.sh does all):
   python3 linux.py --install [--phoenix PATH] [--dev]
-The install is self-contained: libcinder.so and this patcher are copied to
+The install is self-contained: libcinder.so, cinder-scan and this patcher are copied to
 $CINDER_DATA_DIR/app (default ~/.local/share/cinder/app), so it keeps working if
 the checkout moves or is deleted. --dev instead loads runtime/out/libcinder.so
 and this patcher straight from the checkout (a rebuild applies at the next start).
@@ -258,7 +258,7 @@ def distro():
 # npm, python, cargo, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
 PKGS = {
     "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
-               "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-bin",
+               "node": "nodejs", "npm": "npm", "git": "git", "cargo": None, "notify": "libnotify-bin",
                "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
     "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
