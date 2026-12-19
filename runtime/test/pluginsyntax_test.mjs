@@ -3,7 +3,8 @@
 // (js/cinder.js "owners"), while Cinder's own js/ modules keep native async, as they are embedded.
 // Run: node runtime/test/pluginsyntax_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
-import { bootCinder, bundle, check, done } from "./harness.mjs";
+import path from "node:path";
+import { bootCinder, bundle, check, done, tempDir } from "./harness.mjs";
 
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => true });
 const [{ firstMessageId }, { popNotice }, { owners }] = await bundle([
@@ -30,6 +31,13 @@ const tweak = { name: "tweak", setup(b) {
 } };
 const { extra } = await bundle("plugins/pinDms/constants.ts", { plugins: [tweak] });
 check("a plugin file a test's own onLoad gave: lowered too", native(extra), false);
+
+// A module a plugin bundles from outside plugins/ and js/ (where npm libraries come from): production
+// bundles it into the plugin, lowered with it, so the harness lowers it too.
+const lib = path.join(tempDir(), "lib.js");
+fs.writeFileSync(lib, "export const fromLib = async () => { await null; };\n");
+const { fromLib } = await bundle({ ts: `export { fromLib } from ${JSON.stringify(lib)};` });
+check("a library a plugin bundles (outside plugins/ and js/): lowered too", native(fromLib), false);
 
 C.sync();
 await new Promise(r => setImmediate(r));
