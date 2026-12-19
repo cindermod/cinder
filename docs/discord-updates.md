@@ -220,8 +220,10 @@ own check before they ship.
   2.0.101652 and 2.0.101989). Div::flex is found by its store (display +0x277 = 1); Div::flex_col and
   alloc_or_oom were inlined everywhere, so Cinder writes flex_direction (+0x278 = 1) itself and
   wraps `rust_alloc` (Div::new's allocation). Interactivity's element id (for scrolling) moved with it,
-  0x390 to 0x3c8 (field `ui_element_id`, from mana's Scroll as on Linux: `cmp byte [rax + X],
-  0xff` before it names its div "mana-scroll"); without it element trees neither scroll nor clip.
+  0x390 to 0x3c8 (field `ui_element_id`, from mana's Scroll as on Linux: `call <accessor>;
+  cmp byte [rax + X], 0xff` before it names its div "mana-scroll", the same accessor and X in
+  every such function); without it element trees neither scroll nor clip. Only the baseline keeps
+  0x390 when the map lacks the field; other builds then leave scrolling off.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,

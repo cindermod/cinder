@@ -2711,8 +2711,8 @@ void* div_flex_col(void* out, void* self) { return div_style_byte(out, self, 0x2
 
 // The Interactivity layout: the style box and the element id from the map (fields ui_style_box
 // and ui_element_id; 0x410 and 0x390 on 2.0.101321 and 2.0.101652, 0x448 and 0x3c8 on
-// 2.0.101989). A map without the element id keeps 0x390 only beside the 0x410 style box it was
-// checked with; elsewhere element trees do not scroll (nor clip what they would scroll).
+// 2.0.101989). Off the baseline a map without the element id leaves element trees unscrolled (nor
+// clipping what they would scroll).
 bool win_dims() {
     int64_t box = cinder_field("ui_style_box", 0x410);
     if (box < 0x100 || box >= 0x1000 || box % 8) {
@@ -2720,11 +2720,17 @@ bool win_dims() {
         return false;
     }
     kStyleBox = (size_t)box;
-    // ElementId is 0x20 bytes (Option tag 0xff = None); it must not run into the style box.
+    // ElementId is 0x20 bytes (Option tag 0xff = None); it must not run into the style box. The
+    // patcher finds it on every build checked; without it (0x390 on the baseline only) element
+    // trees do not scroll.
     int64_t eid = cinder_field("ui_element_id", 0x390);
-    if (eid > 0x100 && eid < 0x1000 && (eid + 0x20 <= box || eid >= box + 8)) kElementId = (size_t)eid;
-    else if (eid != kNoField || kStyleBox != 0x410) kElementId = 0;
-    if (!kElementId) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
+    if (eid >= 0x100 && eid < 0x1000 && (eid + 0x20 <= box || eid >= box + 8)) {
+        kElementId = (size_t)eid;
+    } else {
+        kElementId = 0;
+        if (eid == kNoField) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
+        else vp_log("native page: element id offset %#llx not usable (style box %#zx), element trees do not scroll", (long long)eid, kStyleBox);
+    }
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
