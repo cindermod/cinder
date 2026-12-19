@@ -151,7 +151,7 @@ GROUPS = [
     ]),
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
         ("ui_site_rail_item", "wlm", ""),
-        ("ui_site_account_panel", "wm", ""),           # Linux: a frame region, no site (see LINUX_UI_SITES)
+        ("ui_site_account_panel", "wm", ""),           # 2.0.101989 and Linux: a frame region, no site
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
