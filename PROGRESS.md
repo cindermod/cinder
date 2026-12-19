@@ -33,7 +33,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 
 | Plugin | Status | ⭐ | What it does | Notes |
 |---|:-:|:-:|---|---|
-| AccountPanelServerProfile | ⚠️ | ⭐ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option |
+| AccountPanelServerProfile | ⚠️ | ⭐ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option; off on 2.0.101989 (its account panel is a frame region Cinder does not wrap) |
 | AddAttachments | ✅ | ⭐ | Allows you to add new attachments while editing messages | Message menu item with a file picker (no hover bar or paste) |
 | AlwaysAnimate | ❌ |  | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | ⭐ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |
@@ -188,7 +188,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | SilentMessageToggle | ✅ | ⭐ | Adds a button to the chat bar to toggle sending a silent message. | Chat bar button, sends with SUPPRESS_NOTIFICATIONS |
 | SilentTyping | ✅ | ⭐ | Hide that you are typing | Typing blocked; chat bar button and /silenttype |
 | SortFriendRequests | ❌ |  | Sorts friend requests by date of receipt | Triage: Friends UI |
-| SpotifyControls | ✅ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel. Phoenix limit: its menus have no slider row, so the volume slider is Lower/Raise menu items |
+| SpotifyControls | ✅ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel. Phoenix limit: its menus have no slider row, so the volume slider is Lower/Raise menu items. Not shown on 2.0.101989 (its account panel is a frame region Cinder does not wrap) |
 | SpotifyCrack | ⚠️ | ⭐ | Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling | No auto-pause; no premium spoof or keep-activity-on-idle |
 | SpotifyShareCommands | ✅ | ⭐ | Share your current Spotify track, album or artist via slash command (/track, /album, /artist) | /track, /album, /artist |
 | StartupTimings | 🚫 | ⭐ | Adds Startup Timings to the Settings menu | Electron/React timings |

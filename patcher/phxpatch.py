@@ -3057,6 +3057,10 @@ def _string_funcs(img, text):
 _UI_SITES = {
     "ui_site_rail_item": ([("discord-desktop-guild-rail", "rail.rs"), ("discord-desktop-guild-rail", "rail/items.rs"),
                            ("discord-desktop-guild-rail", "rail/pending.rs")], "rail-home"),
+    # Only where the panel is still discord-desktop's ui/user_panel.rs. On 2.0.101989 (and Linux
+    # 2.0.101686) it moved to discord-desktop-workspace's frame_regions/user_panel.rs, an absolutely
+    # placed frame region: wrapping it moved the panel up and put the slot over the server list, so
+    # those builds get no account panel site (see LINUX_UI_SITES).
     "ui_site_account_panel": ([("discord-desktop", "ui/user_panel.rs")], "panelthread"),
     "ui_site_typing": ([("discord-desktop-chat", "chat/typing.rs")], "TypingUsers"),
     "ui_site_chatbar_gift": ([("discord-desktop-premium", "composer_gift_button.rs")], "gift-button.wrap"),
@@ -3069,29 +3073,16 @@ _UI_SITES = {
 }
 
 
-# Where a site's source file moved: other location sets, tried in order when the first finds
-# nothing. 2.0.101989 (Windows) builds the account panel in discord-desktop-workspace's
-# frame_regions/user_panel.rs (as the Linux build 2.0.101686 does): the same function, with the
-# same "panel" element id and "thread" strings and the same arguments, from its new file.
-_UI_SITE_MOVED = {
-    "ui_site_account_panel": [[("discord-desktop-workspace", "frame_regions/user_panel.rs")]],
-}
-
-
 def _ui_site(name):
     locs, text = _UI_SITES[name]
 
     def find(img):
-        named = _string_funcs(img, text)
-        for alt in [locs] + _UI_SITE_MOVED.get(name, []):
-            hits = set(named)
-            for crate, path in alt:
-                hits &= _crate_location_funcs(img, crate, path)
-            if len(hits) > 1:
-                break
-            if hits:
-                return hits.pop()
-        raise PatchError(f"{name}: {len(hits)} functions with its locations and {text!r}")
+        hits = _string_funcs(img, text)
+        for crate, path in locs:
+            hits &= _crate_location_funcs(img, crate, path)
+        if len(hits) != 1:
+            raise PatchError(f"{name}: {len(hits)} functions with its locations and {text!r}")
+        return hits.pop()
     return find
 
 
