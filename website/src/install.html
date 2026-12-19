@@ -1,0 +1,111 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>Install Cinder</h1>
+    <p class="lead">Cinder installs for your user only, needs no admin rights and leaves Discord's own files alone. Pick your system below.</p>
+    <nav class="toc" aria-label="On this page">
+      <a href="#before">Before you start</a>
+      <a href="#windows">Windows</a>
+      <a href="#macos">macOS</a>
+      <a href="#linux">Linux</a>
+      <a href="#modes">Replace or alongside</a>
+      <a href="#update">Update and uninstall</a>
+      <a href="#unsigned">Security warnings</a>
+    </nav>
+  </div>
+</section>
+
+<div class="wrap prose">
+  <section id="before">
+    <h2>Before you start</h2>
+    <div class="notice" role="note">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6m0 3.5v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <p><strong>Cinder only works with Discord's new desktop app.</strong> Discord has opened the new app to some accounts only. If your account isn't one of them, Discord shows "No Access" after you log in, with or without Cinder. Cinder can't change that: wait until Discord lets your account in.</p>
+    </div>
+    <ul>
+      <li>Install Discord from <a href="https://discord.com/download">discord.com</a> and log in once, so Discord can set up its new desktop app. If the installer finds no new desktop app, it can download Discord's own build from Discord's servers for you.</li>
+      <li>Cinder is unofficial and Discord's Terms of Service don't allow client mods. Read <a href="faq.html#safe">Is it safe?</a> before you install.</li>
+    </ul>
+    <table class="req">
+      <caption>What Cinder runs on today</caption>
+      <thead><tr><th scope="col">System</th><th scope="col">Builds</th><th scope="col">State</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Windows 10 and 11</th><td>x64</td><td><span class="badge works">Main platform</span></td></tr>
+        <tr><th scope="row">macOS</th><td>Apple silicon (M1 or newer)</td><td><span class="badge partial">Most things work</span></td></tr>
+        <tr><th scope="row">Linux</th><td>x86-64</td><td><span class="badge partial">Early</span></td></tr>
+      </tbody>
+    </table>
+    <p class="small">Windows on Arm, Intel Macs and Linux on Arm have no build yet. They are planned.</p>
+  </section>
+
+  <section id="windows">
+    <h2>Windows</h2>
+    <h3>With the installer</h3>
+    <ol>
+      <li>Download <a href="index.html#all-downloads">the Windows installer</a> and run it.</li>
+      <li>If Windows shows "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b> (<a href="#unsigned">why</a>).</li>
+      <li>Click <b>Install</b>. Cinder goes into your user folder, with Start Menu entries and an entry in Apps &amp; Features.</li>
+      <li>Open Discord. Cinder's settings are under <b>User Settings</b>, then <b>Cinder</b> (or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>).</li>
+    </ol>
+    <h3>With PowerShell</h3>
+    <p>Open PowerShell (Windows PowerShell 5.1 or PowerShell 7) and paste:</p>
+    <div class="cmd-box"><code>{{install_ps1}}</code><button class="copy" type="button" hidden>Copy</button></div>
+    <p>It shows what it found on your PC, asks a couple of questions (or use the defaults with <kbd>Enter</kbd>), then installs with a live list of steps.</p>
+  </section>
+
+  <section id="macos">
+    <h2>macOS</h2>
+    <h3>With the installer</h3>
+    <ol>
+      <li>Install Discord from discord.com, open it once so it sets up the new desktop app, then quit it.</li>
+      <li>Download <a href="index.html#all-downloads">Cinder Installer for macOS</a>, unzip it and open <b>Cinder Installer</b>.</li>
+      <li>If macOS says the app can't be opened, go to <b>System Settings</b>, <b>Privacy &amp; Security</b> and click <b>Open Anyway</b>, or right-click the app and choose <b>Open</b> (<a href="#unsigned">why</a>).</li>
+      <li>Click <b>Install</b>. Cinder goes to <code>~/Applications/Cinder.app</code> for your user only. If macOS asks for permission to reach Discord's folder, click <b>Allow</b>.</li>
+      <li>Open Discord the way you always do. Hold <kbd>Option</kbd> while starting Cinder to get Discord without it.</li>
+    </ol>
+    <p>The first time, you may have to log in to Discord again inside Cinder: it keeps its own login, separate from Discord's.</p>
+    <h3>With Terminal</h3>
+    <div class="cmd-box"><code>{{install_sh}}</code><button class="copy" type="button" hidden>Copy</button></div>
+  </section>
+
+  <section id="linux">
+    <h2>Linux</h2>
+    <p>Paste this into a terminal:</p>
+    <div class="cmd-box"><code>{{install_sh}}</code><button class="copy" type="button" hidden>Copy</button></div>
+    <p>It downloads the Linux release, checks it, adds a <code>cinder</code> command and a menu entry. Cinder needs Python 3.9 or newer with <code>venv</code>; the installer tells you if something is missing and how to get it on apt, pacman, dnf and zypper systems.</p>
+    <p>Handy commands once it is installed:</p>
+    <ul class="kv">
+      <li><code>cinder --status</code><span>version, paths, which Discord build it found</span></li>
+      <li><code>cinder --doctor</code><span>helper programs Cinder uses, and how to install missing ones</span></li>
+      <li><code>cinder --uninstall</code><span>remove Cinder, keep your settings (add <code>--purge</code> to remove those too)</span></li>
+    </ul>
+    <p>Linux support is early: plugins, settings pages and themes work, while some things (context-menu items, slash commands, toasts) don't yet. The source code is <a href="{{repo_url}}">on GitHub</a>.</p>
+  </section>
+
+  <section id="modes">
+    <h2>Replace Discord, or install alongside</h2>
+    <p>The installer asks how Cinder should sit next to Discord:</p>
+    <dl class="modes">
+      <div><dt>Replace Discord <span class="badge works">Default</span></dt><dd>Opening Discord opens Cinder: its shortcuts, links and menu entries start Cinder. The originals are backed up and put back when you uninstall.</dd></div>
+      <div><dt>Install alongside</dt><dd>Cinder is its own app next to Discord, and plain Discord stays exactly as it was.</dd></div>
+    </dl>
+    <p>You can switch later by running the installer again.</p>
+  </section>
+
+  <section id="update">
+    <h2>Update and uninstall</h2>
+    <p>Run the same line with an option. On Windows, PowerShell needs this form to pass options:</p>
+    <div class="cmd-box"><code>{{install_ps1_flag}} -Update</code><button class="copy" type="button" hidden>Copy</button></div>
+    <div class="cmd-box"><code>{{install_ps1_flag}} -Uninstall</code><button class="copy" type="button" hidden>Copy</button></div>
+    <p>On macOS and Linux:</p>
+    <div class="cmd-box"><code>{{install_sh_flag}} --update</code><button class="copy" type="button" hidden>Copy</button></div>
+    <div class="cmd-box"><code>{{install_sh_flag}} --uninstall</code><button class="copy" type="button" hidden>Copy</button></div>
+    <p>If you used an installer app instead, run a newer one and click <b>Update</b>, or <b>Uninstall</b> to remove Cinder (on Windows also from Apps &amp; Features). Uninstalling keeps your settings unless you ask for them to be removed.</p>
+    <p>When Discord updates to a build Cinder hasn't been tested with, Cinder asks what to do: update Discord and pause Cinder until a release supports it, skip the Discord update for now, or update Discord and remove Cinder.</p>
+  </section>
+
+  <section id="unsigned">
+    <h2>Why your system warns you</h2>
+    <p>Cinder is a free, unofficial project and its downloads are not code-signed (Windows) or notarized (macOS). Your system can't tell who made them, so Windows SmartScreen says it "protected your PC" and macOS says it can't check the app for malicious software.</p>
+    <p>Instead, every file in a release has a SHA-256 checksum in the release's manifest, and the one-line installers check each file against it before they use it. Only download Cinder from <a href="{{releases_url}}">its GitHub releases</a> or this site.</p>
+  </section>
+</div>

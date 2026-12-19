@@ -1,0 +1,135 @@
+<section class="hero">
+  <div class="embers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="wrap hero-grid">
+    <div class="hero-text">
+      <p class="eyebrow">For Discord's new desktop app</p>
+      <h1>Make Discord <span class="glow">yours</span> again.</h1>
+      <p class="lead">Cinder is a client mod for Discord's new desktop app. It brings {{plugin_count}} Vencord-style plugins, themes and its own settings pages right into Discord, and sets itself up again when Discord updates.</p>
+      <div class="download" id="download" data-downloads="{{downloads_json}}">
+        <div class="download-main">
+          <a class="btn btn-primary btn-big" id="dl-main" href="{{releases_url}}">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+            <span id="dl-label">Download Cinder</span>
+          </a>
+          <a class="btn btn-ghost" href="install.html">Install guide</a>
+        </div>
+        <p class="download-meta" id="dl-meta">{{version_line}} · Windows, macOS and Linux · Free</p>
+        <p class="download-note" id="dl-note" hidden></p>
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="mock">
+        <div class="mock-bar"><span></span><span></span><span></span></div>
+        <div class="mock-body">
+          <div class="mock-side">
+            <p class="mock-cap">User settings</p>
+            <p>My Account</p><p>Profiles</p><p>Privacy</p>
+            <p class="mock-cap">Cinder</p>
+            <p>Cinder</p><p class="on">Plugins</p><p>Themes</p>
+          </div>
+          <div class="mock-main">
+            <div class="mock-banner"><span class="mock-banner-text"><b>Thanks for using Cinder!</b><em></em><em class="short"></em></span><span class="mock-flame">{{logo_svg}}</span></div>
+            <div class="mock-search">Search for a plugin...</div>
+            <div class="mock-grid">
+              <div class="mock-card"><b>ClearURLs</b><em></em><i class="t on"></i></div>
+              <div class="mock-card"><b>MessageLogger</b><em></em><i class="t on"></i></div>
+              <div class="mock-card"><b>ShowHiddenChannels</b><em></em><i class="t"></i></div>
+              <div class="mock-card"><b>WhoReacted</b><em></em><i class="t on"></i></div>
+              <div class="mock-card"><b>Translate</b><em></em><i class="t on"></i></div>
+              <div class="mock-card"><b>SpotifyControls</b><em></em><i class="t"></i></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="notice" role="note">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6m0 3.5v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    <p><strong>Cinder runs on Discord's new desktop app.</strong> Discord has opened that app to some accounts only. If yours isn't one of them, Discord shows "No Access" after you log in, and Cinder can't change that. <a href="faq.html#no-access">More about this</a></p>
+  </div>
+</section>
+
+<section class="wrap stats" aria-label="Cinder in numbers">
+  <div><b>{{plugin_count}}</b><span>plugins built in</span></div>
+  <div><b>{{works_count}}</b><span>fully working</span></div>
+  <div><b>3</b><span>desktop systems</span></div>
+  <div><b>0</b><span>changes to Discord's own files</span></div>
+</section>
+
+<section class="wrap section">
+  <h2 class="section-title">Everything in one place</h2>
+  <p class="section-lead">Cinder adds what you missed from the old Discord app, without making you give up the new one.</p>
+  <div class="features">
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4h4v6h-4v-2H9v2H5V7h4z" /><path d="M7 15v6h10v-6"/></svg>
+      <h3>Plugins you know</h3>
+      <p>{{plugin_count}} plugins, most of them ported from Vencord, from ClearURLs to MessageLogger. Turn each on or off and change its settings.</p>
+    </article>
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10 2.1-2.1"/></svg>
+      <h3>Settings inside Discord</h3>
+      <p>Cinder, Plugins and Themes pages sit in Discord's own User Settings, laid out like you'd expect.</p>
+    </article>
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.5-1.5 0-1.2-1-1.3-1-2.5 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.1-4-7.5-9-7.5z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15.5" cy="7.5" r="1.2"/></svg>
+      <h3>Themes</h3>
+      <p>Recolour Discord with theme files, or change just the brand colour. Vencord-style colour variables work too.</p>
+    </article>
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>
+      <h3>Survives updates</h3>
+      <p>When Discord updates, Cinder finds what it needs in the new build by itself and sets itself up again. If a build isn't supported yet, it asks you what to do.</p>
+    </article>
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+      <h3>Discord stays untouched</h3>
+      <p>Cinder never changes Discord's own files. Uninstall it and everything is back the way it was.</p>
+    </article>
+    <article class="feature">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11M4 12h7M4 17h9"/><path d="m15 14 3 3 3-3m-3 3V9"/></svg>
+      <h3>Bring your Vencord setup</h3>
+      <p>Import a Vencord settings backup and your plugins and their settings come along, for every plugin Cinder has.</p>
+    </article>
+  </div>
+</section>
+
+<section class="wrap section">
+  <h2 class="section-title">Up and running in a minute</h2>
+  <ol class="steps">
+    <li><b>Download and install</b><span>Run the installer, or paste one line into a terminal. It shows you what it found and asks before it changes anything.</span></li>
+    <li><b>Open Discord</b><span>Open Discord the way you always do. Cinder starts with it, or runs as its own app if you prefer.</span></li>
+    <li><b>Pick your plugins</b><span>Go to User Settings, then Cinder, and turn on what you want.</span></li>
+  </ol>
+</section>
+
+<section class="wrap section" aria-labelledby="oneline">
+  <h2 class="section-title" id="oneline">Prefer a terminal?</h2>
+  <p class="section-lead">The one-line installer downloads the latest release, checks every file and walks you through the rest.</p>
+  <div class="cmds" id="cmds">
+    <div class="cmd" data-os="windows">
+      <p class="cmd-label">Windows <span>PowerShell</span></p>
+      <div class="cmd-box"><code>{{install_ps1}}</code><button class="copy" type="button" hidden>Copy</button></div>
+    </div>
+    <div class="cmd" data-os="macos linux">
+      <p class="cmd-label">macOS and Linux <span>Terminal</span></p>
+      <div class="cmd-box"><code>{{install_sh}}</code><button class="copy" type="button" hidden>Copy</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap section" aria-labelledby="all-downloads">
+  <h2 class="section-title" id="all-downloads">All downloads</h2>
+  <div class="dl-grid">{{download_links}}</div>
+  <p class="small">Every release and its files: <a href="{{releases_url}}">GitHub Releases</a>. Downloads are not code-signed, see <a href="install.html#unsigned">why your system may warn you</a>.</p>
+</section>
+
+<section class="wrap section cta">
+  <div class="cta-box">
+    <h2>Browse the plugins</h2>
+    <p>See what each one does and how well it works on Cinder today.</p>
+    <a class="btn btn-primary" href="plugins.html">See all {{plugin_count}} plugins</a>
+  </div>
+</section>

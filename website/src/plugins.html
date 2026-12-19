@@ -1,0 +1,37 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>Plugins</h1>
+    <p class="lead">{{plugin_count}} plugins come with Cinder: {{works_count}} work fully and {{partial_count}} work with some parts missing. Turn them on in Discord under User Settings, then Cinder, then Plugins.</p>
+  </div>
+</section>
+
+<div class="wrap">
+  <form class="filters" role="search">
+    <div class="field grow">
+      <label for="q">Search</label>
+      <input id="q" type="search" placeholder="Name, description, author or tag" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="status">Status</label>
+      <select id="status">
+        <option value="">All</option>
+        <option value="works">Works</option>
+        <option value="partial">Partial</option>
+        <option value="core">Always on</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="tag">Tag</label>
+      <select id="tag">
+        <option value="">All tags</option>
+        {{tag_options}}
+      </select>
+    </div>
+  </form>
+  <p class="platform-note">Statuses are for Windows. On macOS (Apple silicon) most plugins work but some parts are still missing, and Linux support is early. A plugin's note says when it differs.</p>
+  <p class="result-count" id="count" aria-live="polite">{{plugin_count}} plugins</p>
+  <ul class="plugins" id="plugins">{{plugin_cards}}</ul>
+  <p class="empty" id="empty" hidden>No plugin matches that. Try another word, or <a href="#" id="reset">clear the filters</a>.</p>
+  <p class="small">Ported plugins keep the names, descriptions and authors of the Vencord plugins they come from. List made from Cinder's source; statuses as of {{progress_updated}}. Want one that isn't here? <a href="{{issues_url}}">Ask on GitHub</a>.</p>
+</div>
+<script src="assets/plugins.js" defer></script>

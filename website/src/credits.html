@@ -1,0 +1,31 @@
+<section class="page-head">
+  <div class="wrap">
+    <h1>Credits</h1>
+    <p class="lead">The people who make Cinder, and the work it stands on.</p>
+  </div>
+</section>
+
+<div class="wrap">
+  <section class="section-tight">
+    <h2 class="section-title">The Cinder team</h2>
+    <ul class="people">{{credit_cards}}</ul>
+    <p class="small">Want to help? The code, the issues and the contribution guide are <a href="{{repo_url}}">on GitHub</a>.</p>
+  </section>
+
+  <section class="section-tight">
+    <h2 class="section-title">Built on</h2>
+    <ul class="built-on">
+      <li><b><a href="https://vencord.dev">Vencord</a></b><span>Most of Cinder's plugins are ported from Vencord's and keep their names, descriptions and author lists. Thank you to Vencord's team and every plugin author.</span></li>
+      <li><b><a href="https://github.com/zerebos/BetterDiscordAddons">BetterFormattingRedux</a></b><span>by Zerebos, the base of the BetterFormatting plugin.</span></li>
+      <li><b><a href="https://github.com/TsudaKageyu/minhook">MinHook</a></b><span>function hooking on Windows.</span></li>
+      <li><b><a href="https://bellard.org/quickjs/">QuickJS</a></b><span>the JavaScript engine plugins run in.</span></li>
+      <li><b><a href="https://github.com/nlohmann/json">JSON for Modern C++</a></b> and <b><a href="https://github.com/nothings/stb">stb</a></b><span>settings files and images.</span></li>
+    </ul>
+  </section>
+
+  <section class="section-tight">
+    <h2 class="section-title">Plugin authors</h2>
+    <p>The {{author_count}} people credited on the plugins that come with Cinder:</p>
+    <p class="authors">{{plugin_authors}}</p>
+  </section>
+</div>

@@ -257,6 +257,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
 | Linux: Phoenix builds | ⚠️ | Needs a Phoenix build from DiscordPhoenixPatcher; those expire after a few weeks |
 | Sandbox test runs | ✅ | Windows Sandbox configs for offline test runs (`sandbox/`) |
+| Website | 🚧 | cinder.inimi.dev: downloads, plugin list (generated from the plugins and this file), install guide, FAQ, credits (`website/`) |
 
 ## Settings
 
