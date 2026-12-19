@@ -1491,7 +1491,7 @@ do_install() {
    step "Download Cinder's updater"; s_self=$steps
    if [ "$os" = linux ]; then
       step "Unpack Cinder"; s_unpack=$steps
-      step "Get Cinder ready for your Discord (about 2 minutes)"; s_inst=$steps
+      step "Get Cinder ready for your Discord (a few seconds)"; s_inst=$steps
       step "$([ "$mode" = replace ] && echo "Make Discord open with Cinder" || echo "Add Cinder to your app menu")"; s_mode=$steps
    else
       step "Unpack Cinder"; s_unpack=$steps

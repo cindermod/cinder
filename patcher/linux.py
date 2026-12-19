@@ -480,6 +480,9 @@ def symbol_map(phoenix, cache_path, rescan=False):
     m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
     syms = m["symbols"]
+    for name in names:   # each found one has had its hit line; this only guards the list's totals
+        if name in syms:
+            report.hit(name, int(syms[name]["rva"]))
     for name, why in errors:
         if name != "fields":
             report.miss(name, why, optional=name in optional)
