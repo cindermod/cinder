@@ -60,11 +60,18 @@ private:
     std::condition_variable yield_cv_;
 };
 
+// One job of the JS thread: seq numbers the jobs in the order they were queued.
+struct JsJob {
+    std::function<void()> fn;
+    uint64_t seq = 0;
+};
+
 // The JS thread's jobs. Never freed (see core/js.cpp jsq()).
 struct JsQueue {
     std::mutex mu;
     std::condition_variable cv;
-    std::deque<std::function<void()>> jobs;
+    std::deque<JsJob> jobs;
+    uint64_t next_seq = 0;   // the seq of the next job queued
     bool wake = false;
     bool closed = false;   // JS is off (cinder.js failed): no thread will ever run a job
 };
@@ -74,7 +81,7 @@ inline bool js_post(JsQueue& q, std::function<void()> fn) {
     {
         std::lock_guard<std::mutex> lk(q.mu);
         if (q.closed) return false;
-        q.jobs.push_back(std::move(fn));
+        q.jobs.push_back({std::move(fn), q.next_seq++});
         q.wake = true;
     }
     q.cv.notify_one();
@@ -84,23 +91,32 @@ inline bool js_post(JsQueue& q, std::function<void()> fn) {
 // JS is off for good: the jobs queued so far are dropped (and what they hold freed) and later ones
 // refused, so nothing piles up with no thread to run it.
 inline void js_queue_close(JsQueue& q) {
-    std::deque<std::function<void()>> dropped;
+    std::deque<JsJob> dropped;
     std::lock_guard<std::mutex> lk(q.mu);
     q.closed = true;
     dropped.swap(q.jobs);
 }
 
-// Runs the queued jobs one by one, each under the JS lock of its own: in_scope(job) enters JS (a
-// JsScope with the job's budget), calls job() and leaves. A job is taken from the queue only once
+// Runs the jobs that were queued when it was called, one by one, each under the JS lock of its own:
+// in_scope(job) enters JS (a JsScope with the job's budget), calls job() and leaves. Jobs queued
+// meanwhile (also by the jobs it runs) wait for the next pass, so a steady stream of them never
+// keeps the JS thread from its timers and the plugin sync. A job is taken from the queue only once
 // the lock is held: code waiting in __native.waitIO holds JS and runs the completions it waits for
-// itself, so they must stay queued until then. Returns how many ran.
+// itself, so they must stay queued until then (seq, not a count, marks the end of the pass for
+// that reason). Returns how many ran.
 template <class InScope>
 unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
     unsigned n = 0;
+    uint64_t end;
+    {
+        std::lock_guard<std::mutex> lk(q.mu);
+        end = q.next_seq;
+    }
+    auto has_next = [&] { return !q.jobs.empty() && q.jobs.front().seq < end; };   // under q.mu
     for (;;) {
         {
             std::lock_guard<std::mutex> lk(q.mu);
-            if (q.jobs.empty()) return n;
+            if (!has_next()) return n;
         }
         lock.yield();
         bool ran = false;
@@ -108,8 +124,8 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
             std::function<void()> fn;
             {
                 std::lock_guard<std::mutex> lk(q.mu);
-                if (q.jobs.empty()) return;
-                fn = std::move(q.jobs.front());
+                if (!has_next()) return;
+                fn = std::move(q.jobs.front().fn);
                 q.jobs.pop_front();
             }
             fn();
