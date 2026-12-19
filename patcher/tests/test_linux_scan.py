@@ -248,18 +248,24 @@ def test_a_missing_scanner_keeps_the_cached_scan():
         os.environ.update(saved)
 
 
-def test_without_a_scanner_it_says_how_to_build_one():
+def test_without_a_scanner_it_says_how_to_get_one():
+    """A checkout: build it with cargo. A release install (no install-linux.sh next to patcher/):
+    reinstall, not cargo, which a release user may not have."""
     saved, repo = dict(os.environ), linux.REPO
     try:
         with tempfile.TemporaryDirectory() as t:
             os.environ.pop("CINDER_SCAN", None)
             linux.REPO = t
             assert linux.scanner_binary() is None
-            try:
-                linux.require_scanner()
-                raise AssertionError("no exit")
-            except SystemExit as e:
-                assert "cargo build" in str(e.code)
+            for checkout, want, not_want in ((False, "reinstall Cinder", "cargo"), (True, "cargo build", "reinstall")):
+                if checkout:
+                    with open(os.path.join(t, "install-linux.sh"), "w") as f:
+                        f.write("#!/bin/sh\n")
+                try:
+                    linux.require_scanner()
+                    raise AssertionError("no exit")
+                except SystemExit as e:
+                    assert want in str(e.code) and not_want not in str(e.code), (checkout, e.code)
     finally:
         linux.REPO = repo
         os.environ.clear()
