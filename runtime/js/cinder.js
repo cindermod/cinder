@@ -954,6 +954,9 @@
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
+        // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
+        // handlers and FluxDispatcher subscribers.
+        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
