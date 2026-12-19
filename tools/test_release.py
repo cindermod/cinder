@@ -438,6 +438,17 @@ def test_draft_refuses_locally(tmp_path):
         assert "the tag v0.9.0 already exists here" in problems()
         git("tag", "-d", "v0.9.0")
         assert release.local_problems(clean, args) == []
+        # --asset files inside the repo are inputs, not changes (that file only, not its folder)
+        os.makedirs(os.path.join(release.REPO, "mac"))
+        mac = os.path.join(release.REPO, "mac", "CinderInstaller.zip")
+        open(mac, "w").write("x")
+        assert "uncommitted changes (mac/CinderInstaller.zip)" in problems()
+        args.asset = [f"{mac}={NAMES[4]}"]
+        assert release.local_problems(clean, args) == []
+        open(os.path.join(release.REPO, "mac", "other.txt"), "w").write("x")
+        assert "uncommitted changes (mac/other.txt)" in problems()
+        shutil.rmtree(os.path.join(release.REPO, "mac"))
+        args.asset = None
         # git that cannot run fails closed
         release.REPO = os.path.join(root, "not-a-repo")
         os.makedirs(release.REPO)
@@ -483,8 +494,13 @@ def test_default_branch_fetches(tmp_path):
         git("remote", "set-url", "origin", origin)
         git("update-ref", "-d", "refs/remotes/origin/main")
         args = types.SimpleNamespace(repo="o/r")
+        real_origin_is = release.origin_is
         with fake_github() as (st, api):
-            assert release.default_branch(release.GitHub("o/r", TOKEN, api=api), args) == "main"
+            try:
+                release.origin_is = lambda url, repo: url.strip() == origin and repo == "o/r"   # a local stand-in
+                assert release.default_branch(release.GitHub("o/r", TOKEN, api=api), args) == "main"
+            finally:
+                release.origin_is = real_origin_is
             assert git("rev-parse", "refs/remotes/origin/main") == second
             assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
             assert release.previous_tag() == "v0.8.0"
@@ -493,7 +509,7 @@ def test_default_branch_fetches(tmp_path):
                 release.default_branch(release.GitHub("o/r", TOKEN, api=api), args)
                 raise AssertionError("no error")
             except release.GitHubError as e:
-                assert "is not o/r" in str(e)
+                assert "is not github.com/o/r" in str(e)
 
 
 def test_collect_stamps_the_windows_zip(tmp_path):
@@ -513,6 +529,46 @@ def test_collect_stamps_the_windows_zip(tmp_path):
     z = os.path.join(root, "dist", NAMES[0])
     assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd"]
     assert release.embedded_version(z, NAMES[0]) == BUILT
+
+
+def test_origin_must_be_the_repo():
+    for url in ("git@github.com:InimicalPart/cinder.git", "git@github.com:InimicalPart/cinder",
+                "https://github.com/InimicalPart/cinder.git", "https://github.com/inimicalpart/Cinder",
+                "ssh://git@github.com/InimicalPart/cinder.git", "ssh://git@github.com:22/InimicalPart/cinder.git\n"):
+        assert release.origin_is(url, "InimicalPart/cinder"), url
+    for url in ("git@github.com:InimicalPart/cinder-old.git", "git@github.com:Someone/InimicalPart/cinder.git",
+                "https://github.com/Someone/cinder.git", "https://github.com.evil/InimicalPart/cinder.git",
+                "https://evil.example/github.com/InimicalPart/cinder.git", "git@gitlab.com:InimicalPart/cinder.git",
+                "http://github.com/InimicalPart/cinder.git", "file:///github.com/InimicalPart/cinder.git",
+                "C:/src/InimicalPart/cinder.git", "/github.com/InimicalPart/cinder", ""):
+        assert not release.origin_is(url, "InimicalPart/cinder"), url
+
+
+def test_token_never_in_errors(tmp_path):
+    odd = "ghp_first\nsecond_half"   # a token with a newline: http.client puts the header in its error
+    with fake_github() as (st, api):
+        gh = release.GitHub("o/r", odd, api=api)
+        try:
+            gh.request("GET", "/repos/o/r")
+            raise AssertionError("no error")
+        except release.GitHubError as e:
+            text = str(e) + repr(e)
+            assert "ghp_first" not in text and "second_half" not in text, text
+    assert release.GitHub("o/r", TOKEN).scrub(f"x Bearer {TOKEN} y {TOKEN!r}") == "x Bearer [token] y '[token]'"
+    # main refuses such a token before using it
+    dist, compat = fake_dist(str(tmp_path))
+    saved = os.environ.get("GITHUB_TOKEN")
+    os.environ["GITHUB_TOKEN"] = odd
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = release.main(["--dist", dist, "--compat", compat, "--draft"])
+    finally:
+        if saved is None:
+            del os.environ["GITHUB_TOKEN"]
+        else:
+            os.environ["GITHUB_TOKEN"] = saved
+    assert rc == 2 and "is not a GitHub token" in err.getvalue() and "second_half" not in err.getvalue()
 
 
 def test_token_and_network_errors(tmp_path):

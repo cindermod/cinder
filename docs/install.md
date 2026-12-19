@@ -284,8 +284,10 @@ the draft and the `/dl` upload are published by hand.
    before anything is created when:
    - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
      comes from the commit titles), or the version is 0.0.0;
-   - `git status` shows changes or untracked files (`--dist`, `--out` and `--dl-out` excepted) or
-     cannot run;
+   - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
+     files excepted) or cannot run;
+   - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
+     github.com/InimicalPart/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
