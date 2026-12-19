@@ -34,9 +34,11 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
+#include "core/js_lock.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -65,19 +67,16 @@ namespace {
 
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
-std::recursive_mutex g_mu;
+// The JS lock (core/js_lock.h). Never freed, as jsq(): Phoenix's threads may still wait for it
+// when the process exits.
+JsLock& g_mu = *new JsLock;
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
-// Never freed: a detached thread still waits on the condition variable when the process exits,
-// and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
-// blocks forever on newer glibc (pthread_cond_destroy waits for its waiters).
-struct JsQueue {
-    std::mutex mu;
-    std::condition_variable cv;
-    std::deque<std::function<void()>> jobs;
-    bool wake = false;
-};
+// The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
+// condition variable when the process exits, and on Linux exit() runs static destructors; destroying
+// a condition variable that has a waiter blocks forever on newer glibc (pthread_cond_destroy waits
+// for its waiters).
 JsQueue& jsq() {
     static JsQueue* q = new JsQueue;
     return *q;
@@ -113,10 +112,8 @@ bool source_of(const std::string& path, std::string& out) {
     return true;
 }
 
-void post(std::function<void()> fn) {
-    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().jobs.push_back(std::move(fn)); jsq().wake = true; }
-    jsq().cv.notify_one();
-}
+// Refused (dropped) when JS is off: see js_off.
+void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
 void log_exception(const char* where) {
@@ -200,7 +197,7 @@ void reset_if_interrupted() {
 
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
-    std::lock_guard<std::recursive_mutex> lk{g_mu};
+    std::lock_guard<JsLock> lk{g_mu};
     uint64_t saved;
     explicit JsScope(uint32_t budget_ms) {
         JS_UpdateStackTop(g_rt);
@@ -895,6 +892,10 @@ Wants g_flux_names;   // under g_flux_mu
 
 std::atomic<bool> g_icpt_any{false};
 Wants g_icpt_names;   // types intercepted at run time (addGatewayInterceptor, addHttpInterceptor); under g_flux_mu
+// Gateway types the core's stores only watch (gatewayWant(type, true): their handlers never change
+// the frame), counted as g_icpt_names. Under g_flux_mu. A type only here waits briefly for the JS
+// lock (js_gateway_wait_ms).
+Wants g_watch_names;
 
 void want_locked(Wants& w, const std::string& t) {
     for (auto& [f, n] : w) if (f == t) { n++; return; }
@@ -911,6 +912,7 @@ void unwant_locked(Wants& w, const std::string& t) {
 // for READY), and a flux hand-off copies it too. Under g_flux_mu.
 bool wanted_locked(const std::string& type, bool gateway) {
     for (const auto& f : gateway ? g_icpt_names : g_flux_names) if (f.first == type) return true;
+    if (gateway) for (const auto& f : g_watch_names) if (f.first == type) return true;
     for (const JsPlugin& p : g_js_plugins) {
         const std::vector<std::string>& v = gateway ? p.gateway : p.flux;
         for (const std::string& f : v)
@@ -922,11 +924,26 @@ bool wanted_locked(const std::string& type, bool gateway) {
     return false;
 }
 
+// Whether a wanted gateway type may be dropped or rewritten: a plugin declares it (enabled, as in
+// wanted_locked) or a run-time interceptor that is not only watching. Under g_flux_mu.
+bool rewrites_locked(const std::string& type) {
+    for (const auto& f : g_icpt_names) if (f.first == type) return true;
+    for (const JsPlugin& p : g_js_plugins)
+        for (const std::string& f : p.gateway)
+            if (f == type) {
+                if (p.required || cinder_plugin_enabled(p.name.c_str(), p.def)) return true;
+                break;
+            }
+    return false;
+}
+
+// gatewayWant(type, watch): copy frames of this type to JS from now on. watch: the handler only
+// reads them (js/@api/Gateway.js watchGatewayDispatch).
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    want_locked(g_icpt_names, t);
+    want_locked(argc > 1 && JS_ToBool(ctx, argv[1]) ? g_watch_names : g_icpt_names, t);
     g_icpt_any = true;
     return JS_UNDEFINED;
 }
@@ -934,7 +951,7 @@ JSValue n_gateway_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    unwant_locked(g_icpt_names, t);
+    unwant_locked(argc > 1 && JS_ToBool(ctx, argv[1]) ? g_watch_names : g_icpt_names, t);
     return JS_UNDEFINED;
 }
 
@@ -1006,8 +1023,10 @@ void register_plugins() {
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
 // its own: QuickJS's interrupt (a start() that runs past its budget) cannot be caught in JS, so one
 // runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
-void sync_plugins() {
+// yield (the JS thread): a thread waiting for the JS lock goes first, between two plugins.
+void sync_plugins(bool yield) {
     for (const JsPlugin& p : g_js_plugins) {
+        if (yield) g_mu.yield();
         JsScope js(3000);
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
@@ -1078,6 +1097,9 @@ void dev_reload() {
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
+// Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
+// of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
+// hold it for its whole length.
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
@@ -1087,16 +1109,16 @@ void js_thread() {
             jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake; });
             jsq().wake = false;
         }
-        // Enter JS before taking the work: code waiting in __native.waitIO holds JS and runs the
-        // completions it waits for itself, so they must stay in the queue until then.
-        JsScope js(5000);
-        std::deque<std::function<void()>> work;
-        { std::lock_guard<std::mutex> lk(jsq().mu); work.swap(jsq().jobs); }
-        for (auto& fn : work) fn();
+        js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
-        if (!g_dev_dir.empty()) dev_reload();
-        std::string next = call_cinder("tick", {});
+        if (gen != seen_gen) { seen_gen = gen; sync_plugins(true); }
+        if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
+        g_mu.yield();
+        std::string next;
+        {
+            JsScope js(5000);
+            next = call_cinder("tick", {});
+        }
         double ms = next.empty() ? -1 : atof(next.c_str());
         wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
     }
@@ -1105,9 +1127,31 @@ void js_thread() {
 } // namespace
 
 // ---- public ------------------------------------------------------------------------------------------
+
 // From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
+}
+
+// cinder.js failed: JS stays off for this session. Every entry point sees g_ctx null; the context is
+// freed with what cinder.js made before it failed, and the job queue is closed (a listener installed
+// meanwhile, or a native caller such as cinder_message_top_set, posts no more). The runtime itself is
+// kept: QuickJS asserts (aborts) in JS_FreeRuntime if any value is still referenced, and what is left
+// of it after the GC is small. Runs before the hooks and the JS thread start.
+static void js_off() {
+    {
+        std::lock_guard<JsLock> lk(g_mu);
+        JSContext* ctx = g_ctx;
+        for (auto& [promise, reason] : g_rejected) { JS_FreeValue(ctx, promise); JS_FreeValue(ctx, reason); }
+        g_rejected.clear();   // (normally empty: the scope that ran cinder.js reported them)
+        g_ctx = nullptr;
+        JS_FreeContext(ctx);
+        JS_RunGC(g_rt);
+        JSMemoryUsage u{};
+        JS_ComputeMemoryUsage(g_rt, &u);
+        vp_log("js: cinder.js failed, JS plugins off; context freed (%lld bytes left in the runtime)", (long long)u.memory_used_size);
+    }
+    js_queue_close(jsq());
 }
 
 bool cinder_js_init(const std::filesystem::path& user_dir) {
@@ -1120,20 +1164,35 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JS_SetHostPromiseRejectionTracker(g_rt, on_rejection, nullptr);
     JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);
     g_ctx = JS_NewContext(g_rt);
-    if (!g_ctx) return false;
+    if (!g_ctx) {
+        JS_FreeRuntime(g_rt);   // nothing in it yet
+        g_rt = nullptr;
+        js_queue_close(jsq());
+        return false;
+    }
 
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
         vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
     }
+    // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
+    // promise jobs may still log through it), so every entry point sees JS plugins as off.
+    bool core_ok = false;
+    {
+        JsScope js(10000);
+        install_native();
+        std::string core;
+        if (!source_of("js/cinder.js", core)) vp_log("js: cinder.js missing from the bundle");
+        else {
+            JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(r)) log_exception("js/cinder.js");
+            else core_ok = true;
+            JS_FreeValue(g_ctx, r);
+        }
+    }
+    if (!core_ok) { js_off(); return false; }
     JsScope js(10000);
-    install_native();
-    std::string core;
-    if (!source_of("js/cinder.js", core)) { vp_log("js: cinder.js missing from the bundle"); return false; }
-    JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(r)) { log_exception("js/cinder.js"); return false; }
-    JS_FreeValue(g_ctx, r);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
     const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
@@ -1174,7 +1233,10 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
 }
 
 void cinder_js_start() {
-    if (!g_ctx) return;
+    if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
+        js_queue_close(jsq());
+        return;
+    }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
     ui_inject_set_channel_listener([](uint64_t id) {
         std::string s = std::to_string(id);
@@ -1210,7 +1272,12 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    sync_plugins();
+    // Under one hold of the lock: a READY that arrives meanwhile waits for every plugin to start,
+    // rather than being rewritten by the few started so far.
+    {
+        std::lock_guard<JsLock> lk(g_mu);
+        sync_plugins(false);
+    }
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1234,7 +1301,7 @@ uint32_t cinder_deco_gen() { return g_deco_gen.load(std::memory_order_relaxed); 
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
@@ -1264,7 +1331,7 @@ bool cinder_js_has_command(const std::string& text) {
 // 0xRRGGBB, or -1 for "keep Phoenix's colour".
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(10);
     std::string r = call_cinder("userColor", {kind, std::to_string(guild), std::to_string(user)});
     *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
@@ -1275,7 +1342,7 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
 // paint thread: plugins' userColor(kind, { name }). Never waits for JS (false when busy).
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(10);
     std::string r = call_cinder("userColor", {kind, "", "", name});
     *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
@@ -1286,7 +1353,7 @@ bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rg
 // cinder_js_message_decoration: never waits for JS; false when it is busy.
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
@@ -1299,7 +1366,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 // never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name.
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("channelListName", {std::to_string(channel_id), name});
     return true;
@@ -1309,7 +1376,7 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
 // UI thread: false when the JS thread is busy.
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
     return true;
@@ -1319,7 +1386,7 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
 // UI thread: false when the JS thread is busy.
 bool cinder_js_typing_several(std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("typingSeveral", {});
     return true;
@@ -1329,7 +1396,7 @@ bool cinder_js_typing_several(std::string& out) {
 // marker before each typing user's name ("" = keep it). Phoenix's UI thread: false when JS is busy.
 bool cinder_js_typing_decorate(const std::string& text, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("typingDecorate", {text});
     return true;
@@ -1339,7 +1406,7 @@ bool cinder_js_typing_decorate(const std::string& text, std::string& out) {
 // "0,1,3,...". Phoenix's UI thread: false when the JS thread is busy.
 bool cinder_js_message_extra_kinds(std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("messageExtraKinds", {});
     return true;
@@ -1349,7 +1416,7 @@ bool cinder_js_message_extra_kinds(std::string& out) {
 // Phoenix's UI thread: false when the JS thread is busy.
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
     return true;
@@ -1359,7 +1426,7 @@ bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user
 // JS thread is busy.
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     std::string r = call_cinder("guildOwner", {std::to_string(id)});
     owner = r.empty() ? 0 : std::strtoull(r.c_str(), nullptr, 10);
@@ -1370,7 +1437,7 @@ bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
 // false when the JS thread is busy.
 bool cinder_js_voice_elapsed(long long& ms) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     std::string r = call_cinder("voiceElapsed", {});
     ms = r.empty() ? -1 : std::atoll(r.c_str());
@@ -1381,7 +1448,7 @@ bool cinder_js_voice_elapsed(long long& ms) {
 // false when the JS thread is busy (the caller keeps its last answer).
 bool cinder_js_favorite_emojis(std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
-    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("favoriteEmojis", {});
     return true;
@@ -1433,6 +1500,9 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
+// Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
+// through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle). As a waiter it
+// goes before the JS thread's next job (core/js_lock.h).
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!g_icpt_any || !g_ctx) return {};
     std::string type = "send:" + std::to_string(op);
@@ -1450,17 +1520,54 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
 }
 
+// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
+// a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
+// its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
+// unchanged. READY waits without a bound, as it did before the wait was bounded. CINDER_DIAG reports
+// the waits; READY's are kept apart.
+static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
+static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
+    uint32_t us = 0;
+    bool got = g_mu.lock_for(wait_ms, &us);
+    if (got && us == 0) return true;   // free at once
+    g_gw_waits.fetch_add(1, std::memory_order_relaxed);
+    std::atomic<uint32_t>& max = ready ? g_gw_ready_wait_max_us : g_gw_wait_max_us;
+    for (uint32_t m = max.load(std::memory_order_relaxed); us > m && !max.compare_exchange_weak(m, us);) {}
+    if (!got) {
+        uint32_t n = g_gw_skipped.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
+            vp_log("js: plugins busy for %.1f ms, %s went to Phoenix without their rewrite (%u so far)", us / 1000.0,
+                   type.c_str(), n);
+    }
+    return got;
+}
+
+// CINDER_DIAG (core/gateway_events.cpp): gateway rewrites that had to wait for the JS lock, the
+// longest wait (other events, READY), and how many gave up waiting; all but that reset after each report.
+void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped) {
+    *waits = g_gw_waits.exchange(0, std::memory_order_relaxed);
+    *max_ms = g_gw_wait_max_us.exchange(0, std::memory_order_relaxed) / 1000.0;
+    *ready_max_ms = g_gw_ready_wait_max_us.exchange(0, std::memory_order_relaxed) / 1000.0;
+    *skipped = g_gw_skipped.load(std::memory_order_relaxed);
+}
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_icpt_any || !g_ctx) return {};
+    bool rewrites = false;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
+        rewrites = rewrites_locked(type);
     }
+    bool ready = type == "READY";
+    if (!gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready)) return {};
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string text((const char*)frame, len), res;
     {
-        JsScope js(type == "READY" ? 2000 : 100);   // runs on Phoenix's gateway task: keep it short
+        // runs on Phoenix's gateway task: keep it short
+        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
         res = call_cinder("intercept", {type, text});
     }
     if (res != "DROP") return res;

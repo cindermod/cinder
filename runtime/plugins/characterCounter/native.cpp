@@ -70,15 +70,16 @@ u64 __fastcall state_hook(ARGS8) {
 // continuation byte 0, any other byte 1.
 bool utf16_units(const uint8_t* p, u64 n, u64* out) {
     if (!p || n > (64u << 20)) return false;
-    u64 units = 0;
+    // The count lives inside the guard (core/seh.h): it is not valid after a fault.
     SEH_TRY {
+        u64 units = 0;
         for (u64 i = 0; i < n; i++) {
             uint8_t b = p[i];
             units += b < 0x80 ? 1 : b < 0xc0 ? 0 : b < 0xf0 ? 1 : 2;
         }
+        *out = units;
+        return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    *out = units;
-    return true;
 }
 
 u64 __fastcall props_hook(ARGS8) {

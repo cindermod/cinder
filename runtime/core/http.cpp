@@ -309,6 +309,9 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
 // and the pieces it needs to build and free one.
 void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx) { return g_poll(out, future, cx); }
 const void* cinder_bytes_static_vtable() { return g_static_vtable; }
+// The drop function of a Bytes {vtable, ptr, len, data}, or null when its vtable or drop is not in
+// Phoenix's image (core/gateway_out.cpp checks a frame's payload with it before dropping it).
+void* cinder_bytes_drop_checked(const uint64_t* b) { return (void*)bytes_drop(b); }
 uint32_t cinder_rest_future_size() { return g_state_off ? g_state_off + 8 : 0; }
 bool cinder_rest_hooks_on() { return g_poll != nullptr && g_drop != nullptr; }
 void cinder_rest_future_drop_raw(uint8_t* future) { g_drop(future); }
