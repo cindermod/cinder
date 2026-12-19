@@ -23,13 +23,27 @@ DEFAULT_OUT = os.path.join(buildinfo.REPO, "build")
 
 
 def failed_path(dst):
-    """Where a failed build's record goes when dst already holds a good build."""
-    return dst + ".failed.json"
+    """Where a failed build's record goes when dst already holds a good build: inside the build
+    folder, so it goes with the folder (pruned with it, replaced by the next good build)."""
+    return os.path.join(dst, "build.failed.json")
+
+
+def write_json_atomic(path, obj, indent=None):
+    """Written whole to a temp file in the same folder, then renamed: a reader never sees half."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=indent)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def record_failure(dst, info):
     """Write a failed build's build.json. A good build already in dst stays as it is (its record
-    goes to <dst>.failed.json instead): it still runs with the runtime and patcher it was made
+    goes to <dst>/build.failed.json instead): it still runs with the runtime and patcher it was made
     with, which is what a rollback to the previous Cinder release starts (docs/updater.md).
     Returns the path written."""
     manifest = os.path.join(dst, "build.json")
@@ -43,10 +57,7 @@ def record_failure(dst, info):
         print(f"keeping the working build in {dst}; this attempt's details: {path}")
     else:
         os.makedirs(dst, exist_ok=True)
-    tmp = path + ".tmp"   # written whole, then renamed: a reader never sees half a record
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(info, f, indent=2)
-    os.replace(tmp, path)
+    write_json_atomic(path, info, indent=2)
     return path
 
 
@@ -129,7 +140,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
         try:
             os.makedirs(out, exist_ok=True)
-            json.dump(cache, open(cache_path, "w"))
+            write_json_atomic(cache_path, cache)
         except OSError as e:
             print(f"symbol cache not saved: {e}")
     # Struct offsets for this build (fields.py); a field not found turns its feature off.
@@ -233,9 +244,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         shutil.rmtree(old, ignore_errors=True)
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e['rva']}: {e['why']}")
-    with contextlib.suppress(OSError):
-        os.remove(failed_path(dst))
-    print(f"built {dst}")
+    print(f"built {dst}")   # (a build.failed.json went with the old folder)
     step(100, "Done")
     return 0
 
