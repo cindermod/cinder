@@ -33,7 +33,7 @@ def test_failure_keeps_a_good_build():
         dst = os.path.join(d, "phoenix-2.0.7")
         _write(os.path.join(dst, "build.json"), {"status": "ok", "runtime_sha256": "old"})
         path = update.record_failure(dst, {"status": "failed", "runtime_sha256": "new"})
-        assert path == update.failed_path(dst)
+        assert path == update.failed_path(dst) == os.path.join(dst, "build.failed.json")
         assert _read(os.path.join(dst, "build.json")) == {"status": "ok", "runtime_sha256": "old"}
         assert _read(path)["runtime_sha256"] == "new"
 
@@ -61,6 +61,10 @@ def test_failure_record_leaves_no_temp_file():
         dst = os.path.join(d, "phoenix-2.0.7")
         update.record_failure(dst, {"status": "failed"})
         assert sorted(os.listdir(dst)) == ["build.json"]
+        update.record_failure(dst, {"status": "failed"})
+        _write(os.path.join(dst, "build.json"), {"status": "ok"})
+        update.record_failure(dst, {"status": "failed"})
+        assert sorted(os.listdir(dst)) == ["build.failed.json", "build.json"]   # no .tmp left
 
 
 def test_patcher_hash_covers_every_patcher_module_the_build_imports():
