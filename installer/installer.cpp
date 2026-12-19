@@ -60,11 +60,13 @@ constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or
 enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kBtnCount };
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
-// Cinder does not change that. This installer leaves Discord's own shortcuts alone.
+// on most versions of Discord Cinder cannot change that (this installer does not look the version
+// up, so it does not promise either way). It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
     L"Good to know: Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only. "
-    L"If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't change that, "
-    L"and your regular Discord keeps working either way.";
+    L"If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder may not change "
+    L"that; a regular Discord, if you have one, keeps working.";
+
 
 struct State {
     HWND wnd = nullptr;
@@ -399,8 +401,11 @@ std::wstring scan_result() {
     DWORD n = 0;
     while (s.size() < (8u << 20) && ReadFile(f, buf, sizeof buf, &n, nullptr) && n > 0) s.append(buf, n);
     CloseHandle(f);
+    // the last "done" record: "done\t" at the start of a line
     size_t at = s.rfind("done\t");
-    if (at == std::string::npos || (at > 0 && s[at - 1] != '\n')) return {};
+    while (at != std::string::npos && at > 0 && s[at - 1] != '\n') at = s.rfind("done\t", at - 1);
+    if (at == std::string::npos) return {};
+
     std::string line = s.substr(at, s.find('\n', at) == std::string::npos ? std::string::npos : s.find('\n', at) - at);
     std::vector<std::string> field;
     for (size_t i = 0, j; i <= line.size(); i = j + 1) {

@@ -91,7 +91,8 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 |---|---|---|
 | (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1 asks one question too: it takes the tested Phoenix build (a menu only with `-Channel` or `-Detailed`) and Replace mode (or the last install's mode; a menu only with `-Detailed`) |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build |
-| `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it) |
+| `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another |
+
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
@@ -269,8 +270,14 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
   ("read inline on this build"). install.ps1 no longer asks about it or shows it. Before anything is
   installed, it and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
-  open to some accounts only and shows "No Access" otherwise. `-Gate`, else the last install's choice,
-  else Open still decides.
+  open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
+  Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
+  build it will run is false, or the gate choice is not Open; otherwise it says nothing either way),
+  and says what happens to the regular Discord only when there is one (its
+
+  shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe does not look
+  the build up and says Cinder "may not be able to change that". `-Gate`, else the last install's
+  choice, else Open still decides.
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
   regular Discord keeps working). It shows for every install, also with a Phoenix the user already

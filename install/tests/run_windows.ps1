@@ -29,6 +29,11 @@ $runs = [ordered]@{
     # Cinder.exe (the fixtures' stub) unpacks Discord's package, on install and on -CheckUpdate
     'win-no-decoder'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-cu-no-decoder' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
+    # Discord's own Phoenix at a build with compat gate: true (no "can't change that" there)
+    'win-gate'         = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-gate'))
+    # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
+    'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
+    'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
 }
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
@@ -46,6 +51,32 @@ foreach ($l in (Join-Path $progs 'Discord.lnk'), (Join-Path $progs 'Discord Inc\
     $s = $wsh.CreateShortcut($l); $s.TargetPath = $stockExe; $s.Save()
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Fixtures 'home-windows-empty\AppData\Local'), (Join-Path $Fixtures 'home-windows-empty\AppData\Roaming') | Out-Null
+# win-gate's home: home-windows with Discord's Phoenix at 2.0.101321, its shortcut pointing at the copy
+$gateHome = Join-Path $Out 'home-windows-gate'
+Remove-Item -LiteralPath $gateHome -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $gateHome -Recurse
+$dd = Join-Path $gateHome 'AppData\Local\Discord'
+Rename-Item -LiteralPath (Join-Path $dd 'phoenix-2.0.101652') 'phoenix-2.0.101321'
+Set-Content -LiteralPath (Join-Path $dd 'install-state\phoenix.toml') -Value 'next = "2.0.101321"'
+$s = $wsh.CreateShortcut((Join-Path $gateHome 'Desktop\Discord.lnk')); $s.TargetPath = Join-Path $dd 'Discord.exe'; $s.Save()
+# win-repair-keep's and win-update-old's home: home-windows-installed with Cinder's Phoenix at
+# 2.0.101321 (older than the pinned 2.0.101652), its records pointing at the copy
+$oldHome = Join-Path $Out 'home-windows-old'
+Remove-Item -LiteralPath $oldHome -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $oldHome -Recurse
+$op = Join-Path $oldHome 'AppData\Local\Cinder\phoenix'
+Rename-Item -LiteralPath (Join-Path $op 'phoenix-2.0.101652') 'phoenix-2.0.101321'
+# (the fixtures' path as given and as Windows spells it: make_fixtures.py wrote one of them)
+$froms = @((Join-Path $Fixtures 'home-windows-installed'), (Resolve-Path -LiteralPath (Join-Path $Fixtures 'home-windows-installed')).Path) |
+    ForEach-Object { $_.Replace('/', '\').Replace('\', '\\') } | Select-Object -Unique
+$to = $oldHome.Replace('\', '\\')
+foreach ($j in 'install.json', 'launcher.json') {
+    $f = Join-Path $oldHome "AppData\Local\Cinder\$j"
+    if (-not (Test-Path -LiteralPath $f)) { continue }
+    $t = [IO.File]::ReadAllText($f)
+    foreach ($from in $froms) { $t = $t.Replace($from, $to) }
+    [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
+}
 $fail = 0
 foreach ($name in $runs.Keys) {
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
@@ -68,9 +99,10 @@ foreach ($name in $runs.Keys) {
     if ($p.ExitCode -ne 0) { $fail++ }
 }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
+# Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
 function Screen-Text([string]$Name, [string]$File = 'screen') {
     $f = Join-Path $Out "$Name.$shellName.$File.txt"
-    if (Test-Path -LiteralPath $f) { return Get-Content -LiteralPath $f -Raw }
+    if (Test-Path -LiteralPath $f) { return (Get-Content -LiteralPath $f -Raw) -replace '\s+', ' ' }
     return ''
 }
 function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
@@ -91,26 +123,42 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 # Plain by default: the access gate said first, a short "Cinder will" list and one question, plain
 # step titles, one line for the scan, a short end box. The rest is -Detailed (and in the log).
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
-Has 'win-replace' @('Good to know', $noAccess, 'uninstalling Cinder gives it', 'its shortcuts back.', 'Cinder will', 'open whenever you open Discord',
+$cant = "On this version of Discord, Cinder can't change that."
+Has 'win-replace' @('Good to know', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
+    'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
-    'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'Settings > Apps')
-Has 'win-no-phoenix' @($noAccess, 'your regular Discord keeps working either way', "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
+    'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Cinder')
+Lacks 'win-replace' @('can get past')
+# no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
+Has 'win-no-phoenix' @($noAccess, $cant, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
     "Download Discord's new app from Discord", "Set up Discord's new app", "Log in once in Discord's new app",
-    'be in your Start Menu as "Cinder"', 'Open "Cinder" from the Start Menu.')
-# no Discord shortcut to take over: Replace does not say Discord opens Cinder
-Lacks 'win-no-phoenix' @('open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
-Has 'win-alongside' @('your regular Discord keeps working either way', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',
+    'be in your Start Menu as "Cinder", and open Discord links', 'Open "Cinder" from the Start Menu.')
+Lacks 'win-no-phoenix' @('regular Discord', 'open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
+Has 'win-alongside' @($cant, 'Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',
     'Open "Cinder" from the Start Menu.')
+Lacks 'win-alongside' @('Discord links')
+# A build with compat gate: true: no "can't change that" (and no promise either); the Phoenix
+# that is there is kept, nothing is downloaded
+Has 'win-gate' @($noAccess, 'Your regular Discord stays installed')
+Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app", 'Phoenix', 'gate', 'Gate')
+# A Phoenix that is there stays on -Repair; -Update moves Cinder's own to the pinned build
+Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
+Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
     Lacks $name @('SHA-256', 'Phoenix', 'gate', 'Gate', 'DiscordPhoenixPatcher', 'optional missing', 'at 0x', 'This system', 'Plan')
 }
 Has 'win-update' @($works); Lacks 'win-update' @('Good to know', 'Cinder will', 'optional missing')
+# its recorded Discord shortcut is gone: the step and the box both say "Cinder" in the Start Menu
+Has 'win-update' @('Add Cinder to the Start Menu', 'Open "Cinder" from the Start Menu.')
+Lacks 'win-update' @('Make Discord open with Cinder', 'as always')
+
 Has 'win-required' @("! Some of Cinder's features are off on this version of Discord (found", 'details: ')
 Lacks 'win-required' @('optional missing', 'Cinder works with')
 # -Detailed: the facts (also of an install made without this script, and a base from the
 # environment that is not saved), the plan, the scan's ids, the long box; the live list stays.
 Has 'win-detailed' @('This system', 'CINDER_BASE_URL, for this run only (not saved)', 'Which Phoenix build?',
-    "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label', 'SHA-256 ok', 'Mode:       Replace')
+    "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label', 'SHA-256 ok', 'Mode: Replace',
+    'Start: "Cinder" in the Start Menu, or discord:// links', 'Uninstall: Settings > Apps > Cinder')
 Lacks 'win-detailed' @('Gate', 'access gate')
 Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
@@ -150,6 +198,21 @@ foreach ($name in 'win-replace', 'win-update') {
     if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { "{0,-18} log records discord:// before setting it" -f $name }
     else { "{0,-18} log LACKS install.json with discord:// before setting it" -f $name; $fail++ }
 }
+# The same for each Discord shortcut taken over: install.json names it before it is rewritten.
+foreach ($name in 'win-replace', 'win-gate') {
+    $f = Join-Path $Out "$name.$shellName.log"
+    $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
+    $n = 0
+    foreach ($m in [regex]::Matches($t, 'would: shortcut (.+?\\Discord\.lnk) -> ')) {
+        $n++
+        $at = $m.Index; $lnk = $m.Groups[1].Value
+        $rec = $t.LastIndexOf('install.json:', $at)
+        if ($rec -ge 0 -and $t.Substring($rec, $at - $rec).Contains($lnk.Replace('\', '\\'))) { "{0,-18} log records {1} before rewriting it" -f $name, (Split-Path -Leaf (Split-Path $lnk)) }
+        else { "{0,-18} log LACKS install.json with {1} before rewriting it" -f $name, $lnk; $fail++ }
+    }
+    if ($n -eq 0) { "{0,-18} log has no Discord shortcut taken over" -f $name; $fail++ }
+}
+
 # The shortcuts a real run writes: Cinder's own, the gate-only one with its argument, and the
 # Discord shortcuts taken over (Cinder.exe, keeping Discord's icon).
 $exe = Join-Path $lnkHome 'AppData\Local\Cinder\app\Cinder.exe'
