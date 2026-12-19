@@ -4367,7 +4367,17 @@ def sym_emoji_search(img):
             if i.mnemonic == "call" and i.op_str.startswith("0x") and rcx_is_out(k)}
     search = _one(hits, "emoji_search: emoji_query's call with its out Vec")
     if len(_call_sites(img, search)) != 1:
-        raise PatchError("emoji_search: called from more than emoji_query")
+        raise Refused("emoji_search: called from more than emoji_query")
+    try:
+        _emoji_search_shape(img, ins, out, search)
+    except (ValueError, StopIteration, IndexError) as e:   # code this does not read: not the shape checked
+        raise Refused(f"emoji_search: unexpected code around the search ({type(e).__name__})") from e
+    return search
+
+
+def _emoji_search_shape(img, ins, out, search):
+    """emoji_search's checks once it is found; a failure is Refused (no fallback may pick it)."""
+    import re
     # The hook passes 12 arguments through (4 registers, 8 on the stack up to [rsp + 0x58]) and
     # reads the Vec after the search returns, so: no stack argument past that, and emoji_query
     # neither writes its out Vec after the call nor reads the search's return value.
@@ -4375,21 +4385,20 @@ def sym_emoji_search(img):
     args = [int(m.group(1), 16) for i in ins[max(0, at - 24):at]
             for m in [re.search(r"ptr \[rsp \+ (0x[0-9a-f]+)\], ", i.op_str)] if m and i.mnemonic in ("mov", "and")]
     if args and max(args) > 0x58:
-        raise PatchError("emoji_search: more stack arguments than the hook passes through")
+        raise Refused("emoji_search: more stack arguments than the hook passes through")
     returned = True   # rax / rdx / xmm0 still hold what the search returned
     for i in ins[at + 1:]:
         if i.mnemonic == "ret":
             break
         dst, _, src = i.op_str.partition(", ")
         if re.match(rf"\w+ ptr \[{out}\b", dst):
-            raise PatchError("emoji_search: emoji_query writes its out Vec after the search")
+            raise Refused("emoji_search: emoji_query writes its out Vec after the search")
         if i.mnemonic in ("call", "jmp"):
             returned = False
         elif returned and (re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", src)
                            or (i.mnemonic not in ("mov", "lea") and re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", dst))):
-            raise PatchError("emoji_search: emoji_query reads the search's return value")
+            raise Refused("emoji_search: emoji_query reads the search's return value")
     _emoji_search_limit(img, search)
-    return search
 
 
 def _emoji_search_limit(img, search):
@@ -4411,18 +4420,24 @@ def _emoji_search_limit(img, search):
             k = int(m.group(1), 16)
             break
     if sub is None or k is None:
-        raise PatchError("emoji_search: no rbp frame to find the row limit in")
+        raise Refused("emoji_search: no rbp frame to find the row limit in")
     slot = f"[rbp + {hex(0x50 + 8 * pushes + sub - k)}]"
     uses = [n for n, i in enumerate(ins) if slot in i.op_str]
     if len(uses) != 1 or ins[uses[0]].op_str != f"rdx, qword ptr {slot}" or ins[uses[0] + 1].mnemonic != "call":
-        raise PatchError("emoji_search: the row limit is not only the truncate's count")
+        raise Refused("emoji_search: the row limit is not only the truncate's count")
     call = ins[uses[0] + 1]
     tb, te = img.func_of(int(call.op_str, 16))
     body = list(img.disasm(tb, min(te, tb + 0x80)))
     reg = next((i.op_str.split(",")[0] for i in body[:12] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), "rdx")
-    if not any(i.mnemonic == "test" and i.op_str == f"{reg}, {reg}" and body[n + 1].mnemonic == "je"
-               for n, i in enumerate(body[:-1])):
-        raise PatchError("emoji_search: the truncate does not skip a limit of 0")
+    # `test reg, reg; je past` where `past` is after the truncate's drop call: a limit of 0 skips it.
+    def skips(n):
+        j = body[n + 1]
+        if body[n].mnemonic != "test" or body[n].op_str != f"{reg}, {reg}" or j.mnemonic != "je" or not j.op_str.startswith("0x"):
+            return False
+        past = int(j.op_str, 16)
+        return past <= te and any(c.mnemonic == "call" and j.address < c.address < past for c in body)
+    if not any(skips(n) for n in range(len(body) - 1)):
+        raise Refused("emoji_search: the truncate does not skip a limit of 0")
 
 
 def sym_emoji_rows_drop(img):
@@ -4437,7 +4452,9 @@ def sym_emoji_rows_drop(img):
     for site in _call_sites(img, q):
         b, e = img.func_of(site)
         ins = list(img.disasm(b, e))
-        at = next(k for k, i in enumerate(ins) if i.address == site)
+        at = next((k for k, i in enumerate(ins) if i.address == site), None)
+        if at is None:   # the call is not on an instruction boundary this disassembly reached
+            continue
         # Only a truncate of emoji_query's own out Vec: the caller passes `lea rcx, [rbp + X]`
         # and later steps from that Vec's ptr, `add rcx, qword ptr [rbp + X+8]`.
         lea = next((i for i in reversed(ins[max(0, at - 8):at]) if i.op_str.split(",")[0] == "rcx"), None)

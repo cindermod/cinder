@@ -12,18 +12,39 @@ namespace nse {
 
 enum class Shown { OnlyUnicode, CurrentServer, All };
 
-// The custom emoji ids of every server, and which server the plugin falls back to.
+// The servers with custom emoji: their emoji ids and channels, and the selected server.
+struct Guild {
+    std::unordered_set<uint64_t> emojis;
+    std::vector<uint64_t> channels;   // its channels (threads too), for `channel_guild`
+};
 struct Guilds {
-    std::unordered_map<uint64_t, std::unordered_set<uint64_t>> emojis;   // guild id -> its emoji ids
-    uint64_t selected = 0;                                                 // the selected server (0: none)
+    std::unordered_map<uint64_t, Guild> guilds;              // guild id -> its emoji and channels
+    std::unordered_map<uint64_t, uint64_t> channel_guild;    // channel id -> guild id
+    uint64_t selected = 0;                                   // the selected server (0: none)
+
+    // Puts in (or replaces) one server; `g == nullptr` removes it.
+    void set(uint64_t id, const Guild* g) {
+        auto it = guilds.find(id);
+        if (it != guilds.end()) {
+            for (uint64_t c : it->second.channels) {
+                auto cg = channel_guild.find(c);
+                if (cg != channel_guild.end() && cg->second == id) channel_guild.erase(cg);
+            }
+            guilds.erase(it);
+        }
+        if (!g) return;
+        for (uint64_t c : g->channels) channel_guild[c] = id;
+        guilds.emplace(id, *g);
+    }
 };
 
-// The server whose emoji "currentServer" keeps: the guild the search names, when it is one of the
-// user's servers, else the selected one (nullptr: none, as in a DM).
-inline const std::unordered_set<uint64_t>* current(const Guilds& g, uint64_t search_guild) {
-    auto it = g.emojis.find(search_guild);
-    if (it == g.emojis.end()) it = g.emojis.find(g.selected);
-    return it == g.emojis.end() ? nullptr : &it->second;
+// The emoji "currentServer" keeps: those of the server of the channel the search runs in (the
+// search's 3rd argument), as Vencord's; a channel this does not know (a DM, a server without
+// custom emoji, one not sent yet) falls back to the selected server (nullptr: none, as in a DM).
+inline const std::unordered_set<uint64_t>* current(const Guilds& g, uint64_t channel) {
+    auto cg = g.channel_guild.find(channel);
+    auto it = g.guilds.find(cg != g.channel_guild.end() ? cg->second : g.selected);
+    return it == g.guilds.end() ? nullptr : &it->second.emojis;
 }
 
 // Vencord's rule: a custom emoji (kind 1) is skipped unless the setting lets it through.

@@ -14,15 +14,17 @@
 // emoji_query's callers truncate its Vec with; filter.h). 2.0.101321's callers never truncate, so
 // that drop is not found there and the plugin stays off on that build.
 //
-// "currentServer" keeps the custom emoji of the server the search runs for: its 3rd argument, the
-// id emoji_query looks up per-server emoji with, when it is one of the user's servers, else the
-// selected server (index.ts sends every server's emoji ids and the selected one: setGuilds).
+// "currentServer" keeps the custom emoji of the server of the channel the search runs in: its 3rd
+// argument is that channel's id (Phoenix looks it up in its channel map and works out the
+// channel's emoji / reaction permissions from it). index.ts sends each server's emoji and
+// channels (setGuilds); a channel not among them (a DM) falls back to the selected server.
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <new>
 #include <string>
 #include <unordered_set>
@@ -48,7 +50,10 @@ drop_t g_drop = nullptr;
 
 constexpr size_t kStride = 0x130;
 
-constexpr size_t kMaxRows = size_t(1) << 14;   // more than every emoji; past it, only the limit
+// The most rows filtered (scratch of kMaxRows * 0x130 bytes, ~5 MB): unicode emoji are ~3,700, but
+// a short query can match more with many servers' emoji. Past it the rows are not filtered, only
+// cut to the limit.
+constexpr size_t kMaxRows = size_t(1) << 14;
 
 using nse::Shown;
 
@@ -104,7 +109,7 @@ void truncate(RVec* v, size_t len, uint8_t* ptr, size_t limit) {
     g_drop(ptr + limit * kStride, len - limit);
 }
 
-void filter(RVec* v, Shown shown, u64 search_guild, size_t limit) {
+void filter(RVec* v, Shown shown, u64 channel, size_t limit) {
     size_t len = 0;
     uint8_t* ptr = nullptr;
     if (!v || !read_vec(v, &len, &ptr)) return;
@@ -122,7 +127,7 @@ void filter(RVec* v, Shown shown, u64 search_guild, size_t limit) {
     if (!read_rows(ptr, len, kinds.data(), ids.data())) return truncate(v, len, ptr, limit);
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        const auto* guild = nse::current(g_guilds, search_guild);
+        const auto* guild = nse::current(g_guilds, channel);
         for (size_t i = 0; i < len; i++) hide[i] = nse::hidden(kinds[i], ids[i], shown, guild);
     }
     nse::compact(ptr, len, kStride, hide, limit, tmp.data(), [&](uint8_t* first, size_t count) {
@@ -131,7 +136,7 @@ void filter(RVec* v, Shown shown, u64 search_guild, size_t limit) {
     });
 }
 
-// a3: the server the search runs for. a10: the row limit (see the top).
+// a3: the channel the search runs in. a10: the row limit (see the top).
 u64 __fastcall search_hook(ARGS12) {
     if (!cinder_plugin_enabled("NoServerEmojis", false)) return g_orig(PASS12);
     Shown shown;
@@ -149,25 +154,34 @@ u64 parse_id(const nlohmann::json& id) {
     return id.is_string() ? std::strtoull(id.get<std::string>().c_str(), nullptr, 10) : 0;
 }
 
-// setGuilds({ selected, guilds?: { "<guild id>": ["<emoji id>", ...] } }): the selected server
-// and every server's custom emoji, for "currentServer". Without guilds only the selected server
-// changes (a channel switch).
+nse::Guild parse_guild(const nlohmann::json& g) {
+    nse::Guild out;
+    if (auto e = g.find("emojis"); e != g.end() && e->is_array())
+        for (auto& id : *e) if (u64 n = parse_id(id)) out.emojis.insert(n);
+    if (auto c = g.find("channels"); c != g.end() && c->is_array())
+        for (auto& id : *c) if (u64 n = parse_id(id)) out.channels.push_back(n);
+    return out;
+}
+
+// setGuilds({ selected?, guilds?: { "<guild id>": { emojis: [ids], channels: [ids] } | null },
+// replace? }): for "currentServer". `selected` (when given) is the selected server; each server
+// in `guilds` is put in, or taken out for null; `replace` drops the servers not named first.
 nlohmann::json set_guilds(const nlohmann::json& args) {
     const nlohmann::json& a = args.is_array() && !args.empty() ? args[0] : nlohmann::json();
     if (!a.is_object()) return nullptr;
-    u64 selected = parse_id(a.value("selected", nlohmann::json()));
+    std::vector<std::pair<u64, std::optional<nse::Guild>>> changes;
     auto it = a.find("guilds");
-    bool has_guilds = it != a.end() && it->is_object();
-    std::unordered_map<u64, std::unordered_set<u64>> emojis;
-    if (has_guilds)
-        for (auto& [gid, list] : it->items()) {
-            auto& set = emojis[std::strtoull(gid.c_str(), nullptr, 10)];
-            if (list.is_array())
-                for (auto& id : list) if (u64 n = parse_id(id)) set.insert(n);
+    if (it != a.end() && it->is_object())
+        for (auto& [gid, g] : it->items()) {
+            u64 id = std::strtoull(gid.c_str(), nullptr, 10);
+            if (!id) continue;
+            if (g.is_object()) changes.emplace_back(id, parse_guild(g));
+            else changes.emplace_back(id, std::nullopt);
         }
     std::lock_guard<std::mutex> lk(g_mu);
-    g_guilds.selected = selected;
-    if (has_guilds) g_guilds.emojis = std::move(emojis);
+    if (a.contains("selected")) g_guilds.selected = parse_id(a["selected"]);
+    if (a.value("replace", false)) g_guilds.guilds.clear(), g_guilds.channel_guild.clear();
+    for (auto& [id, g] : changes) g_guilds.set(id, g ? &*g : nullptr);
     return nullptr;
 }
 
