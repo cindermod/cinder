@@ -657,7 +657,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
             mock.patch.object(cinder, "CONFIG_PATH", config), \
             mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
-            mock.patch.object(cinder.time, "sleep", fake_sleep):
+            mock.patch.object(cinder, "idle", fake_sleep):
         try:
             cinder.watch(a)
         except _Stop:

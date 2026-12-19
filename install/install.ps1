@@ -1623,6 +1623,13 @@ function Do-CheckUpdate {
         $cfg = $script:LCfg; $cfg.Remove('paused'); $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
         if ($script:InstalledVersion -ne $script:ReleaseBuild -or ($script:PhxOwned -and $offered -ne $current)) {
+            # From the watcher (-Gui): never close a Discord the user has open. The watcher's own
+            # updater (launcher/updater.py) installs the release once Discord with Cinder is closed.
+            $open = @(Cinder-Processes | Where-Object { $_.Name -ne 'Cinder' })
+            if ($Gui -and $open.Count) {
+                Say "Cinder $($script:Release) is out; Discord with Cinder is open, so it is installed once Discord closes."
+                return
+            }
             Say 'Updating Cinder and patching Discord...'
             Set-Variable -Name Update -Value ([switch]$true) -Scope Script
             Set-Variable -Name Yes -Value ([switch]$true) -Scope Script
