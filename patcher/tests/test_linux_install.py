@@ -17,7 +17,7 @@ def temp_home():
     """A temp home with Cinder's data folder; the environment and linux.REPO come back after."""
     saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
     with tempfile.TemporaryDirectory() as t:
-        os.environ["HOME"] = t
+        os.environ["HOME"] = os.environ["USERPROFILE"] = t   # (expanduser reads USERPROFILE on Windows)
         for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER"):
             os.environ.pop(k, None)
         root = os.path.join(t, ".local", "share", "cinder")
@@ -87,6 +87,8 @@ def test_release_install_drops_the_checkout_it_replaced():
 def test_launcher_keeps_odd_paths_as_they_are():
     """The launcher's shell variables hold any path: a quote, `$(...)`, a backslash or a space is
     neither cut nor run."""
+    if os.name == "nt":
+        return   # (runs the launcher with sh)
     with temp_home() as h:
         odd = os.path.join(h.home, "it's $(touch PWNED) \\x `id` a")
         py = write(os.path.join(odd, "python"), '#!/bin/sh\nprintf "%s\\n" "$CINDER_DATA_DIR" "$@"\n', 0o755)
@@ -119,11 +121,92 @@ def test_undo_keeps_what_it_could_not_undo():
         assert os.path.isfile(backup)
 
 
+def test_temp_home_is_home_on_windows_too():
+    """expanduser("~") is the temp home with Windows' rules too (USERPROFILE), so a run there never
+    writes into the real home."""
+    import ntpath
+    with temp_home() as h:
+        assert ntpath.expanduser("~") == h.home
+        assert os.path.expanduser("~") == h.home
+
+
+def test_failed_remove_keeps_its_restore():
+    """linux_mode's real order: the restore of the user's own `discord`, then the remove of Cinder's
+    (undone last line first). When the remove fails, the restore is not done either: it fails too
+    and keeps its line and its backup, or the user's command would only survive in backup/. The same
+    case as run_sh.sh linux-real-undo-order."""
+    if os.name == "nt" or os.geteuid() == 0:
+        return   # (a read-only folder: posix, not root)
+    with temp_home() as h:
+        b = os.path.join(h.home, ".local", "bin")
+        cmd = write(os.path.join(b, "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "#!/bin/sh\n# the user's own\n", 0o755)
+        lines = [f"restore\t{backup}\t{cmd}", f"remove\t{cmd}\tcinder-install"]
+        write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        os.chmod(b, 0o555)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert linux.undo_installer_extras(h.root) == lines
+        finally:
+            os.chmod(b, 0o755)
+        assert open(os.path.join(h.root, "installer-undo")).read().splitlines() == lines
+        assert os.path.isfile(backup)
+
+
+def test_checkout_install_that_fails_keeps_the_one_line_installer():
+    """The one-line installer's install.sh and pause go only once the checkout is installed: an
+    install that fails before (here: writing the launcher) leaves them as they were."""
+    with temp_home() as h:
+        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
+        saved = linux.write_launcher
+        def fail(conf, root):
+            raise OSError("disk full")
+        linux.write_launcher = fail
+        try:
+            try:
+                fake_install(h, checkout=True)
+            except OSError:
+                pass
+        finally:
+            linux.write_launcher = saved
+        assert os.path.exists(os.path.join(h.root, "install.sh"))
+        assert os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_purge_that_cannot_remove_a_file_says_what_it_kept():
+    """--purge with something kept (an undo line that failed): a file that cannot be removed does not
+    stop the rest, and the log names what stayed instead of saying everything went."""
+    with temp_home() as h:
+        blocked = write(os.path.join(h.home, "not-a-folder"), "")
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "x")
+        write(os.path.join(h.root, "installer-undo"), f"restore\t{backup}\t{blocked}/discord\n")
+        write(os.path.join(h.root, "settings.json"), "{}")
+        write(os.path.join(h.root, "linux.json"), "{}")
+        saved = os.remove
+        def remove(p, *a, **k):
+            if os.path.basename(p) == "settings.json":
+                raise PermissionError(13, "Permission denied", p)
+            return saved(p, *a, **k)
+        os.remove = remove
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                linux.uninstall(h.root, purge=True, force=True)
+        finally:
+            os.remove = saved
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo", "settings.json"]
+        assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
+        assert "except backup, installer-undo, settings.json" in err.getvalue()
+
+
 def test_undo_links():
     """The same cases as install/tests/run_sh.sh (linux-real-undo-links): a link whose own text
     carries the marker is the installer's and goes (also dangling); a link to a file with the
     marker is not (the installer writes files, never such a link) and stays, as does a file
     without it. A restore treats a link, dangling or not, as there."""
+    if os.name == "nt":
+        return   # (links: posix)
     with temp_home() as h:
         b = os.path.join(h.home, "bin")
         backup = os.path.join(h.root, "backup")

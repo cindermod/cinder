@@ -1164,7 +1164,9 @@ linux_phoenix_binary() {
    if [ -f "$1" ] && [ "$(od -An -tx1 -N4 "$1" | tr -d ' \n')" = 7f454c46 ]; then printf '%s' "$1"; return 0; fi
    r=$(linux_phoenix_root "$1")
    # the binary discord-packaging.json names first, then the known layouts (as linux.py phoenix_binary)
-   rx=$(json_field runtime_executable <"$r/discord-packaging.json" 2>/dev/null)
+   rx=
+   # (tested first: a redirect's own error goes to the screen, not to a 2>/dev/null after it)
+   [ -f "$r/discord-packaging.json" ] && rx=$(json_field runtime_executable <"$r/discord-packaging.json")
    for n in ${rx:+"$rx"} bin/discord-phoenix bin/DiscordDevelopment usr/bin/discord-phoenix DiscordDevelopment; do
       if [ -f "$r/$n" ] && [ "$(od -An -tx1 -N4 "$r/$n" | tr -d ' \n')" = 7f454c46 ]; then printf '%s' "$r/$n"; return 0; fi
    done
@@ -1183,9 +1185,12 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
+# Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
+# unpack folder: the old one goes back first, so there is always a Phoenix.
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
+   if [ ! -e "$pl_t" ] && [ -e "$pl_t.old" ]; then mv "$pl_t.old" "$pl_t"; fi
    rm -rf "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
@@ -1317,13 +1322,29 @@ install_phoenix() {
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
       unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      [ -x "$un/bin/discord-phoenix" ] || [ -x "$un/Discord" ] || { echo "no Phoenix binary in the package"; fail_step; return 1; }
+      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
       printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
-      act mkdir -p "$(dirname "$target")"
-      act rm -rf "$target.old"
-      [ -e "$target" ] && act mv "$target" "$target.old"
-      if [ -n "$dry_run" ]; then act mv "$un" "$target"; else mv "$un" "$target" || { [ -e "$target.old" ] && mv "$target.old" "$target"; return 1; }; fi
-      act rm -rf "$target.old"
+      if [ -n "$dry_run" ]; then
+         act mkdir -p "$(dirname "$target")"
+         act rm -rf "$target.old"
+         [ -e "$target" ] && act mv "$target" "$target.old"
+         act mv "$un" "$target"
+         act rm -rf "$target.old"
+         return 0
+      fi
+      rm -rf "$target.old"
+      # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
+      # the second move the new app into the old folder, and the old app would stay in use.
+      if [ -e "$target" ] && ! mv "$target" "$target.old"; then
+         echo "could not move $target aside to put the new app in its place"
+         rm -rf "$un"; fail_step; return 1
+      fi
+      if [ -e "$target" ] || ! mv "$un" "$target"; then
+         echo "could not move the new app to $target"
+         [ -e "$target.old" ] && [ ! -e "$target" ] && mv "$target.old" "$target"
+         rm -rf "$un"; fail_step; return 1
+      fi
+      rm -rf "$target.old"
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }
@@ -1519,6 +1540,7 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
    [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
    run_step "$s_rec" save_record
    end_plan
+   undo_note
    summary_install
 }
 
@@ -1794,7 +1816,7 @@ linux_mode() {
       fi
       write_file "$cmd" 755 "#!/bin/sh
 # cinder-install: \`discord\` starts Discord with Cinder (install.sh --mode replace)
-exec \"$launcher\" \"\$@\""
+exec $(sh_quote "$launcher") \"\$@\""
       add_undo "remove	$cmd	cinder-install"
    else
       entry=$apps/dev.inimi.Cinder.desktop
@@ -1813,6 +1835,9 @@ X-Cinder=true"
    fi
    return 0
 }
+
+# sh_quote TEXT: TEXT as one shell word, in single quotes (a quote inside as '\'').
+sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 write_file() {
    if [ -n "$dry_run" ]; then vlog "would write $1 (mode $2)"; return 0; fi
@@ -1846,20 +1871,38 @@ undo_extras() {
    [ -f "$undo" ] || return 0
    left=$work/undo.left
    : >"$left"
+   # A remove that fails fails the restores of its path too (linux_mode writes the restore of the
+   # user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
+   # would otherwise only be left in backup/ with no line pointing at it.
+   not_removed=$work/undo.not-removed
+   : >"$not_removed"
    sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
       ue_rc=0
       case $what in
-         remove) if ours "$a" "$b"; then act rm -f "$a" || ue_rc=1; fi ;;
-         restore) if there "$a" && ! there "$b"; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
+         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; }; fi ;;
+         restore)
+            if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
+            elif there "$a" && ! there "$b"; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
       esac
       [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
    done
    if [ -s "$left" ]; then
       echo "could not put back everything the installer changed; what is left stays in $undo"
+      # (for the summary: this runs in a step, whose output only goes to the log)
+      printf '%s\n' "$undo" >"$work/undo.failed"
       if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo"; fi
    else
       act rm -f "$undo"
    fi
+}
+
+# After the steps: an undo line that failed (undo_extras) is said where the user sees it.
+undo_note() {
+   [ -f "$work/undo.failed" ] || return 0
+   un_msg="could not put back everything the installer changed: what is left is listed in $(tilde "$(cat "$work/undo.failed")"), the originals are in $(tilde "$state_dir/backup")"
+   warn "$un_msg"
+   win_result="${win_result:+$win_result
+}! $un_msg"
 }
 
 mac_unpack() {
@@ -1974,8 +2017,12 @@ do_uninstall() {
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
    remove_owned=
    if [ -n "$prev_owned" ] && [ -z "$keep_phoenix" ]; then
-      ro=1
-      menu ro 1 "Phoenix at $(tilde "$prev_owned") was installed by Cinder" "Remove it too (your Discord login and data stay)" "Keep it"
+      # Asked, Remove is the default. Without a terminal to ask on (--yes, `cinder --uninstall` from a
+      # menu or a script, which with --force may run while Discord does) the app stays: deleting it is
+      # not undone, and --uninstall without --keep-phoenix in a terminal removes it.
+      ro=2
+      [ -n "$tty_in" ] && ro=1
+      menu ro "$ro" "Phoenix at $(tilde "$prev_owned") was installed by Cinder" "Remove it too (your Discord login and data stay)" "Keep it"
       [ "$ro" = 1 ] && remove_owned=$prev_owned
    fi
    steps=0
@@ -1987,6 +2034,7 @@ do_uninstall() {
    [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
    run_step "$s_files" remove_installer_files
    end_plan
+   undo_note
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
