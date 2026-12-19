@@ -708,11 +708,11 @@ size_t grow_stride(const uint8_t* fn) {
 
 // How items get onto a menu's list: Phoenix's push function (2.0.101321), else where the builders
 // push inline, Cinder's push with the list's grow_one, its item size one of the sizes Cinder knows
-// (`known`: the baseline's and 2.0.101652's).
-bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& inline_push, const char* what) {
+// (`known`: the baseline's, 2.0.101652's and 2.0.101989's).
+bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& inline_push, const char* what) {
     if (g_fn[push]) {
         if (!learn_stride(g_fn[push], size, what)) return false;
-        if (size == known[0] || size == known[1]) return true;
+        if (size == known[0] || size == known[1] || size == known[2]) return true;
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, size);
         return false;
     }
@@ -721,7 +721,7 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& 
         vp_log("menus: %s: no push function and no grow_one with an item size, those menus off", what);
         return false;
     }
-    if (v != known[0] && v != known[1]) {
+    if (v != known[0] && v != known[1] && v != known[2]) {
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, v);
         return false;
     }
@@ -788,7 +788,9 @@ bool nav_menus_install() {
     // the constructor itself (new_item_a proves each item it makes).
     g_inner = !g_fn[ITEM_NEW] && g_fn[ITEM_INNER];
     g_check = !cinder_is_baseline();
-    static const size_t kSizesA[2] = {0x210, 0x218}, kSizesB[2] = {0x488, 0x498};
+    // 2.0.101989: 0x220 and 0x4b0 (the item template grew at its end; label, id, click and the
+    // server record's id and label are where they were, checked by reading each item back).
+    static const size_t kSizesA[3] = {0x210, 0x218, 0x220}, kSizesB[3] = {0x488, 0x498, 0x4b0};
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
     g_ok_a = a;
