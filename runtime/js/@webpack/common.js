@@ -179,6 +179,13 @@ export const MessageActions = {
         if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click or keybind");
     },
     endEditMessage() { },
+    // Opens the channel at that message through Phoenix's discord:// handler (__native.navigate).
+    // Any snowflake works as messageId: JumpToTop passes the channel's own id for its first message.
+    jumpToMessage({ channelId, messageId }) {
+        if (!channelId) return;
+        const guildId = C.channelGuild?.(channelId);
+        N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
+    },
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },

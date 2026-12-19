@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 70 · 🧩 9 · ⚠️ 30 · 🚧 0 · ⌛ 19 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
+✅ 71 · 🧩 9 · ⚠️ 30 · 🚧 0 · ⌛ 18 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -110,7 +110,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ImageZoom | ❌ |  | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⌛ | ⭐ | Shows your implicit relationships in the Friends tab. | Needs a Cinder-drawn Friends list; local relationships don't show |
 | IrcColors | ➖ |  | Makes username colors in chat unique, like in IRC clients | Triage: portable by painting author names |
-| JumpToTop | ⌛ |  | Adds a button to jump to the first message in a channel | Needs a jump-to-message action Cinder can call |
+| JumpToTop | ✅ |  | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Not checked live yet |
 | KeepCurrentChannel | ⌛ |  | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Needs a channel navigation action Cinder can call |
 | LoadingQuotes | ❌ |  | Replace Discords loading quotes | Triage: loading screen UI |
 | MemberCount | ✅ | ⭐ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
