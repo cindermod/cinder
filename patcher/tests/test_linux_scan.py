@@ -40,6 +40,8 @@ for i, n in enumerate(names):
 json.dump({"version": "linux-" + sha[:12], "symbols": {"a": {"rva": 4096, "head": "55"},
            "b": {"rva": 4097, "head": "41"}}, "fields": {"f": 8}}, open(out, "w"))
 json.dump([["c", "no match"], ["fields", "g: no match"]], open(errs, "w"))
+if MODE == "internal":   # a finder that panicked (cinder-scan's guard turns it into its error)
+    json.dump([["c", "c: internal error in cinder-scan: index out of bounds"]], open(errs, "w"))
 if MODE in BAD:   # cut short, or not the shape linux.py reads
     open(out if MODE.startswith("map") else errs, "w").write(BAD[MODE])
 '''
@@ -186,6 +188,36 @@ def test_a_hung_scan_is_stopped():
             assert not os.path.exists(cache)
     finally:
         linux.SCAN_TIMEOUT = timeout
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
+    """A finder that panicked leaves a partial map: Cinder runs with it, but it is not cached, and
+    not stamped the first time, so the next start scans again instead of keeping the partial map
+    until Discord updates. A second scan that fails the same way is stamped (the launcher's fast path
+    from then on: no scan at every start), still not cached; a clean scan drops the retry mark."""
+    saved, repo = dict(os.environ), linux.REPO
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            linux.REPO = t
+            phoenix, cache = setup(t, mode="internal")
+            root = os.path.dirname(cache)
+            runtime = os.path.join(t, "libcinder.so")
+            with open(runtime, "wb") as f:
+                f.write(b"\x7fELF" + b"\0" * 60)
+            linux.prepare(phoenix, runtime, root)
+            assert runs(t) == 1
+            assert json.load(open(os.path.join(root, "runtime", "vp-symbols.json")))["symbols"].keys() == {"a", "b"}
+            assert not os.path.exists(cache) or linux.sha256_file(phoenix) not in json.load(open(cache)), "cached"
+            assert not os.path.exists(os.path.join(root, "runtime", "stamp")), "stamped"
+            linux.prepare(phoenix, runtime, root)
+            assert runs(t) == 2, "not scanned again"
+            with open(os.path.join(root, "runtime", "stamp")) as f:   # the launcher compares this
+                assert f.read() == linux.stamp(phoenix, runtime), "not stamped after the retry"
+            assert not os.path.exists(cache) or linux.sha256_file(phoenix) not in json.load(open(cache)), "cached"
+    finally:
+        linux.REPO = repo
         os.environ.clear()
         os.environ.update(saved)
 

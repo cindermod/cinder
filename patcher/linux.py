@@ -380,6 +380,17 @@ def patcher_hash():
     return hashlib.sha256(f"{h}\0{sha256_file(scanner)}".encode()).hexdigest() if scanner else h
 
 
+# How cinder-scan words a finder that panicked or failed in itself (scanner/src/finders/mod.rs,
+# guarded): "<name>: internal error in cinder-scan: <what>". Its map is partial for a reason that has
+# nothing to do with the Discord build: it is used for this start but never cached (symbol_map), and
+# the next start scans once more (prepare).
+INTERNAL_ERROR = "internal error in cinder-scan"
+
+
+def internal_errors(errors):
+    return [name for name, why in errors if INTERNAL_ERROR in why]
+
+
 def modules_hash():
     return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
 
@@ -562,6 +573,10 @@ def symbol_map(phoenix, cache_path, rescan=False):
         if name not in syms:
             report.miss(name, "not in this Discord build", optional=name in optional)
     report.done()
+    if internal_errors(errors):
+        log(f"{SCANNER} failed in itself on {', '.join(internal_errors(errors))}: this start uses what it "
+            "found (the scan is not cached)")
+        return m, errors
     cache = {k: v for k, v in cache.items() if k != exe_sha}
     cache = dict(list(cache.items())[-2:])
     cache[exe_sha] = {"patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
@@ -648,11 +663,32 @@ def prepare(phoenix, runtime, root, rescan=False):
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
         json.dump(m, f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
-    with open(os.path.join(rt, "stamp"), "w") as f:
-        f.write(stamp(phoenix, runtime))
-    if PATCH_SOURCE:
+    if PATCH_SOURCE:   # where this start's symbols came from (install.sh, --status)
         with open(os.path.join(rt, "patch-source.txt"), "w") as f:
             f.write(PATCH_SOURCE[0] + "\n")
+    # A scan that failed in itself (internal_errors) is not stamped the first time, so the launcher
+    # scans once more at the next start (a fault that passes). The same again for this Phoenix and
+    # runtime is stamped: a finder that panics on a build does so every time, and a scan at every
+    # start would cost seconds, a release check and the "Cinder is adapting" notice each time. A new
+    # Cinder or Discord changes the stamp and scans again; the map is never cached.
+    now, retry = stamp(phoenix, runtime), os.path.join(rt, "stamp.retry")
+    try:
+        retried = open(retry).read() == now
+    except OSError:
+        retried = False
+    if internal_errors(errors) and not retried:
+        with open(retry, "w") as f:
+            f.write(now)
+        if os.path.exists(os.path.join(rt, "stamp")):
+            os.remove(os.path.join(rt, "stamp"))
+        log("the next start scans once more")
+    else:
+        if internal_errors(errors):
+            log("the same in the second scan: kept as it is until Cinder or Discord changes")
+        with open(os.path.join(rt, "stamp"), "w") as f:
+            f.write(now)
+        if os.path.exists(retry):
+            os.remove(retry)
     log(f"{len(m['symbols'])} symbols, runtime in {rt}")
     return so
 
