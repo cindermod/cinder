@@ -13,7 +13,10 @@ REPO = os.path.dirname(HERE)
 DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
 DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") if FROZEN
                    else os.path.join(REPO, "runtime", "out", "vpcore.dll"))
-PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py")
+# Every patcher source a Windows build depends on: a change to any of them makes builds stale.
+# installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
+PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
+                 "anchor_rules.py", "native_anchors.py")
 
 _VERSION_RE = re.compile(r"phoenix-(\d+)\.(\d+)\.(\d+)")
 
