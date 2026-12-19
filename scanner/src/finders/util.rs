@@ -423,9 +423,15 @@ pub fn le32(n: i64, what: &str) -> R<[u8; 4]> {
 /// Python's `hex(n)` for a non-negative number ("0x1f").
 pub fn hex(n: u64) -> String { format!("{n:#x}") }
 
+/// `key`'s value in `m`, `make` computing it the first time. `make` runs without the lock: a
+/// pattern that does not compile panics there, and a panic under the lock would poison it for
+/// every later finder. (Two threads may then compile one pattern at once; the first stored wins.)
+/// A lock poisoned anyway is used as is: the map only ever holds finished values.
 fn cache<T: Clone>(m: &'static OnceLock<Mutex<HashMap<String, T>>>, key: &str, make: impl FnOnce() -> T) -> T {
-    let mut g = m.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
-    g.entry(key.to_string()).or_insert_with(make).clone()
+    let m = m.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap_or_else(|e| e.into_inner()).get(key) { return v.clone(); }
+    let v = make();
+    m.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_insert(v).clone()
 }
 
 /// Every lx_scan of this process: (pattern, regex seconds, total seconds, matches), for --profile.
@@ -473,6 +479,28 @@ mod tests {
 
     /// par_map on real threads, at the item counts where a split once ran past the end (305 over
     /// 19 threads, 1025 over 64) and around them; image::tests checks every split.
+    /// A pattern that does not compile panics (a bug in a finder, which its guard reports), and
+    /// every later lookup in the same cache still works.
+    #[test]
+    fn a_bad_pattern_does_not_poison_the_regex_caches() {
+        assert!(std::panic::catch_unwind(|| tre("(unclosed")).is_err());
+        assert!(std::panic::catch_unwind(|| bre("(unclosed")).is_err());
+        assert!(tre("^a+$").is_match("aaa"));
+        assert!(bre(r"\x01\x02").is_match(b"\x00\x01\x02"));
+    }
+
+    /// The cache after a panic in `make`, and after one while its lock was held: its values stay.
+    #[test]
+    fn the_cache_survives_a_panic() {
+        static M: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+        assert!(std::panic::catch_unwind(|| cache(&M, "a", || panic!("compile failed"))).is_err());
+        assert_eq!(cache(&M, "a", || 1), 1);
+        assert!(std::panic::catch_unwind(|| { let _held = M.get().unwrap().lock(); panic!("held") }).is_err());
+        assert!(M.get().unwrap().is_poisoned());
+        assert_eq!(cache(&M, "a", || 2), 1, "the cached value stays");
+        assert_eq!(cache(&M, "b", || 3), 3);
+    }
+
     /// Sizes and offsets put into byte patterns: 4 bytes, little-endian, or a miss.
     #[test]
     fn le32_refuses_what_does_not_fit() {
