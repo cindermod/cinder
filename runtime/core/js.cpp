@@ -519,6 +519,11 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// channelListRows(): the server channel list rows that take plugins' channelListName (ui/channel_list.cpp):
+// bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (Linux and macOS for now, a build
+// whose finders failed, or after the hook turned itself off).
+std::atomic<int> g_channel_list_rows{0};
+JSValue n_channel_list_rows(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_channel_list_rows.load()); }
 // assetOverrides(json?): the JS plugins' asset overrides ({"<path>": {"path": ...} | {"data": ...}},
 // every one at once; core/asset_overrides.cpp). With no argument only asks. True when the hook is on.
 JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -831,6 +836,7 @@ void install_native() {
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"channelListRows", n_channel_list_rows, 0},
         {"assetOverrides", n_asset_overrides, 1},
         {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
@@ -1181,6 +1187,10 @@ bool asset_overrides_active() { return false; }
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }
+
+// From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
+// Read when a plugin asks; nothing to wake.
+void cinder_channel_list_rows_set(int rows) { g_channel_list_rows = rows; }
 
 // cinder.js failed: JS stays off for this session. Every entry point sees g_ctx null; the context is
 // freed with what cinder.js made before it failed, and the job queue is closed (a listener installed
