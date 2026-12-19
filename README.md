@@ -36,7 +36,7 @@ Windows; pass them with `curl ... | sh -s -- --mode alongside` or `& ([scriptblo
 Details, the release manifest and how to publish one: [docs/install.md](docs/install.md).
 
 ## Quick start
-One-time setup (needs Python 3.9+ with `numpy pefile capstone`, and MSVC for the runtime):
+One-time setup (needs Python 3.9+ with the scanner's packages, `pip install -r patcher/requirements-scan.txt`, and MSVC for the runtime):
 ```
 git submodule update --init
 runtime\build.cmd
@@ -68,7 +68,7 @@ git clone --recursive https://github.com/InimicalPart/cinder && cd cinder
 ```
 It builds the runtime and runs `python3 patcher/linux.py --install`, which:
 - copies `libcinder.so` and the patcher into `~/.local/share/cinder/app`, so the install keeps working if the checkout moves or is deleted (`--dev` loads `runtime/out/libcinder.so` from the checkout instead, for development),
-- sets up the scanner's Python packages (numpy, capstone, pefile, pyelftools) in `~/.local/share/cinder/venv`,
+- sets up the scanner's Python packages (`patcher/requirements-scan.txt`) in `~/.local/share/cinder/venv`,
 - writes the `~/.local/bin/cinder` launcher (`--bindir` for elsewhere) and the Discord menu entry and `discord://` handler under Phoenix's desktop id (`com.discord.libdiscord`; `--desktop-id ID` for another, `--desktop-id none` to leave the menu alone); entries it replaces are kept and put back on uninstall,
 - finds Phoenix: `--phoenix`, `$CINDER_PHOENIX`, or a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt` and `~` for a folder with `discord-packaging.json` (a folder or any executable in it is accepted). If Phoenix later moves, the launcher finds it again.
 

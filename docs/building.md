@@ -49,3 +49,13 @@ A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the pl
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
 
 `.github/workflows/ci.yml` runs all of them, after the Linux build.
+
+## Python packages
+
+One list per role, read by every place that installs or checks them:
+
+| File | For | Read by |
+|---|---|---|
+| `patcher/requirements-scan.txt` | the scanner (`phxpatch.py`) | `patcher/linux.py` (the Linux venv; copied into the install and the release bundle) |
+| `patcher/requirements-test.txt` | the Python tests and installer dry runs | CI (`pip install -r`) |
+| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |

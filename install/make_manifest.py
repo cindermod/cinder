@@ -18,7 +18,7 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
-  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py) + VERSION
+  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py, requirements-scan.txt) + VERSION
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
@@ -160,8 +160,9 @@ def collect(dist):
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
-            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
-                t.add(py, "patcher/" + os.path.basename(py))
+            # linux.py reads its scanner packages from requirements-scan.txt
+            for f in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))) + [os.path.join(REPO, "patcher", "requirements-scan.txt")]:
+                t.add(f, "patcher/" + os.path.basename(f))
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)

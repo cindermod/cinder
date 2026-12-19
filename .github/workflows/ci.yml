@@ -33,9 +33,8 @@ jobs:
       - name: Install packages
         run: |
           npm ci --prefix runtime/tools
-          # The scanner's packages, from the list patcher/linux.py installs
-          pkgs=$(python3 -c 'import sys; sys.path.insert(0, "patcher"); import linux; print(" ".join(linux.SCAN_PACKAGES))')
-          python3 -m pip install --disable-pip-version-check pytest brotli $pkgs
+          # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
+          python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
       - name: Commit titles
         if: github.event_name == 'pull_request'
         env:
