@@ -38,7 +38,8 @@ using MessageMenuPatch = std::function<void(MessageMenu&)>;
 // native.cpp register under different sources, so both run.
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source = "native");
 
-// Hooks message_menu_item / message_menu_next. Returns false (menus stay stock) when this build's
+// Hooks the message menu builder (message_menu_item, or message_menu_entry_item on 2.0.101989) and
+// message_menu_next or message_menu_collect. Returns false (menus stay stock) when this build's
 // symbols are missing; item layout is checked against the first built menu and patches turn off
 // if it does not match.
 bool context_menu_install();

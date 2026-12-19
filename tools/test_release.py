@@ -104,6 +104,16 @@ def test_asset_names_from_docs():
         make_manifest.classify(n)
 
 
+def test_min_updater_must_be_a_version(tmp_path):
+    # launchers read it with parse_version; a typo would be ignored without a word
+    for bad in ("0.15", "v0.15.0", "0.15.0+abc", "latest"):
+        try:
+            make_manifest.make(str(tmp_path), str(tmp_path / "out"), None, version="0.15.0", min_updater=bad)
+            raise AssertionError(f"{bad!r} taken")
+        except ValueError as e:
+            assert "X.Y.Z" in str(e)
+
+
 def test_group_commits():
     groups, other = release.group_commits([
         "feat(installer): one-line installers",
