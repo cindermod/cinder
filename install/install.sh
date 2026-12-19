@@ -750,7 +750,7 @@ detect_system() {
    conf_get phoenix prev_phoenix
    conf_get phoenix_owned prev_owned
    conf_get channel prev_channel
-   conf_get paused paused_build
+   read_paused
    conf_get skipped skipped_build
    conf_get discord_build seen_build
    # Installed some other way (the GUI installer, install-linux.sh): its version, and say so.
@@ -771,6 +771,28 @@ detect_system() {
 
 need() { command -v "$1" >/dev/null 2>&1; }
 
+# ---- the pause: one place, the data folder's `paused` file (line 1 the Discord build, line 2 on
+# Linux `stat -Lc '%s %Y %i'` of the binary it was paused for). The launchers read it at every start
+# (linux.py's shell launcher, cinder_mac.py). Scripts before it was the only place also wrote a
+# `paused=` line to install.conf; that line is not read (without the file the launcher never paused)
+# and conf_set drops it.
+read_paused() { paused_build=$(sed -n 1p "$state_dir/paused" 2>/dev/null); }
+
+# pause_for BUILD: Cinder stays off for this Discord build until a release supports it.
+pause_for() {
+   pf_b=
+   [ "$os" = linux ] && [ -n "$phx" ] && pf_b=$(stat -Lc '%s %Y %i' "$phx" 2>/dev/null)
+   if [ -n "$dry_run" ]; then vlog "would write $state_dir/paused: $1"
+   else mkdir -p "$state_dir" && printf '%s\n%s\n' "$1" "$pf_b" >"$state_dir/paused"; fi
+   conf_set discord_build "$1"
+   paused_build=$1
+}
+
+unpause() {
+   if [ -e "$state_dir/paused" ]; then act rm -f "$state_dir/paused"; fi
+   paused_build=
+}
+
 conf_get() {
    v=$(sed -n "s/^$1=//p" "$conf" 2>/dev/null | tail -n 1)
    eval "$2=\$v"
@@ -780,7 +802,8 @@ conf_get() {
 conf_set() {
    if [ -n "$dry_run" ]; then vlog "would set in $conf: $*"; return 0; fi
    mkdir -p "$state_dir"
-   cp "$conf" "$conf.new" 2>/dev/null || : >"$conf.new"
+   # (without the `paused=` line older scripts kept: the pause is the paused file, see read_paused)
+   grep -v '^paused=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
    while [ $# -ge 2 ]; do
       grep -v "^$1=" "$conf.new" >"$conf.tmp" || :
       printf '%s=%s\n' "$1" "$2" >>"$conf.tmp"
@@ -1758,8 +1781,8 @@ save_record() {
    b=$(discord_build_now)
    conf_set version "$release_build" mode "$mode" phoenix "$phx" phoenix_owned "$phx_owned" \
       channel "${phx_channel:-}" base_url "$(saved_base)" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
-      paused "" skipped ""
-   if [ -n "$paused_build" ]; then act rm -f "$state_dir/paused"; fi
+      skipped ""
+   unpause
 }
 
 summary_install() {
@@ -1905,7 +1928,8 @@ remove_installer_files() {
 #   supported:      update Cinder to that release if needed (and an owned Phoenix), then repatch
 #   not supported:  ask (default first): pause Cinder until a release supports it / skip this
 #                   Discord update / update Discord and uninstall Cinder
-# The state (paused, skipped, last seen build) is in install.conf; running it again is safe.
+# The state is in install.conf (skipped, last seen build) and the paused file (see read_paused);
+# running it again is safe.
 do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
@@ -1937,8 +1961,8 @@ do_check_update() {
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
       else
-         if [ -n "$paused_build" ]; then act rm -f "$state_dir/paused"; fi
-         conf_set paused "" discord_build "$target"
+         unpause
+         conf_set discord_build "$target"
          repatch
       fi
       return 0
@@ -1964,6 +1988,8 @@ ask_unsupported() {
    fi
    case $choice in
       1)
+         # Stock Discord runs this build; the launcher keeps its place in Discord's entry points, so
+         # Cinder comes back by itself once a release supports the build (the next check repatches).
          pause_for "$au_build"
          if [ -n "$offered" ] && [ "$offered" != "$current" ]; then install_offered "$au_build"; fi
          say "Cinder is paused: Discord $au_build starts without it until a Cinder release supports it."
@@ -1984,16 +2010,6 @@ ask_unsupported() {
          ;;
    esac
    return 0
-}
-
-# Pause: stock Discord runs this build; the launcher keeps its place in Discord's entry points, so
-# Cinder comes back by itself once a release supports the build (the next check repatches).
-pause_for() {
-   b=
-   [ "$os" = linux ] && [ -n "$phx" ] && b=$(stat -Lc '%s %Y %i' "$phx" 2>/dev/null)
-   if [ -n "$dry_run" ]; then vlog "would write $state_dir/paused: $1"
-   else printf '%s\n%s\n' "$1" "$b" >"$state_dir/paused"; fi
-   conf_set paused "$1" discord_build "$1"
 }
 
 install_offered() {
