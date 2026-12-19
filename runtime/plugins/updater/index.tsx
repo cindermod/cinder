@@ -168,10 +168,12 @@ function quitSoon(tries = 8) {
 }
 
 // After Update now the launcher downloads the release: tell "ready" (or stop on a failure) as soon
-// as it is there, not at the next 10-minute round. Every 15 s for up to 15 minutes.
+// as it is there, not at the next 10-minute round. Every 15 s for up to 15 minutes, and not past
+// the point where nothing more comes: staged, failed, idle with no request waiting, or available
+// with a reason it cannot go in. Meanwhile the "available [Update now]" notice is not shown again.
 export const SOON_EVERY_MS = 15 * 1000, SOON_ROUNDS = 60;
 let soonTimer: any = null;
-function stopSoon() {
+export function stopSoon() {
     if (soonTimer) clearInterval(soonTimer);
     soonTimer = null;
 }
@@ -179,9 +181,12 @@ function tellSoon() {
     stopSoon();
     let rounds = 0;
     soonTimer = setInterval(() => {
-        const st = readInfo()?.state?.state;
-        tellNow();
-        if (++rounds >= SOON_ROUNDS || st === "staged" || st === "failed") stopSoon();
+        const info = readInfo();
+        const st = info?.state ?? {};
+        const done = st.state === "staged" || st.state === "failed" || (st.state === "idle" && !info?.requested) ||
+            (st.state === "available" && !!st.error);
+        if (++rounds >= SOON_ROUNDS || done) stopSoon();
+        tellNow(info);
     }, SOON_EVERY_MS);
 }
 
@@ -354,10 +359,15 @@ export function notificationClick(action: Action, pagesReady: boolean) {
 }
 
 let tellTimer: any = null;
-export function tellNow() {
-    const info = readInfo();
-    const t = tell(info, readSeen());
-    writeSeen(t.seen);
+export function tellNow(given?: UpdateInfo | null) {
+    const info = given !== undefined ? given : readInfo();
+    const seen = readSeen();
+    const t = tell(info, seen);
+    if (soonTimer && t.notice?.action === "install") {   // Update now was just clicked: it is downloading
+        t.notice = undefined;
+        t.seen.notice = seen.notice;
+    }
+    if (JSON.stringify(t.seen) !== JSON.stringify(seen)) writeSeen(t.seen);
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
