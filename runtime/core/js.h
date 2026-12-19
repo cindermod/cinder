@@ -30,6 +30,6 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged.
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);
-// CINDER_DIAG: rewrites that waited for the JS lock and the longest wait since the last call, and
-// how many gave up (the frame went on unchanged) since start.
-void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, unsigned* skipped);
+// CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
+// the last call, and how many gave up (the frame went on unchanged) since start.
+void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);
