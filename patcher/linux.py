@@ -422,6 +422,25 @@ def runtime_load_problem(so):
     return "; ".join(list(dict.fromkeys(bad))[:3]) or None
 
 
+def write_preload(rt, so):
+    """<rt>/preload: what the launcher puts before libcinder.so in LD_PRELOAD. A runtime built with
+    CINDER_SANITIZE=address needs libasan (it is in its NEEDED list); ASan stops the process unless
+    its runtime is the first library loaded. ldd gives its path; for a plain build the file goes."""
+    path = os.path.join(rt, "preload")
+    try:
+        out = subprocess.run(["ldd", so], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", out, re.M)
+    if m:
+        with open(path + ".new", "w") as f:
+            f.write(m.group(1) + ":\n")
+        os.replace(path + ".new", path)
+        log(f"the runtime is built with AddressSanitizer: {m.group(1)} is preloaded first")
+    elif os.path.exists(path):
+        os.remove(path)
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
     why = runtime_load_problem(runtime)
@@ -444,6 +463,7 @@ def prepare(phoenix, runtime, root, rescan=False):
     so = os.path.join(rt, "libcinder.so")
     shutil.copy2(runtime, so + ".new")
     os.replace(so + ".new", so)
+    write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
         json.dump(m, f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
@@ -490,7 +510,11 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
          exit 1 ;;
    esac
 fi
-CINDER_DATA_DIR="$data" LD_PRELOAD="$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
+# A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
+# the scan above, which rewrites it).
+pre=
+[ -f "$rt/preload" ] && read -r pre <"$rt/preload"
+CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    exec "$bin" "$@"
 """
 
