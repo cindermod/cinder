@@ -85,7 +85,8 @@ void retry_soon();
 using LookupFn = void* (*)(void* out, const void* handle);
 
 LookupFn g_lookup_orig = nullptr;
-alignas(8) uint8_t g_ws[0x20];
+alignas(8) uint8_t g_ws[0x20];   // under g_mu
+std::atomic<uint64_t> g_ws_id{0};   // its entity id (first 8 bytes), for notify_drawer without g_mu
 std::atomic<bool> g_ws_ok{false};
 
 // Before Phoenix's first workspace action Cinder has no handle from the lookup, so it finds the
@@ -170,6 +171,7 @@ bool ensure_ws() {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_ws_ok) {
         memcpy(g_ws, h, sizeof g_ws);
+        g_ws_id.store(*(const uint64_t*)h, std::memory_order_relaxed);
         g_ws_ok = true;
         g_ws_found = true;
         vp_log("modal: workspace handle found in the app's entities");
@@ -188,6 +190,7 @@ void* lookup_hook(void* out, const void* handle) {
         }
         g_ws_found = false;
         memcpy(g_ws, handle, sizeof g_ws);
+        g_ws_id.store(*(const uint64_t*)g_ws, std::memory_order_relaxed);
         g_ws_ok = true;
     }
     return r;
@@ -351,6 +354,16 @@ void drain() {
                 workspace(ws);
                 r.fn(ws, app, w);
             } else {
+                // An open of this key still waiting for the Workspace handle would otherwise open
+                // after this close: it is cancelled and reported closed.
+                bool cancelled = false;
+                {
+                    std::lock_guard<std::mutex> lk(g_mu);
+                    for (auto it = g_requests.begin(); it != g_requests.end();)
+                        if (!it->fn && it->open && it->key == r.key) { it = g_requests.erase(it); cancelled = true; }
+                        else ++it;
+                }
+                if (cancelled) closed_unopened(r.key);
                 ensure_ws();
                 close_now(r.key);
             }
@@ -471,15 +484,13 @@ int g_nfields = 0;
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0;   // CINDER_DIAG
 
 // UI thread, App not borrowed by Cinder: notifies the view Cinder's content is drawn in. No locks:
-// App::notify runs inside Phoenix's updates, and g_ws is only written on this thread (lookup_hook,
-// from Phoenix's workspace actions, and ensure_ws), never while this runs.
+// App::notify runs inside Phoenix's updates. lookup_hook rewrites g_ws (under g_mu) whenever
+// Phoenix resolves a Workspace handle, so the id is read from g_ws_id, never torn.
 void notify_drawer(void* app) {
     if (!g_notify || !app) return;
     if (g_polling.load(std::memory_order_relaxed)) {   // a Cinder modal is open: its Workspace
-        if (!g_ws_ok.load(std::memory_order_acquire)) return;
-        uint32_t id[2];
-        memcpy(id, g_ws, sizeof id);
-        g_notify(app, id[0], id[1]);
+        uint64_t id = g_ws_id.load(std::memory_order_relaxed);
+        if (id) g_notify(app, (uint32_t)id, (uint32_t)(id >> 32));
         return;
     }
     uint64_t v = g_view.load(std::memory_order_relaxed);
