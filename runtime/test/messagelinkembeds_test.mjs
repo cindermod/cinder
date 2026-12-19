@@ -13,7 +13,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-messagelinkembeds-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, messageCache, plainText } from ${JSON.stringify(path.join(R, "plugins/messageLinkEmbeds/index.tsx"))};\n`);
+fs.writeFileSync(entry, `export { default as Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } from ${JSON.stringify(path.join(R, "plugins/messageLinkEmbeds/index.tsx"))};\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -38,7 +38,7 @@ globalThis.__native = new Proxy({
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, messageCache, plainText } = await import(pathToFileURL(bundle).href);
+const { Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -106,6 +106,25 @@ check("fetched: image fitted into 400 x 300", v?.img.slice(2), ["https://media.d
 check("no text, a file besides the image: Vencord's [no content] line", !!v?.text.includes("[no content, 2 attachments]"), true);
 const fitted = (() => { const el = Plugin.renderMessageAccessory({ message: fetching }); let found; (function walk(e) { if (!e || typeof e !== "object") return; if (Array.isArray(e)) return e.forEach(walk); if (typeof e.type === "function") return walk(e.type(e.props)); if (e.type === "img" && e.props.src.includes("cat.png")) found = [e.props.width, e.props.height]; walk(e.props?.children); })(el); return found; })();
 check("fitted size", fitted, [400, 200]);
+check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
+check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", size: 1536, content_type: "application/zip" }, { filename: "b.png", content_type: "image/png" }] }), ["\u{1F4CE} a.zip (1.5 KB)"]);
+
+// Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
+const pic = { attachments: [{ content_type: "image/png" }], embeds: [] };
+check("only images: the small embed can show it", requiresRichEmbed(pic), false);
+check("a file: needs the rich one", requiresRichEmbed({ attachments: [{ content_type: "text/plain" }] }), true);
+check("a link embed: needs the rich one", requiresRichEmbed({ embeds: [{ type: "rich" }] }), true);
+check("an image embed or a non-Tenor gifv: small is fine", requiresRichEmbed({ embeds: [{ type: "image" }, { type: "gifv", url: "https://giphy.com/x" }] }), false);
+check("a Tenor gifv: rich", requiresRichEmbed({ embeds: [{ type: "gifv", url: "https://tenor.com/view/x" }] }), true);
+check("components: rich", requiresRichEmbed({ components: [{}] }), true);
+check("modes: never / always / prefer", [useAutomod(pic, "never"), useAutomod({ embeds: [{ type: "rich" }] }, "always"), useAutomod(pic, "prefer"), useAutomod({ attachments: [{}] }, "prefer")], [false, true, true, false]);
+const automodBar = el => { let bar = false; (function walk(e) { if (!e || typeof e !== "object") return; if (Array.isArray(e)) return e.forEach(walk); if (typeof e.type === "function") return walk(e.type(e.props)); if (String(e.props?.style?.borderLeft ?? "").includes("solid")) bar = true; walk(e.props?.children); })(el); return bar; };
+check("default (never): the rich card", automodBar(Plugin.renderMessageAccessory({ message: linking })), false);
+Plugin.settings.store.automodEmbeds = "always";
+check("always: the small card, same text", [automodBar(Plugin.renderMessageAccessory({ message: linking })), view(linking).text.includes("hello @bob in #general :blob: @mods")], [true, true]);
+Plugin.settings.store.automodEmbeds = "prefer";
+check("prefer, a file besides the image: the rich card", automodBar(Plugin.renderMessageAccessory({ message: fetching })), false);
+Plugin.settings.store.automodEmbeds = "never";
 
 // A message that can't be fetched: asked for once, then nothing.
 requests.length = 0;
