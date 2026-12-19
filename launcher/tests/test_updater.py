@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import updater  # noqa: E402
 
 updater.set_display_version = lambda build: None   # never the real Apps & Features entry
+updater.display_version = lambda: None
 
 BASE = "https://example.test/releases/latest/download"
 TAG = "https://example.test/releases/download/v0.15.0"
@@ -143,12 +144,28 @@ def test_request_is_taken_once():
 
 # ---------------------------------------------------------------- check
 
-def test_placeholder_base_is_never_asked():
+def test_no_configured_base_is_never_asked():
     h = Home()
     h.cfg.pop("update_base")
     w = Web()
-    assert h.tick(w) is None and w.asked == []
-    assert "placeholder" in h.state()["error"]
+    with mock.patch.object(updater, "DEFAULT_BASE", None):
+        assert h.tick(w) is None and w.asked == []
+    assert "no release location" in h.state()["error"]
+
+
+def test_the_default_base_is_used_without_a_saved_one():
+    # GUI-installer installs save no base_url; older installs saved the placeholder
+    for rec in ({}, {"base_url": "https://cinder.example/dl"}, {"base_url": "https://cinder.example/dl/"}):
+        assert updater.base_of({}, rec) == updater.DEFAULT_BASE == "https://cinder.inimi.dev/dl"
+        h = Home()
+        h.cfg.pop("update_base")
+        h.record.pop("base_url", None)
+        h.record.update(rec)
+        w = Web()
+        h.tick(w)
+        assert w.asked == [updater.DEFAULT_BASE + "/manifest.json"]
+    assert updater.base_of({"update_base": "https://mirror.test/dl/"}, {"base_url": "https://x.test"}) == "https://mirror.test/dl"
+    assert updater.base_of({}, {"base_url": "https://x.test/dl"}) == "https://x.test/dl"
 
 
 def test_up_to_date_and_never_a_downgrade():
@@ -179,10 +196,20 @@ def test_a_release_that_does_not_list_this_discord_is_not_installed():
     assert st["state"] == "available" and "2.0.7" in st["error"] and not os.path.exists(h.paths.updates)
 
 
-def test_without_install_json_it_only_tells():
+def test_an_install_by_cinder_installer_updates_too():
+    # CinderInstaller.exe writes no install.json and no app\version.txt: the version comes from its
+    # Apps & Features entry, and its own copy in app\ (the uninstaller) survives the swap.
     h = Home(record=False)
-    assert h.tick(Web()) is None
-    assert "installer" in h.state()["error"] and h.started == []
+    os.remove(os.path.join(h.paths.app, "version.txt"))
+    with open(os.path.join(h.paths.app, "CinderInstaller.exe"), "wb") as f:
+        f.write(b"MZ installer")
+    with mock.patch.object(updater, "display_version", lambda: "0.14.0+abc"):
+        assert h.tick(Web()) == "exit"
+        assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}) == 0
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder new" and h.read("app", "CinderInstaller.exe") == b"MZ installer"
+    with mock.patch.object(updater, "display_version", lambda: "not a version"):
+        os.remove(os.path.join(h.paths.app, "version.txt"))
+        assert updater.installed_build(h.paths) is None
 
 
 def test_min_updater_too_new_only_tells():
@@ -535,7 +562,7 @@ def test_updates_default_to_notify_until_releases_are_signed():
     assert updater.mode_of({}) == "notify" and updater.mode_of({"updates": "bogus"}) == "notify"
 
 
-def test_github_redirect_chain_keeps_the_tag_url():
+def test_a_redirect_chain_keeps_the_url_that_names_the_manifest():
     chain = [BASE + "/manifest.json", TAG + "/manifest.json",
              "https://release-assets.githubusercontent.com/github-production-release-asset/1234/abcd?sp=r&sig=x"]
     assert updater.named_url(chain) == TAG + "/manifest.json"

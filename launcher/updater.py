@@ -18,8 +18,8 @@ The sign-in watcher (Cinder.exe --watch) calls tick() on every round:
 State for the launcher, the runtime's notice and the Updater page: update.json (atomic). Requests
 from the runtime: update-request.json ({"action": "check" | "install" | "restart"}).
 launcher.json "updates": "notify" (default), "auto" or "off"; "update_base" overrides the base URL
-(else install.json "base_url", else the default). While the base URL is the placeholder nothing is
-checked. "notify" is the default until releases are signed (an Ed25519 manifest.json.sig checked
+(else install.json "base_url", else DEFAULT_BASE, the /dl tree: manifest.json and <version>/<name>).
+With no base at all (DEFAULT_BASE None, a build made without a release location) nothing is checked. "notify" is the default until releases are signed (an Ed25519 manifest.json.sig checked
 against a key built into Cinder.exe, docs/updater.md): today the SHA-256s come from the same
 manifest, so a download is only as trustworthy as the HTTPS server, and Cinder asks first.
 
@@ -29,7 +29,11 @@ what it was doing, so a round after a crash can finish the rollback (finish_inte
 import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 
 SCHEMA = 1
-DEFAULT_BASE = "https://cinder.example/dl"   # the installers' placeholder (docs/install.md)
+DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
+NO_BASE = None   # base_of() when no release location is configured: nothing is checked
+# Installers before the real URL recorded their placeholder as install.json "base_url" (and so do
+# installs made from it since): it means "the default", never a place to ask.
+PLACEHOLDER_BASES = ("https://cinder.example/dl",)
 CHECK_EVERY = 6 * 3600
 RETRY_EVERY = 1800   # after a failed check or download, or a failed install (transient)
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
@@ -152,12 +156,29 @@ def parse_version(v):
 
 
 def installed_build(paths):
-    """app\\version.txt: the build id the installer wrote ("0.14.0+abc1234"), or None."""
+    """app\\version.txt: the build id install.ps1 and releases write ("0.14.0+abc1234"); for an install
+    made by CinderInstaller.exe (no version.txt) the Apps & Features DisplayVersion it wrote (the
+    same build id). None when neither is there."""
     try:
         with open(os.path.join(paths.app, "version.txt"), encoding="utf-8-sig") as f:
             return f.read().strip() or None
     except OSError:
-        return None
+        pass
+    if os.path.isfile(os.path.join(paths.app, "Cinder.exe")):
+        v = display_version()
+        return v if parse_version(v) else None
+    return None
+
+
+def display_version():
+    """HKCU Uninstall\\Cinder DisplayVersion, or None."""
+    with contextlib.suppress(OSError, ImportError):
+        import winreg
+        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            v = winreg.QueryValueEx(k, "DisplayVersion")[0]
+            return v if isinstance(v, str) else None
+    return None
 
 
 def mode_of(cfg):
@@ -166,10 +187,12 @@ def mode_of(cfg):
 
 
 def base_of(cfg, record):
+    """The release location: launcher.json "update_base", else install.json "base_url" (absent for
+    GUI-installer installs), else DEFAULT_BASE. NO_BASE when none is configured."""
     for v in (cfg.get("update_base"), record.get("base_url")):
-        if isinstance(v, str) and v:
-            return v
-    return DEFAULT_BASE
+        if isinstance(v, str) and v and v.rstrip("/") not in PLACEHOLDER_BASES:
+            return v.rstrip("/")
+    return DEFAULT_BASE or NO_BASE
 
 
 def local_ok():
@@ -193,9 +216,9 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 
 def named_url(chain):
-    """The last URL of a redirect chain that still names the file asked for. GitHub sends
-    releases/latest/download/manifest.json to releases/download/<tag>/manifest.json and that on to
-    its asset CDN, whose URL has no file name: the tag URL is the one the other files sit next to."""
+    """The last URL of a redirect chain that still names the file asked for. A host that redirects
+    the manifest to storage or a CDN under a URL without the file name (GitHub's release assets
+    do) must not make the release's other files resolve against that URL."""
     want = urllib.parse.urlsplit(chain[0]).path.rsplit("/", 1)[-1]
     for u in reversed(chain):
         if urllib.parse.urlsplit(u).path.rsplit("/", 1)[-1] == want:
@@ -227,9 +250,9 @@ def join(base, rel):
 
 
 def files_base(final_manifest_url):
-    """Where the manifest's relative urls point: the folder the manifest was finally served from
-    (GitHub's releases/latest/download/manifest.json redirects to download/<tag>/manifest.json, so a
-    release published meanwhile cannot mix two releases' files)."""
+    """Where the manifest's relative urls (<version>/<name> in the /dl tree) point: the folder of the
+    manifest URL that open_url returned (named_url: after redirects, the last one that still names
+    manifest.json)."""
     if final_manifest_url.lower().startswith("https://"):
         return final_manifest_url.rsplit("/", 1)[0]
     return os.path.dirname(final_manifest_url)
@@ -371,8 +394,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     cur = installed_build(paths)
     st.update(mode=mode_of(cfg), current=cur, checked=now_iso(now), checked_at=now, error=None)
     base = base_of(cfg, record)
-    if base == DEFAULT_BASE:
-        st.update(state="idle", error="no release location yet (the base URL is a placeholder)")
+    if base is NO_BASE:
+        st.update(state="idle", error="no release location is configured for this build")
         save_state(paths, st)
         return st, None, None
     st["state"] = "checking"
@@ -402,8 +425,6 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord_build} yet")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"Cinder {latest} needs the installer: run install.ps1 -Update")
-    elif not record:
-        st.update(state="available", error="Cinder was not installed by install.ps1; update by running the installer")
     else:
         st["state"] = "staged" if staged(paths, latest) else "available"
     if st["state"] not in ("available", "staged"):
@@ -642,6 +663,10 @@ def swap_in(paths, version):
     new = paths.app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     shutil.copytree(src, new)
+    # An install made by CinderInstaller.exe keeps it in app\ as its uninstaller (Apps & Features).
+    keep = os.path.join(paths.app, "CinderInstaller.exe")
+    if os.path.isfile(keep) and not os.path.exists(os.path.join(new, "CinderInstaller.exe")):
+        shutil.copy2(keep, new)
     shutil.rmtree(paths.prev, ignore_errors=True)
     had = os.path.isdir(paths.app)
     if had:
