@@ -30,8 +30,11 @@ export function openFile({ title = "Choose a file" } = {}) {
     });
 }
 
-const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", mp4: "video/mp4",
+const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", mp4: "video/mp4",
     webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", txt: "text/plain", json: "application/json", pdf: "application/pdf" };
+
+/** The content type for a file name, from its extension ("" when not known). */
+export const contentTypeOf = name => TYPES[String(name).split(".").pop().toLowerCase()] ?? "";
 
 function bytesOf(data) {
     if (data instanceof Blob) return data._bytes;
