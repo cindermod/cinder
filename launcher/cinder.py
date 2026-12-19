@@ -910,14 +910,21 @@ _PS = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypas
 
 
 def _read_lnk(path):
-    """{"target", "args", "icon"} of a .lnk, or None."""
-    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+    """{"target", "args", "icon"} of a .lnk, or None (PowerShell failed, or no target: a missing,
+    broken or half-written file). PowerShell writes UTF-8 here, so a target under C:\\Users\\Jöran
+    comes back as it is (its default is the OEM code page)."""
+    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
           "@{target = $s.TargetPath; args = $s.Arguments; icon = $s.IconLocation} | ConvertTo-Json -Compress")
     try:
-        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), capture_output=True, text=True,
-                           timeout=60, creationflags=0x08000000)
+        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), capture_output=True,
+                           encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
+        if r.returncode != 0:
+            return None
         info = json.loads(r.stdout or "null")
-        return info if isinstance(info, dict) else None
+        if not isinstance(info, dict) or not isinstance(info.get("target"), str) or not info["target"]:
+            return None
+        return info
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -930,7 +937,24 @@ def _write_lnk(path, target, workdir, icon):
                                         CINDER_ICON=icon), check=True, timeout=60, creationflags=0x08000000)
 
 
-def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, sha=_file_sha, state_path=None):
+_LNK_RETRY = {}   # path -> (file SHA-256, failed tries, next try): a shortcut that cannot be read or written
+
+
+def _lnk_wait(path, digest, now):
+    """True while a shortcut that failed (this same file) waits for its next try."""
+    r = _LNK_RETRY.get(path)
+    return bool(r) and r[0] == digest and now < r[2]
+
+
+def _lnk_failed(path, digest, now):
+    """Back off: 2 minutes, doubling up to 6 hours, for this file (a changed file is tried at once)."""
+    r = _LNK_RETRY.get(path)
+    n = r[1] + 1 if r and r[0] == digest else 1
+    _LNK_RETRY[path] = (digest, n, now + min(120 * 2 ** (n - 1), 6 * 3600))
+
+
+def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, sha=_file_sha, state_path=None,
+                     now=None):
     """Replace mode: Discord's updater writes its Discord.lnk files again (Start Menu, desktop,
     taskbar), back to stock Discord, so opening Discord quietly stops opening Cinder. Each one the
     install took over is looked at when its file changed since Cinder last saw it; one that starts
@@ -946,14 +970,19 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
         seen = {}
     done = []
     before = dict(seen)
+    t = time.time() if now is None else now
     for path, backup in entries:
-        now = sha(path)
-        if now is None or seen.get(path) == now:
+        digest = sha(path)
+        if digest is None or seen.get(path) == digest or _lnk_wait(path, digest, t):
             continue
         info = read(path)
-        if info is None:   # could not read it now (locked, PowerShell failed): look again next round
+        if info is None or not info.get("target"):
+            # could not read it now (locked, half-written, PowerShell failed): not seen; look again
+            # later (backing off while it stays the same file)
+            _lnk_failed(path, digest, t)
             continue
-        target = os.path.normcase(os.path.abspath(info["target"])) if info and info.get("target") else ""
+        _LNK_RETRY.pop(path, None)
+        target = os.path.normcase(os.path.abspath(info["target"]))
         if target and any(target.startswith(d) for d in dirs):
             try:
                 os.makedirs(os.path.dirname(backup), exist_ok=True)
@@ -964,11 +993,15 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
                 write(path, exe, os.path.dirname(exe), icon)
                 log.info("watch: %s started stock Discord again (Discord's updater?): it opens Cinder again", path)
                 done.append(path)
-                now = sha(path)
             except (OSError, subprocess.SubprocessError) as e:
+                # a read-only .lnk: not every round, with a PowerShell start and a warning each time
+                _lnk_failed(path, digest, t)
                 log.warning("watch: could not take %s back: %s", path, e)
                 continue
-        seen[path] = now
+            # Not recorded: the next round reads the file Cinder wrote and records that.
+            seen.pop(path, None)
+            continue
+        seen[path] = digest
     if seen != before:
         update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)   # under the state lock
     return done
