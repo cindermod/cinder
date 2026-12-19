@@ -32,6 +32,7 @@ EXPECTED = {
         "symbols": {
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
+            "masked_link_download_attachment_ret": 0xf1262d8,
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
@@ -55,6 +56,7 @@ EXPECTED = {
         "symbols": {
             "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
+            "masked_link_download_attachment_ret": 0x109acec2,
             "char_counter_render": 0x6bb2d3b, "dm_order_update": 0xb98b4e0, "profile_roles_section": 0x13e9601,
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
@@ -82,6 +84,7 @@ EXPECTED = {
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
             "masked_link_domain_trusted_ret2": 0x10c2c413,
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
+            "masked_link_download_attachment_ret": 0x10c2b79b,
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
@@ -108,24 +111,25 @@ EXPECTED = {
 }
 
 
-# AlwaysTrust's hooks answer only at these return addresses: each must follow getOnClick's own
-# direct call of the hooked function. The domain hook must also not be on the trusted-protocol
+# AlwaysTrust's hooks answer only at these return addresses: each must follow its owner's own
+# direct call of the hooked function (getOnClick's, or the attachment link classifier's). The domain hook must also not be on the trusted-protocol
 # check (getOnClick asks that one only for links that aren't http(s); integ15's live run).
-CALL_RULES = [("masked_link_domain_trusted_ret", "masked_link_domain_trusted"),
-              ("masked_link_domain_trusted_ret2", "masked_link_domain_trusted"),
-              ("masked_link_download_ret", "masked_link_download_warning")]
+CALL_RULES = [("masked_link_domain_trusted_ret", "masked_link_domain_trusted", "getOnClick"),
+              ("masked_link_domain_trusted_ret2", "masked_link_domain_trusted", "getOnClick"),
+              ("masked_link_download_ret", "masked_link_download_warning", "getOnClick"),
+              ("masked_link_download_attachment_ret", "masked_link_download_warning", "the attachment classifier")]
 
 
 def check_calls(P, img, build, syms):
     bad = []
-    goc = P._get_on_click(img)
-    for ret, fn in CALL_RULES:
+    owners = {"getOnClick": P._get_on_click, "the attachment classifier": P._attachment_classifier}
+    for ret, fn, owner in CALL_RULES:
         if ret not in syms or fn not in syms:
             continue
-        a, f = syms[ret]["rva"], syms[fn]["rva"]
+        a, f, o = syms[ret]["rva"], syms[fn]["rva"], owners[owner](img)
         prev = [i for i in img.disasm(*img.func_of(a - 1)) if i.address + i.size == a]
-        if img.func_of(a - 1)[0] != goc:
-            bad.append(f"{build} call {ret}: not in getOnClick ({goc:#x})")
+        if img.func_of(a - 1)[0] != o:
+            bad.append(f"{build} call {ret}: not in {owner} ({o:#x})")
         elif not prev or (prev[0].mnemonic, prev[0].op_str) != ("call", f"{f:#x}"):
             bad.append(f"{build} call {ret}: does not follow a call of {fn} ({f:#x})")
     if "masked_link_domain_trusted" in syms and \
