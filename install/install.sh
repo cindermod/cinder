@@ -1233,7 +1233,7 @@ get_phoenix() {
 }
 
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
-# Python's brotli module: python3's own, or pip installed into the scanner's venv (brotli_python).
+# Python's brotli module: python3's own, or pip installed into a venv in the temp folder (brotli_python).
 # Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
 has_decoder() {
    [ -n "$dry_run" ] && [ "${CINDER_TEST_NO_DECODER:-}" = 1 ] && return 1
@@ -1247,13 +1247,23 @@ unbrotli_cmd() {
    else return 1; fi
 }
 
-# brotli_python: prints a Python that can import brotli: python3, else the venv the scanner uses
-# ($state_dir/venv, which linux.py makes and fills itself later; dry run: one in the temp folder),
-# with brotli pip-installed into it (needs internet once, like the scanner's packages).
+# py_has_brotli: python3 can import brotli. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
+py_has_brotli() {
+   if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_PY_BROTLI:-}" ]; then [ "$CINDER_TEST_PY_BROTLI" = 1 ]; return; fi
+   python3 -c 'import brotli' 2>/dev/null
+}
+
+# needs_brotli_venv: this run downloads Discord and nothing but a venv can decode it (no brotli
+# command, no node, no brotli module in python3): then, and only then, python3-venv is needed.
+needs_brotli_venv() {
+   [ -n "$want_phoenix" ] && ! has_decoder brotli && ! has_decoder node && ! py_has_brotli
+}
+
+# brotli_python: prints a Python that can import brotli: python3, else a venv in the temp folder
+# with brotli pip-installed into it (needs internet), removed with the rest of the temp folder.
 brotli_python() {
-   python3 -c 'import brotli' 2>/dev/null && { printf '%s' python3; return 0; }
-   bp_venv=$state_dir/venv
-   [ -n "$dry_run" ] && bp_venv=$work/venv
+   py_has_brotli && { printf '%s' python3; return 0; }
+   bp_venv=$work/brotli-venv
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
       echo "setting up a Python venv in $bp_venv for brotli" >&2
@@ -1722,9 +1732,10 @@ pkg_hint() {
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
-# Linux needs Python 3.9+ (linux.py) with venv (brotli_python's fallback; the scanner is cinder-scan). With a terminal the
-# installer offers to install what is missing through the distribution's package manager (sudo asks
-# for the password); without one, or when declined, it stops and prints the command.
+# Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
+# Discord download has no other brotli decoder (needs_brotli_venv). With a terminal the installer
+# offers to install what is missing through the distribution's package manager (sudo asks for the
+# password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
    pf_missing
    [ -z "$miss" ] && return 0
@@ -1735,7 +1746,7 @@ linux_preflight() {
    # where nobody sees it.
    if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
       section "One thing first"
-      say "  Cinder needs Python's venv module, which isn't installed yet. This installs it:"
+      say "  Cinder needs$miss, not installed yet. This installs it:"
       say "    sudo $pf_cmd"
       if confirm "Install it now? (your password may be asked)"; then
          if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
@@ -1752,7 +1763,8 @@ linux_preflight() {
 # preflight_cmds: h (what a person runs) and pf_cmd (what sudo runs; empty without a known package
 # manager) for what pf_missing found missing.
 preflight_cmds() {
-   pf_f="python venv"
+   pf_f=python
+   case $miss in *venv*) pf_f="$pf_f venv" ;; esac
    case $miss in *tar*) pf_f="$pf_f tar" ;; esac
    pf_pm=$(pkg_mgr)
    if [ -n "$pf_pm" ]; then
@@ -1769,7 +1781,9 @@ pf_missing() {
    need python3 || miss=" python3"
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
-      python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
+   fi
+   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
+      miss="$miss python3-venv"
    fi
    need tar || miss="$miss tar"
 }

@@ -56,7 +56,8 @@ def test_package_hints_agree():
                 for feature in ("dialog", "brotli"):
                     assert install_sh(path, f"pkg_hint {feature}") == linux.install_hint([feature]), (pm, feature)
                 for miss, features in ((" python3-venv", ["python", "venv"]),
-                                       (" python3 tar", ["python", "venv", "tar"])):
+                                       (" python3 tar", ["python", "tar"]),
+                                       (" python3 python3-venv tar", ["python", "venv", "tar"])):
                     got = install_sh(path, f"miss='{miss}'; preflight_cmds; printf '%s|%s' \"$h\" \"$pf_cmd\"")
                     hint, cmd = got.split("|")
                     want = linux.install_hint(features)
@@ -67,6 +68,78 @@ def test_package_hints_agree():
                 assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "cargo", "git"]), pm
             finally:
                 os.environ["PATH"] = saved
+
+
+def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
+    """A PATH with sh's tools, a python3 that has (or lacks) brotli and venv, and maybe a brotli
+    command or node. `python3 -m venv DIR` makes DIR/bin/python, which can import brotli."""
+    d = os.path.join(t, "bin")
+    os.makedirs(d)
+    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod"):
+        real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+        if real.startswith("/"):
+            os.symlink(real, os.path.join(d, tool))
+    if python:
+        with open(os.path.join(d, "python3"), "w") as f:
+            f.write(f"""#!/bin/sh
+case "$*" in
+  *"import brotli"*) exit {0 if py_brotli else 1} ;;
+  *"import venv"*) exit {0 if py_venv else 1} ;;
+  *"import sys"*) exit 0 ;;
+  "-m venv "*) mkdir -p "$3/bin"; printf '#!/bin/sh\nexit 0\n' > "$3/bin/python"; chmod +x "$3/bin/python"; exit 0 ;;
+esac
+exit 1
+""")
+        os.chmod(os.path.join(d, "python3"), 0o755)
+    if decoder:
+        with open(os.path.join(d, decoder), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(d, decoder), 0o755)
+    return d
+
+
+def preflight_miss(t, want_phoenix, **tools):
+    path = fake_tools(t, **tools)
+    return install_sh(path, f"os=linux; want_phoenix={want_phoenix}; pf_missing; printf '%s' \"$miss\"")
+
+
+def test_venv_only_when_a_download_has_no_other_brotli_decoder():
+    cases = [
+        # (download?, tools, what pf_missing reports)
+        ("1", dict(py_brotli=False, py_venv=False), " python3-venv"),
+        ("", dict(py_brotli=False, py_venv=False), ""),                  # no download: no decoder needed
+        ("1", dict(py_brotli=True, py_venv=False), ""),                   # python3's brotli decodes it
+        ("1", dict(py_brotli=False, py_venv=False, decoder="brotli"), ""),
+        ("1", dict(py_brotli=False, py_venv=False, decoder="node"), ""),
+        ("1", dict(py_brotli=False, py_venv=True), ""),                   # venv there: nothing to install
+        ("1", dict(python=False), " python3 python3-venv"),
+        ("", dict(python=False), " python3"),
+    ]
+    for want, tools, miss in cases:
+        with tempfile.TemporaryDirectory() as t:
+            assert preflight_miss(t, want, **tools) == miss, (want, tools)
+
+
+def test_the_brotli_venv_lives_in_the_temp_folder():
+    """brotli_python's venv is in $work (removed with it), never <data>/venv: that path is only ever
+    the old scanner's, which linux.py --install removes."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t, py_brotli=False, py_venv=True)
+        work, state = os.path.join(t, "work"), os.path.join(t, "state")
+        os.makedirs(work)
+        got = install_sh(path, f"work={work}; state_dir={state}; brotli_python")
+        assert got == os.path.join(work, "brotli-venv", "bin", "python"), got
+        assert not os.path.exists(os.path.join(state, "venv"))
+    with tempfile.TemporaryDirectory() as t:
+        assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
+
+
+def test_the_deb_needs_no_venv():
+    sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
+    import make_deb
+    deps = [d.strip() for d in make_deb.DEPENDS.split(",")]
+    assert not any("venv" in d for d in deps), deps
+    assert "python3-brotli | brotli" in deps, deps   # Discord's package needs a decoder
 
 
 def test_one_sha256_file():

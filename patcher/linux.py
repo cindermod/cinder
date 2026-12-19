@@ -823,6 +823,12 @@ def install(a, root):
                      "version": open(os.path.join(app, "VERSION")).read().strip()})
     save_conf(root, conf)
     launcher = write_launcher(conf, root)
+    # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
+    # (the scanner is cinder-scan; install.sh keeps its brotli venv in its temp folder).
+    venv = os.path.join(root, "venv")
+    if os.path.isdir(venv) and not os.path.islink(venv):
+        shutil.rmtree(venv, ignore_errors=True)
+        log(f"removed {venv} (the old scanner's Python packages; the scanner is cinder-scan now)")
     if conf.get("source"):
         for f in ("install.sh", "paused"):
             if os.path.isfile(os.path.join(root, f)):
