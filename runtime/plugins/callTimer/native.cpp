@@ -54,8 +54,8 @@ std::string format(ULONGLONG ms) {   // Vencord's formatDuration
     char buf[64];
     std::string out = showDays ? std::to_string(days) + "d " : "";
     auto part = [&](ULONGLONG n, const char* unit) {
-        if (human) snprintf(buf, sizeof buf, "%llu%s", n, unit);
-        else snprintf(buf, sizeof buf, "%02llu", n);
+        if (human) snprintf(buf, sizeof buf, "%llu%s", (unsigned long long)n, unit);
+        else snprintf(buf, sizeof buf, "%02llu", (unsigned long long)n);
         if (!out.empty() && out.back() != ' ') out += human ? " " : ":";
         out += buf;
     };
