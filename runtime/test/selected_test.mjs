@@ -26,8 +26,16 @@ const { SelectedChannelStore: SC, SelectedGuildStore: SG } = common;
 let n = 0, bad = 0; const check = (name, ok, extra = "") => { n++; if (!ok) bad++; process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : "  " + extra) + "\n"); };
 const send = (op, d) => { for (const f of C.gatewayInterceptors.get(C.sendKey(String(op))) ?? []) f(d); };
 
-// The pane reports a cached guild channel before anything is known about it.
+// CHANNEL_SELECTs dispatched, as plugins see them.
+const selects = [];
+const dispatch = C.dispatchFlux;
+C.dispatchFlux = (type, d) => { if (type === "CHANNEL_SELECT") selects.push(d.channelId); return dispatch?.(type, d); };
+
+// Phoenix's message fetch has already moved the selection to 100 (traffic before the pane reports),
+// then the pane reports a cached guild channel before anything is known about it.
+C.setSelected("100");
 C.paneChannel("100");
+check("first pane report: a CHANNEL_SELECT even though traffic got there first", JSON.stringify(selects) === '["100"]', JSON.stringify(selects));
 check("pane: channel is selected", SC.getChannelId() === "100", SC.getChannelId());
 check("pane before READY: no guild yet", SG.getGuildId() === undefined, SG.getGuildId());
 
@@ -35,6 +43,8 @@ check("pane before READY: no guild yet", SG.getGuildId() === undefined, SG.getGu
 send(37, { subscriptions: { "500": { channels: { "100": [[0, 99]] } } } });
 check("op 37 for the open channel: guild filled in", SG.getGuildId() === "500", SG.getGuildId());
 check("op 37: channel unchanged", SC.getChannelId() === "100", SC.getChannelId());
+C.paneChannel("100");
+check("the same channel reported again: no second CHANNEL_SELECT", selects.length === 1, JSON.stringify(selects));
 
 // A subscription for another channel never moves the selection once the pane has reported.
 send(37, { subscriptions: { "600": { channels: { "200": [[0, 99]] } } } });

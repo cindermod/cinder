@@ -104,6 +104,23 @@ await Plugin.start();
 await settle();
 check("after READY: opened at start", navigated.at(-1), "/channels/100/200");
 
+// Windows 989 live case: nothing saved, started before READY with no channel open: an empty save
+// is not written (the first pane report being a CHANNEL_SELECT is in selected_test).
+await DataStore.del("KeepCurrentChannel_previousData");
+Plugin.stop();
+C.setSelected(undefined);
+await Plugin.start();
+await settle();
+check("started with no channel open: nothing saved", await saved(), null);
+C.paneChannel("201");
+await settle();
+check("the next channel opened is saved", await saved(), { guildId: "100", channelId: "201" });
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: null, channelId: null });
+Plugin.stop();
+await Plugin.start();
+await settle();
+check("an old empty save: the open channel is kept instead", await saved(), { guildId: "100", channelId: "201" });
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);

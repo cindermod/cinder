@@ -40,7 +40,9 @@ let isSwitchingAccount = false;
 let waiting = false;   // a saved channel to open once it is known
 let previousCache: PreviousChannel | undefined;
 
+// Only a channel is saved: Cinder starts plugins before it knows which channel is open.
 function save(data: PreviousChannel) {
+    if (!data.channelId) return;
     previousCache = data;
     DataStore.set(KEY, data);
 }
@@ -87,7 +89,8 @@ export default definePlugin({
 
     async start() {
         previousCache = await DataStore.get<PreviousChannel>(KEY);
-        if (!previousCache) {
+        if (!previousCache?.channelId) {
+            // Nothing saved (or an empty save from before): keep the open channel, if one is.
             save({
                 guildId: SelectedGuildStore.getGuildId() ?? null,
                 channelId: SelectedChannelStore.getChannelId() ?? null

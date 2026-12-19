@@ -609,10 +609,13 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
-// A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel.
+// A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
+// the first report of a channel: Phoenix's own fetches can have moved the selection there already,
+// and nothing dispatched for that.
 C.paneChannel = id => {
+    const first = !paneKnown;
     paneKnown = true;
-    if (id === selectedChannelId) return;
+    if (id === selectedChannelId && !(first && id)) return;
     C.setSelected(id);
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
     C.uiSchedule?.();
