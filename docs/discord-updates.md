@@ -212,10 +212,12 @@ own check before they ship.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,
-  `app_propagate`, read from the listeners as on Linux). Interactivity's listener Vecs did not
-  move (the inline pushes per Vec offset have the same profile, 0x198 / 0x1b0 / 0x1e0 / 0x210 ...),
-  so the mouse-move Vec is still +0x1e0 and click_actions.cpp turns message clicks and hover on
-  wherever the mouse-down Vec is at 0x198. Window's modifier block moved from +0x413e to +0x43c8
+  `app_propagate`, read from the listeners as on Linux). The mouse-move Vec is still +0x1e0
+  (field `listeners_mouse_move`, found as on macOS: the hovered listener reading the event's
+  position and no button is pushed to it and to +0x1f8, and it must be mouse-down + 0x48).
+  Plugin element clicks need only Hitbox::is_hovered and a push; message clicks, hover and
+  keybind commands each turn on only where their own symbols and fields are found (one log line
+  for each that is off). Window's modifier block moved from +0x413e to +0x43c8
   (field `window_modifiers`: the offset every gpui Shift test `bt dword [r + M], 0x10` uses); Shift
   is its third byte. The row hook (click_row_render), the row's message id (+0x7f8) and the
   Reply/Edit handlers are found as on 2.0.101652; they run fault-guarded, and a fault turns message

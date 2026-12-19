@@ -4272,6 +4272,7 @@ def _listener_fields(img):
     d = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
     pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
     vecs = collections.Counter()
+    moves = collections.defaultdict(set)
     for m in pat.finditer(d):
         a, b2 = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
         if a != b2 + 0x10 or not 0x100 <= b2 <= 0x400:
@@ -4286,14 +4287,36 @@ def _listener_fields(img):
                 fe = img.func_of(q[3] - img.base) if q[2] in (1, 2, 4, 8, 16) else None
             except (PatchError, struct.error, ValueError):
                 fe = None
-            if fe and any("byte ptr [rdx + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
-                vecs[b2] += 1
+            if fe:
+                head = img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]
+                if any("byte ptr [rdx + 0x10]" in y.op_str for y in head):
+                    vecs[b2] += 1
+                elif all(any(y.mnemonic == "movss" and y.op_str.endswith(f"dword ptr {m_}") for y in head)
+                         for m_ in ("[rdx]", "[rdx + 4]")) and H in _calls_in(img, *fe):
+                    moves[b2].add(fe[0])
             break
     offs = sorted(o for o, k in vecs.items() if k >= 5)
     if len(offs) != 2 or offs[1] - offs[0] != 0x18:
         raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
     cache["v"] = {"listeners_mouse_down": offs[0], "app_propagate": prop}
+    # The mouse-move Vec, as on macOS (docs/mac-ui-abi.md): the hovered-listener closures that read
+    # the event's position and no button are pushed to two Vecs 0x18 apart, move the lower one;
+    # gpui keeps it at mouse-up + 0x30 (down, up, pressure, move). 0x1e0 on 2.0.101652 and
+    # 2.0.101989 (a closure there is pushed to both 0x1e0 and 0x1f8).
+    pairs = [v for v in moves if moves[v] & moves.get(v + 0x18, set())]
+    if len(pairs) == 1 and pairs[0] == offs[0] + 0x48:
+        cache["move"] = pairs[0]
+    else:
+        cache["move"] = PatchError(f"listener fields: mouse-move Vec {[hex(v) for v in sorted(pairs)]}, down {offs[0]:#x}")
     return cache["v"]
+
+
+def _listener_mouse_move(img):
+    _listener_fields(img)
+    v = img._listener_fields["move"]
+    if isinstance(v, PatchError):
+        raise v
+    return v
 
 
 def _window_modifiers(img):
@@ -4321,6 +4344,7 @@ DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
