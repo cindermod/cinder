@@ -88,21 +88,21 @@ export function addMessagePreEditListener(listener) { editListeners.add(listener
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
 
-// Message clicks need UI hooks Phoenix does not have yet: accepted, never called.
-const clickListeners = new Set();
+// Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
+// clicks those get (core: __cinder.messageClick).
+const clickListeners = globalThis.__cinder.messageClickListeners;
 export function addMessageClickListener(listener) { clickListeners.add(listener); return listener; }
 export function removeMessageClickListener(listener) { return clickListeners.delete(listener); }
 
-// definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs.
+// definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs
+// (onMessageClick is called by the core itself).
 globalThis.__cinder.pluginHooks.add({
     start(p) {
         if (p.onBeforeMessageSend) addMessagePreSendListener(p.__preSend = p.onBeforeMessageSend.bind(p));
         if (p.onBeforeMessageEdit) addMessagePreEditListener(p.__preEdit = p.onBeforeMessageEdit.bind(p));
-        if (p.onMessageClick) addMessageClickListener(p.__click = p.onMessageClick.bind(p));
     },
     stop(p) {
         if (p.__preSend) removeMessagePreSendListener(p.__preSend);
         if (p.__preEdit) removeMessagePreEditListener(p.__preEdit);
-        if (p.__click) removeMessageClickListener(p.__click);
     },
 });

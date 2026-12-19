@@ -581,6 +581,7 @@
         }
     }
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
+    const messageClickListeners = new Set();   // @api/MessageEvents addMessageClickListener
     const httpInterceptors = new Map();      // addHttpInterceptor("req:POST /route" | "res:GET /route", fn)
     const gatewayInterceptors = new Map();   // addGatewayInterceptor(type, fn); "send:<op>" for outgoing
     // Gateway opcodes the client sends (plugin `gatewaySend` keys may use these names or numbers).
@@ -999,7 +1000,7 @@
         dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -1198,6 +1199,9 @@
                 for (const p of plugins) {
                     if (!p.started || typeof p.onMessageClick !== "function") continue;
                     try { p.onMessageClick(msg, channel, event); } catch (e) { report(`${p.name} onMessageClick`, e); }
+                }
+                for (const fn of messageClickListeners) {
+                    try { fn(msg, channel, event); } catch (e) { report("message click listener", e); }
                 }
             } finally {
                 uiQueue = null;
