@@ -34,7 +34,7 @@ std::atomic<bool> g_on{false};
 // it may still be reading it. g_readers counts detours between entering and finishing with their
 // pool; both it and g_pool are seq_cst, so once a setter has swapped g_pool and then sees
 // g_readers at 0, no detour holds a retired pool (one entering later loads the new one) and the
-// retired pools are freed. Detours take microseconds, so the setter waits a little for that; if
+// retired pools are freed. Detours take microseconds, so the setter waits up to 0.2 s for that; if
 // it never sees 0, the retired pools wait for the next set, and past kMaxRetired the new pool is
 // refused instead of piling up.
 std::atomic<const Pool*> g_pool{nullptr};
@@ -112,8 +112,10 @@ void* __fastcall hook_tip(uint8_t* out, uint64_t idx) {
 // Frees the retired pools once no detour can hold one (see g_pool). Caller holds g_set_mu.
 void reclaim() {
     if (g_retired.empty()) return;
+    // Sleep(1) can last a whole timer tick (~15 ms), so the wait is bounded by time, not turns.
+    ULONGLONG deadline = GetTickCount64() + 200;
     for (int spin = 0; g_readers.load() != 0; spin++) {
-        if (spin >= 200) return;   // ~0.2 s and still busy: leave them for the next set
+        if (GetTickCount64() >= deadline) return;   // 0.2 s and still busy: leave them for the next set
         Sleep(spin < 20 ? 0 : 1);
     }
     for (const Pool* r : g_retired) delete r;
