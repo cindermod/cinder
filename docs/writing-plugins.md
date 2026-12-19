@@ -174,7 +174,7 @@ Imports use Vencord's paths. What exists:
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
-| `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
+| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet. `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
@@ -393,6 +393,19 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
+- `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` (Cinder only,
+  Windows only, GET requests only): a request's URL before it is sent, `"/path?k=v"` relative to
+  the API root, with the query Phoenix built. Return a new `"/path?query"` to send instead, or
+  nothing to leave it. The new query replaces Phoenix's own parameters. The method and host stay:
+  only an API path (one leading `/`, no `..`) and URL characters are accepted (build the query with
+  `URLSearchParams`); a refused URL is reported and that handler is skipped. Handlers run one after
+  another, each getting the URL the one before left. `req` is `{ method, path, route }`.
+  Two more refusals happen natively, after all handlers ran, and drop their whole result (path
+  too), with a line in the log: a GET sent without a query cannot gain one (Phoenix's options
+  may not have it send a query at all), and where Phoenix's query could not be read (the URL
+  shown has none) a result with a query is not sent.
+  `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
+  URL as `path`. Phoenix waits for the handler, so no I/O in it.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
