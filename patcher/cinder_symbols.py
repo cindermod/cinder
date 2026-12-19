@@ -57,6 +57,9 @@ GROUPS = [
     ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
         ("loading_tip_text", "w", ""),
     ]),
+    ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
+        ("asset_embedded_get", "w", ""),
+    ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
         ("wrapped_line_paint", "wm", "w"),
@@ -273,6 +276,8 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
+        ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
@@ -282,6 +287,7 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
