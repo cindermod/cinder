@@ -360,6 +360,41 @@ def patcher_hash():
     return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
 
 
+# How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
+PATCH_SOURCE = []
+
+
+def map_symbols(phoenix, exe_sha, root):
+    """{"version", "symbols", "fields"} from a signed patch map for this exact binary (its sha256 is
+    the map's stock_sha256 for the binary, with no edits: on Linux the binary is never patched), or
+    None. Looked for in $CINDER_MAP_URL, the release's maps/ folder and <root>/maps
+    (docs/patch-maps.md)."""
+    sys.path.insert(0, HERE)
+    import platform
+    import mapapply
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    expect = {"build": None, "platform": "linux", "arch": arch, "channel": None}
+    name = os.path.basename(phoenix)
+
+    def fits(m):
+        files = {os.path.basename(k): v for k, v in m.get("files", {}).items()}
+        if (files.get(name) or {}).get("stock_sha256") != exe_sha:
+            raise mapapply.MapError(f"not for this {name} (sha256 {exe_sha[:12]})")
+        if m.get("edits"):
+            raise mapapply.MapError("a Linux map has no edits")
+
+    found, where, why = mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"),
+                                                   os.path.join(root, "maps")], accept=fits)
+    for w in why:
+        log(f"patch map refused: {w}")
+    if found is None:
+        PATCH_SOURCE[:] = ["Cinder scanned this Discord build itself (experimental: no signed patch map for it)"]
+        return None
+    log(f"using the signed patch map {where} ({found.get('status')}); no scan")
+    PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
+    return mapapply.symbol_map(found, f"linux-{exe_sha[:12]}")
+
+
 def symbol_map(phoenix, cache_path, rescan=False):
     """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
     exe_sha = phoenix_sha256(phoenix, os.path.dirname(os.path.abspath(cache_path)))
@@ -388,8 +423,21 @@ def symbol_map(phoenix, cache_path, rescan=False):
             if name not in syms:
                 report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
+        PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build (saved earlier)" if hit.get("patch_map")
+                           else "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)"]
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
+
+    m = map_symbols(phoenix, exe_sha, os.path.dirname(os.path.abspath(cache_path)))
+    if m is not None:
+        cache = {k: v for k, v in cache.items() if k != exe_sha}
+        cache = dict(list(cache.items())[-2:])
+        cache[exe_sha] = {"patcher": patcher_hash(), "map": m, "errors": [], "scanned": int(time.time()),
+                          "seconds": 0, "names": sorted(m["symbols"]), "optional": [], "patch_map": True}
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        json.dump(cache, open(cache_path + ".new", "w"))
+        os.replace(cache_path + ".new", cache_path)
+        return m, []
 
     import phxpatch   # requirements-scan.txt's packages: only needed for a scan
     log(f"scanning {phoenix} (once per Discord update)...")
@@ -500,6 +548,9 @@ def prepare(phoenix, runtime, root, rescan=False):
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     with open(os.path.join(rt, "stamp"), "w") as f:
         f.write(stamp(phoenix, runtime))
+    if PATCH_SOURCE:
+        with open(os.path.join(rt, "patch-source.txt"), "w") as f:
+            f.write(PATCH_SOURCE[0] + "\n")
     log(f"{len(m['symbols'])} symbols, runtime in {rt}")
     return so
 

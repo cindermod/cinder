@@ -251,7 +251,7 @@ def test_sign_and_verify_signature():
             else:
                 os.environ[pm.KEY_ENV] = old
         assert pm.check_signature(json.load(open(path)), pub)
-        assert pm.main(["verify-signature", path]) == 1       # tools/map_pubkey.py's key didn't sign it
+        assert pm.main(["verify-signature", path]) == 1       # patcher/map_pubkey.py's key didn't sign it
         write(os.path.join(d, "short.b64"), __import__("base64").b64encode(b"short"))
         for bad in (os.path.join(d, "short.b64"), os.path.join(d, "empty")):
             write(os.path.join(d, "empty"), b"")
