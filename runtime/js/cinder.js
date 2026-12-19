@@ -416,6 +416,25 @@
         return false;
     }
 
+    // A GET's query before it is sent (plugin `httpQuery: { "GET /route"(query, info) {} }`): the
+    // handler gets the query as an object of strings and returns the values to change (only keys
+    // the request already has; the native side writes them), or nothing. Returns "k=v&..." or "".
+    function queryChange(key, path) {
+        const route = key.slice(6);
+        const q = path.indexOf("?");
+        const query = Object.fromEntries(new URLSearchParams(q < 0 ? "" : path.slice(q + 1)));
+        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
+        const out = {};
+        for (const p of plugins) {
+            const fn = p.started && p.httpQuery?.[route];
+            if (!fn) continue;
+            let r;
+            try { r = fn.call(p, { ...query, ...out }, info); } catch (e) { report(`${p.name} http ${key}`, e); continue; }
+            if (r && typeof r === "object") for (const [k, v] of Object.entries(r)) if (k in query && v != null) out[k] = String(v);
+        }
+        return Object.entries(out).filter(([k, v]) => query[k] !== v).map(([k, v]) => `${k}=${v}`).join("&");
+    }
+
     function runFlux(type, makeAction) {
         const handlers = [];
         for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
@@ -982,7 +1001,7 @@
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
                     ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
-                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k)]
+                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpQuery ?? {}).map(k => "query:" + k)]
                     .filter(k => k !== "send:undefined"),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
@@ -1071,6 +1090,7 @@
         // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
         http(key, path, status, text) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
+            if (key.startsWith("query:")) return queryChange(key, path);
             const res = key.startsWith("res:");
             const route = key.slice(4);
             const fns = [];

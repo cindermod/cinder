@@ -21,6 +21,7 @@
 extern void vp_log(const char* fmt, ...);
 
 void rest_capture(const uint8_t* future);   // core/rest.cpp
+void* native_alloc(size_t align, size_t size);   // ui/native_page.cpp: Phoenix's allocator (null before it is ready)
 
 namespace {
 using Poll = void* (__fastcall*)(int64_t* out, uint8_t* self, void* cx);
@@ -173,6 +174,62 @@ std::string url_encode(const std::string& s) {
     return out;
 }
 
+// ---- Changing a query value ("query:METHOD /route" hooks): only values of keys the request already
+// has, short printable ASCII. A value is written into its String's own buffer when it fits (Rust's
+// number formatting leaves room for 8 bytes), else into a new buffer from Phoenix's allocator
+// (Phoenix frees it with the request; the old one is left, a few bytes). Otherwise left as it is.
+bool write_value(uint64_t* s, const char* v, size_t n) {
+    SEH_TRY {
+        if ((size_t)s[0] >= n) {
+            memcpy((char*)s[1], v, n);
+            s[2] = n;
+            return true;
+        }
+        char* buf = (char*)native_alloc(1, n);
+        if (!buf) return false;
+        memcpy(buf, v, n);
+        s[1] = (uint64_t)buf;
+        s[0] = n;
+        s[2] = n;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// "k=v&k2=v2" (or with a leading "?"): the request's values of those keys replaced. Returns how many.
+int query_rewrite(uint8_t* self, const std::string& route, const std::string& q) {
+    size_t off = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_query_mu);
+        auto it = g_query_off.find(route);
+        if (it != g_query_off.end()) off = it->second;
+    }
+    RawStr keys[32], vals[32];
+    size_t n = 0;
+    if (!off || !query_raw(self, off, keys, vals, &n) || !n) return 0;
+    uint64_t* e = (uint64_t*)read_u64(self + off + 8);
+    int done = 0;
+    size_t i = q.size() && q[0] == '?' ? 1 : 0;
+    while (i < q.size()) {
+        size_t amp = q.find('&', i);
+        if (amp == std::string::npos) amp = q.size();
+        std::string pair = q.substr(i, amp - i);
+        i = amp + 1;
+        size_t eq = pair.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = pair.substr(0, eq), v = pair.substr(eq + 1);
+        bool ok = !v.empty() && v.size() <= 64;
+        for (char c : v) ok = ok && c > 0x20 && c < 0x7f && c != '&';
+        if (!ok) continue;
+        for (size_t j = 0; j < n; j++) {
+            if (keys[j].n != k.size() || memcmp(keys[j].p, k.data(), k.size()) != 0) continue;
+            if (vals[j].n == v.size() && memcmp(vals[j].p, v.data(), v.size()) == 0) break;
+            if (write_value(e + j * 6 + 3, v.data(), v.size())) done++;
+            break;
+        }
+    }
+    return done;
+}
+
 // "?k=v&..." for the request at `self` ("" when it has no query or it cannot be found).
 std::string read_query(const uint8_t* self, const std::string& route) {
     RawStr keys[32], vals[32];
@@ -228,7 +285,18 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             std::string bkey = "block:" + r.route;
             bool hooked = cinder_js_wants(bkey) || cinder_js_wants("req:" + r.route) || cinder_js_wants("res:" + r.route);
             // Only GETs carry a query here; other hooked requests (a message sent) skip the search.
-            r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route) : r.path;
+            std::string qkey = "query:" + r.route;
+            bool query_hook = r.method == "GET" && cinder_js_wants(qkey);
+            r.url = (hooked || query_hook) && r.method == "GET" ? r.path + read_query(self, r.route) : r.path;
+            // A plugin's query values (the url plugins see stays the one Phoenix asked for).
+            if (query_hook) {
+                std::string q = cinder_js_http(qkey, r.url, 0, std::string());
+                if (!q.empty()) {
+                    int n = query_rewrite(self, r.route, q);
+                    static int logged = 0;
+                    if (logged++ < 5) vp_log("http: %s query %s (%d value%s changed)", r.route.c_str(), q.c_str(), n, n == 1 ? "" : "s");
+                }
+            }
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
             static int logged = 0;
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
