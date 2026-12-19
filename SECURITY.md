@@ -11,8 +11,8 @@ these ways:
 
 - **Email:** `security@inimi.dev`, with a subject line starting with **`[CINDER]`**
   (for example `[CINDER] patch map signature bypass`). Mail without the prefix may be missed.
-- **GitHub:** the repository's **Security** tab, then **Report a vulnerability** (private
-  vulnerability reporting).
+- **GitHub** (once the repository is public): the repository's **Security** tab, then
+  **Report a vulnerability** (private vulnerability reporting). Until then, use email.
 
 Please include:
 
