@@ -513,8 +513,16 @@ def cache_fresh(hit, runnable):
     """Whether a symbols-cache.json entry still holds: made by this patcher and scanner; or, from the
     same patcher modules, a signed map's symbols (the scanner played no part), or any entry while no
     scanner can run (better the last scan than no Cinder)."""
-    return bool(hit) and (hit.get("patcher") == patcher_hash()
-                          or (hit.get("patch_map") or not runnable) and hit.get("modules") == modules_hash())
+    if not hit:
+        return False
+    if hit.get("patch_map"):   # never reads the scanner: a map holds without one, readable or not
+        return hit.get("modules") == modules_hash()
+    if not runnable and hit.get("modules") == modules_hash():
+        return True
+    try:
+        return hit.get("patcher") == patcher_hash()
+    except OSError:   # a scanner that cannot be read: its scans are not this one's
+        return False
 
 
 def symbol_map(phoenix, cache_path, rescan=False):
@@ -561,7 +569,8 @@ def symbol_map(phoenix, cache_path, rescan=False):
     if m is not None:
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])
-        cache[exe_sha] = {"patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": [],
+        # keyed by the modules alone: a map's symbols owe nothing to the scanner (cache_fresh)
+        cache[exe_sha] = {"modules": modules_hash(), "map": m, "errors": [],
                           "scanned": int(time.time()), "seconds": 0, "names": sorted(m["symbols"]), "optional": [],
                           "patch_map": True}
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
