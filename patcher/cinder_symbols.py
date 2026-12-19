@@ -284,6 +284,8 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("msg_image_link_hide", "w", ""),              # imageLink
+        ("msg_image_link_reply", "w", ""),             # imageLink
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [

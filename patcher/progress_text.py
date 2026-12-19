@@ -200,6 +200,8 @@ DESCRIPTIONS = {
     "autocomplete_enter": "Enter in the autocomplete list",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
+    "msg_image_link_hide": "the hiding of lone image links",
+    "msg_image_link_reply": "the reply quote's image link check",
     "masked_link_paste": "pasting a link over selected text",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
