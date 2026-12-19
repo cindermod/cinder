@@ -399,9 +399,13 @@ def single_instance(path, timeout=900):
 MB_OK, MB_YESNO, MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION, MB_SETFOREGROUND, IDYES = 0x0, 0x4, 0x10, 0x30, 0x40, 0x10000, 6
 
 
-def message_box(text, flags):
+def message_box(text, flags, timeout=None):
+    """A message box; with timeout (seconds) it closes by itself (MessageBoxTimeoutW)."""
     try:
         import ctypes
+        if timeout:
+            return ctypes.windll.user32.MessageBoxTimeoutW(None, text, "Cinder", flags | MB_SETFOREGROUND, 0,
+                                                           int(timeout * 1000))
         return ctypes.windll.user32.MessageBoxW(None, text, "Cinder", flags | MB_SETFOREGROUND)
     except Exception:
         print(text, file=sys.stderr or sys.__stderr__)
@@ -1056,14 +1060,15 @@ def installing_now(a):
     swapped and patched: this launcher must not wait inside it. Starts Discord without Cinder, says
     why, and returns True."""
     paths = updater.Paths(CINDER_HOME)
-    if updater.load_state(paths).get("state") != "applying" or not updater.lock_held(paths.lock):
+    if not updater.lock_held(paths.lock):   # held only by an applier (install or rollback)
         return False
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
     if name:
         start_detached(os.path.join(a.source, name, "Discord.exe"), a.discord_args)
+    # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
-                "Start Discord again in a minute to have Cinder back.", MB_OK | MB_ICONINFORMATION)
+                "Start Discord again in a minute to have Cinder back.", MB_OK | MB_ICONINFORMATION, timeout=15)
     return True
 
 

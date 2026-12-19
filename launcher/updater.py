@@ -406,7 +406,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st.update(state="available", error="Cinder was not installed by install.ps1; update by running the installer")
     else:
         st["state"] = "staged" if staged(paths, latest) else "available"
-    if st["state"] not in ("available", "staged") or st.get("error"):
+    if st["state"] not in ("available", "staged"):
         # nothing the user could have asked to install: a stale request must not keep the watcher busy
         st.pop("restart", None)
         st.pop("wanted", None)
@@ -498,7 +498,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     """One round of the watcher. Returns "exit" when the watcher must stop (the applier runs).
     discord_build: the current Discord build, also while Cinder is paused for it."""
     now = time.time() if now is None else now
-    if handoff_rollback(paths, start, my_pid, handoff_wait):
+    if handoff_rollback(paths, start, my_pid, handoff_wait, now):
         return "exit"
     st = load_state(paths)
     mode = mode_of(cfg)
@@ -509,6 +509,12 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         st["wanted"] = True   # notify mode: the user asked for this update; it goes in when Discord closes
         if req == "restart":
             st["restart"] = True
+        save_state(paths, st)
+    # Paused for this Discord build: the user chose "wait for a Cinder release that supports it", so
+    # a release that does goes in without another question (stock Discord has no Cinder to ask with).
+    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
+    if paused and paused == discord_build and not st.get("wanted"):
+        st["wanted"] = True
         save_state(paths, st)
     every = RETRY_EVERY if st.get("state") == "failed" else CHECK_EVERY
     # A complete stage that is wanted waits only for Discord to close: no check in between (a
@@ -577,7 +583,7 @@ def give_up(paths, st, version, discord_build, why):
     _warn("%s", why)
 
 
-def handoff_rollback(paths, start, my_pid, wait=10):
+def handoff_rollback(paths, start, my_pid, wait=10, now=None):
     """An install cut short (the applier was killed or the power went) left update.json "applying"
     or "rollback-pending" with nobody holding update.lock. The watcher runs from app\\ and cannot
     rename it, so the staged copy finishes the rollback (apply_update roll_back_only)."""
@@ -593,6 +599,12 @@ def handoff_rollback(paths, start, my_pid, wait=10):
         st.pop("applying", None)
         save_state(paths, st)
         return False
+    now = time.time() if now is None else now
+    if float(st.get("rollback_after") or 0) > now:
+        return False
+    n = int(st.get("rollback_tries") or 0)
+    st.update(rollback_tries=n + 1, rollback_after=now + (60 if n < 2 else RETRY_EVERY))   # no tight loop
+    save_state(paths, st)
     _log("an install of Cinder %s was cut short: its own copy puts the previous release back", version)
     return handed_off(start(exe, ["--apply-update", version, "--wait-pid", str(my_pid), "--roll-back"]), wait)
 
@@ -844,7 +856,8 @@ def _finish_rollback(paths, version):
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               retry_after=time.time() + RETRY_EVERY,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
-    st.pop("applying", None)
+    for k in ("applying", "rollback_tries", "rollback_after"):
+        st.pop(k, None)
     save_state(paths, st)
     _warn("%s", why)
     return 1
