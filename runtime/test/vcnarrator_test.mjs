@@ -29,7 +29,9 @@ const VOICES = [
 const helpers = {
     voices: () => VOICES,
     speak: (text, voice, volume, rate) => { said.push({ text, voice, volume, rate }); return true; },
+    stop: () => { stops++; return true; },
 };
+let stops = 0;
 globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -144,6 +146,14 @@ globalThis.VencordNative = { pluginHelpers: { VcNarrator: Object.freeze({}) } };
 let threw = null;
 try { Plugin.stop?.(); Plugin.start(); said = []; vs(BOB, VC1); sent(VC1, true, false); flushTimers(); } catch (e) { threw = String(e); }
 check("no native narrator: no error, nothing said", [threw, said.length], [null, 0]);
+globalThis.VencordNative = realNative;
+
+Plugin.stop();
+check("stopped: the native narrator drops what is queued and being said", stops, 1);
+globalThis.VencordNative = { pluginHelpers: { VcNarrator: Object.freeze({ speak: () => true, voices: () => [] }) } };
+let stopThrew = null;
+try { Plugin.stop(); } catch (e) { stopThrew = e; }
+check("a native narrator without stop (older build): stopping is fine", stopThrew, null);
 globalThis.VencordNative = realNative;
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
