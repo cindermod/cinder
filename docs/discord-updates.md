@@ -288,8 +288,12 @@ own check before they ship.
   left over from the caller), and paint_svg needs the App: inline icons use the App Cinder
   captured (modal_app) where field `text_paint_app` is 0. Passing the stale r9 crashed Discord in
   its first icon paint.
-- paint_image reads RenderImage 8 bytes later than Cinder builds it; a `LAYOUT_CHECKS` pass drops
-  it (images in text off). The display-name canvas paint, member rows, theme rebuild_derived (so
+- RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
+  bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
+  patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
+  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
+  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's

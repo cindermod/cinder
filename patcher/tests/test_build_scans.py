@@ -34,6 +34,8 @@ EXPECTED = {
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
             "gif_picker_new": 0x365d0ab, "gif_picker_view_store": 0x365fd37,
+            "tray_icon_load": 0x806e4f8,
+            "msg_image_link_hide": 0xf2cf090, "msg_image_link_reply": 0xf2cf1c0,
         },
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
@@ -43,7 +45,7 @@ EXPECTED = {
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
-            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8,
+            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8, "render_image_shift": 0,
             # 2.0.101321's Switch, Select and Button styles have no finder: the runtime's defaults
             "ui_switch_size": None, "ui_switch_inner": None, "ui_switch_slot": None, "ui_select_size": None,
             "ui_select_slot": None, "ui_select_option_size": None, "ui_button_icon": None,
@@ -57,6 +59,8 @@ EXPECTED = {
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
             "menu_user_collect": 0x179c243, "menu_profile_actions_build": 0x178aa00,
             "gif_picker_new": 0x3867213, "gif_picker_view_store": 0x386a787,
+            "tray_icon_load": 0x8c2f408,
+            "msg_image_link_hide": 0xbf9d150, "msg_image_link_reply": 0xbf9d280,
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
@@ -67,7 +71,7 @@ EXPECTED = {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
-            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8,
+            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8, "render_image_shift": 0,
             "ui_switch_size": 0x258, "ui_switch_inner": 0x1e8, "ui_switch_slot": 0x240,
             "ui_button_size": 0x330, "ui_button_slot": 0x2c0, "ui_button_icon": 0x312, "ui_button_scale": 0x325,
             "ui_button_variant": 0x32c, "ui_select_size": 0x470, "ui_select_slot": 0x398,
@@ -84,8 +88,10 @@ EXPECTED = {
             "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a, "gif_tab_load_favorites": 0x11fe2fc0,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
+            "tray_icon_load": 0x9b5e0c4,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
+            "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
         },
         # absent by design as on 2.0.101652
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
@@ -93,7 +99,7 @@ EXPECTED = {
             "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
-            "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20,
+            "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20, "render_image_shift": 8,
             "ui_switch_size": 0x260, "ui_switch_inner": 0x1f0, "ui_switch_slot": 0x248,
             "ui_button_size": 0x360, "ui_button_slot": 0x2e8, "ui_button_icon": 0x33a, "ui_button_scale": 0x350,
             "ui_button_variant": 0x357, "ui_select_size": 0x478, "ui_select_slot": 0x3a0,
