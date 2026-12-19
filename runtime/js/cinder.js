@@ -711,6 +711,9 @@
 
     const menuPatches = new Map();   // navId -> Set<{plugin, fn}>
     function addContextMenuPatch(navId, fn, plugin) {
+        // Patches belong to the plugin whose start() adds them; one added elsewhere (at import, or
+        // later from a callback) has no plugin, and the menus never ask for it.
+        if (!plugin) console.warn(`[Cinder] addContextMenuPatch(${JSON.stringify(navId)}) outside a plugin's start(): it is not used. Add it in start(), or use contextMenus in definePlugin`);
         for (const id of [].concat(navId)) {
             if (!menuPatches.has(id)) menuPatches.set(id, new Set());
             menuPatches.get(id).add({ plugin, fn });
