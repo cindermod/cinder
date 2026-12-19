@@ -105,7 +105,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | HideMedia | ✅ |  | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ |  | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
 | iLoveSpam | ✅ |  | Do not hide messages from 'likely spammers' | Clears the spammer flag in new, edited and history messages |
-| ImageFilename | ❌ |  | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: tooltip UI only |
+| ImageFilename | ❌ |  | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: needs a tooltip on Phoenix elements and the mosaic tile with its URL (docs/triage/image-filename.md) |
 | ImageLink | ❌ |  | Never hide image links in messages, even if it's the only content | Triage: needs a hook in Phoenix's embed render logic |
 | ImageZoom | ❌ |  | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⌛ | ⭐ | Shows your implicit relationships in the Friends tab. | Needs a Cinder-drawn Friends list; local relationships don't show |
@@ -219,7 +219,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
 | VoiceMessages | ✅ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
-| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session; back to 200% after a restart |
+| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session; back to 200% after a restart (triage: docs/triage/volume-booster.md) |
 | WebContextMenus | 🚫 |  | Re-adds context menus missing in the web version of Discord: Links & Images (Copy/Open Link/Image), Text Area (Copy, Cut, Paste, SpellCheck) | Web only |
 | WebKeybinds | 🚫 |  | Re-adds keybinds missing in the web version of Discord. Only works fully on Vesktop/Legcord, not inside your browser | Web only |
 | WebPWA | 🚫 |  | Makes Discord installable as an App (PWA). Enables notification badges, global key-binds and Discord's custom title bar. | Browser only |
