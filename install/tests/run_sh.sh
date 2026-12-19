@@ -185,6 +185,31 @@ if [ "$(uname -s)" = Linux ]; then
    else printf 'FAIL  %-26s installer-undo or its backup lost, see %s\n' linux-real-undo "$out/linux-real-undo.sh.txt"; fail=$((fail + 1)); fi
 fi
 
+# install_phoenix for real (Linux; the script's functions, sourced): Discord's package is unpacked
+# next to its target, so the swap is a rename on one filesystem, not a copy out of the temp folder.
+if [ "$(uname -s)" = Linux ]; then
+   ph="$out/home-real-phoenix"; rm -rf "$ph" "$out/unit-work"; mkdir -p "$ph" "$out/unit-work" "$out/ctarbin"
+   cat >"$out/ctarbin/tar" <<TEOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$out/unit-work/tar-args"
+exec $(command -v tar) "\$@"
+TEOF
+   chmod +x "$out/ctarbin/tar"
+   sed '$d' "$script" >"$out/install-lib.sh"
+   pkg=$(find "$out/fixtures" -path '*/linux/x64/2.0.101652/full.distro' | head -n 1)
+   PATH=$(cd "$out/ctarbin" && pwd):$PATH sh -c '
+      . "$1"
+      os=linux dry_run= verbose= work=$2 log=$2/log dir_arg=$3/opt/cinder-phoenix phx_owned= prev_owned=
+      owned_default=$dir_arg pick_version=2.0.101652 pick_channel= c_dim= c_reset=
+      install_phoenix "$4"' sh "$out/install-lib.sh" "$out/unit-work" "$ph" "$pkg" >"$out/linux-real-phoenix.sh.txt" 2>&1
+   rp_rc=$?
+   rp_c=$(sed -n 's/.* -C \([^ ]*\) .*/\1/p' "$out/unit-work/tar-args" 2>/dev/null | head -n 1)
+   if [ "$rp_rc" = 0 ] && [ -x "$ph/opt/cinder-phoenix/bin/discord-phoenix" ] && [ -f "$ph/opt/cinder-phoenix/.cinder-phoenix" ] &&
+      [ "$(dirname "$rp_c")" = "$ph/opt" ] && [ "$(ls -A "$ph/opt")" = cinder-phoenix ]; then
+      printf 'ok    %-26s unpacked next to the target (%s)\n' linux-real-phoenix "$rp_c"
+   else printf 'FAIL  %-26s exit %s, unpacked in %s, see %s\n' linux-real-phoenix "$rp_rc" "$rp_c" "$out/linux-real-phoenix.sh.txt"; fail=$((fail + 1)); fi
+fi
+
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
