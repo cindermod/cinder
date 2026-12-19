@@ -1155,6 +1155,10 @@ void probe_button_styles() {
     const int64_t variant = cinder_field_opt("ui_button_variant", 0x32c), scale = cinder_field_opt("ui_button_scale", 0x325),
                   icon = cinder_field_opt("ui_button_icon", 0x312);
     if (variant <= 0 || scale <= 0 || icon <= 0 || (size_t)scale + 2 > kButton || (size_t)icon + 2 > kButton) return;
+    // The defaults belong to 2.0.101321's 0x330-byte Button: not for a Button of another size.
+    const bool from_map = cinder_field_opt("ui_button_variant", 0) && cinder_field_opt("ui_button_scale", 0) &&
+                          cinder_field_opt("ui_button_icon", 0);
+    if (!from_map && kButton != 0x330) return;
     if ((size_t)variant + 2 > kButton) return;
     ButtonBuf b;
     memset(b.b, 0xcc, sizeof b.b);
@@ -2670,6 +2674,11 @@ bool lx_dims() {
         }
         *d.v = (size_t)v;
     }
+    if (missing) {
+        vp_log("native page: %s not found for %s, settings pages and plugin modals off", missing,
+               *cinder_build() ? cinder_build() : "this build");
+        g_widgets = false;
+    }
     if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
         kSelectSlot + 16 > kSelect) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
@@ -2712,8 +2721,12 @@ bool win_dims() {
     kStyleBox = (size_t)box;
     if (kStyleBox != 0x410) kElementId = 0;
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
-    // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. A build whose
-    // map has none keeps the defaults above; a map with unusable ones turns the widgets off.
+    // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
+    // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
+    // Switch and Select have no finder). On any other build a missing field turns the widgets
+    // off, since Phoenix would write a larger widget into a buffer sized by the default.
+    const bool defaults_ok = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
+    const char* missing = nullptr;
     struct Dim { const char* name; size_t* v; size_t max; };
     const Dim dims[] = {
         {"ui_switch_size", &kSwitch, sizeof(SwitchBuf)},
@@ -2727,7 +2740,10 @@ bool win_dims() {
     };
     for (const Dim& d : dims) {
         int64_t v = cinder_field_opt(d.name, 0);
-        if (!v) continue;   // not in the map: the default
+        if (!v) {   // not in the map: the default, on the builds it is right for
+            if (!defaults_ok && !missing) missing = d.name;
+            continue;
+        }
         if (v < 0 || (size_t)v > d.max) {
             vp_log("native page: %s %lld not usable on this build, settings pages and plugin modals off", d.name, (long long)v);
             g_widgets = false;
