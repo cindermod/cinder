@@ -466,6 +466,55 @@ def test_a_failed_check_keeps_a_downloaded_release_ready():
     assert st["state"] == "staged" and "network down" in st["error"]
 
 
+def test_notify_keeps_a_wanted_release_through_a_failed_check():
+    h = Home(mode="notify")
+    w = Web()
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    h.request("install")
+    h.tick(w, procs=busy)
+    assert h.state()["state"] == "staged" and h.state()["wanted"]
+    h.request("check")
+
+    class Down:
+        def open(self, url, timeout=60):
+            raise OSError("network down")
+    h.tick(Down(), procs=busy)
+    assert h.state()["wanted"] and h.state()["state"] == "staged"
+    assert h.tick(Down(), now=10 ** 10) == "exit"                     # Discord closed: it goes in
+
+
+def test_notify_keeps_a_wanted_release_through_a_retry_window():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(mode="notify", wanted=True)
+    updater.save_state(h.paths, st)
+    h.cfg["updates"] = "notify"
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
+    assert h.state()["wanted"] and h.state()["last"]["result"] == "retry"
+    h.request("check")
+    assert h.tick(w, now=time.time() + 60) is None                    # inside the retry window
+    assert h.state()["wanted"]
+    assert h.tick(w, now=time.time() + updater.RETRY_EVERY + 60) == "exit"
+
+
+def test_a_paused_build_takes_a_release_that_supports_it_in_notify_mode():
+    h = Home(mode="notify")
+    h.cfg["paused"] = "2.0.7"
+    assert h.tick(Web()) == "exit"                                   # no runtime to ask with: it goes in
+
+
+def test_a_failing_rollback_hand_off_backs_off():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(state="rollback-pending", applying={"version": "0.15.0", "swapped": True})
+    updater.save_state(h.paths, st)
+    assert h.tick(w, now=1000) == "exit"
+    assert h.tick(w, now=1010) is None                                # not again at once
+    assert h.tick(w, now=1100) == "exit"
+    assert h.tick(w, now=1200) == "exit"
+    assert h.tick(w, now=1300) is None                                # then only every RETRY_EVERY
+
+
 def test_a_stale_restart_flag_is_dropped():
     h = Home(version="0.15.0+def")
     st = h.state()

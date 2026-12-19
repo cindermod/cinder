@@ -374,14 +374,40 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     started, boxes = [], []
     a = e.args()
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
-         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
          mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
-         mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text)):
+         mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append((text, timeout))):
         assert cinder.installing_now(a)
-    assert started == [os.path.join(e.src_dir, "Discord.exe")] and "installing an update" in boxes[0]
-    with mock.patch.object(cinder.updater, "lock_held", lambda p: False), \
-         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}):
-        assert not cinder.installing_now(a)                      # a stale "applying": a normal start
+    assert started == [os.path.join(e.src_dir, "Discord.exe")] and "installing an update" in boxes[0][0]
+    assert boxes[0][1]                                         # closes by itself: it runs from app\
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: False):
+        assert not cinder.installing_now(a)                      # nobody installing: a normal start
+
+
+def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    rounds, wakes, full = [], ["restart"], []
+
+    def fake_idle(_):
+        if not wakes:
+            raise _Stop
+        return wakes.pop(0)
+    a = cinder.parse_args(["--watch", "--source", os.path.dirname(src_dir), "--out", os.path.dirname(build),
+                           "--runtime", runtime])
+    with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "CONFIG_PATH", str(tmp_path / "launcher.json")), \
+            mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
+            mock.patch.object(cinder.buildinfo, "FROZEN", True), \
+            mock.patch.object(cinder.updater, "clean_stages", lambda p: None), \
+            mock.patch.object(cinder, "idle", fake_idle), \
+            mock.patch.object(cinder, "update_round", lambda a, cfg, name: rounds.append(name)), \
+            mock.patch.object(cinder, "reassert_url_handler", lambda *x, **k: full.append(1)), \
+            mock.patch.object(cinder, "retake_shortcuts", lambda *x, **k: None), \
+            mock.patch.object(cinder.subprocess, "call", lambda *x, **k: 0):
+        try:
+            cinder.watch(a)
+        except _Stop:
+            pass
+    assert rounds == ["phoenix-2.0.7", "phoenix-2.0.7"] and full == [1]   # a full round, then the update round only
 
 
 def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
