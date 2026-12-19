@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VolumeBooster (Devs.Nuckyz, Devs.sadan).
  *
  * What it does on Phoenix: the User Volume and Stream Volume sliders in the user context menu go

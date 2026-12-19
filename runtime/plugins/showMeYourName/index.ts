@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 rini
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ShowMeYourName (Devs.Rini, Devs.TheKodeToad, Devs.rae).
  * Phoenix draws message headers itself; the plugin gives it the name to show through Cinder's
  * messageAuthorName hook, so, as on Vencord, only the author name above messages changes. The

@@ -26,8 +26,11 @@ void cinder_set_key_listener(void (*)(int, int, bool)) {}
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_can_write_draft() { return false; }
 void ui_inject_append_draft(const std::string&) {}
+void ui_inject_replace_draft(const std::string&, const std::string&) {}
 void ui_inject_set_draft_listener(void (*)(bool)) {}
 void ui_inject_set_channel_listener(void (*)(uint64_t)) {}
+// ui/navigate.cpp (no deep link handler symbol on macOS: core/js.cpp gives the link to the OS)
+bool ui_open_deep_link(const std::string&) { return false; }
 // ui/modal.cpp
 bool modal_ready() { return false; }
 void modal_capture(void*, void*) {}

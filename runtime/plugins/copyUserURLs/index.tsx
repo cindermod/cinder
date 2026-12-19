@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's CopyUserURLs (Devs.castdrian).
  * "Copy User URL" at the end of the user menu (members, avatars, DM list), copying
  * `<https://discord.com/users/ID>` as Vencord does. The icon is Phoenix's own Link icon, the one

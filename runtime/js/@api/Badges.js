@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/Badges.ts. Phoenix draws the badges listed in a user's profile response
 // (GET /users/:id/profile, `badges: [{ id, description, icon, link }]`) and loads each icon from
 // https://cdn.discordapp.com/badge-icons/<icon>.png, so Cinder adds the plugins' badges to that

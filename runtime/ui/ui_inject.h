@@ -20,6 +20,8 @@ std::string ui_inject_draft();
 // build, within 2 s or not at all).
 bool ui_inject_can_write_draft();
 void ui_inject_append_draft(const std::string& text);
+// Replaces the open message box's text with `text` if it still holds `expected` (the next frame).
+void ui_inject_replace_draft(const std::string& expected, const std::string& text);
 // Called (from the UI thread) when the message box becomes empty or stops being empty.
 void ui_inject_set_draft_listener(void (*fn)(bool empty));
 // Called (UI thread) when the channel of the open chat pane changes, as the chat bar is built; never

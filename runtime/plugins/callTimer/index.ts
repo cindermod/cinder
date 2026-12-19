@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's CallTimer (Devs.Ven).
  *
  * What it does on Phoenix: how long you have been in the call, after the voice panel's "Voice
