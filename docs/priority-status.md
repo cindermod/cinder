@@ -137,4 +137,4 @@ OverrideForumDefaults, QuickMention, QuickReply, ReviewDB, UserMessagesPronouns,
 | VolumeBooster | partial | `runtime/plugins/volumeBooster`: the User/Stream Volume slider in the user menu goes to 200 x multiplier (slider constructor hooked for that one call, the volume-to-position curve's 200 cap lifted), like Vencord's desktop maxValue patch; a volume above 200% is set and shown for the session (checked with a local fake voice state), but comes back as 200% after a restart: the saved value is capped somewhere not yet found (lifting the MediaEngineStore localVolumes loader's clamp at 0x7ff3710 did not change it). The voice engine's handling of it (no clamp in Phoenix's setter, 0x530112e) is unheard: the sandbox has no audio |
 | WhoReacted | done | `runtime/plugins/whoReacted` |
 | YoutubeAdblock | n/a | Electron webview (merged into BetterYoutubeEmbeds) |
-| petpet | done | /petpet url: or user:; the GIF is sent right away; no image attachment option |
+| petpet | done | /petpet url:, user: or image (the attachment option opens the system Open dialog when the command runs, @api/Commands); the GIF is sent right away |
