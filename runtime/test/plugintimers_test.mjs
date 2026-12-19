@@ -4,20 +4,12 @@
 // its timers' callbacks, promise continuations); a shared module's timer (stores, DataStore, UI)
 // is nobody's, even when a plugin's call first starts it, and outlives that plugin's stop.
 // A plugin that is off sets no timers (code of it still running after stop()), except in its stop().
-// The plugins' own code is compiled as tools/build_plugins.mjs compiles it (async/await lowered to
-// .then); Cinder's js/ modules keep native async, as they are embedded.
+// The plugins' own code is compiled as tools/build_plugins.mjs compiles it (the harness's bundle():
+// async/await lowered to .then); Cinder's js/ modules keep native async, as they are embedded.
 // Run: node runtime/test/plugintimers_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build, transform } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-plugintimers-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `
+const source = `
 import definePlugin from "@utils/types";
 import { set as dsSet } from "@api/DataStore";
 import { addMessageClickListener, removeMessageClickListener } from "@api/MessageEvents";
@@ -112,14 +104,7 @@ export const Entries = definePlugin({
 });
 // start() throws after setting an interval.
 export const Broken = definePlugin({ name: "Broken", start() { setInterval(() => tick("broken"), 100); throw new Error("no"); } });
-`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-// As tools/build_plugins.mjs: the plugins' own async/await lowered, Cinder's js/ modules as they are.
-const lowered = await transform(fs.readFileSync(entry, "utf8"), { loader: "js", format: "esm", supported: { "async-await": false, "async-generator": false, "for-await": false } });
-fs.writeFileSync(entry, lowered.code);
-await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".js"], logLevel: "error" });
+`;
 
 const logs = [], stored = new Map(), uiSets = new Map(), restQueue = [];
 let now = 1000, gen = 1, dataSaves = 0;
@@ -133,18 +118,9 @@ const nativeBase = {
     uiSet: (slot, json) => uiSets.set(slot, json),
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
 };
-globalThis.__native = new Proxy(nativeBase, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const M = await import(pathToFileURL(bundle).href);
+const C = bootCinder(nativeBase, { allowErrors: /^Broken start: Error: no\n/ });   // the start() that throws
+const M = await bundle({ ts: source });
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const after = async ms => { for (let t = 0; t < ms; t += 50) { now += 50; C.tick(); await flush(); } };
 const logged = s => logs.some(l => l.includes(s));
@@ -257,6 +233,4 @@ stop("RawAwait");
 check("known limit: after a native await (not lowered) a timer is no plugin's, and outlives the stop",
     [Raw.started, M.owners.raw, await runs("raw") > 0], [false, null, true]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
