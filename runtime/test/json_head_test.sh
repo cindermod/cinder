@@ -1,0 +1,10 @@
+#!/bin/sh
+# test/json_head_test.cpp: core/json_head.h, the cut http.cpp applies to a page whose limit a
+# plugin raised. Run from runtime/: sh test/json_head_test.sh.
+set -e
+cd "$(dirname "$0")/.."
+out=${TMPDIR:-/tmp}/cinder-json-head-test.$$
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra ${SANITIZE_FLAGS:-} -I. test/json_head_test.cpp -o "$out"
+if "$out"; then rc=0; else rc=$?; fi
+rm -f "$out"
+exit $rc

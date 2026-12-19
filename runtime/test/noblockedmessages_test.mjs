@@ -13,7 +13,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-noblocked-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/noBlockedMessages/index.ts"))};\n`);
+fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/noBlockedMessages/index.ts"))};\nexport { addHttpInterceptor } from ${JSON.stringify(path.join(R, "js/@api/Http.js"))};\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -29,7 +29,7 @@ globalThis.__native = new Proxy({
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { Plugin, addHttpInterceptor } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -59,11 +59,13 @@ check("history: blocked and ignored users' messages taken out, the rest in order
 const full = Array.from({ length: 50 }, (_, i) => m(String(200 + i), i % 10 === 3 ? "5" : "7"));
 const notBlocked = list => list.filter(x => x.author.id !== "5").map(x => x.id);
 const fullLogs = () => logs.filter(l => /filtered \d+ from a full page/.test(l));
-check("history: a full page is filtered too, and that is logged (a short page may end scrolling up)",
-    [page(full), fullLogs()], [notBlocked(full), ["[NoBlockedMessages] filtered 5 from a full page"]]);
+check("history: a full page of 100 (not doubled) is filtered too, and that is logged (a short page may end scrolling up)",
+    [page([...full, ...full], 100).length, fullLogs()], [90, ["[NoBlockedMessages] filtered 10 from a full page"]]);
 logs.length = 0;
-check("history: full means as many as asked for (no log for a short page)", [page(full.slice(0, 10), 11), fullLogs().length, page(full.slice(0, 10), 10), fullLogs().length],
-    [notBlocked(full.slice(0, 10)), 0, notBlocked(full.slice(0, 10)), 1]);
+// limit=50 was fetched as 100: 50 back is the start of the channel, not a full page.
+check("history: full means as many as were fetched (a doubled page's 50 is the channel's start: no log)",
+    [page(full), fullLogs().length], [notBlocked(full), 0]);
+check("and a doubled page of 10 that came back 20 is full", [page([...full.slice(0, 10), ...full.slice(0, 10)].map((x, i) => ({ ...x, id: String(300 - i) })), 10).length, fullLogs().length], [10, 0]);
 logs.length = 0;
 C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(full));
 check("history: no limit in the path: Discord's 50", fullLogs().length, 1);
@@ -88,6 +90,24 @@ check("a doubled page comes back full: the newest 50 not blocked, in order",
 check("and nothing logged (not short)", fullLogs().length, 0);
 const after = C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50&after=5", 200, JSON.stringify(big));
 check("an after page is only filtered, not cut", JSON.parse(after).length, 90);
+// M1: only a page the request hook doubled is cut back; others (no limit, limit=100) only filtered.
+check("not doubled: no limit in the path, 100 back: only filtered, not cut to 50",
+    JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(big))).length, 90);
+check("not doubled: limit=100: only filtered",
+    JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=100&before=5", 200, JSON.stringify(big))).length, 90);
+// The query plumbing (cinder.js queryChange, @api/Http): what a handler may write.
+{
+    const off = addHttpInterceptor("query", "GET /channels/:id/messages", q => ({ constructor: "x", toString: "y", before: "a&limit=1", around: "two words", limit: q.limit }));
+    check("query: prototype keys, values with & or spaces, and keys the request lacks are never written",
+        query("/channels/c1/messages?limit=50&before=99"), "limit=100");
+    off();
+    const off2 = addHttpInterceptor("query", "GET /channels/:id/messages", () => ({ before: "123" }));
+    check("query: addHttpInterceptor(\"query\") runs after the plugins' handlers", query("/channels/c1/messages?limit=50&before=99"), "limit=100&before=123");
+    off2();
+    let threw = "";
+    try { addHttpInterceptor("qeury", "GET /x", () => { }); } catch (e) { threw = e.message; }
+    check("addHttpInterceptor: an unknown kind throws instead of becoming a request hook", /unknown kind "qeury"/.test(threw), true);
+}
 const mostlyBlocked = Array.from({ length: 100 }, (_, i) => m(String(2000 - i), i % 4 ? "5" : "7"));
 logs.length = 0;
 check("more than half blocked: short, and logged", [JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50", 200, JSON.stringify(mostlyBlocked))).length, fullLogs().length], [25, 1]);

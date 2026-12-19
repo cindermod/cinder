@@ -419,18 +419,27 @@
     // A GET's query before it is sent (plugin `httpQuery: { "GET /route"(query, info) {} }`): the
     // handler gets the query as an object of strings and returns the values to change (only keys
     // the request already has; the native side writes them), or nothing. Returns "k=v&..." or "".
+    // Values are written as they are (Phoenix encodes the query itself), so one that could not be
+    // written whole (empty, over 64 characters, `&`, `=`, spaces or non-ASCII) is dropped here.
+    // addHttpInterceptor("query", route, fn) functions run after the plugins'.
+    const queryValueOk = v => /^[\x21-\x7e]{1,64}$/.test(v) && !/[&=]/.test(v);
     function queryChange(key, path) {
         const route = key.slice(6);
         const q = path.indexOf("?");
         const query = Object.fromEntries(new URLSearchParams(q < 0 ? "" : path.slice(q + 1)));
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
         const out = {};
-        for (const p of plugins) {
-            const fn = p.started && p.httpQuery?.[route];
-            if (!fn) continue;
+        const fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpQuery?.[route]; if (fn) fns.push([p.name, fn.bind(p)]); }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn]);
+        for (const [who, fn] of fns) {
             let r;
-            try { r = fn.call(p, { ...query, ...out }, info); } catch (e) { report(`${p.name} http ${key}`, e); continue; }
-            if (r && typeof r === "object") for (const [k, v] of Object.entries(r)) if (k in query && v != null) out[k] = String(v);
+            try { r = fn({ ...query, ...out }, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+            if (!r || typeof r !== "object") continue;
+            for (const [k, v] of Object.entries(r)) {
+                if (!Object.hasOwn(query, k) || v == null || !queryValueOk(String(v))) continue;
+                out[k] = String(v);
+            }
         }
         return Object.entries(out).filter(([k, v]) => query[k] !== v).map(([k, v]) => `${k}=${v}`).join("&");
     }
