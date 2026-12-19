@@ -635,6 +635,17 @@ def install(a, root):
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
     if os.path.isfile(os.path.join(REPO, "install-linux.sh")):
         conf["source"] = REPO   # for `cinder --update`
+        # A checkout install takes over from the one-line installer (install.sh): its saved copy
+        # would make the launcher check for a release at the next Discord or runtime change (and
+        # install it over this one), and its pause would keep Cinder off. install.conf stays: it is
+        # the only record of a Phoenix that script downloaded (its --uninstall offers to remove it).
+        for f in ("install.sh", "paused"):
+            if os.path.isfile(os.path.join(root, f)):
+                os.remove(os.path.join(root, f))
+                log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
+    else:
+        # From a release bundle (install.sh): `cinder --update` goes to install.sh, not a checkout.
+        conf.pop("source", None)
     if a.dev:
         conf.update({"runtime": runtime, "cli": os.path.abspath(__file__), "version": git_version(REPO) + " (dev)"})
     else:

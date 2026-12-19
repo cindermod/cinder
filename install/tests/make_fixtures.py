@@ -236,6 +236,13 @@ def installed_homes(out):
     write(os.path.join(data, "installer-undo"), f"remove\t{h}/.local/bin/discord\tcinder-install\n")
     write(os.path.join(h, ".local", "bin", "cinder"), "#!/bin/sh\n", 0o755)
     write(os.path.join(h, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+    # Linux: this release installed by the script, then a checkout installed over it (install-linux.sh;
+    # linux.json names the checkout): install.conf is still there, but it is not what is installed
+    h = os.path.join(out, "home-linux-checkout").replace("\\", "/")
+    data = os.path.join(h, ".local", "share", "cinder")
+    write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+        ("version", "0.9.0+fake"), ("mode", "replace"), ("discord_build", PINNED))))
+    write(os.path.join(data, "linux.json"), json.dumps({"source": "/src/cinder", "version": "0.9.1+abc (dev)"}, indent=2))
     # macOS
     h = os.path.join(out, "home-macos-installed").replace("\\", "/")
     apps = h + "/Applications"

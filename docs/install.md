@@ -398,6 +398,14 @@ A Cinder installed some other way (the GUI installer on macOS or Windows, `insta
 its version with "(not installed by this script)". The version comes from `Cinder.app`'s
 Info.plist, `%LOCALAPPDATA%\Cinder\app\version.txt` or `linux.json`.
 
+On Linux the last install wins, by `linux.json`'s `"source"`. `install-linux.sh` from a checkout sets
+it and deletes the script's saved `install.sh` and `paused`. Otherwise the launcher would run the
+release check at the next Discord or runtime change (with `--dev`, at every rebuild) and install the
+release over the checkout. It keeps `install.conf`, the only record of a Phoenix the script
+downloaded. The script's install drops `"source"`, so `cinder --update` updates the release and does
+not `git pull` an old checkout. While `"source"` is set, the script treats the install as not its
+own: `--update` installs the release over it, and `--check-update` leaves it alone.
+
 On macOS the installer's first build goes through Cinder.app. When macOS asks for the
 Files & Folders OK, the step's status line says "waiting for macOS permission: click Allow on the
 Mac (Files & Folders)" and counts down the 10 minutes Cinder.app waits. Without a terminal it prints
