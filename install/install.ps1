@@ -887,27 +887,29 @@ function Choose-Phoenix {
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "found no download of Discord's new app for $($script:OsArch) (Discord's servers or the manifest)" }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel (install Discord yourself, then run this again)' })
-    if ($Update) {
-        $best = $offers | Where-Object { $_.Supported -and (-not $script:PhxVersion -or ([version]$_.Version -gt [version]$script:PhxVersion)) } |
-            Sort-Object { [version]$_.Version } | Select-Object -Last 1
-        $pick = if ($best) { [array]::IndexOf($offers, $best) + 1 } else { $labels.Count }
-    } else {
-        # The build this release was tested with (Phoenix-Offers lists the pinned one first), else
-        # the first one Cinder supports; with neither, the user picks.
-        $ok = $offers | Where-Object { $_.Pinned -or $_.Supported } | Select-Object -First 1
-        if ($Channel -or $script:Detailed -or -not $ok) {
-            $def = if ($ok) { [array]::IndexOf($offers, $ok) + 1 } else { $labels.Count }
-            $pick = Menu 'Which Phoenix build?' $def $labels
-        } else {
-            $pick = [array]::IndexOf($offers, $ok) + 1
-            Log "Phoenix build: $($ok.Label)"
-        }
-    }
+    # The default: with -Channel, that channel's latest build; else the pinned build (the one this
+    # release was tested with) if Cinder supports it, else the newest build Cinder supports.
+    $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
+    $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
+        elseif ($pinOk) { $pinOk }
+        else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
+    if ($Update -and -not $Channel) {
+        # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
+        # calls this only then); never to an untested build.
+        $pick = if ($pinOk -and (-not $script:PhxVersion -or [version]$pinOk.Version -gt [version]$script:PhxVersion)) {
+            [array]::IndexOf($offers, $pinOk) + 1 } else { $labels.Count }
+    } elseif ($Channel -or $script:Detailed -or -not $ok) {
+        $def = if ($ok) { [array]::IndexOf($offers, $ok) + 1 } else { $labels.Count }
+        $pick = Menu 'Which Phoenix build?' $def $labels
+    } else { $pick = [array]::IndexOf($offers, $ok) + 1 }
     if ($pick -eq $labels.Count) {
         if ($script:Phx) { return }
-        if (-not ($offers | Where-Object { $_.Pinned -or $_.Supported })) { Fail "found no build of Discord's new app that Cinder $($script:Release) supports yet" }
+        if (-not ($offers | Where-Object { $_.Supported })) { Fail "found no build of Discord's new app that Cinder $($script:Release) supports yet" }
         Fail "cancelled: Cinder needs Discord's new desktop app"
     }
+    # the build Cinder already has: nothing to download
+    if ($script:PhxOwned -and $offers[$pick - 1].Version -eq $script:PhxVersion) { Log "Phoenix build: keeping $($script:PhxVersion)"; return }
+    Log "Phoenix build: $($offers[$pick - 1].Label)"
 
     $script:PickPhx = $offers[$pick - 1]
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
@@ -1072,8 +1074,9 @@ function Do-Install {
 
     # ---- questions first: none by default (the one is "Install Cinder?" below)
     $script:WantPhoenix = $false
-    # A Phoenix that is there stays: only -Update (to a newer pinned build) or -Channel downloads
-    # another one. -Repair and plain re-runs never download Discord's app without asking.
+    # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
+    # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
+
     if (-not $script:Phx -or $Channel -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
 
     $mode = $Mode
@@ -1131,6 +1134,10 @@ function Do-Install {
     if ($fresh) {
         Plain-Plan $mode $takes
         if (-not $Yes -and -not (Confirm 'Install Cinder?')) { Fail 'cancelled' }
+    } elseif ($script:WantPhoenix) {
+        # -Repair or -Update with no Phoenix there (or a newer pinned one): say so before the download
+        $size = if ($script:PickPhx.Size) { " ($(Human $script:PickPhx.Size))" } else { '' }
+        Say ''; Say "  Cinder will download Discord's new desktop app from Discord$size first."
     }
 
     Draw-Plan 'Installing'
@@ -1166,7 +1173,7 @@ function Do-Install {
             "Where:      $(Short $script:AppDir)",
             "Start:      $start",
             "Update:     $update",
-            "Uninstall:  Settings > Apps > Cinder, or the same with -Uninstall")
+            "Uninstall:  Settings > Apps > Installed apps > Cinder, or the same with -Uninstall")
         return
     }
     $lines = @("Cinder $($script:Release) is ready$dr")
@@ -1174,7 +1181,9 @@ function Do-Install {
     $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { 'Open "Cinder" from the Start Menu.' })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app; after that it opens with Cinder." }
     $lines += "To update: $update"
-    $lines += 'To remove: Settings > Apps > Cinder'
+    $lines += 'To remove: Settings > Apps > Installed apps > Cinder'
+    $lines += '(Windows 10: Settings > Apps > Apps & features > Cinder)'
+
     Box $lines
 }
 

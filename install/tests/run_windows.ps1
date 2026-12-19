@@ -34,6 +34,9 @@ $runs = [ordered]@{
     # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
     'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
     'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
+    # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
+    'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
 }
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
@@ -127,7 +130,8 @@ $cant = "On this version of Discord, Cinder can't change that."
 Has 'win-replace' @('Good to know', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
-    'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Cinder')
+    'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
+    '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past')
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
 Has 'win-no-phoenix' @($noAccess, $cant, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
@@ -144,6 +148,9 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 # A Phoenix that is there stays on -Repair; -Update moves Cinder's own to the pinned build
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
+Lacks 'win-update' @("Download Discord's new app")
+Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
+Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
     Lacks $name @('SHA-256', 'Phoenix', 'gate', 'Gate', 'DiscordPhoenixPatcher', 'optional missing', 'at 0x', 'This system', 'Plan')
 }
@@ -158,7 +165,7 @@ Lacks 'win-required' @('optional missing', 'Cinder works with')
 # environment that is not saved), the plan, the scan's ids, the long box; the live list stays.
 Has 'win-detailed' @('This system', 'CINDER_BASE_URL, for this run only (not saved)', 'Which Phoenix build?',
     "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label', 'SHA-256 ok', 'Mode: Replace',
-    'Start: "Cinder" in the Start Menu, or discord:// links', 'Uninstall: Settings > Apps > Cinder')
+    'Start: "Cinder" in the Start Menu, or discord:// links', 'Uninstall: Settings > Apps > Installed apps > Cinder')
 Lacks 'win-detailed' @('Gate', 'access gate')
 Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
@@ -181,7 +188,17 @@ $logWant = [ordered]@{
     'win-replace'     = @('"url_handler":', '"protocol_before":')
     'win-no-decoder'  = @('with cinder', 'Cinder.exe --expand-brotli: ', 'would: create ')
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
+    # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)
+    'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
+    'win-no-phoenix'  = @('Phoenix build: Phoenix 2.0.101652 ')
 }
+foreach ($name in 'win-update-old', 'win-no-phoenix') {
+    $log = Join-Path $Out "$name.$shellName.log"
+    if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains('Phoenix build: Phoenix 2.0.101680')) { "{0,-18} log HAS 2.0.101680" -f $name; $fail++ }
+    else { "{0,-18} log lacks 'Phoenix build: Phoenix 2.0.101680'" -f $name }
+}
+
 foreach ($name in $logWant.Keys) {
     $log = Join-Path $Out "$name.$shellName.log"
     foreach ($want in $logWant[$name]) {
