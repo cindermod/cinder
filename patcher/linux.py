@@ -327,9 +327,12 @@ def cannot_run(path):
 def require_scanner():
     """The scanner to run: there and executable."""
     path = scanner_binary()
-    if not path:
+    if not path and os.path.isfile(os.path.join(REPO, "install-linux.sh")):   # a checkout
         sys.exit(f"cinder: {SCANNER} (the scanner) is missing: build it with "
                  "`cargo build --release --manifest-path scanner/Cargo.toml` (./install-linux.sh does)")
+    if not path:   # an installed app or a release bundle
+        sys.exit(f"cinder: {SCANNER} (the scanner) is missing from {REPO}: reinstall Cinder "
+                 "(cinder --update, or the one-line installer)")
     if not os.access(path, os.X_OK):
         sys.exit(cannot_run(path))
     return path
