@@ -37,7 +37,7 @@ EXPECTED = {
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members"],
         "derived": {
-            "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -60,7 +60,7 @@ EXPECTED = {
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
         "derived": {
-            "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
             "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8,
@@ -84,7 +84,7 @@ EXPECTED = {
         # absent by design as on 2.0.101652
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
         "derived": {
-            "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0x20, "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
             "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20,
