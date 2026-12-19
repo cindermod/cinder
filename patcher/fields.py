@@ -205,6 +205,12 @@ def fields(img, syms):
                 why = why or str(e)
         else:
             errors.append((name, why))
+    # Values phxpatch works out from code rather than from one instruction's operand.
+    for name, fn in getattr(P, "DERIVED_FIELDS", {}).items():
+        try:
+            out[name] = fn(img)
+        except P.PatchError as e:
+            errors.append((name, str(e)))
     return out, errors
 
 

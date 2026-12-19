@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/components/Switch.tsx. A pill with a knob; a click toggles it.
 const C = globalThis.__cinder;
 export function Switch({ checked, onChange, disabled }) {

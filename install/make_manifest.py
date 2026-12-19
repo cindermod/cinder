@@ -9,6 +9,8 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/manifest.json                      read by install.ps1
   OUT/manifest.txt                       the same, one record per line, read by install.sh
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
+  OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
+                                         a "Cinder" menu entry that runs install.sh --window
   OUT/<version>/<asset>                  the release's files
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
@@ -147,6 +149,14 @@ def collect(dist):
             note(name)
     so = os.path.join(REPO, "runtime", "out", "libcinder.so")
     if os.path.isfile(so):
+        # A lib built on a newer distro than Phoenix's floor does not load on older systems, and
+        # then Discord does not start: build it with runtime/tools/build_linux_release.sh.
+        sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
+        import check_linux_abi
+        bad = check_linux_abi.too_new(so)
+        if bad:
+            raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
+                             "build it with runtime/tools/build_linux_release.sh")
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
@@ -201,6 +211,10 @@ def make(dist, out, compat_path, version=None, build=None, now=None):
         f.write("\n")
     with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(manifest_text(manifest))
+    if "linux-x86_64" in have or "linux-aarch64" in have:
+        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
+        import make_deb
+        make_deb.build(version, out)
     sums = []
     for root, _, fs in os.walk(out):
         for n in sorted(fs):

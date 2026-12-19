@@ -197,12 +197,17 @@ def phoenix_expired(phoenix):
     return b"This build has expired" in tail[run:] or b'"build expired' in tail[run:]
 
 
-def packaging_version(phoenix):
-    root = phoenix_root(phoenix)
+def phoenix_release(phoenix):
+    """Discord's release id of a Phoenix binary (discord-desktop-phoenix@2.0.<date>.<n>, e.g.
+    2.0.20261217224052.105 for stable 989), as install.sh linux_phoenix_build reads it, or "".
+    discord-packaging.json's "version" is that file's format (always 2), not Discord's; older
+    builds say 0.1.0 in the id, which this skips."""
+    import mmap
     try:
-        pkg = json.load(open(os.path.join(root, "discord-packaging.json")))
-        return str(pkg.get("version") or pkg.get("packaging_version") or "")
-    except (OSError, ValueError, TypeError, AttributeError):
+        with open(phoenix, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            hit = re.search(rb"discord-desktop-phoenix@([0-9]+\.[0-9]+\.[0-9]{8,}[0-9.]*)", m)
+            return hit.group(1).decode().rstrip(".") if hit else ""
+    except (OSError, ValueError):
         return ""
 
 
@@ -359,8 +364,36 @@ def stamp(phoenix, runtime):
     return f"{one(phoenix)}|{one(runtime)}"
 
 
+def runtime_load_problem(so):
+    """Why this system's dynamic loader would refuse the runtime (a library or symbol version it
+    lacks, e.g. a build for a newer glibc: `version `GLIBC_2.44' not found`), or None. Phoenix would
+    then not start at all, so the scan fails instead and the launcher starts Discord without Cinder.
+    ldd only maps the libraries; no code of the runtime runs. Without ldd nothing is checked."""
+    ldd = shutil.which("ldd")
+    if not ldd:
+        return None
+    try:
+        r = subprocess.run([ldd, so], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # "/path/libcinder.so: /usr/lib/.../libm.so.6: version `GLIBC_2.44' not found (required by ...)"
+    # or "libfoo.so.1 => not found": keep the library's name and what it lacks.
+    bad = []
+    for line in (r.stdout + r.stderr).splitlines():
+        if "not found" in line:
+            line = re.sub(r"\s*\(required by .*\)$", "", line.strip())
+            bad.append(os.path.basename(line.split(": ", 1)[1]) if line.startswith(so + ": ") else line)
+    return "; ".join(list(dict.fromkeys(bad))[:3]) or None
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
+    why = runtime_load_problem(runtime)
+    if why:
+        # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
+        # picked up without a reinstall).
+        sys.exit(f"cinder: this system cannot load Cinder's runtime ({why}); Discord starts without "
+                 "Cinder. A Cinder release built for this system fixes it (cinder --update).")
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
     m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan)
@@ -713,14 +746,14 @@ def status(root):
     ok = os.path.isfile(ph)
     print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
     if ok:
-        v = packaging_version(ph)
-        if v:
-            print(f"             packaging version {v}")
+        ph_hash = sha256_file(ph)
+        # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
+        print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
             print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
-            hit = cache.get(sha256_file(ph))
+            hit = cache.get(ph_hash)
         except (OSError, ValueError):
             hit = None
         if hit:
@@ -732,6 +765,11 @@ def status(root):
                 print(f"             off: {name}: {str(err)[:100]}")
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
+    so = conf.get("runtime", "")
+    why = runtime_load_problem(so) if os.path.isfile(so) else None
+    if why:
+        print(f"  runtime    CANNOT LOAD on this system, so Discord starts without Cinder: {why[:160]}")
+        print("             a Cinder release built for this system fixes it: cinder --update")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")

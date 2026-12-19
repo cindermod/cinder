@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's MemberCount (Devs.Ven, Devs.Commandtechno, Devs.Apexo).
  *
  * Phoenix has no slot above the member list or in the server tooltip, so the counts are shown as

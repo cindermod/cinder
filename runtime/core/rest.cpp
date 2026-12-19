@@ -106,14 +106,19 @@ bool make_waker() {
     return true;
 }
 
-// ---- RequestOpts (0x2a0 bytes), defaults as Phoenix's own routes write them inline.
-constexpr size_t kOptsSize = 0x2a0;
+// ---- RequestOpts, defaults as Phoenix's own routes write them inline. 0x2a0 bytes on 2.0.101321
+// and 2.0.101652; 0x2b8 on 2.0.101989, whose routes write one more None (qword -1) at +0x210 and
+// everything from the old +0x210 on 0x18 bytes later (billing route; encode_body's +0x258 read
+// moved to +0x270). The size comes from the map (field rest_opts_size, from the routes' copies).
+constexpr size_t kOptsOld = 0x2a0, kOptsNew = 0x2b8;
+size_t g_opts_size = 0;
 const char kJson[] = "application/json";
 
 void default_opts(uint8_t* o) {
-    memset(o, 0, kOptsSize);
+    memset(o, 0, g_opts_size);
     auto q = [o](size_t off, int64_t v) { memcpy(o + off, &v, 8); };
     auto d = [o](size_t off, int32_t v) { memcpy(o + off, &v, 4); };
+    size_t late = g_opts_size == kOptsNew ? 0x18 : 0;   // shift of the fields from +0x210 on
     q(0x000, 2);
     q(0x0b0, -1);
     q(0x0d0, 0); q(0x0d8, 8); q(0x0e0, 0);   // empty Vec {cap, dangling ptr, len}
@@ -125,7 +130,8 @@ void default_opts(uint8_t* o) {
     q(0x1b0, -1);   // no multipart
     q(0x1e0, -1);
     q(0x1f8, -1);
-    d(0x218, -1); d(0x228, -1); d(0x238, -1);
+    if (late) q(0x210, -1);
+    d(0x218 + late, -1); d(0x228 + late, -1); d(0x238 + late, -1);
 }
 
 // Raw body: the branch encode_body takes for Phoenix's raw-JSON routes. The content type String
@@ -231,7 +237,7 @@ void run(Job& j) {
     if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
-    uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, kOptsSize);
+    uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, g_opts_size);
     if (!opts) return finish(j, 0, {}, "out of memory");
     default_opts(opts);
     if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
@@ -348,6 +354,13 @@ void rest_install() {
         vp_log("rest: symbols missing, RestAPI off");
         return;
     }
+    int64_t opts_size = cinder_field("rest_opts_size", (int64_t)kOptsOld);
+    if (opts_size != (int64_t)kOptsOld && opts_size != (int64_t)kOptsNew) {
+        vp_log("rest: RequestOpts is %#llx bytes on this build (known: 0x2a0, 0x2b8), RestAPI off",
+               (unsigned long long)opts_size);
+        return;
+    }
+    g_opts_size = (size_t)opts_size;
     const char* get_only = getenv("CINDER_REST_GET_ONLY");
     g_get_only = get_only && *get_only && *get_only != '0';
     g_wake = CreateEventW(nullptr, TRUE, FALSE, nullptr);

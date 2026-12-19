@@ -3,13 +3,9 @@
  * Copyright (c) 2023 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Cinder port of Vencord's Dearrow (Devs.Ven). Vencord looks up each YouTube embed on DeArrow when
- * it is drawn and swaps its title and thumbnail; a button on the embed switches between the two.
- * Phoenix draws embeds natively, so the lookup happens when a message with a YouTube embed arrives
- * (gateway or history), and Phoenix is handed the message again (a MESSAGE_UPDATE) with DeArrow's
- * title and thumbnail. Discord's later updates of a dearrowed message are changed the same way
- * before Phoenix sees them. The button is a message menu item ("Dearrow" / "Restore Original"),
- * shown when DeArrow has something for one of the message's embeds; "Hide button" hides it.
+ * GifProviderSwitcher's Giphy provider: search, search suggestions, trending GIFs and trending
+ * categories from Giphy's API, turned into the shapes of Discord's /gifs answers (index.ts hands
+ * them to Phoenix). Giphy has no share endpoint, so registerShare does nothing.
  */
 
 import { addGatewayInterceptor } from "@api/Gateway";

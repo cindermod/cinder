@@ -13,6 +13,40 @@ irm https://cinder.example/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## No terminal: cinder-setup.deb (Debian, Ubuntu)
+
+A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
+can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
+Center), and Install there asks for the password the usual way. `make_manifest.py --out` writes
+`cinder-setup_<version>_all.deb` into every release with a Linux build (`install/linux-pkg/make_deb.py`,
+pure Python, the same bytes for the same inputs).
+
+The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
+`/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
+(`python3`, `python3-venv`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+
+- **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
+  as the one-line installer:
+  - a small "Checking for the newest Cinder..." window while the release list is fetched;
+  - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
+    it downloads, if any), the access-gate note, and which Cinder Setup installs which release;
+  - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
+    step it shows the download progress or the scan's live "Locating <function> (n of N)";
+  - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
+  - Any error shows a window with the message and the log's path.
+  - One installer at a time: a second click while it runs only says "Cinder is already being
+    installed" (a `flock` on `$XDG_RUNTIME_DIR/cinder-setup.lock`).
+- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
+- In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
+- Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
+  the entry goes back to installing it.
+
+zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
+under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
+refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
+exists yet.
+
 ## What each system gets today
 
 | os-arch          | release files                                                     | how it installs |
@@ -31,11 +65,12 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 
 | install.sh | install.ps1 | |
 |---|---|---|
-| (none) | (none) | install; asks: Phoenix build (only when none is installed or `--channel`), mode, Windows: access gate |
+| (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1: Phoenix build, mode, access gate |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it) |
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
+| `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel |
@@ -67,9 +102,10 @@ and the last 8 found scroll under it, each with its id and address:
       ✓ the form field's text (ui_field_state_text) at 0x1403741cd
 ```
 
-At the end the list gives way to a summary ("found 203 of 205 Discord functions", then the ids of
-the optional and the required ones that are missing). With `--verbose` / `-Verbose` every function
-is printed instead. Without Unicode the marks are `+` and `x`. The records come from the patcher
+At the end the list gives way to one line: install.sh says "Cinder works with this version of
+Discord (found 203 of 205 functions)", or "Some of Cinder's features are off on this version of
+Discord" when a required one is missing (then `cinder --status` has the details). With `--verbose` /
+`-Verbose` the summary names the missing ids and every function is printed. Without Unicode the marks are `+` and `x`. The records come from the patcher
 (`patcher/progress_text.py`, `ScanReport`), one tab-separated line each in `progress-detail.txt` next
 to `progress.txt` (whose single `<percent>\t<text>` line the installer windows read is unchanged):
 
@@ -83,13 +119,20 @@ to `progress.txt` (whose single `<percent>\t<text>` line the installer windows r
 
 An empty field is `-` (a shell `read` would merge empty tab-separated fields). Missing functions
 are reported at the end of the scan: a finder's miss can still turn up later through its callers.
-After the scan the list gives way to "found N of M Discord functions" and the optional and required
-ones missing, wrapped to the terminal's width over at most 4 lines (then "... and K more"; the full
+With `--verbose`, after the scan the list gives way to "found N of M Discord functions" and the
+optional and required ones missing, wrapped to the terminal's width over at most 4 lines (then "... and K more"; the full
 list is in `install.log`). The same line twice in a row shows once.
 The same list goes to the launcher's log, and `build.json` gets a `scan` entry (counts, each
 function's address, every missing one with why).
 
 ## Modes
+
+install.sh on Linux picks the mode itself (no question; `--mode` overrides, and a reinstall keeps
+the last one): **alongside** when a regular Discord app is installed (a `discord`, `discord-ptb`,
+`discord-canary`, Flatpak `com.discordapp.Discord` or Snap menu entry that is not Cinder's), so the
+Discord the user has keeps opening as before (it may be the only one Discord lets them into, see the
+access gate); **replace** otherwise, and always when the user already runs a Phoenix the script did not
+download. macOS still asks ("Open Cinder when you open Discord?").
 
 - **Replace Discord** (default): opening Discord opens Cinder.
   - Windows: every `Discord.lnk` in the Start Menu (also `Discord Inc\`), on the desktop and pinned to
@@ -155,8 +198,10 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
   ("read inline on this build"), so the TUI says the gate stays as it is.
-- Linux and macOS: Cinder has no gate code. The scripts say so. Linux builds from DiscordPhoenixPatcher
-  open it themselves; a build downloaded from Discord's servers does not.
+- Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
+  downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
+  regular Discord keeps working). It shows for every install, also with a Phoenix the user already
+  has or names with `--phoenix`: an official build that was never logged in to is just as gated.
 
 ## Discord update gate (`--check-update`)
 
@@ -179,6 +224,13 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
 
 State: `install.conf` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
+
+On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on
+`libcinder.so`). A runtime built for a newer glibc or libstdc++ than the system has (release builds
+target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) would stop Phoenix from
+starting at all. Instead the scan fails, the launcher shows "Cinder could not start" and starts
+Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
+start checks again and a fixed runtime (`cinder --update`) is picked up.
 
 ## The manifest
 
