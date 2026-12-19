@@ -238,12 +238,13 @@ def test_undo_links():
 def test_choose_phoenix_among_several():
     """The layouts of install/tests/make_fixtures.py several_phoenix, which run_sh.sh gives
     install.sh find_phoenix: both pick the same install (the newest binary by whole seconds, ties
-    by path; before the search the installer's download folder and the last install)."""
+    by path; before the search the installer's download folder and the last install; the official
+    app's builds followed to the one its phoenix.toml names, and searched only while it selects Phoenix)."""
     if os.name == "nt":
         return   # (POSIX paths and mtimes, as on Linux)
     sys.path.insert(0, os.path.join(os.path.dirname(PATCHER), "install", "tests"))
     import make_fixtures
-    for how in (None, "owned", "last"):
+    for how in (None, "owned", "last", "official", "official-last", "official-electron", "official-garbled"):
         with temp_home() as h:
             want = make_fixtures.several_phoenix(h.home, how)
             got, _ = linux.choose_phoenix(None, h.root)
