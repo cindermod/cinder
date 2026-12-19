@@ -78,7 +78,6 @@ function greet(channel: any, message: any, stickers: string[]) {
         shouldMention: true,
         showMentionToggle: true
     });
-    if (options.messageReference && channel?.guild_id) options.messageReference.guild_id = channel.guild_id;
 
     let sent: Promise<unknown>;
     if (settings.store.greetMode === GreetMode.NormalMessage || stickers.length > 1) {
@@ -159,7 +158,7 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
                 <Menu.MenuItem
                     id="gsp-multi-send"
                     label="Send Greets"
-                    action={() => greet(channel, message, multiGreetChoices!)}
+                    action={() => greet(channel, message, multiGreetChoices.slice(0, 3))}
                     disabled={multiGreetChoices.length === 0}
                 />
             </Menu.MenuItem>
@@ -170,14 +169,15 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
 // Where Discord shows the Wave button: a join message by someone else that you can reply to.
 function canGreet(message: any, channel: any) {
     if (message?.type !== USER_JOIN || message.deleted) return false;
-    if (message.author?.id && message.author.id === UserStore.getCurrentUser()?.id) return false;
+    // An unknown author may be you: Discord shows no Wave button on your own join.
+    if (!message.author?.id || message.author.id === UserStore.getCurrentUser()?.id) return false;
     if (channel?.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return false;
     return true;
 }
 
 export default definePlugin({
     name: "GreetStickerPicker",
-    description: "Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button",
+    description: "Allows you to use any greet sticker instead of only the random one, from a join message's context menu (Phoenix's 'Wave to say hi!' button takes no right-click)",
     tags: ["Emotes", "Customisation"],
     authors: [Devs.Ven],
 

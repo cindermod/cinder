@@ -61,12 +61,13 @@ check("unknown channel: shown", labels(join({ channel_id: "c404", guild_id: unde
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: join({ id: "60" }) }));
 check("type taken from the store", labels({ id: "60", channel_id: "c1", content: "", author: { id: "8" } }).length, 8);
 check("unknown message without a type: nothing", labels({ id: "61", channel_id: "c1", content: "" }), []);
+check("join with an unknown author, not in the store: nothing (could be yours)", labels({ id: "62", channel_id: "c1", content: "", type: 7 }), []);
 
 // Greet mode: Discord's greet route, replying to the join message and mentioning.
 await click(join(), "Greet Stickers: Clyde");
 check("greet: POST /channels/c1/greet", sent.at(-1)?.slice(0, 2), ["POST", "/channels/c1/greet"]);
 check("greet: that sticker, as a reply to the join message",
-    sent.at(-1)?.[2], { sticker_ids: ["754108890559283200"], message_reference: { channel_id: "c1", message_id: "50", guild_id: "g1" } });
+    sent.at(-1)?.[2], { sticker_ids: ["754108890559283200"], message_reference: { guild_id: "g1", channel_id: "c1", message_id: "50" } });
 
 // Message mode: a normal reply with the sticker.
 await click(join(), "Greet Mode: Message");
@@ -76,7 +77,7 @@ await click(join(), "Greet Stickers: Wumpus");
 const msg = sent.at(-1);
 check("message: POST /channels/c1/messages", msg?.slice(0, 2), ["POST", "/channels/c1/messages"]);
 check("message: the sticker as a reply, no text",
-    { ...msg?.[2], nonce: undefined }, { content: "", tts: false, sticker_ids: ["749054660769218631"], message_reference: { channel_id: "c1", message_id: "50", guild_id: "g1" } });
+    { ...msg?.[2], nonce: undefined }, { content: "", tts: false, flags: 0, sticker_ids: ["749054660769218631"], message_reference: { guild_id: "g1", channel_id: "c1", message_id: "50" } });
 
 // DMs have no guild.
 const before = sent.length;
@@ -107,5 +108,10 @@ check("clicking a picked one drops it", setting("multiGreetChoices"), ["75160637
 await click(join(), "Unholy Multi-Greet: Send Greets");
 check("multi-greet: one message with both stickers, even in Greet mode",
     [sent.at(-1)?.[1], sent.at(-1)?.[2]?.sticker_ids], ["/channels/c1/messages", ["751606379340365864", "816087792291282944"]]);
+
+// Hand-edited settings with more than three: only the first three are sent.
+stored.set("GreetStickerPicker.multiGreetChoices", JSON.stringify(["749054660769218631", "751606379340365864", "754108890559283200", "781291131828699156"]));
+await click(join(), "Unholy Multi-Greet: Send Greets");
+check("multi-greet sends at most three", sent.at(-1)?.[2]?.sticker_ids, ["749054660769218631", "751606379340365864", "754108890559283200"]);
 
 done();
