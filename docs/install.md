@@ -319,6 +319,9 @@ starting at all. Instead the scan fails, the launcher shows "Cinder could not st
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
 
+How Cinder survives Discord's updates and its own (crash fallback, self-update, rollback) is in
+`docs/updater.md`.
+
 ## The manifest
 
 `install/make_manifest.py`:
@@ -370,6 +373,10 @@ the draft and the `/dl` upload are published by hand.
    [What each system gets today](#what-each-system-gets-today) are taken; release.py reads them from
    there.
 2. **Compat**: add the Discord builds tested against this release to `install/compat.json`.
+   Add `--min-updater X.Y.Z` to the release.py runs below when installed launchers older than
+   X.Y.Z must not install this release by themselves (it changes update.json, update-request.json
+   or `--apply-update`): they only say a release is out and the user runs the installer
+   (docs/updater.md).
 3. **Dry run** (the default, no network):
 
    ```

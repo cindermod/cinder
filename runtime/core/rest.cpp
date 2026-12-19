@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include "core/rest.h"
+#include "core/http_url.h"
 #include "core/symbols.h"
 #include "core/log.h"
 void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);
@@ -369,17 +370,8 @@ void rest_install() {
 }
 
 // The path is appended to Phoenix's API base and the request carries the account's token, so only
-// plain API paths are allowed: one leading '/', not "//" (a scheme-relative URL if the base were
-// joined rather than appended), no "..", no backslash, whitespace or control characters, and
-// only URL path/query characters.
-bool path_ok(const std::string& p) {
-    if (p.size() < 2 || p.size() > 2048 || p[0] != '/' || p[1] == '/') return false;
-    if (p.find("..") != std::string::npos) return false;
-    static const char* extra = "-._~/@%?=&+,:;!*'()[]";
-    for (unsigned char c : p)
-        if (!isalnum(c) && !strchr(extra, c)) return false;
-    return true;
-}
+// plain API paths are allowed (core/http_url.h).
+bool path_ok(const std::string& p) { return api_path_ok(p); }
 
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
                  const std::string& content_type) {

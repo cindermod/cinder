@@ -1,0 +1,910 @@
+"""Cinder's own updates (launcher/updater.py): check, stage, apply, roll back.
+
+Only temp folders and a fake web: nothing is downloaded, started or written to the registry
+(set_display_version is replaced). Run with
+`python -m pytest launcher/tests` or `python launcher/tests/test_updater.py`.
+"""
+import contextlib, hashlib, io, json, os, shutil, sys, tempfile, time, zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import updater  # noqa: E402
+
+updater.set_display_version = lambda build: None   # never the real Apps & Features entry
+updater.display_version = lambda: None
+
+BASE = "https://example.test/releases/latest/download"
+TAG = "https://example.test/releases/download/v0.15.0"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def app_zip(marker=b"new", extra=None):
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Cinder.exe", b"MZ Cinder " + marker)
+        zf.writestr("_internal/base_library.zip", b"lib " + marker)
+        for n, d in (extra or {}).items():
+            zf.writestr(n, d)
+    return z.getvalue()
+
+
+class Web:
+    """A release behind BASE that redirects to TAG, like GitHub's latest/download."""
+
+    def __init__(self, version="0.15.0", discord=None, unlisted="pause", zipdata=None, **extra):
+        self.files = {"cinder-windows-x86_64.zip": zipdata or app_zip(),
+                      "vpcore-windows-x86_64.dll": b"MZ vpcore " + version.encode(),
+                      "install.ps1": b"# install.ps1 " + version.encode()}
+        roles = {"cinder-windows-x86_64.zip": ("windows", "x86_64", "app"),
+                 "vpcore-windows-x86_64.dll": ("windows", "x86_64", "runtime"),
+                 "install.ps1": ("any", "any", "script")}
+        self.manifest = {
+            "schema": 1, "name": "cinder", "version": version, "build": version + "+def",
+            "files": [{"name": n, "os": roles[n][0], "arch": roles[n][1], "role": roles[n][2], "size": len(d),
+                       "sha256": sha(d), "url": n} for n, d in self.files.items()],
+            "discord": {"windows-x86_64": {"unlisted": unlisted, "builds": {b: {"status": "ok"} for b in (discord or ["2.0.7"])}}},
+            "notes": "Fixes the crash at start.", "notes_url": "https://example.test/releases/tag/v0.15.0",
+        }
+        self.manifest.update(extra)
+        self.asked = []
+
+    def open(self, url, timeout=60):
+        self.asked.append(url)
+        if url == BASE + "/manifest.json":
+            return io.BytesIO(json.dumps(self.manifest).encode()), TAG + "/manifest.json"
+        if url.startswith(TAG + "/") and url[len(TAG) + 1:] in self.files:
+            return io.BytesIO(self.files[url[len(TAG) + 1:]]), url
+        raise OSError(f"404 {url}")
+
+
+class Home:
+    def __init__(self, version="0.14.0+abc", mode="auto", record=True):
+        self.dir = tempfile.mkdtemp()
+        self.paths = updater.Paths(self.dir)
+        os.makedirs(self.paths.app)
+        with open(os.path.join(self.paths.app, "Cinder.exe"), "wb") as f:
+            f.write(b"MZ Cinder old")
+        with open(os.path.join(self.paths.app, "version.txt"), "w") as f:
+            f.write(version)
+        self.cfg = {"updates": mode, "update_base": BASE}
+        self.record = {"version": version, "mode": "Replace"} if record else {}
+        if record:
+            updater.write_json(self.paths.record, self.record)
+        self.started = []
+
+    def start(self, exe, args=()):
+        self.started.append((exe, list(args)))
+
+    def tick(self, web, procs=None, now=None, discord="2.0.7"):
+        return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
+                            opener=web.open, procs=procs or {}, now=now)
+
+    def state(self):
+        return updater.load_state(self.paths)
+
+    def request(self, action):
+        updater.write_json(self.paths.request, {"action": action})
+
+    def read(self, *parts):
+        with open(os.path.join(self.dir, *parts), "rb") as f:
+            return f.read()
+
+
+# ---------------------------------------------------------------- pieces
+
+def test_versions():
+    assert updater.parse_version("0.15.0") == (0, 15, 0) == updater.parse_version("0.15.0+abc")
+    assert updater.parse_version("0.15") is None and updater.parse_version(None) is None
+    assert updater.parse_version("0.10.0") > updater.parse_version("0.9.9")
+
+
+def test_assets_need_all_three_with_hashes():
+    w = Web()
+    assert set(updater.assets(w.manifest)) == {"app", "runtime", "script"}
+    m = dict(w.manifest, files=[f for f in w.manifest["files"] if f["role"] != "runtime"])
+    try:
+        updater.assets(m)
+        raise AssertionError("accepted a release without a runtime")
+    except ValueError as e:
+        assert "runtime" in str(e)
+
+
+def test_supports():
+    m = Web(discord=["2.0.7"]).manifest
+    assert updater.supports(m, "2.0.7") and not updater.supports(m, "2.0.8")
+    assert updater.supports(Web(discord=[], unlisted="try").manifest, "2.0.8")
+
+
+def test_files_come_from_where_the_manifest_was_served():
+    assert updater.files_base(TAG + "/manifest.json") == TAG
+    assert updater.join(TAG, "a.zip") == TAG + "/a.zip"
+    assert updater.join(TAG, "https://other.test/x.zip") == "https://other.test/x.zip"
+
+
+def test_only_https_without_allow_local():
+    with mock.patch.dict(os.environ, {"CINDER_ALLOW_LOCAL": ""}):
+        for url in ("http://example.test/manifest.json", __file__):
+            try:
+                updater.open_url(url)
+                raise AssertionError(f"opened {url}")
+            except ValueError:
+                pass
+
+
+def test_request_is_taken_once():
+    h = Home()
+    h.request("check")
+    assert updater.take_request(h.paths) == "check" and updater.take_request(h.paths) is None
+    h.request("rm -rf")
+    assert updater.take_request(h.paths) is None and not os.path.exists(h.paths.request)
+
+
+# ---------------------------------------------------------------- check
+
+def test_no_configured_base_is_never_asked():
+    h = Home()
+    h.cfg.pop("update_base")
+    w = Web()
+    with mock.patch.object(updater, "DEFAULT_BASE", None):
+        assert h.tick(w) is None and w.asked == []
+    assert "no release location" in h.state()["error"]
+
+
+def test_the_default_base_is_used_without_a_saved_one():
+    # GUI-installer installs save no base_url; older installs saved the placeholder
+    for rec in ({}, {"base_url": "https://cinder.example/dl"}, {"base_url": "https://cinder.example/dl/"}):
+        assert updater.base_of({}, rec) == updater.DEFAULT_BASE == "https://cinder.inimi.dev/dl"
+        h = Home()
+        h.cfg.pop("update_base")
+        h.record.pop("base_url", None)
+        h.record.update(rec)
+        w = Web()
+        h.tick(w)
+        assert w.asked == [updater.DEFAULT_BASE + "/manifest.json"]
+    assert updater.base_of({"update_base": "https://mirror.test/dl/"}, {"base_url": "https://x.test"}) == "https://mirror.test/dl"
+    assert updater.base_of({}, {"base_url": "https://x.test/dl"}) == "https://x.test/dl"
+
+
+def test_up_to_date_and_never_a_downgrade():
+    for have in ("0.15.0+def", "0.16.0+x"):
+        h = Home(version=have)
+        w = Web()
+        assert h.tick(w) is None
+        st = h.state()
+        assert st["state"] == "idle" and st["latest"] == "0.15.0" and not os.path.exists(h.paths.updates)
+
+
+def test_check_waits_for_the_interval():
+    h = Home(mode="notify")
+    w = Web()
+    h.tick(w, now=1000)
+    n = len(w.asked)
+    h.tick(w, now=1000 + 60)
+    assert len(w.asked) == n                         # not asked again within CHECK_EVERY
+    h.tick(w, now=1000 + updater.CHECK_EVERY)
+    assert len(w.asked) == n + 1
+
+
+def test_a_release_that_does_not_list_this_discord_is_not_installed():
+    h = Home()
+    w = Web(discord=["2.0.9"])
+    assert h.tick(w) is None
+    st = h.state()
+    assert st["state"] == "available" and "2.0.7" in st["error"] and not os.path.exists(h.paths.updates)
+
+
+def test_an_install_by_cinder_installer_updates_too():
+    # CinderInstaller.exe writes no install.json and no app\version.txt: the version comes from its
+    # Apps & Features entry, and its own copy in app\ (the uninstaller) survives the swap.
+    h = Home(record=False)
+    os.remove(os.path.join(h.paths.app, "version.txt"))
+    with open(os.path.join(h.paths.app, "CinderInstaller.exe"), "wb") as f:
+        f.write(b"MZ installer")
+    with mock.patch.object(updater, "display_version", lambda: "0.14.0+abc"):
+        assert h.tick(Web()) == "exit"
+        assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}) == 0
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder new" and h.read("app", "CinderInstaller.exe") == b"MZ installer"
+    with mock.patch.object(updater, "display_version", lambda: "not a version"):
+        os.remove(os.path.join(h.paths.app, "version.txt"))
+        assert updater.installed_build(h.paths) is None
+
+
+def test_min_updater_too_new_only_tells():
+    h = Home()
+    assert h.tick(Web(min_updater="0.14.5")) is None
+    assert "install.ps1 -Update" in h.state()["error"]
+
+
+# ---------------------------------------------------------------- stage and hand over to the applier
+
+def test_auto_stages_and_starts_the_applier_once_discord_is_closed():
+    h = Home()
+    w = Web()
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert h.tick(w, procs=busy) is None                 # Discord with Cinder is open
+    st = h.state()
+    assert st["state"] == "staged" and st["notes"] == "Fixes the crash at start."
+    stage = h.paths.stage("0.15.0")
+    assert h.read("updates", "0.15.0", "app", "vpcore.dll") == w.files["vpcore-windows-x86_64.dll"]
+    assert h.read("updates", "0.15.0", "app", "version.txt") == b"0.15.0+def"
+    assert updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+def"
+    assert all(u.startswith(TAG) for u in w.asked[1:])   # files from the tag the manifest came from
+    assert h.started == []
+    assert h.tick(w, procs={7: r"C:\Windows\explorer.exe"}) == "exit"
+    exe, args = h.started[0]
+    assert exe == os.path.join(stage, "app", "Cinder.exe") and args[:2] == ["--apply-update", "0.15.0"]
+    assert "--restart" not in args
+
+
+def test_another_launcher_running_from_app_holds_the_update():
+    h = Home()
+    w = Web()
+    h.tick(w, procs={9: os.path.join(h.paths.app, "Cinder.exe")})
+    assert h.state()["state"] == "staged" and h.started == []
+
+
+def test_notify_mode_waits_for_the_user():
+    h = Home(mode="notify")
+    w = Web()
+    assert h.tick(w) is None
+    assert h.state()["state"] == "available" and not os.path.exists(h.paths.updates)
+    h.request("install")
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert h.tick(w, procs=busy) is None and h.state()["state"] == "staged"
+    assert h.tick(w) == "exit"                           # later, once Discord is closed
+
+
+def test_restart_request_starts_discord_after_the_update():
+    h = Home(mode="notify")
+    w = Web()
+    h.request("restart")
+    assert h.tick(w) == "exit"
+    assert "--restart" in h.started[0][1]
+
+
+def test_off_mode_does_nothing_unless_asked():
+    h = Home(mode="off")
+    w = Web()
+    assert h.tick(w) is None and w.asked == []
+    h.request("check")
+    h.tick(w)
+    assert h.state()["state"] == "available" and not os.path.exists(h.paths.updates)
+
+
+def test_a_bad_download_is_not_staged():
+    h = Home()
+    w = Web()
+    good = w.files["vpcore-windows-x86_64.dll"]
+    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(good)          # same size, other bytes
+    assert h.tick(w) is None
+    st = h.state()
+    assert st["state"] == "failed" and "SHA-256" in st["error"]
+    assert updater.staged(h.paths, "0.15.0") is None
+    left = [f for _, _, fs in os.walk(h.paths.updates) for f in fs if f.endswith(".part") or f.startswith("vpcore")]
+    assert left == []
+
+
+def test_a_zip_reaching_outside_its_folder_is_refused():
+    h = Home()
+    w = Web(zipdata=app_zip(extra={"../../evil.txt": b"x"}))
+    h.tick(w)
+    assert h.state()["state"] == "failed" and not os.path.exists(os.path.join(h.dir, "evil.txt"))
+
+
+# ---------------------------------------------------------------- apply and roll back
+
+def _staged_home():
+    h = Home()
+    w = Web()
+    h.tick(w, procs={42: os.path.join(h.paths.builds, "x", "Discord.exe")})
+    assert h.state()["state"] == "staged"
+    with open(h.paths.script, "w") as f:
+        f.write("# install.ps1 old")
+    return h, w
+
+
+def test_apply_swaps_patches_and_keeps_the_previous_release():
+    h, w = _staged_home()
+    runs = []
+    rc = updater.apply_update(h.paths, "0.15.0", run=lambda cmd: runs.append(cmd) or 0, start=h.start, procs={})
+    assert rc == 0
+    assert runs == [[os.path.join(h.paths.app, "Cinder.exe"), "--build-only"]]
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder new" and h.read("app.prev", "Cinder.exe") == b"MZ Cinder old"
+    assert updater.read_json(h.paths.record)["version"] == "0.15.0+def"
+    assert h.read("install.ps1") == b"# install.ps1 0.15.0"
+    st = h.state()
+    assert st["last"]["result"] == "ok" and st["current"] == "0.15.0+def" and st["confirm"]
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+    assert not os.path.exists(h.paths.stage("0.15.0"))
+    assert updater.confirmed(h.paths) and not os.path.exists(h.paths.prev)
+    assert not updater.confirmed(h.paths)
+
+
+def test_apply_rolls_back_when_the_new_release_cannot_patch_discord():
+    h, w = _staged_home()
+    rc = updater.apply_update(h.paths, "0.15.0", run=lambda cmd: updater.EXIT_REPORTED, start=h.start, procs={},
+                              discord_build="2.0.7")
+    assert rc == 1
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and not os.path.exists(h.paths.prev)
+    assert updater.read_json(h.paths.record)["version"] == "0.14.0+abc"
+    assert h.read("install.ps1") == b"# install.ps1 old"
+    st = h.state()
+    assert st["last"]["result"] == "rolled-back" and st["current"] == "0.14.0+abc"
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]   # the old watcher again
+    w.asked.clear()
+    assert h.tick(w, now=10 ** 10) is None                # the same release is not tried again
+    assert "rolled back" in h.state()["error"] and h.started[-1][1] == ["--watch"]
+    assert h.tick(Web(discord=["2.0.7", "2.0.8"]), now=2 * 10 ** 10, discord="2.0.8") == "exit"   # a new Discord build: offered again
+    assert h.state()["state"] == "staged"
+
+
+def test_apply_waits_when_discord_was_opened_meanwhile():
+    h, w = _staged_home()
+    runs = []
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: runs.append(c) or 0, start=h.start, procs=busy) == 1
+    assert runs == [] and h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    assert h.state()["state"] == "staged" and h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+
+
+def test_apply_with_restart_starts_discord():
+    h, w = _staged_home()
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, restart=True)
+    assert h.started[-1] == (os.path.join(h.paths.app, "Cinder.exe"), [])
+
+
+def test_apply_refuses_an_incomplete_stage():
+    h, w = _staged_home()
+    os.remove(os.path.join(h.paths.stage("0.15.0"), "staged.json"))
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}) == 1
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_a_transient_patch_failure_is_tried_again_later_then_given_up():
+    h, w = _staged_home()
+    for i in range(updater.APPLY_TRIES):
+        h.started.clear()
+        assert h.tick(w, now=time.time() + (i + 1) * 10 ** 5) == "exit"   # hand-off (counts a try)
+        rc = updater.apply_update(h.paths, "0.15.0", run=lambda cmd: 1, start=h.start, procs={}, discord_build="2.0.7")
+        assert rc == 1 and h.read("app", "Cinder.exe") == b"MZ Cinder old"
+        st = h.state()
+        if i < updater.APPLY_TRIES - 1:
+            assert st["state"] == "staged" and st["last"]["result"] == "retry" and os.path.isdir(h.paths.stage("0.15.0"))
+            assert h.tick(w, now=time.time() + 60) is None                # not before RETRY_EVERY
+    st = h.state()
+    assert st["last"]["result"] == "rolled-back" and not os.path.exists(h.paths.stage("0.15.0"))
+
+
+def test_a_patch_that_cannot_run_still_leaves_app_and_a_watcher():
+    h, w = _staged_home()
+
+    def boom(cmd):
+        raise OSError("cannot start")
+    assert updater.apply_update(h.paths, "0.15.0", run=boom, start=h.start, procs={}) == 1
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+
+
+def test_rollback_never_leaves_app_missing():
+    h, w = _staged_home()
+    real = updater._rename
+
+    def flaky(src, dst, tries=20):
+        if src == h.paths.prev:
+            raise OSError("in use")
+        return real(src, dst, 1)
+    updater.swap_in(h.paths, "0.15.0")
+    with mock.patch.object(updater, "_rename", flaky):
+        assert updater.roll_back(h.paths) is False
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder new"            # the new one came back, not nothing
+
+
+def test_a_rollback_that_could_not_finish_is_finished_later():
+    h, w = _staged_home()
+    real = updater._rename
+
+    def flaky(src, dst, tries=20):
+        if src == h.paths.prev:
+            raise OSError("in use")
+        return real(src, dst, 1)
+    with mock.patch.object(updater, "_rename", flaky):
+        updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
+    assert h.state()["state"] == "rollback-pending" and os.path.isdir(h.paths.app)
+    h.started.clear()
+    assert h.tick(w) == "exit"                                        # the staged copy finishes it
+    exe, args = h.started[0]
+    assert exe == os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe") and "--roll-back" in args
+    h.started.clear()
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.state()["state"] == "staged"
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+
+
+def test_an_applier_that_was_killed_is_rolled_back():
+    h, w = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
+    updater.save_state(h.paths, st)                                    # and nobody holds update.lock
+    assert h.tick(w) == "exit" and "--roll-back" in h.started[-1][1]
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_lock_held_sees_another_holder():
+    h = Home()
+    assert not updater.lock_held(h.paths.lock)
+    with updater.file_lock(h.paths.lock):
+        import subprocess
+        code = f"import sys; sys.path.insert(0, {os.path.dirname(updater.__file__)!r}); import updater; print(updater.lock_held({h.paths.lock!r}))"
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "True", (r.stdout, r.stderr[-300:])
+    assert not updater.lock_held(h.paths.lock)
+
+
+def test_an_applier_that_dies_at_once_keeps_the_watcher():
+    h, w = _staged_home()
+
+    class Dead:
+        def poll(self):
+            return 1
+    t = 10 ** 9
+    for _ in range(updater.APPLY_TRIES):
+        assert updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: Dead(), my_pid=1,
+                            opener=w.open, procs={}, now=t, handoff_wait=0.01) is None
+        t += updater.RETRY_EVERY + 1                                  # each try waits RETRY_EVERY
+    assert updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: Dead(), my_pid=1,
+                        opener=w.open, procs={}, now=t, handoff_wait=0.01) is None
+    st = h.state()
+    assert st["last"]["result"] == "not-installed" and "tries" in st["error"]   # never in: no "could not patch"
+
+
+def test_restart_with_a_staged_release_does_not_wait_for_the_network():
+    h = Home(mode="notify")
+    w = Web()
+    h.request("install")
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert h.tick(w, procs=busy) is None and h.state()["state"] == "staged"
+
+    class Down:
+        asked = []
+
+        def open(self, url, timeout=60):
+            self.asked.append(url)
+            raise OSError("network down")
+    h.request("restart")
+    assert h.tick(Down()) == "exit" and Down.asked == []
+    assert "--restart" in h.started[0][1]
+
+
+def test_a_failed_check_keeps_a_downloaded_release_ready():
+    h = Home()
+    w = Web()
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    h.tick(w, procs=busy)
+    h.request("check")
+
+    class Down:
+        def open(self, url, timeout=60):
+            raise OSError("network down")
+    assert h.tick(Down(), procs=busy) is None
+    st = h.state()
+    assert st["state"] == "staged" and "network down" in st["error"]
+
+
+def test_notify_keeps_a_wanted_release_through_a_failed_check():
+    h = Home(mode="notify")
+    w = Web()
+    busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    h.request("install")
+    h.tick(w, procs=busy)
+    assert h.state()["state"] == "staged" and h.state()["wanted"]
+    h.request("check")
+
+    class Down:
+        def open(self, url, timeout=60):
+            raise OSError("network down")
+    h.tick(Down(), procs=busy)
+    assert h.state()["wanted"] and h.state()["state"] == "staged"
+    assert h.tick(Down(), now=10 ** 10) == "exit"                     # Discord closed: it goes in
+
+
+def test_notify_keeps_a_wanted_release_through_a_retry_window():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(mode="notify", wanted=True)
+    updater.save_state(h.paths, st)
+    h.cfg["updates"] = "notify"
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
+    assert h.state()["wanted"] and h.state()["last"]["result"] == "retry"
+    h.request("check")
+    assert h.tick(w, now=time.time() + 60) is None                    # inside the retry window
+    assert h.state()["wanted"]
+    assert h.tick(w, now=time.time() + updater.RETRY_EVERY + 60) == "exit"
+
+
+def test_a_paused_build_takes_a_release_that_supports_it_in_notify_mode():
+    h = Home(mode="notify")
+    h.cfg["paused"] = "2.0.7"
+    assert h.tick(Web()) == "exit"                                   # no runtime to ask with: it goes in
+
+
+def test_a_failing_rollback_hand_off_backs_off():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(state="rollback-pending", applying={"version": "0.15.0", "swapped": True})
+    updater.save_state(h.paths, st)
+    assert h.tick(w, now=1000) == "exit"
+    assert h.tick(w, now=1010) is None                                # not again at once
+    assert h.tick(w, now=1100) == "exit"
+    assert h.tick(w, now=1200) == "exit"
+    assert h.tick(w, now=1300) is None                                # then only every RETRY_EVERY
+
+
+def test_a_stale_restart_flag_is_dropped():
+    h = Home(version="0.15.0+def")
+    st = h.state()
+    st.update(restart=True, wanted=True)
+    updater.save_state(h.paths, st)
+    h.tick(Web(), now=10 ** 9)                                         # nothing newer
+    assert "restart" not in h.state() and "wanted" not in h.state()
+
+
+def test_a_paused_build_is_unpaused_by_a_release_that_supports_it():
+    h, w = _staged_home()
+    updater.write_json(h.paths.config, {"paused": "phoenix-2.0.7", "source": "x"})
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={})
+    assert updater.read_json(h.paths.config) == {"source": "x"}
+
+
+def test_updates_default_to_notify_until_releases_are_signed():
+    assert updater.mode_of({}) == "notify" and updater.mode_of({"updates": "bogus"}) == "notify"
+
+
+def test_a_redirect_chain_keeps_the_url_that_names_the_manifest():
+    chain = [BASE + "/manifest.json", TAG + "/manifest.json",
+             "https://release-assets.githubusercontent.com/github-production-release-asset/1234/abcd?sp=r&sig=x"]
+    assert updater.named_url(chain) == TAG + "/manifest.json"
+    assert updater.files_base(updater.named_url(chain)) == TAG
+    h = updater._HttpsOnly(chain[0])
+    import urllib.request
+    req = urllib.request.Request(chain[0])
+    for u in chain[1:]:
+        h.redirect_request(req, None, 302, "Found", {}, u)
+    assert h.chain == chain
+    try:
+        h.redirect_request(req, None, 302, "Found", {}, "http://evil.test/manifest.json")
+        assert False
+    except updater.urllib.error.URLError:
+        pass
+
+
+def test_a_download_longer_than_the_manifest_says_stops():
+    h = Home()
+    data = b"x" * (3 << 20)
+
+    def opener(url, timeout=60):
+        return io.BytesIO(data), url
+    try:
+        updater.download("https://x.test/f", os.path.join(h.dir, "f"), 1 << 20, sha(data), opener)
+        assert False
+    except ValueError as e:
+        assert "more than" in str(e)
+    assert not os.path.exists(os.path.join(h.dir, "f.part"))
+
+
+def test_stale_stages_are_cleaned_at_watcher_start():
+    h, w = _staged_home()
+    os.makedirs(h.paths.stage("0.9.0"))
+    updater.clean_stages(h.paths)
+    assert os.listdir(h.paths.updates) == ["0.15.0"]
+
+
+# ---------------------------------------------------------------- re-review (B1, M2-M5, L)
+
+def _pending(h):
+    """A failed install whose rollback could not finish: the new release in app\\, app.prev kept."""
+    real = updater._rename
+
+    def flaky(src, dst, tries=20):
+        if src == h.paths.prev:
+            raise OSError("in use")
+        return real(src, dst, 1)
+    with mock.patch.object(updater, "_rename", flaky):
+        updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
+    assert h.state()["state"] == "rollback-pending"
+
+
+def test_a_pending_rollback_is_not_dropped_by_a_check():
+    h, w = _staged_home()
+    _pending(h)
+    st = h.state()
+    st.update(rollback_after=10 ** 10)                                # backing off
+    updater.save_state(h.paths, st)
+    h.request("check")
+    assert h.tick(w, now=10 ** 9) is None
+    assert h.state()["state"] == "rollback-pending" and os.path.isdir(h.paths.prev)
+    assert not os.path.exists(h.paths.request)                      # no busy wake-ups meanwhile
+    assert updater.check(h.paths, h.cfg, h.record, "2.0.7", w.open)[0]["state"] == "rollback-pending"
+
+
+def test_no_install_over_a_pending_rollback():
+    h, w = _staged_home()
+    _pending(h)
+    runs = []
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: runs.append(c) or 0, start=h.start, procs={}) == 1
+    assert runs == [] and h.read("app.prev", "Cinder.exe") == b"MZ Cinder old"   # the way back kept
+
+
+def test_a_killed_applier_is_not_dropped_by_a_check():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "swapped": True}, rollback_after=10 ** 10)
+    updater.save_state(h.paths, st)
+    h.request("check")
+    h.tick(w, now=10 ** 9)
+    assert h.state()["state"] == "applying"
+
+
+def test_the_patch_runs_unpaused_and_a_rollback_pauses_again():
+    h, w = _staged_home()
+    updater.write_json(h.paths.config, {"paused": "phoenix-2.0.7", "source": "x"})
+    seen = []
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: seen.append(updater.read_json(h.paths.config)) or 1,
+                         start=h.start, procs={})
+    assert seen == [{"source": "x"}]                                 # --build-only patches, not "paused"
+    assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7", "source": "x"}
+
+
+def test_a_killed_applier_pauses_again():
+    h, w = _staged_home()
+    updater.write_json(h.paths.config, {"paused": "phoenix-2.0.7"})
+
+    def killed(cmd):
+        raise SystemExit("killed")                                    # the applier dies during the patch
+    try:
+        updater.apply_update(h.paths, "0.15.0", run=killed, start=h.start, procs={})
+    except SystemExit:
+        pass
+    assert h.state()["state"] == "applying" and "paused" not in updater.read_json(h.paths.config)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7"}
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_an_install_deferred_for_discord_waits_no_retry_window():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(attempts={"version": "0.15.0", "count": 1}, retry_after=10 ** 10)
+    updater.save_state(h.paths, st)
+    discord = {7: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs=discord) == 1
+    assert "retry_after" not in h.state() and h.state()["attempts"]["count"] == 0
+
+
+def test_a_dirty_build_id_is_a_version():
+    assert updater.parse_version("0.3.1+1a2b3c4-dirty") == (0, 3, 1)
+
+
+def test_off_mode_drops_a_restart_and_answers_only_check():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(restart=True, wanted=True)
+    updater.save_state(h.paths, st)
+    h.cfg["updates"] = "off"
+    h.request("restart")
+    assert h.tick(w, now=10 ** 9) is None and h.started == []
+    assert "restart" not in h.state() and "wanted" not in h.state()
+
+
+def test_a_restart_without_a_stage_is_dropped():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(restart=True)
+    updater.save_state(h.paths, st)
+    shutil.rmtree(h.paths.stage("0.15.0"))
+    h.tick(w, procs={42: os.path.join(h.paths.builds, "x", "Discord.exe")}, now=10 ** 9)
+    assert "restart" not in h.state()
+
+
+def test_a_rollback_done_but_not_recorded_is_recorded():
+    """Killed after the old release was back in app\\ and before update.json said so: no app.prev,
+    so roll_back cannot run again; app\\ holding applying.from means it is done."""
+    h, w = _staged_home()
+    applying = {"version": "0.15.0", "from": "0.14.0+abc", "swapped": True}
+    st = h.state()
+    st.update(state="applying", applying=dict(applying))
+    updater.save_state(h.paths, st)
+    assert not os.path.exists(h.paths.prev)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    st = h.state()
+    assert st["state"] == "staged" and "applying" not in st and st["last"]["result"] == "retry"
+    st.update(state="applying", applying=dict(applying))             # the same, found by the watcher
+    st.pop("retry_after")
+    updater.save_state(h.paths, st)
+    h.started.clear()
+    h.tick(w, now=10 ** 9)
+    assert h.state()["state"] != "applying" and not any("--roll-back" in a for e, a in h.started)
+
+
+def test_a_swap_not_yet_recorded_is_rolled_back():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": False})
+    updater.save_state(h.paths, st)
+    updater.swap_in(h.paths, "0.15.0")                               # killed before "swapped" was saved
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.state()["state"] == "staged"
+
+
+def test_a_pending_rollback_without_its_stage_stays_pending():
+    h, w = _staged_home()
+    _pending(h)
+    shutil.rmtree(h.paths.stage("0.15.0"))
+    h.started.clear()
+    asked = len(w.asked)
+    h.tick(w, now=10 ** 9)
+    st = h.state()
+    assert st["state"] == "rollback-pending" and "installer" in st["error"] and os.path.isdir(h.paths.prev)
+    assert h.started == [] and len(w.asked) == asked                 # no hand-off, no check
+
+
+def test_an_applying_install_without_its_stage_becomes_rollback_pending():
+    h, w = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")                               # killed mid-patch
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
+    updater.save_state(h.paths, st)
+    shutil.rmtree(h.paths.stage("0.15.0"))
+    h.tick(w, now=10 ** 9)
+    st = h.state()
+    assert st["state"] == "rollback-pending" and "installer" in st["error"] and os.path.isdir(h.paths.prev)
+
+
+def test_a_restart_whose_copy_dies_starts_discord_and_waits():
+    h, w = _staged_home()
+
+    class Dead:
+        def poll(self):
+            return 1
+    started = []
+    st = h.state()
+    st["restart"] = True
+    updater.save_state(h.paths, st)
+    tick = lambda now: updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: started.append((e, a)) or Dead(),
+                                    my_pid=1, opener=w.open, procs={}, now=now, handoff_wait=0.01)
+    tick(10 ** 9)
+    assert started[-1] == (os.path.join(h.paths.app, "Cinder.exe"), []) and "restart" not in h.state()
+    n = len(started)
+    for t in (5, 10, 15, 20):
+        tick(10 ** 9 + t)
+    assert len(started) == n and h.state()["state"] == "staged"      # not retried, not given up, in seconds
+
+
+def test_no_applier_turns_a_pending_rollback_into_failed():
+    h, w = _staged_home()
+    _pending(h)
+    updater.apply_update(h.paths, "0.16.0", run=lambda c: 0, start=h.start, procs={})
+    assert h.state()["state"] == "rollback-pending"
+
+
+def test_odd_versions_are_refused():
+    for bad in ("0.15.0+..", "0.15.0-.", "0.15.0+a.", " 0.15.0x"):
+        assert updater.parse_version(bad) is None, bad
+    assert updater.parse_version("0.15.0+a.b-dirty") == (0, 15, 0)
+    h = Home()
+    w = Web(version=" 0.15.0")
+    h.tick(w, now=10 ** 9)
+    assert h.state()["state"] == "failed" and "version" in h.state()["error"]
+
+
+def test_a_version_that_is_a_path_is_refused():
+    h = Home()
+    for bad in ("0.15.0+/../../..", "../x", "0.15.0+a\\..\\..", "", None, "0.15"):
+        assert updater.parse_version(bad) is None
+        try:
+            h.paths.stage(bad)
+            assert False, bad
+        except ValueError:
+            pass
+    assert updater.parse_version("0.15.0+abc.1") == (0, 15, 0)
+    assert updater.staged(h.paths, "0.15.0+/../../..") is None
+
+
+def test_confirm_holds_the_state_lock_and_only_confirms_its_own_install():
+    h, w = _staged_home()
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={})
+    inside, reads = [], []
+    real_lock, real_load = updater.file_lock, updater.load_state
+
+    @contextlib.contextmanager
+    def spy(path, timeout=10):
+        with real_lock(path, timeout):
+            inside.append(path)
+            try:
+                yield
+            finally:
+                inside.remove(path)
+
+    def load(paths):
+        reads.append(h.paths.state + ".lock" in inside)
+        return real_load(paths)
+    with mock.patch.object(updater, "file_lock", spy), mock.patch.object(updater, "load_state", load):
+        assert updater.confirmed(h.paths)
+    assert reads and all(reads)                                       # read and written under one lock
+
+
+def test_a_stale_confirm_does_not_delete_the_way_back():
+    h, w = _staged_home()
+    _pending(h)
+    st = h.state()
+    st["confirm"] = True                                             # left by an older install
+    updater.save_state(h.paths, st)
+    assert not updater.confirmed(h.paths) and os.path.isdir(h.paths.prev)
+
+
+def test_a_failed_hand_off_waits_and_a_given_up_restart_starts_discord():
+    h, w = _staged_home()
+
+    class Dead:
+        def poll(self):
+            return 1
+    started = []
+    st = h.state()
+    st["restart"] = True
+    updater.save_state(h.paths, st)
+    tick = lambda now: updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=lambda e, a: started.append((e, a)) or Dead(),
+                                    my_pid=1, opener=w.open, procs={}, now=now, handoff_wait=0.01)
+    tick(10 ** 9)
+    assert "restart" not in h.state()                                 # dropped; Discord started again
+    assert tick(10 ** 9 + 60) is None and len(started) == 2           # not again within RETRY_EVERY
+    for i in range(1, updater.APPLY_TRIES + 1):
+        st = h.state()
+        st["restart"] = True
+        updater.save_state(h.paths, st)
+        tick(10 ** 9 + i * (updater.RETRY_EVERY + 1))
+    assert started[-1] == (os.path.join(h.paths.app, "Cinder.exe"), [])   # Discord started again
+
+
+def test_a_failed_recover_still_starts_a_watcher():
+    h, w = _staged_home()
+
+    calls = []
+
+    def boom(paths):
+        calls.append(1)
+        if len(calls) > 1:                                            # the final recover, app\\ gone
+            raise OSError("locked")
+
+    def gone(cmd):
+        shutil.rmtree(h.paths.app)
+        raise OSError("no")
+    with mock.patch.object(updater, "recover", boom), mock.patch.object(updater, "roll_back", lambda p: False):
+        updater.apply_update(h.paths, "0.15.0", run=gone, start=h.start, procs={})
+    assert h.started[-1][1] == ["--watch"] and os.path.isdir(h.paths.app)
+
+
+def test_an_interrupted_swap_is_recovered():
+    h = Home()
+    os.rename(h.paths.app, h.paths.prev)
+    assert updater.recover(h.paths) and h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    assert not updater.recover(h.paths)
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"PASS {name}")
+            except Exception as e:   # noqa: BLE001
+                import traceback
+                fails += 1
+                print(f"FAIL {name}: {e!r}")
+                traceback.print_exc()
+    print(f"{'FAILED' if fails else 'ok'}: {fails} failed")
+    sys.exit(1 if fails else 0)
