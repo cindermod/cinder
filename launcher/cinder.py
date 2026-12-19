@@ -917,8 +917,8 @@ def _read_lnk(path):
           "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
           "@{target = $s.TargetPath; args = $s.Arguments; icon = $s.IconLocation} | ConvertTo-Json -Compress")
     try:
-        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), capture_output=True,
-                           encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
+        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
         if r.returncode != 0:
             return None
         info = json.loads(r.stdout or "null")
