@@ -11,6 +11,11 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
+// From a DM row's render (ui/dm_row.cpp): the slot "dm-top:<channel id>" above the row.
+void ui_inject_dm(void* sret, uint64_t channel_id);
+// The height (px) the slot "dm-top:<channel id>" takes: 0 when it is empty, -1 when its height is not
+// fixed (the DM list declares row heights, so ui/dm_row.cpp draws only fixed-height slots there).
+float ui_inject_dm_height(uint64_t channel_id);
 // The plugin element site Phoenix is building on this thread ("typing", "account_panel", ...), or
 // nullptr outside them.
 const char* ui_inject_current_site();
