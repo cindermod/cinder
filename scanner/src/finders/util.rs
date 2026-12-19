@@ -46,6 +46,8 @@ type MemoCell = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
 pub struct Scan<'a> {
     pub img: &'a Elf,
     memo: Mutex<HashMap<String, MemoCell>>,
+    /// `note`s: errors for something a finder went on without.
+    notes: Mutex<Vec<(String, String)>>,
 }
 
 thread_local! {
@@ -55,7 +57,20 @@ thread_local! {
 
 impl<'a> Scan<'a> {
     pub fn new(img: &'a Elf) -> Scan<'a> {
-        Scan { img, memo: Mutex::new(HashMap::new()) }
+        Scan { img, memo: Mutex::new(HashMap::new()), notes: Mutex::new(Vec::new()) }
+    }
+
+    /// Lists an error (`--errors`: [name, why]) for something a finder left out and went on
+    /// without, which its own result cannot say.
+    pub fn note(&self, name: &str, why: &str) {
+        self.notes.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), why.to_string()));
+    }
+
+    /// The notes, sorted: they come from the threads in any order, and the list must not depend on it.
+    pub fn notes(&self) -> Vec<(String, String)> {
+        let mut v = self.notes.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        v.sort();
+        v
     }
 
     /// The value (or the miss) `f` computes, once per scan and key. Like phxpatch's group finders

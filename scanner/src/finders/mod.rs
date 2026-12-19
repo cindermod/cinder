@@ -136,6 +136,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
 pub struct Found {
     pub symbols: Vec<(String, u64, String)>, // name, rva, head
     pub fields: Fields,
+    /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
     /// Per finder (symbol name, or "fields #k"): (start, seconds) from the start of the scan.
     pub times: Vec<(String, f64, f64)>,
@@ -342,6 +343,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
             Err(m) => found.errors.push(("fields".into(), m.msg().to_string())),
         }
     }
+    found.errors.extend(s.notes());
     found
 }
 
