@@ -6,8 +6,9 @@
  * Cinder port of Vencord's CustomIdle (Devs.newwares), partial. Vencord patches Discord's idle
  * timer: a timeout of its own (0 never goes idle), and on coming back, a notice to go online.
  * Phoenix's idle timer is native: native.cpp puts this plugin's timeout into Phoenix's idle timer
- * instead of its fixed 10 minutes, leaving the AFK timeout (push notifications to mobile) as it
- * was, as Vencord does. With 0 Phoenix never goes idle by the
+ * instead of its fixed 10 minutes. Phoenix makes idle imply AFK, so a timeout shorter than the AFK
+ * timeout also starts push notifications to mobile at the idle time; a longer one leaves the AFK
+ * timeout as it was. With 0 Phoenix never goes idle by the
  * timer, and should it go idle by itself anyway, the presence update it sends (status "idle" with
  * `since`/`afk` set, which a status you picked never has) goes out with the status you picked
  * instead (online), as if you had not left. A status you picked yourself (idle, do not disturb,

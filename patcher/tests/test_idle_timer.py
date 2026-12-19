@@ -3,7 +3,8 @@
 On code made up here: the idle timer future it looks for from the presence update's spawn (the 10
 minutes stored into the future inline, or by a spawn helper that gets them in rdx; the copy into
 the box; the dyn vtable {drop, size, 8, poll}), the field offset it works out, the checks on the
-poll (calls threshold(), reads the field) and what it refuses. On the Discord builds, when they are
+poll (calls threshold(), loads the field through self and compares the elapsed time with it)
+and what it refuses. On the Discord builds, when they are
 on this machine (_ref/phoenix-2.0.<build>, the installed 101989, or PHX_EXE_<build>): that it finds
 the poll and offset read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_idle_timer.py`.
@@ -47,17 +48,21 @@ def helper_update(at=UPDATE):
     return bytes(code + rel(at + len(code), HELPER) + b"\xc3")
 
 
-def helper(at=HELPER, vt=VT2):
-    """mov qword ptr [rbp - 0x28], rdx; copy 0x118 from rbp - 0x48; spawn: the field at 0x20."""
-    code = bytearray(bytes.fromhex("55" "488955d8"))
+def helper(at=HELPER, vt=VT2, pre=b""):
+    """(pre); mov qword ptr [rbp - 0x28], rdx; copy 0x118 from rbp - 0x48; spawn: the field at 0x20."""
+    code = bytearray(b"\x55" + pre + bytes.fromhex("488955d8"))
     return bytes(spawn_tail(at, code, 0x118, vt) + b"\xc3")
 
 
-def poll(field=bytes.fromhex("488b01"), calls_thr=True):
-    """push rbp; mov rax, qword ptr [rcx (+ off)]; call threshold(); ret."""
-    code = bytearray(b"\x55" + field)
+def poll(field=bytes.fromhex("4c8b21"), calls_thr=True, compare=True, entry=b""):
+    """push rbp; (entry); mov r12, qword ptr [rcx (+ off)]; call threshold(); mov rdx, rax;
+    cmp rdx, r12; adc bl, 1 (state 1 idle, 2 active); ret."""
+    code = bytearray(b"\x55" + entry + field)
     if calls_thr:
         code += rel(POLL + len(code), THR)
+    code += bytes.fromhex("4889c2")
+    if compare:
+        code += bytes.fromhex("4c39e2" "80d301")
     return bytes(code + b"\xc3")
 
 
@@ -118,7 +123,7 @@ def _inline(over=None):
 
 
 def _helper(over=None):
-    funcs = {THR: THRESHOLD, UPDATE: helper_update(), HELPER: helper(), POLL: poll(bytes.fromhex("488b4120")),
+    funcs = {THR: THRESHOLD, UPDATE: helper_update(), HELPER: helper(), POLL: poll(bytes.fromhex("4c8b6120")),
              MEMCPY: b"\xc3", SPAWN: b"\xc3"}
     funcs.update(over or {})
     return funcs, {VT2: 0x118}, {VT2: [_lea_r9(funcs, HELPER)]}
@@ -134,7 +139,11 @@ def test_found_in_helper():
 
 def test_poll_refusals():
     assert "does not call threshold" in _refused(*_inline({POLL: poll(calls_thr=False)}))
-    assert "never reads the field" in _refused(*_helper({POLL: poll(bytes.fromhex("488b4128"))}))   # +0x28, not +0x20
+    assert "never reads the field" in _refused(*_helper({POLL: poll(bytes.fromhex("4c8b6128"))}))   # +0x28, not +0x20
+    # read through another pointer than self (mov rcx, rdx first)
+    assert "through self" in _refused(*_inline({POLL: poll(entry=bytes.fromhex("4889d1"))}))
+    # read but never compared with the elapsed time
+    assert "never compares" in _refused(*_inline({POLL: poll(compare=False)}))
 
 
 def test_spawn_refusals():
@@ -147,6 +156,11 @@ def test_spawn_refusals():
     assert "one timer future" in _refused(funcs, vts, refs, presence=(THR, UPDATE, OTHER))   # two futures hold 10 min
     funcs, vts, refs = _inline({UPDATE: inline_update()[:1] + b"\xc3"})
     assert "one timer future, found []" in _refused(funcs, vts, refs)                # no spawn
+    # a spawn helper that stores rdx after changing it (xor edx, edx): not its argument
+    funcs, vts, refs = _helper({HELPER: helper(pre=b"\x31\xd2")})
+    assert "one timer future, found []" in _refused(funcs, vts, refs)
+    funcs, vts, refs = _helper({HELPER: helper(pre=b"\x31\xc0")})                  # xor eax, eax: rdx kept
+    assert _find(funcs, vts, refs) == {"poll": POLL, "off": 0x20}
     funcs, vts, refs = _inline()
     funcs[THR] = THRESHOLD.replace(bytes.fromhex("480f42c1"), bytes.fromhex("480f43c1"))   # cmovae: not threshold()
     assert "threshold" in _refused(funcs, vts, refs)

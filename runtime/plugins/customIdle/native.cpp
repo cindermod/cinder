@@ -1,24 +1,26 @@
 // CustomIdle: the time before Discord goes idle comes from the plugin's idleTimeout (minutes, 0 =
-// never), as Vencord swaps Discord's 10 minutes (`Date.now() - lastActive > 6e5`) for its setting
-// and leaves the AFK timeout alone.
+// never), as Vencord swaps Discord's 10 minutes (`Date.now() - lastActive > 6e5`) for its setting.
 //
 // Phoenix: libdiscord's presence update (client ops/presence.rs) spawns an idle timer future that
 // holds the idle timeout in milliseconds, a fixed 10 minutes (600000). Each time the future is
 // polled it reads that field, compares the time since the last input with it (state idle or
 // active, behind status "idle") and sleeps until the earlier of the idle deadline and the AFK one
-// (threshold(): the AFK timeout, capped at 10 minutes, which also decides when push notifications
-// go to mobile; left alone here). The patcher (phxpatch._idle_timer) finds the future's poll
-// (idle_timer_poll: 0xb37be20 on 2.0.101321, 0xc484720 on 2.0.101652, 0xc4f03e0 on 2.0.101989)
-// and the field's offset in it (field idle_timer_ms: 0, 0, 0x20) from the spawn, and fails closed
-// unless every spawn of that future agrees. Before each poll, while the plugin is on, the field
-// gets the plugin's timeout, so the comparison and the sleep of that same poll use it; a changed
-// setting takes effect at the timer's next wake (at most the old timeout). Off again, the field
-// gets Phoenix's own value back. Timeout 0 writes 2^40 ms (~35 years): never, without wrapping
-// the deadline arithmetic.
+// (threshold(): the AFK timeout, capped at 10 minutes; not hooked here). Phoenix makes idle imply
+// AFK, so a timeout shorter than the AFK timeout also starts push notifications to mobile at the
+// idle time; a longer one leaves the AFK timeout as it was. The patcher (phxpatch._idle_timer)
+// finds the future's poll (idle_timer_poll: 0xb37be20 on 2.0.101321, 0xc484720 on 2.0.101652,
+// 0xc4f03e0 on 2.0.101989) and the field's offset in it (field idle_timer_ms: 0, 0, 0x20) from the
+// spawn, and fails closed unless every spawn of that future agrees and the poll compares the
+// elapsed time with that field. Before each poll, while the plugin is on, the field gets the
+// plugin's timeout, so the comparison and the sleep of that same poll use it; a changed setting
+// takes effect at the timer's next wake (at most the old timeout). Off again, each timer gets back
+// the value Phoenix gave it (kept per timer). Timeout 0 writes 2^40 ms (~35 years): never, without
+// wrapping the deadline arithmetic.
 #include <windows.h>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -36,8 +38,18 @@ constexpr uint64_t kNever = 1ull << 40;
 
 std::atomic<unsigned> g_gen{~0u};
 std::atomic<int64_t> g_ms{-1};
-std::atomic<uint64_t> g_written{0};   // the value last written into a timer (0: none yet)
-std::atomic<uint64_t> g_orig{0};      // Phoenix's own value, as last seen in a timer
+// The timers this plugin has written to, by address: Phoenix's own value and the one written last.
+// An entry goes when the plugin is turned off; a timer that ended stays until its entry is needed:
+// a new timer takes a free entry, else the one polled longest ago (an ended timer is never polled
+// again, so a live one is not dropped while fewer than kTimers are alive).
+struct Timer {
+    uint8_t* self;
+    uint64_t orig, written, polled;
+};
+constexpr int kTimers = 16;
+std::mutex g_mu;
+Timer g_timers[kTimers] = {};
+uint64_t g_polls = 0;
 
 // The plugin's idle timeout in milliseconds (0: never idle), or -1 when the plugin is off.
 int64_t timeout_ms() {
@@ -59,16 +71,31 @@ int64_t timeout_ms() {
 
 uint64_t __fastcall poll_hook(uint8_t* self, void* cx) {
     volatile uint64_t* field = (volatile uint64_t*)(self + g_off);
-    uint64_t cur = *field, written = g_written.load(std::memory_order_relaxed);
-    if (written == 0 || cur != written) g_orig.store(cur, std::memory_order_relaxed);   // Phoenix's value
     int64_t ms = timeout_ms();
-    if (ms >= 0) {
-        uint64_t v = ms ? (uint64_t)ms : kNever;
-        *field = v;
-        g_written.store(v, std::memory_order_relaxed);
-    } else if (written != 0 && cur == written) {
-        uint64_t orig = g_orig.load(std::memory_order_relaxed);
-        if (orig) *field = orig;   // plugin off again: Phoenix's value back
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        Timer* t = nullptr;
+        for (Timer& e : g_timers) if (e.self == self) t = &e;
+        uint64_t cur = *field;
+        if (!t && ms >= 0) {
+            t = &g_timers[0];
+            for (Timer& e : g_timers) {
+                if (!e.self) { t = &e; break; }
+                if (e.polled < t->polled) t = &e;
+            }
+            *t = {self, cur, 0, 0};
+        } else if (t && cur != t->written) {
+            t->orig = cur;   // Phoenix's value (Phoenix wrote it, or a new timer at this address)
+        }
+        if (ms >= 0) {
+            uint64_t v = ms ? (uint64_t)ms : kNever;
+            *field = v;
+            t->written = v;
+            t->polled = ++g_polls;
+        } else if (t) {
+            if (t->written && cur == t->written && t->orig) *field = t->orig;   // plugin off: Phoenix's value back
+            *t = {};
+        }
     }
     return g_poll(self, cx);
 }
@@ -93,5 +120,6 @@ void start() {
 
 // The plugin itself (definition, settings, the gateway rewrite for timeout 0) is index.ts; this is
 // its native side. Portable: the patcher finds the timer from its spawn on each build (2.0.101321,
-// 2.0.101652 and 2.0.101989) and checks the poll calls threshold() and reads the field.
+// 2.0.101652 and 2.0.101989) and checks the poll calls threshold() and compares the elapsed time
+// with the field it loads through self.
 static NativePatch reg{"CustomIdle", start, true};
