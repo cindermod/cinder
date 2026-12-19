@@ -145,7 +145,7 @@ std::string utc_now() {
 JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     try {
         static bool told = false;
-        if (!told && !native_page_ready()) {
+        if (!told && !native_page_widgets()) {
             told = true;   // the Updater plugin then uses notices and toasts instead of its page
             vp_log("updater ui: settings pages off on this build");
         }
@@ -156,7 +156,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"supported", kSupported},
             {"installed", installed()},
             {"build", cinder_build()},
-            {"pagesReady", native_page_ready()},
+            {"pagesReady", native_page_widgets()},   // the pages need the widgets too
             {"mode", mode_of(cfg)},
             {"state", read_json(h.empty() ? h : h / "update.json")},
             {"requested", requested},
@@ -178,6 +178,12 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     if (action != "check" && action != "install" && action != "restart") return JS_FALSE;
     if (!installed()) {
         vp_log("updater ui: %s asked, but Cinder is not installed here (no app\\Cinder.exe)", action.c_str());
+        return JS_FALSE;
+    }
+    // "off": the watcher drops install and restart requests (as updateQuit refuses to close Discord).
+    fs::path h = home();
+    if (action != "check" && mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off") {
+        vp_log("updater ui: %s refused, updates are off", action.c_str());
         return JS_FALSE;
     }
     json req = {{"action", action}, {"at", utc_now()}};

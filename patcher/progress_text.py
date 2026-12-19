@@ -198,6 +198,7 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "loading_tip_text": "the connecting screen's tip",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",

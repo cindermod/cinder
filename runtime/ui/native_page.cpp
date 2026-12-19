@@ -2676,11 +2676,6 @@ bool lx_dims() {
         }
         *d.v = (size_t)v;
     }
-    if (missing) {
-        vp_log("native page: %s not found for %s, settings pages and plugin modals off", missing,
-               *cinder_build() ? cinder_build() : "this build");
-        g_widgets = false;
-    }
     if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
         kSelectSlot + 16 > kSelect) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
@@ -2933,6 +2928,7 @@ bool native_page_init(uint8_t* exe) {
 #endif
 
 bool native_page_ready() { return g_ready; }
+bool native_page_widgets() { return g_ready && g_widgets; }
 
 void native_page_set_themes_inline(bool inline_) { g_themes_inline = inline_; }
 void native_page_set_staff_visible(bool visible) { g_staff_visible = visible; }

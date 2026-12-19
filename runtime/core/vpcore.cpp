@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
 #include <intrin.h>
@@ -362,6 +363,33 @@ static void load_map_early() {
 }
 #endif
 
+// Set when early_hooks (Windows) already loaded the map / started MinHook.
+[[maybe_unused]] static bool g_map_loaded = false;
+static bool g_mh_ready = false;
+#ifdef _WIN32
+
+static bool read_map(const std::wstring& path, std::string* json) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json->append(buf, n);
+    fclose(f);
+    return true;
+}
+
+// Before the plugins start: the symbol map, MinHook, and the hooks that must be in before
+// Phoenix's first frames (the connecting screen's tips). What it cannot do, vp_main does later.
+static void early_hooks(HMODULE self, uint8_t* exe) {
+    std::string json;
+    if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
+    cinder_symbols_load(std::move(json), exe);
+    g_map_loaded = true;
+    if (MH_Initialize() != MH_OK) return;
+    g_mh_ready = true;
+    loading_quotes_install();
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
     wchar_t* local = nullptr;
@@ -403,6 +431,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
+#ifdef _WIN32
+        // The connecting screen shows its first tip while the plugins below still start: its hook
+        // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
+        early_hooks((HMODULE)self, exe);
+#endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
@@ -418,16 +451,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // reporter is off (as on Windows and macOS).
     if (!g_crash_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return 0; }
 #else
-    std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
-    FILE* f = _wfopen(map.c_str(), L"rb");
-    if (!f) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
-    std::string json; char buf[4096]; size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
-    fclose(f);
-
-    cinder_symbols_load(std::move(json), exe);
+    if (!g_map_loaded) {
+        std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
+        std::string json;
+        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        cinder_symbols_load(std::move(json), exe);
+    }
 #endif
-    if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
