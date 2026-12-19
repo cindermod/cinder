@@ -6,10 +6,8 @@
 # 14 days: `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
 name: ci
 
+# Manual-only until 2027-01-01 (Actions minutes); restore push/pull_request triggers after.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
