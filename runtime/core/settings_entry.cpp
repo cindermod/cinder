@@ -225,7 +225,16 @@ void* hook_dispatch(void* out, uint32_t id, void** caps) {
 #ifdef _WIN32
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
 // [rbx + disp32]` after `mov cl, byte ptr [rbx + page]` in on_page_changed the previous page.
+// 2.0.101989 has no such set_page (it stores the page through a conversion call): there the
+// patcher's fields settings_page_off / settings_prev_off give both (0x3e8 and 0x1e0).
 bool decode_offsets() {
+    int64_t page = cinder_field_opt("settings_page_off", 0), prev = cinder_field_opt("settings_prev_off", 0);
+    if (page > 0 && page < 0x10000 && prev > 0 && prev < 0x10000) {
+        g_page_off = (uint32_t)page;
+        g_prev_off = (uint32_t)prev;
+        vp_log("settings entry: page +%#x, previous page +%#x (from the symbol map)", g_page_off, g_prev_off);
+        return true;
+    }
     const uint8_t* sp = cinder_symbol("settings_set_page");
     const uint8_t* pc = cinder_symbol("settings_page_changed");
     if (!sp || !pc) return false;
@@ -308,8 +317,16 @@ bool find_jump_table() {
         else if (empty[0] == 0x48 && empty[1] == 0x89 && (empty[2] & 0xC7) == 0xC1) mov = 3;    // rcx, reg
         else if (empty[0] == 0x4C && empty[1] == 0x89 && (empty[2] & 0xC7) == 0xC1) mov = 3;    // rcx, r8..r15
         const uint8_t* c = empty + mov;
-        bool shape = mov && c[0] == 0xE8 && c[5] == 0x90 && (c[6] == 0xE9 || c[6] == 0xEB);
-        if (!shape) return false;
+        // The case ends with a jump to the shared tail (2.0.101321, 2.0.101652), or returns on its
+        // own (2.0.101989, where the tail is inlined into each case): then it must be the case
+        // several pages share, as Account's empty one is.
+        int shared = 0;
+        for (int p = 0; p < 31; p++) shared += g_jump[p] == g_jump[1];
+        bool shape = mov && c[0] == 0xE8 && c[5] == 0x90 && (c[6] == 0xE9 || c[6] == 0xEB || shared >= 3);
+        if (!shape) {
+            vp_log("settings entry: the body dispatcher's empty case is not recognised");
+            return false;
+        }
         g_jump_empty = g_jump[1];
         for (int k = 0; k < g_npages; k++) g_jump_old[k] = g_jump[g_pages[k]];
         return true;

@@ -115,15 +115,16 @@ def write_json(path, obj):
 
 @contextlib.contextmanager
 def file_lock(path, timeout=10):
-    """A byte lock on path (msvcrt), held for the block. Raises TimeoutError."""
-    import msvcrt
+    """A lock on path held for the block: a byte lock (msvcrt) on Windows, flock elsewhere, so
+    another process (and another open of the file in this one) sees it as held. Raises
+    TimeoutError."""
+    lock, unlock = _lockers()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     f = open(path, "a+")
     deadline = time.monotonic() + timeout
     while True:
         try:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            lock(f)
             break
         except OSError:
             if time.monotonic() >= deadline:
@@ -134,9 +135,31 @@ def file_lock(path, timeout=10):
         yield
     finally:
         with contextlib.suppress(OSError):
+            unlock(f)
+        f.close()
+
+
+def _lockers():
+    """(lock, unlock) for file_lock; lock raises OSError while another holder has it."""
+    if os.name == "nt":
+        import msvcrt
+
+        def lock(f):
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+
+        def unlock(f):
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-        f.close()
+    else:
+        import fcntl
+
+        def lock(f):
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def unlock(f):
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    return lock, unlock
 
 
 def lock_held(path):

@@ -59,6 +59,7 @@ DESCRIPTIONS = {
     "icon_names": "Discord's list of icons",
     # Message context menu
     "message_menu_item": "the message right-click menu",
+    "message_menu_entry_item": "the message right-click menu",
     "message_menu_next": "the message menu's item list",
     "message_menu_collect": "the message menu builder",
     # Settings
@@ -200,6 +201,9 @@ DESCRIPTIONS = {
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",
+    "menu_user_kind_build": "the user menu's item kinds",
+    "menu_user_build_guild": "the user menu in a server",
+    "menu_user_build_members": "the members page's user menu",
     "menu_channel_build": "the channel right-click menu",
     "menu_gdm_build": "the group DM right-click menu",
     "menu_finish": "the menu finisher",
