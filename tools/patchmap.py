@@ -235,9 +235,10 @@ def _exe_of(m, exe):
     return "Discord.exe" if m["discord"]["platform"] == "win" else "Discord"
 
 
-def verify(m, install, exe=None):
+def verify(m, install, exe=None, sections=None):
     """Problems (a list of strings, empty when the map matches) and the state of each file
-    ("stock" or "patched")."""
+    ("stock" or "patched"). sections(path): the executable's section table (default
+    read_sections: PE or ELF)."""
     problems, states = [], {}
     if m.get("format") != FORMAT:
         return [f"unknown map format {m.get('format')!r}"], states
@@ -260,7 +261,7 @@ def verify(m, install, exe=None):
             problems.append(f"{exe}: missing, symbols not checked")
             return problems, states
         try:
-            secs = read_sections(path)
+            secs = (sections or read_sections)(path)
         except ValueError as e:
             problems.append(f"{e}, symbols not checked")
             return problems, states
