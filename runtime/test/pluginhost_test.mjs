@@ -5,17 +5,9 @@
 // written over; message menu items with long ids run; settings reads are cached while settings.json
 // is unchanged; plus the smaller cases (message click listeners, notices, hover, favourite emoji,
 // this client's voice channel). Run: node runtime/test/pluginhost_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-pluginhost-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `
+const source = `
 import definePlugin from "@utils/types";
 import { definePluginSettings } from "@api/Settings";
 export { addGatewayInterceptor, removeGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
@@ -49,15 +41,7 @@ export const Menus = definePlugin({
     },
     onMessageClick() { calls.push("plugin click"); },
 });
-`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error" });
-const dsEntry = path.join(tmp, "ds.js");
-fs.writeFileSync(dsEntry, `export { get, set } from "@api/DataStore";`);
-const dsBundle = path.join(tmp, "ds.mjs");
-await build({ entryPoints: [dsEntry], bundle: true, format: "esm", outfile: dsBundle, alias, resolveExtensions: [".js"], logLevel: "error" });
+`;
 
 const stored = new Map();
 const logs = [], wants = new Map(), uiSets = new Map(), notices = [];
@@ -80,19 +64,16 @@ const nativeBase = {
     noticeShow: (id, text) => { notices.push(text); return true; },
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
 };
-globalThis.__native = new Proxy(nativeBase, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const M = await import(pathToFileURL(bundle).href);
+// The errors the test causes: the throwing start()s, the rejecting menu action and timer, and the
+// unreadable datastore.json.
+const expectedErrors = [
+    "Throws start: Error: boom", "AsyncThrows start: Error: async boom", "Menus menu action async-item: Error: menu boom", "timer: Error: timer boom",
+    String.raw`\[DataStore\] datastore\.json could not be read \(SyntaxError: [^\n]*\)(; kept as datastore\.json\.bad-1, starting empty| nor set aside: changes are not saved this session, so it is not overwritten)`,
+];
+const C = bootCinder(nativeBase, { allowErrors: new RegExp(`^(${expectedErrors.join("|")})`) });
+const M = await bundle({ ts: source });
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const after = async ms => { now += ms; C.tick(); await flush(); };
 const logged = s => logs.some(l => l.includes(s));
@@ -184,18 +165,18 @@ check("an object setting changed in place: saved, read back", [JSON.parse(stored
 
 // ---- DataStore ---------------------------------------------------------------------------------
 dataFile = "{ not json";
-const DS = await import(pathToFileURL(dsBundle).href + "?bad");
+const DS = await bundle("@api/DataStore");
 await DS.set("k", 1);
 await after(300);
 check("unreadable datastore.json: set aside first, logged, then saved", [logged("kept as datastore.json.bad-1"), dataSaves.length], [true, 1]);
 dataSaves = [];
 keepBad = () => false;
-const DS2 = await import(pathToFileURL(dsBundle).href + "?cannot-keep");
+const DS2 = await bundle("@api/DataStore");
 await DS2.set("k", 1);
 await after(300);
 check("and when it cannot be set aside: never saved over (logged)", [dataSaves.length, logged("not saved this session")], [0, true]);
 dataFile = "{\"VencordStore\":{\"a\":1}}";
-const DS3 = await import(pathToFileURL(dsBundle).href + "?good");
+const DS3 = await bundle("@api/DataStore");
 check("a good file reads as before", await DS3.get("a"), 1);
 
 // ---- notices ---------------------------------------------------------------------------------
@@ -264,6 +245,4 @@ await after(1000);
 voice("s-desktop", "vc1");   // a mute toggle: same channel, timer keeps running
 check("back here, and a state update in the same channel does not restart it", elapsed() >= 1000, true);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
