@@ -1,6 +1,8 @@
 // Vencord's DataStore (idb-keyval API), kept in %LOCALAPPDATA%\Cinder\datastore.json.
 // Like IndexedDB's structured clone, Maps, Sets, Dates and BigInts survive a round trip (stored
 // as tagged JSON). Values are copied on set and on get.
+// The save timer is shared by every plugin's data (cinder/timers: no plugin's stop clears it).
+import { setTimeout } from "cinder/timers";
 const N = globalThis.__native;
 
 let data = null;

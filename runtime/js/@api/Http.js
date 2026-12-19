@@ -13,6 +13,7 @@ export function addHttpInterceptor(kind, route, fn) {
     if (!C.httpInterceptors.has(key)) C.httpInterceptors.set(key, new Set());
     const set = C.httpInterceptors.get(key);
     // Counted natively, as gateway interceptors are (@api/Gateway): wanted while one is left.
-    if (!set.has(fn)) { set.add(fn); globalThis.__native.gatewayWant(key); }
+    // The handler runs under the owner it was added under (js/cinder.js "owners").
+    if (!set.has(fn)) { set.add(C.claim(fn)); globalThis.__native.gatewayWant(key); }
     return () => { if (C.httpInterceptors.get(key)?.delete(fn)) globalThis.__native.gatewayUnwant?.(key); };
 }

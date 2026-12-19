@@ -33,7 +33,8 @@ export const FluxDispatcher = {
         const set = C.fluxListeners.get(type);
         // Counted natively (one want per listener, one unwant when it goes): the gateway thread
         // only copies events of a type into JS while something wants them.
-        if (!set.has(fn)) { set.add(fn); N.fluxWant(type); }
+        // The listener runs under the owner it was added under (js/cinder.js "owners").
+        if (!set.has(fn)) { set.add(C.claim(fn)); N.fluxWant(type); }
     },
     unsubscribe(type, fn) { if (C.fluxListeners.get(type)?.delete(fn)) N.fluxUnwant?.(type); },
     dispatch(action) {

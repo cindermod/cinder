@@ -1,6 +1,8 @@
 // Discord's Flux stores, rebuilt from the gateway (Phoenix has no JS stores to borrow).
 // Fed by core gateway dispatches (READY, GUILD_*, CHANNEL_*, MESSAGE_*, ...) whether or not any
 // plugin is enabled; @webpack/common re-exports them under Vencord's names.
+// Timers here are the stores', not a plugin's (cinder/timers).
+import { setTimeout, setInterval, clearInterval } from "cinder/timers";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
@@ -319,7 +321,7 @@ const typingListeners = new Set();
 let typingEarly = null;   // the interceptors' remove functions
 let typingTimer = null;
 function typingChanged() {
-    for (const fn of typingListeners) { try { fn(); } catch (e) { C.report("TypingStore listener", e); } }
+    for (const fn of typingListeners) { try { C.callOwned(fn); } catch (e) { C.report("TypingStore listener", e); } }
 }
 function stopTyping(channelId, userId) {
     if (typing.get(channelId)?.delete(userId)) {
@@ -344,7 +346,7 @@ const isFavorite = e => {
     return e.id ? f.includes(String(e.id)) : f.includes(e.name) || (!!e.surrogates && f.includes(e.surrogates));
 };
 export const EmojiStore = {
-    addChangeListener: fn => favoriteListeners.add(fn),
+    addChangeListener: fn => favoriteListeners.add(C.claim(fn)),
     removeChangeListener: fn => favoriteListeners.delete(fn),
     getDisambiguatedEmojiContext: () => ({
         favoriteEmojisWithoutFetchingLatest: favorites(),
@@ -362,9 +364,10 @@ export const EmojiStore = {
 
 function typingEarlyOn(on) {
     if (on && !typingEarly) {
+        // The store's own interceptors, even when a plugin's addChangeListener adds them.
         typingEarly = [
-            addGatewayInterceptor("TYPING_START", d => { handlers.TYPING_START(d); }),
-            addGatewayInterceptor("MESSAGE_CREATE", d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); }),
+            addGatewayInterceptor("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
+            addGatewayInterceptor("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
         ];
     } else if (!on && typingEarly) {
         for (const off of typingEarly) off();
@@ -373,7 +376,7 @@ function typingEarlyOn(on) {
 }
 
 export const TypingStore = {
-    addChangeListener: fn => { typingListeners.add(fn); typingEarlyOn(true); },
+    addChangeListener: fn => { typingListeners.add(C.claim(fn)); typingEarlyOn(true); },
     removeChangeListener: fn => { typingListeners.delete(fn); typingEarlyOn(typingListeners.size > 0); },
     // Past deadlines count as stopped even before the 1 s sweep removes them.
     getTypingUsers: channelId => { const now = N.now(); return Object.fromEntries([...typing.get(channelId) ?? []].filter(([, at]) => at > now)); },
@@ -457,7 +460,7 @@ function favoritesFromProto(base64) {
 function setFavorites(list) {
     favoritesSeq++;
     favoriteEmojis = list;
-    for (const fn of favoriteListeners) try { fn(); } catch (e) { C.report("EmojiStore listener", e); }
+    for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
 function loadFavorites() {
     if (favoritesLoading) return;
@@ -651,11 +654,13 @@ setTimeout(function preloadFavorites() {
 }, 5000);
 
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
+// A change listener runs under the owner that added it (js/cinder.js "owners"): one plugin's
+// change must not run another plugin's listener as the first plugin's code.
 const listeners = () => {
     const set = new Set();
     return {
-        addChangeListener: fn => set.add(fn), removeChangeListener: fn => set.delete(fn),
-        emitChange() { for (const fn of [...set]) try { fn(); } catch (e) { console.error(e); } },
+        addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
+        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error(e); } },
     };
 };
 

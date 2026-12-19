@@ -10,7 +10,7 @@ function add(key, fn) {
     if (!C.gatewayInterceptors.has(key)) C.gatewayInterceptors.set(key, new Set());
     const set = C.gatewayInterceptors.get(key);
     if (set.has(fn)) return;
-    set.add(fn);
+    set.add(C.claim(fn));   // runs under the owner it was added under (js/cinder.js "owners")
     globalThis.__native.gatewayWant(key);
 }
 function remove(key, fn) {

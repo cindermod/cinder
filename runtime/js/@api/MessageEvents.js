@@ -15,6 +15,7 @@ import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
 
 const N = globalThis.__native;
+const C = globalThis.__cinder;
 const sendListeners = new Set();
 const editListeners = new Set();
 
@@ -34,7 +35,7 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 function run(listeners, args, what) {
     for (const l of listeners) {
         try {
-            const r = settle(l(...args));
+            const r = settle(C.callOwned(l, undefined, ...args));   // under the owner that added it
             if (r?.cancel) console.warn(`[MessageEvents] ${what}: cancel is not supported on Cinder yet`);
         } catch (e) {
             console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
@@ -83,15 +84,15 @@ function onEdit(body, { path }) {
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend);
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit);
 
-export function addMessagePreSendListener(listener) { sendListeners.add(listener); return listener; }
-export function addMessagePreEditListener(listener) { editListeners.add(listener); return listener; }
+export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
+export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
 
 // Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
 // clicks those get (core: __cinder.messageClick).
-const clickListeners = globalThis.__cinder.messageClickListeners;
-export function addMessageClickListener(listener) { clickListeners.add(listener); return listener; }
+const clickListeners = C.messageClickListeners;
+export function addMessageClickListener(listener) { clickListeners.add(C.claim(listener)); return listener; }
 export function removeMessageClickListener(listener) { return clickListeners.delete(listener); }
 
 // definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs
