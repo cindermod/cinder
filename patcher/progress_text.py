@@ -136,6 +136,7 @@ DESCRIPTIONS = {
     # Plugin element sites: where plugins add things to Discord's UI
     "ui_site_rail_item": "the server list sidebar",
     "ui_site_account_panel": "the account panel (bottom left)",
+    "user_panels_child_call": "the account panel's cards",
     "ui_site_typing": "the typing indicator",
     "ui_site_chatbar_gift": "the chat bar's gift button",
     "ui_site_chatbar_gif": "the chat bar's GIF button",
@@ -320,7 +321,7 @@ GROUPS = [
               "masked_link_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
                       "display_name_")),
-    ("widgets", ("ui_", "scroll_handle_", "slider_", "smol_str_")),
+    ("widgets", ("ui_", "user_panels_", "scroll_handle_", "slider_", "smol_str_")),
     ("live events", ("gateway_", "ws_", "bytes_static_")),
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_",)),
