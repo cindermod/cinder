@@ -5,7 +5,11 @@
 
 // Checks every Phoenix function the pages use against this build. False: native pages stay off.
 bool native_page_init(uint8_t* exe_base);
+// Element trees (plugin elements, the message top) can be built.
 bool native_page_ready();
+// The settings pages and plugin modals can be built too: ready, and Switch, Button and Select
+// found (2.0.101989 has element trees without them).
+bool native_page_widgets();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);

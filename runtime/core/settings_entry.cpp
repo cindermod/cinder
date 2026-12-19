@@ -194,7 +194,7 @@ void hook_changed(uint8_t* state, void* cx) {
     if (ours()) {
         int i = index_of(state[g_page_off]);
         int was = g_shown.exchange(i);
-        if (i != was && !native_page_ready()) settings_panel_show(i);   // -1 hides
+        if (i != was && !native_page_widgets()) settings_panel_show(i);   // -1 hides
     }
     g_changed(state, cx);
 }
@@ -203,7 +203,7 @@ void hook_changed(uint8_t* state, void* cx) {
 // the original runs and the jump-table patch gives the borrowed page an empty body.
 #ifdef _WIN32
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
-    if (ours() && native_page_ready()) {
+    if (ours() && native_page_widgets()) {
         int i = index_of(state[g_page_off]);
         if (i >= 0 && native_page_build(i, out, window, cx)) return out;
     }
@@ -214,7 +214,7 @@ void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* windo
 using DispatchLx = void* (*)(void* out, uint32_t id, void** caps);
 DispatchLx g_dispatch_lx = nullptr;
 void* hook_dispatch(void* out, uint32_t id, void** caps) {
-    if (ours() && native_page_ready()) {
+    if (ours() && native_page_widgets()) {
         int i = index_of(((uint8_t*)caps[0])[g_page_off]);
         if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
     }
