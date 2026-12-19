@@ -250,6 +250,8 @@ DESCRIPTIONS = {
     "rtc_panel_text": "the voice call panel text",
     "rtc_status_label": "the voice call status label",
     "emoji_query": "the emoji search",
+    "emoji_search": "the emoji autocomplete search",
+    "emoji_rows_drop": "the emoji autocomplete row cleanup",
     "reply_quote": "the reply preview",
     "composer_plus_clicked": "the upload (+) button",
     "composer_render": "the chat box",
