@@ -25,7 +25,29 @@ for (const sym of ["gif_picker_new", "gif_picker_view_store"])
         [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w", ""\\)`).test(decls)], [true, true]);
 // The original runs first; only a picker it left on the front page (0) becomes Favorites (4, 1),
 // the two bytes the Favorites tile sets.
-check("original first, then the view", /u64 r = g_orig\(out, a2, init, window, cx\);\s+if \(out && cinder_plugin_enabled/.test(native), true);
+check("original first, then the view",
+    /u64 r = g_orig\(out, a2, init, window, cx\);\s+bool on = cinder_plugin_enabled\("BetterGifPicker", false\);[\s\S]*?bool set = read && on && open_favorites\(\(uint8_t\*\)out\);/.test(native), true);
+// The first pickers of a session are logged: caller, plugin state, view bytes before and after.
+check("first pickers logged", /if \(logged < 4\) \{[\s\S]*?picker built \(call from \+%#llx, plugin %s\): view %u\/%u -> %u\/%u/.test(native), true);
+// 2.0.101989's expression picker: GifTab, its own view byte (front page 0xff, Favorites 1), read
+// from the tile's `mov byte ptr [reg + disp32], al`; switched after its new() returns, and the
+// favourites loaded as the tile loads them (new()'s own load, query None, leaves the grid empty).
+for (const sym of ["gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"])
+    check(`${sym}: looked up by the plugin and declared for the patcher`,
+        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w", ""\\)`).test(decls)], [true, true]);
+check("GIF tab: original first, front page only",
+    [/u64 r = g_tab_orig\(out, a2, a3, a4, a5, a6\);\s+bool on = cinder_plugin_enabled\("BetterGifPicker", false\);/.test(native),
+     /kTabFrontPage = 0xff, kTabFavorites = 1/.test(native),
+     /if \(tab\[g_tab_view\] != kTabFrontPage\) return false;\s+tab\[g_tab_view\] = kTabFavorites;/.test(native),
+     /GIF tab built \(plugin %s\): view %#x%s/.test(native)],
+    [true, true, true, true]);
+check("GIF tab: the tile's load, Some((\"\", track = false)), with new()'s cx, after the view is set",
+    [/struct TabQuery \{ uint64_t cap, ptr, len; uint8_t track; uint8_t pad\[7\]; \};/.test(native),
+     /TabQuery q\{0, 1, 0, 0, \{\}\};\s+SEH_TRY \{\s+g_tab_load\(tab, &q, cx\);/.test(native),
+     /bool set = on && out && a4 && tab_open_favorites\(\(uint8_t\*\)out\);\s+bool loaded = set && tab_load_favorites\(out, a4\);/.test(native)],
+    [true, true, true]);
+check("GIF tab view read from the store instruction",
+    /if \(p\[0\] != 0x88 \|\| \(p\[1\] & 0xF8\) != 0x80 \|\| \(p\[1\] & 7\) == 4\) return false;/.test(native), true);
 check("only from the front page", /if \(picker\[g_view\] != kFrontPage\) return false;/.test(native), true);
 check("Favorites as the tile sets it",
     [/kFrontPage = 0, kFavorites = 4, kFavoritesSub = 1/.test(native),
