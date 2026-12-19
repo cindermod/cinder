@@ -30,10 +30,12 @@ function toGateway(action) {
 export const FluxDispatcher = {
     subscribe(type, fn) {
         if (!C.fluxListeners.has(type)) C.fluxListeners.set(type, new Set());
-        C.fluxListeners.get(type).add(fn);
-        N.fluxWant(type);
+        const set = C.fluxListeners.get(type);
+        // Counted natively (one want per listener, one unwant when it goes): the gateway thread
+        // only copies events of a type into JS while something wants them.
+        if (!set.has(fn)) { set.add(fn); N.fluxWant(type); }
     },
-    unsubscribe(type, fn) { C.fluxListeners.get(type)?.delete(fn); },
+    unsubscribe(type, fn) { if (C.fluxListeners.get(type)?.delete(fn)) N.fluxUnwant?.(type); },
     dispatch(action) {
         if (!action?.type) return Promise.resolve();
         if (action.type === "CREATE_PENDING_REPLY") {
