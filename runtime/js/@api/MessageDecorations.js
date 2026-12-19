@@ -12,7 +12,7 @@ const C = globalThis.__cinder;
 export const decorationsFactories = C.decorationsFactories;
 
 export function addMessageDecoration(identifier, decoration) {
-    decorationsFactories.set(identifier, decoration);
+    decorationsFactories.set(identifier, C.claim(decoration));   // drawn under the owner that added it
 }
 
 export function removeMessageDecoration(identifier) {

@@ -49,7 +49,7 @@ export function nextNotice() {
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
-        onClick: () => n.callback({ event: undefined }),
+        onClick: () => C.runAs(n.cinderOwner, n.callback, n, { event: undefined }),
     });
     currentNotice = undefined;
     nextNotice();
@@ -59,7 +59,7 @@ C.noticeEvent = (id, what) => {
     const n = currentNotice;
     if (!n || String(n.cinderId) !== String(id)) return;
     try {
-        if (what === "button") n.callback({ event: undefined });
+        if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
         else { currentNotice = undefined; nextNotice(); }   // closed with Dismiss, or replaced
     } catch (e) { C.report("notice", e); }
 };
@@ -92,6 +92,7 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
             else dismiss();
         },
         type: VENCORD_NOTICE_TYPE,
+        cinderOwner: C.currentOwner(),   // its callback runs under the plugin that showed it
     };
     noticesQueue.push(fullNotice);
     if (!currentNotice) nextNotice();

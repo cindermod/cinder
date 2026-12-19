@@ -14,7 +14,7 @@ const C = globalThis.__cinder;
 export const decoratorsFactories = C.memberListDecorators;
 
 export function addMemberListDecorator(identifier, render, onlyIn) {
-    decoratorsFactories.set(identifier, { render, onlyIn });
+    decoratorsFactories.set(identifier, { render: C.claim(render), onlyIn });   // drawn under the owner that added it
 }
 
 export function removeMemberListDecorator(identifier) {

@@ -99,6 +99,11 @@ for (const [name, entry] of entries) {
         bundle: true,
         format: "esm",
         target: "es2023",
+        // async/await as generators driven by Promise.then: an `await` in a plugin then goes
+        // through the .then that js/cinder.js wraps, so the code after it keeps running as
+        // the plugin (its timers are the plugin's and are cleared when it stops). A native
+        // await does not call .then, so its continuation would be no plugin's.
+        supported: { "async-await": false, "async-generator": false, "for-await": false },
         platform: "neutral",
         external,
         nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
