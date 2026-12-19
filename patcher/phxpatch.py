@@ -4296,6 +4296,10 @@ def _gif_paste(img):
       composer's RichTextState with a closure that inserts a space (if the text doesn't end in one)
       and the link, then focuses the composer, and sends nothing. pick_gif passes Shift
       (bit 16 of the click's modifiers) as `insert`. Both paths first run the same common code.
+    - Before the `test`, the common code may hand `insert` on once more: when the picker state it
+      takes from self+0xa38 holds a callback, the handler calls it with (url, insert, window, cx)
+      (`mov r9d, <flag>; call [rip + guard dispatch]`) and returns without sending or inserting.
+      That one forward is accepted; any other use of the flag before the `test` is refused.
     - The handler reads no stack argument after the 7th.
 
     2.0.101989: handler 0x615c592 (insert at [rbp + 0x740]); 2.0.101321: 0x6e14c0e."""
@@ -4328,9 +4332,19 @@ def _gif_paste(img):
                  and x.address > loads[0].address]
         if len(tests) != 1 or ins[tests[0] + 1].mnemonic != "je":
             raise Refused("gif paste handler: the insert flag is not tested once")
+        # Between the load and the test the flag is only handed to the picker callback, once.
+        fam = _reg_family(reg)
+        uses = [j for j in range(at[loads[0].address] + 1, tests[0])
+                if fam & set(re.findall(r"\b\w+\b", ins[j].op_str))]
+        fwd = [j for j in uses if ins[j].mnemonic == "mov" and ins[j].op_str.startswith("r9d, ")
+               and ins[j].op_str.split(", ")[1] in fam and ins[j + 1].mnemonic == "call"
+               and ins[j + 1].op_str.startswith("qword ptr [rip")]
+        if len(uses) != len(fwd) or len(fwd) > 1:
+            other = next((ins[j] for j in uses if j not in fwd), ins[fwd[-1]] if fwd else None)
+            raise Refused(f"gif paste handler: the insert flag is used before its test at {other.address:#x}")
         k = tests[0] + 1
         target = int(ins[k].op_str, 16)
-        if target not in at or not target <= site:
+        if target not in at or site not in at or not target <= site:
             raise Refused("gif paste handler: chat_send_gif_link is not on the flag's 0 branch")
         for x in ins[at[target]:at[site]]:
             if x.mnemonic == "ret" or (x.mnemonic == "jmp" and x.op_str.startswith("0x")):
@@ -4341,10 +4355,24 @@ def _gif_paste(img):
                       and _inserts_link(img, _closure_fn(img, rip_target(x))))
         if inserts != 1:
             raise Refused(f"gif paste handler: {inserts} link inserts on the insert branch")
-    except (ValueError, StopIteration, IndexError) as ex:
-        raise Refused(f"gif paste: unexpected code ({ex})")
+    except (ValueError, StopIteration, IndexError, KeyError) as ex:
+        raise Refused(f"gif paste: unexpected code ({ex!r})")
     cache["handler"] = handler
     return handler
+
+
+def _reg_family(reg):
+    """Every name of the general register `reg` is part of (r14b -> r14, r14d, r14w, r14b)."""
+    legacy = {"a": "rax eax ax al ah", "b": "rbx ebx bx bl bh", "c": "rcx ecx cx cl ch", "d": "rdx edx dx dl dh",
+              "si": "rsi esi si sil", "di": "rdi edi di dil", "bp": "rbp ebp bp bpl", "sp": "rsp esp sp spl"}
+    for names in legacy.values():
+        if reg in names.split():
+            return set(names.split())
+    import re
+    m = re.fullmatch(r"(r(?:[89]|1[0-5]))[bwd]?", reg)
+    if not m:
+        raise Refused(f"gif paste handler: the insert flag is in {reg}")
+    return {m.group(1)} | {m.group(1) + x for x in "bwd"}
 
 
 def _closure_fn(img, vtable):
@@ -4370,7 +4398,9 @@ def _inserts_link(img, fn):
         if c.mnemonic != "call" or not c.op_str.startswith("0x"):
             continue
         prev = body[max(0, j - 6):j]
-        one = any(p.op_str == "r8d, 1" for p in prev) or any(p.mnemonic == "push" and p.op_str == "1" for p in prev)
+        one = (any(p.mnemonic == "mov" and p.op_str == "r8d, 1" for p in prev)
+               or any(p.mnemonic == "push" and p.op_str == "1" and q.mnemonic == "pop" and q.op_str == "r8"
+                      for p, q in zip(prev, prev[1:])))
         space = [rip_target(p) for p in prev if p.mnemonic == "lea" and p.op_str.startswith("rdx, [rip")]
         if not one or len(space) != 1:
             continue

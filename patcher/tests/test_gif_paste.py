@@ -23,17 +23,23 @@ def call(at, target):
     return b"\xe8" + struct.pack("<i", target - (at + 5))
 
 
-def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True):
+def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True, forward=1, jcc="je",
+            leaves=False):
     """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80] (the 5th argument at
-    rbp + 0xb8, an 8th at 0xd0); mov bl, [rbp + arg]; test bl, bl; je SEND_BLOCK;
-    lea rax, [rip + VTABLE]; ret; SEND_BLOCK: call SEND; ret."""
+    rbp + 0xb8, an 8th at 0xd0); mov bl, [rbp + arg]; `forward` times the picker callback
+    (mov r9d, ebx; call [rip + 0]), or "other" (mov ecx, ebx); test bl, bl; je SEND_BLOCK;
+    lea rax, [rip + VTABLE]; ret; SEND_BLOCK: (ret if `leaves`) call SEND; ret."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
     if reads is not None:
         code += bytes.fromhex("488b85") + struct.pack("<i", reads)
     code += bytes.fromhex("8a9d") + struct.pack("<i", arg)
+    if forward == "other":
+        code += bytes.fromhex("89d9")
+    else:
+        code += bytes.fromhex("4189d9" "ff1500000000") * forward
     code += bytes.fromhex("84db") if tested else bytes.fromhex("9090")
     je = len(code)
-    code += bytes.fromhex("0f84") + b"\0\0\0\0"
+    code += bytes.fromhex({"je": "0f84", "jne": "0f85"}[jcc]) + b"\0\0\0\0"
     insert_block = bytearray()
     lea = HANDLER + len(code)
     insert_block += bytes.fromhex("488d05") + struct.pack("<i", (VTABLE if closure else SPACE) - (lea + 7))
@@ -43,16 +49,21 @@ def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True):
     code += insert_block
     target = len(code)
     code[je + 2:je + 6] = struct.pack("<i", target - (je + 6))
+    if leaves:
+        code += b"\xc3"
     code += call(HANDLER + len(code), SEND)
     return bytes(code + b"\xc3")
 
 
-def closure(base, space=b" ", length=1, twice=True):
-    """lea rdx, [rip + SPACE]; mov r8d, length; call INSERT; (mov rdx, [r12 + 8]; call INSERT);
-    call FOCUS; ret."""
+def closure(base, space=b" ", length=1, twice=True, push=False):
+    """lea rdx, [rip + SPACE]; mov r8d, length (or push length; pop r8); call INSERT;
+    (mov rdx, [r12 + 8]; call INSERT); call FOCUS; ret."""
     code = bytearray()
     code += bytes.fromhex("488d15") + struct.pack("<i", SPACE - (base + 7))
-    code += bytes.fromhex("41b8") + struct.pack("<i", length)
+    if push:
+        code += bytes([0x6a, length]) + bytes.fromhex({"r8": "4158", "r9": "4159"}[push])
+    else:
+        code += bytes.fromhex("41b8") + struct.pack("<i", length)
     code += call(base + len(code), INSERT)
     if twice:
         code += bytes.fromhex("498b542408")
@@ -134,6 +145,16 @@ def test_refusals():
     assert "0 link inserts" in _refused({HANDLER: handler(), CLOSURE: closure(CLOSURE, twice=False)[0]})
     assert "0 link inserts" in _refused({HANDLER: handler(), CLOSURE: closure(CLOSURE, length=2)[0]})
     assert "0 link inserts" in _refused(good(), space=b"x")
+    # the picker callback: the one forward of the flag is accepted, nothing else before the test
+    assert _find(good(forward=0)) == HANDLER
+    assert "used before its test" in _refused(good(forward=2))
+    assert "used before its test" in _refused(good(forward="other"))
+    # the send on the flag's 0 branch only, reached without leaving
+    assert "not tested once" in _refused(good(jcc="jne"))
+    assert "the send branch leaves" in _refused(good(leaves=True))
+    # `push 1; pop r8` sets the length too, `push 1; pop r9` does not
+    assert _find({HANDLER: handler(), CLOSURE: closure(CLOSURE, push="r8")[0]}) == HANDLER
+    assert "0 link inserts" in _refused({HANDLER: handler(), CLOSURE: closure(CLOSURE, push="r9")[0]})
 
 
 # Read by hand on each build (the handler).
@@ -155,14 +176,28 @@ def _named():
     return out
 
 
+def _skip(missing):
+    """Builds not on this machine: a visible pytest skip (CI runs `pytest -rs`), a line otherwise."""
+    if not missing:
+        return
+    if "pytest" not in sys.modules:   # run as a script
+        for m in missing:
+            print("skip ", m)
+        return
+    import pytest
+    pytest.skip("; ".join(missing))
+
+
 def test_real_builds():
+    missing = []
     named = _named()
     for build, (default, fn) in BUILDS.items():
         exe = os.environ.get(f"PHX_EXE_{build}") or named.get(build) or default
         if not os.path.isfile(exe):
-            print(f"skip  {build}: no {exe}")
+            missing.append(f"{build}: no {exe}")
             continue
         assert P._gif_paste(P.Image(exe)) == fn, build
+    _skip(missing)
 
 
 if __name__ == "__main__":
