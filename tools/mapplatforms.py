@@ -172,7 +172,10 @@ class Android(Platform):
     not_scannable = {"arm64": "android arm64: no arm64 finders yet"}
 
     def exe(self, stock):
-        return "lib/arm64-v8a/libapp.so"
+        rel = "lib/arm64-v8a/libapp.so"
+        if not os.path.isfile(os.path.join(stock, rel)):
+            raise FileNotFoundError(f"{stock}: expected a regular file at {rel} in the extracted APK")
+        return rel
 
     def read_sections(self, path):
         with open(path, "rb") as f:
