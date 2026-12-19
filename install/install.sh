@@ -1186,11 +1186,13 @@ phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basenam
 
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
-# unpack folder: the old one goes back first, so there is always a Phoenix.
+# unpack folder: the old one goes back first, so there is always a Phoenix. Only a .old of Cinder's
+# (its .cinder-phoenix marker) is moved in. Runs before find_phoenix, which would otherwise find the
+# app at its .old path.
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
-   if [ ! -e "$pl_t" ] && [ -e "$pl_t.old" ]; then mv "$pl_t.old" "$pl_t"; fi
+   if [ ! -e "$pl_t" ] && [ -f "$pl_t.old/.cinder-phoenix" ]; then mv "$pl_t.old" "$pl_t"; fi
    rm -rf "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
@@ -1333,6 +1335,11 @@ install_phoenix() {
          return 0
       fi
       rm -rf "$target.old"
+      # (one that could not be deleted would take the folder inside it at the rename below)
+      if there "$target.old"; then
+         echo "could not delete $target.old, which is in the way of the swap"
+         rm -rf "$un"; fail_step; return 1
+      fi
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
       if [ -e "$target" ] && ! mv "$target" "$target.old"; then
@@ -1420,8 +1427,8 @@ do_install() {
    fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
-   find_phoenix
    phoenix_leftovers
+   find_phoenix
    arch_from_phoenix
    show_facts
 
@@ -2011,6 +2018,7 @@ discord_build_now() {
 
 do_uninstall() {
    banner "uninstall · $os"
+   phoenix_leftovers
    find_phoenix
    show_facts
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
@@ -2095,8 +2103,8 @@ do_check_update() {
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
    load_manifest
-   find_phoenix
    phoenix_leftovers
+   find_phoenix
    arch_from_phoenix
    current=$(discord_build_now)
    offered=
