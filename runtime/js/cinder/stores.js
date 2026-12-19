@@ -416,6 +416,8 @@ export const UserGuildSettingsStore = {
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
 let favoritesLoading = false;
+let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
+let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function fromBase64(str) {
@@ -451,20 +453,23 @@ function favoritesFromProto(base64) {
     return protoFields(b, fav.start, fav.end).filter(f => f.field === 1).map(f => dec.decode(b.subarray(f.start, f.end)));
 }
 function setFavorites(list) {
+    favoritesSeq++;
     favoriteEmojis = list;
     for (const fn of favoriteListeners) try { fn(); } catch (e) { C.report("EmojiStore listener", e); }
 }
 function loadFavorites() {
     if (favoritesLoading) return;
     favoritesLoading = true;
+    const seq = favoritesSeq;
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
         favoritesLoading = false;
+        if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoriteEmojis ??= []; });
+    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && !favoritesLoading) setTimeout(loadFavorites, 0);
+    if (favoriteEmojis === null && !favoritesLoading && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
     return favoriteEmojis ?? [];
 }
 
