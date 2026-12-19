@@ -136,12 +136,16 @@ const char* const kFns[F_COUNT] = {
 };
 
 void* g_fn[F_COUNT] = {};
-std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
+// Set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread; cleared again
+// when a page or modal build faults (native pages off). Redraws do not depend on it (g_redraw_ready).
+std::atomic<bool> g_ready{false};
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 #ifdef _WIN32
-// Both written by native_page_init before it sets g_ready, so read them only after g_ready
-// (native_page_request_redraw checks it first).
+// Both written once by native_page_init (Cinder's start thread), then published by g_redraw_ready
+// (release); native_page_request_redraw (any thread) reads them only after loading it (acquire).
+// Not g_ready: a build fault turns that off, and redraws (toasts, notices, JS) must go on.
+std::atomic<bool> g_redraw_ready{false};
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of g_redraw_msg)
 // GPUI's "force update window" message (WM_USER + 5, WM_USER + 4 on 2.0.101989; field ui_redraw_msg)
 uint32_t g_redraw_msg = 0x405;
@@ -2864,6 +2868,7 @@ bool native_page_init(uint8_t* exe) {
         g_token_off = 0;
         vp_log("native page: the window redraw message is unknown on this build, scrolled modals redraw late");
     }
+    g_redraw_ready.store(true, std::memory_order_release);
     vp_log("native page: ready (redraw message %#x, token at +%#x)", g_redraw_msg, g_token_off);
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
@@ -3219,7 +3224,7 @@ void native_page_request_redraw() {
 #ifdef __linux__
     modal_redraw_request();   // forced frames and a notify of the view Cinder draws in
 #else
-    if (!g_ready || !g_token_off) return;   // g_ready first: it publishes g_token_off and g_redraw_msg
+    if (!g_redraw_ready.load(std::memory_order_acquire) || !g_token_off) return;
     EnumWindows(redraw_one, 0);
 #endif
 }
