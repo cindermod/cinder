@@ -4,7 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
-import hashlib, json, os, sys, time
+import hashlib, json, os, sys, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,6 +12,19 @@ import cinder  # noqa: E402
 import buildinfo  # noqa: E402
 
 PHASH = "p" * 64
+
+
+# cinder.py takes its single-instance locks (launcher, watcher, state file) with msvcrt. Off Windows
+# the tests run with a stand-in that always gets the lock: what they check is what happens under it.
+if sys.platform != "win32":
+    import types
+    sys.modules.setdefault("msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None))
+
+
+def windows_only(why):
+    """Skips the calling test off Windows (pytest and the runner below both honour SkipTest)."""
+    if sys.platform != "win32":
+        raise unittest.SkipTest(f"Windows only: {why}")
 
 
 def write(path, data=b""):
@@ -372,6 +385,7 @@ def test_discord_args_pass_through(tmp_path):
 
 
 def test_shortcut_never_has_app_access(tmp_path):
+    windows_only("the Start Menu shortcut starts pythonw.exe")
     target, args, workdir = cinder.shortcut_spec()
     assert "--app-access" not in args and args.endswith('cinder.py"')
     assert target.lower().endswith(("pythonw.exe", "python.exe"))
@@ -563,6 +577,7 @@ def test_start_stock_message_waits_for_the_lock(tmp_path):
 
 
 def test_programs_dir_is_the_start_menu():
+    windows_only("the Start Menu folder comes from SHGetKnownFolderPath")
     d = cinder.programs_dir()
     assert os.path.isabs(d) and d.lower().endswith("programs")
 
@@ -771,6 +786,7 @@ BUILD = r'C:\Users\u\AppData\Local\Cinder\builds\phoenix-2.0.7\Discord.exe'
 
 
 def test_url_handler_taken_back_from_a_cinder_build():
+    windows_only("the registry's C:\\ paths are matched with Windows' os.path")
     reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"', "DefaultIcon": f'"{BUILD}",-1'}
     done, writes = _url({"url_handler": CMD, "url_icon": ICON}, reg)
     assert done == ["shell\\open\\command", "DefaultIcon"]
@@ -787,6 +803,7 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
 
 
 def test_url_handler_taken_back_from_stock_discord_cinder_started():
+    windows_only("the registry's C:\\ paths are matched with Windows' os.path")
     stock = r'"C:\Users\u\AppData\Local\Discord\phoenix-2.0.7\Discord.exe" --url -- "%1"'
     reg = {"shell\\open\\command": stock}
     done, _ = _url({"url_handler": CMD}, reg)
@@ -849,17 +866,20 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     import inspect, pathlib, tempfile, traceback
-    failed = 0
+    failed = skipped = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for n, f in tests:
         with tempfile.TemporaryDirectory() as d:
             try:
                 f(*([pathlib.Path(d)] if inspect.signature(f).parameters else []))
                 print(f"PASS {n}")
+            except unittest.SkipTest as e:
+                skipped += 1
+                print(f"SKIP {n}: {e}")
             except Exception:
                 failed += 1
                 print(f"FAIL {n}")
                 traceback.print_exc()
-    print(f"{len(tests) - failed} passed, {failed} failed")
+    print(f"{len(tests) - failed - skipped} passed, {failed} failed, {skipped} skipped")
     sys.exit(1 if failed else 0)
 
