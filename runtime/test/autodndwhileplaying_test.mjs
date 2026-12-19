@@ -128,4 +128,20 @@ setting("invisible");
 await presence("invisible", [GAME]);
 check("an update before the game: no fetch needed", await after(3000), []);
 
+// Turned off while it holds the status: put back then (Vencord leaves it, and after a restart the
+// first status update made it forget what to put back, so dnd stayed).
+restart();
+setting("online");
+await presence("online", [GAME]);
+check("a game: dnd", await after(3000), ["dnd"]);
+setting("dnd");
+patches.length = 0;
+enabled = false; C.syncOne("AutoDNDWhilePlaying");
+await flush(); await flush();
+check("turned off while playing: online put back", patches.filter(p => p.startsWith("PATCH ")).map(p => statusOf(JSON.parse(p.slice(p.indexOf("{"))).settings)), ["online"]);
+setting("online");
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+await presence("online", []);
+check("on again, the game stops: nothing more", await after(3000), []);
+
 done();
