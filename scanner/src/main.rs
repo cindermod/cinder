@@ -51,11 +51,59 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+/// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json]`: the symbol map as
+/// patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"}, indent 2).
+fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let path = &args[0];
+    let (mut only, mut out, mut errs) = (None, None, None);
+    let mut i = 1;
+    while i < args.len() {
+        let v = args.get(i + 1).cloned().ok_or("missing value")?;
+        match args[i].as_str() {
+            "--only" => only = Some(v.split(',').map(str::to_string).collect::<Vec<_>>()),
+            "--out" => out = Some(v),
+            "--errors" => errs = Some(v),
+            a => return Err(format!("unknown option {a}").into()),
+        }
+        i += 2;
+    }
+    let t = Instant::now();
+    let img = Elf::open(path)?;
+    let found = cinder_scan::finders::scan(&img, only.as_deref());
+    let t_scan = t.elapsed().as_secs_f64();
+    // The file's own hash (the mapping has the relocations applied), as linux.py names the build.
+    let sha = {
+        use std::io::Read;
+        let (mut f, mut h, mut buf) = (std::fs::File::open(path)?, Sha256::new(), vec![0u8; 1 << 20]);
+        loop { let n = f.read(&mut buf)?; if n == 0 { break; } h.update(&buf[..n]); }
+        hex(h.finalize())
+    };
+    let mut syms = serde_json::Map::new();
+    for (n, rva, head) in &found.symbols {
+        syms.insert(n.clone(), serde_json::json!({"rva": rva, "head": head}));
+    }
+    let mut fields = serde_json::Map::new();
+    for (n, v) in &found.fields { fields.insert(n.clone(), serde_json::json!(v)); }
+    let map = serde_json::json!({"version": format!("linux-{}", &sha[..12]), "symbols": syms, "fields": fields});
+    let text = serde_json::to_string_pretty(&map)?;
+    match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
+    let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
+    if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
+    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB ({} MiB private)",
+        found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
+        status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024);
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
-        _ => { eprintln!("usage: cinder-scan dump-index <phoenix binary> [strings...]"); std::process::exit(2) }
+        Some("scan") if args.len() >= 3 => scan(&args[2..]),
+        _ => {
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json]\n       cinder-scan dump-index <phoenix binary> [strings...]");
+            std::process::exit(2)
+        }
     };
     if let Err(e) = r { eprintln!("cinder-scan: {e}"); std::process::exit(1) }
 }

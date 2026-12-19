@@ -10,9 +10,16 @@ capstone = "0.14"
 memchr = "2"
 memmap2 = "0.9"
 regex = "1"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 
 [profile.release]
 lto = true
 codegen-units = 1
+
+# Fast rebuilds while porting finders: `cargo build --profile dev-fast`.
+[profile.dev-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
