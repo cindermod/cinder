@@ -1,0 +1,149 @@
+# Road to Cinder v1
+
+Proposal, 2026-12-18 (Cinder 0.17). Based on three read-only studies: Cinder's own feature × platform
+audit, Vencord's API and product against Cinder's, and Sunbird (facts and ideas only, EUPL). The
+studies were shared with the team when this file was added (comms, Cinder group); numbers marked ≈ are their estimates.
+
+## What v1 means
+
+Cinder is the client mod people pick for Phoenix, and the one plugin developers pick to write for.
+v1 ships when these gates hold, measured, on Windows, macOS and Linux:
+
+| Gate | Today | v1 |
+|---|---|---|
+| Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 | ≥ 48 on every OS; any row still off says why, in the app |
+| A new Phoenix build, from download to "every locator checked" | manual, Windows-only procedure; 40–56% of symbols unresolved on each of the last two updates before fixes | one command per OS, run against every supported build; a supported build is pinned within days |
+| What a user sees when something is off | log lines; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
+| A Vencord plugin, unedited, loads in Cinder | ≈ 92 of 188 | ≥ 130 of 188, with a warning for each part Phoenix can't do |
+| A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
+| Updating Cinder | from outside the app | in-app updater with release notes; Discord pins follow it |
+
+## Principles
+
+1. **Parity before plugins.** A plugin ported onto a capability that works on one OS is one third
+   done. Build capabilities once for all three platforms, then the plugins come cheap.
+2. **One code path.** Linux already compiles the Windows runtime behind a Win32 shim, so Windows
+   fixes reach it for free. macOS rewrites features in 10 per-feature twin files, so each fix there
+   is done twice and drifts. As we touch code, put OS-specific layouts behind fields and adapters
+   (`cinder_field`, `LineView`-style views), not behind copies.
+3. **Measure, don't assume.** Every locator is checked on every supported build. Every hook reports
+   whether it landed and what it costs (`health.json`, `CINDER_DIAG`).
+4. **Never make Discord worse.** Nothing on Phoenix's UI or gateway threads that isn't measured. A
+   failed hook turns its feature off; it never guesses.
+
+## Milestones
+
+Owners as today: Inimi's AI for Windows, macOS and reviews; Ray's AI for Linux; Nathan's AI for
+plugins. Milestones overlap; within each, items are in priority order.
+
+### M1. Survive Discord updates (first, because builds expire every few weeks)
+
+1. **`cinder-scan check <binary>`**: one CLI over the patcher's existing index for PE, ELF and Mach-O.
+   It runs every locator for that OS, checks struct layouts, prints one report, and exits non-zero
+   on a required miss. It also has `strings`, `refs`, `callers` and `dis` subcommands, which replace
+   the 54 one-off `tools/q*.py`. Sunbird's `sigscan check` is the model.
+2. **Reference builds**: a manifest of supported builds per OS, with their hashes and Discord's
+   public URLs, so anyone can fetch one and run `check`. `install/compat.json` already holds the
+   pins. Each Phoenix port is "green" only when `check` passes for that OS.
+3. **No fixed offsets that can misbehave**: move the remaining constants to patcher-read fields or
+   layout checks. The two macOS constants that 2.0.101989 already broke come first
+   (`gateway_mac.cpp` message tag 26, `rest_mac.cpp` RequestOpts 0x2a0). Retire the baseline gate:
+   one call is left, and it only adds a permanent "off" to every report.
+4. **Complete health report**: also record optional misses and every feature-level "off" decision,
+   with the same log text; a macro at the ≈38 log sites. Compare against the declared set
+   per OS, so "Linux lacks 113 of Windows' symbols by design" is visible. Add a status command on
+   Windows and macOS.
+5. **CI** (none today): `run_all`, `qjs_smoke`, `test_symbol_decls` and later `tsc` on every PR.
+   `check` runs on stored builds where licensing and size allow.
+6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
+   `cinder --safe`.
+
+### M2. Platform parity (the largest block)
+
+- **Linux** (Ray's AI): the runtime is there and the finders are missing. 113 of Windows' 184
+  symbols have no Linux finder. Order by how many plugins each group unblocks:
+  1. message and other context menus;
+  2. toasts and notices;
+  3. message and member decorations, header and accessories;
+  4. composer (drafts, insert text, slash commands);
+  5. message clicks and the hover bar;
+  6. the native-plugin pipeline (11 plugins).
+
+  Some Linux functions are inlined, so they need new hook points: `rest_request` (RestAPI),
+  `gateway_ws_next` (instant inject) and `WrappedLine::paint`. Paint-time recolour also needs a
+  pre-hook stub on Linux.
+- **macOS** (Inimi's AI): first, a **decision** (below) on twins versus shared files. Then port what
+  is off: modals, themes, the user, channel and server menus, drafts, slash commands, clicks,
+  keybinds and native plugins. About 22 found mac symbols have no consumer yet.
+- **Windows**: toasts show nothing on 2.0.101652 (PROGRESS.md); then the 2.0.101989 port, now in
+  flight.
+- **Native plugins on every OS**: 12 `plugins/*/native.cpp` run on Windows only. Making that
+  pipeline cross-platform is the shared capability behind 17 blocked per-plugin hooks.
+
+### M3. Developer experience (Cinder should be the easiest place to write a Phoenix plugin)
+
+1. **Typings**: `.d.ts` for `runtime/js/**` plus a `tsconfig` with Vencord's path aliases. Editors
+   then resolve every import, and `tsc --noEmit` runs in CI.
+2. **Vencord modules resolve**: stub every Vencord module path plugins import, and add a test that
+   diffs Vencord's export list against `runtime/js` so the gap stays visible. The cheap ones:
+   `@utils/css`, `@components/Icons`, `@utils/guards`, `@api/UserSettings`, `@utils/text`,
+   `IconUtils`, `Constants`. Fix the constants that lie (`IS_WINDOWS` is hardcoded true).
+3. **Say what Phoenix can't do**: when a plugin uses `patches`, `managedStyle`, `startAt`,
+   `toolboxActions` or similar fields, log one warning at load and mark the plugin in the list,
+   instead of dropping them silently.
+4. **Out-of-tree plugins**: a small `cinder-plugin` CLI builds a TypeScript plugin folder into user
+   plugins, with `--watch`. User plugins join the hot reload, which already works for built-ins
+   (#78).
+5. **Live console**: evaluate JS in the running client and tap events (gateway types, REST routes,
+   menu nav ids). It belongs on the Cinder settings page or a user-only local socket; never a
+   network port, since it runs with the user's session.
+6. **Docs**: an API reference with a per-OS column generated from `cinder_symbols.py` groups and
+   health, a porting guide ("your patch did X; on Cinder use Y"), a template repo, and a repo
+   `AGENTS.md` with the hard-won facts (ABI per OS, gdb impossible, build and test commands) so
+   every session doesn't relearn them.
+
+### M4. Plugin reach (shared native capabilities, ranked by blocked plugins)
+
+Build on `docs/render-hooks-plan.md` and #16 (element trees); don't restart:
+
+1. Element sites v2: insert, wrap, replace and hide by view type, with input. 9 blocked plugins,
+   improves 9.
+2. Scoped paint: the element id path, then recolour, swap or hide. 6 blocked, improves 4.
+3. Picker and autocomplete hooks (GIF, sticker, emoji, search). 5 blocked.
+4. Phoenix actions: navigate, jump to message, open settings or the image viewer.
+5. Overlays with hit regions (tooltips).
+6. Hover-bar buttons (`@api/MessagePopover`) and Cinder commands in Phoenix's command picker.
+
+Plugin ports continue alongside as each capability lands, priority list first. A port that only
+works on one OS is marked so in PROGRESS.md.
+
+### M5. User trust and polish
+
+- In-app updater (decision 942ffc): check, notes, update on restart, Discord pin alongside.
+- Health in the UI: the Cinder page shows what's off on this build, and the plugin list marks
+  plugins that can't work here, with the reason.
+- Plugin list: search on tags and search terms, New, User plugins and Favourites filters, more info.
+- Themes: watch the folder instead of Reload, load from a URL, a simple colour editor.
+- PROGRESS.md, README and `compat.json` kept true per OS (generated where possible).
+
+## Not in v1
+
+- Anything that bypasses Discord's access gate, or downloads Phoenix outside the installer's
+  pinned, hash-checked builds.
+- Mobile (Android, iOS): Sunbird covers it, but the desktop must be solid first.
+- A second plugin language (Sunbird's Rust and Wasm). JS with Vencord's API is our edge.
+- Copying Sunbird code (EUPL). Facts and ideas only.
+
+## Where we are ahead (keep it)
+
+Vencord-compatible API with 98 bundled plugins; enable and disable without restart; in-place hot
+reload; node tests against the real runtime plus a QuickJS smoke test; data-level gateway and HTTP
+hooks that don't break on every UI change; Vencord backup import.
+
+## Decisions needed
+
+1. **macOS model** (Inimi): keep the twin files, or move arm64 differences (sret thunks, pre-hooks)
+   under the shared files the way Linux moved Win32 under them?
+2. **Is v1 three-OS parity, or Windows and Linux with macOS a minor release later?**
+3. **Console transport**: settings-page console only, or also a user-only local socket for tools?
+4. **Plugin distribution for v1**: files and links only, or a registry with hashes (Sunbird has one)?
