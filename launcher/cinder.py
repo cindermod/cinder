@@ -57,6 +57,7 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
 CINDER_HOME = os.path.join(LOCAL, "Cinder")
@@ -748,6 +749,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
             retry_shortcut(False)
+            if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
+                log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
             return None
         if (rc & 0xFFFFFFFF) in KILLED_EXITS:
             log.info("Discord was ended (exit 0x%08x) within %d s; crash count unchanged", rc & 0xFFFFFFFF, secs)
@@ -839,9 +842,31 @@ def watch(a):
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
+            if buildinfo.FROZEN and update_round(a, cfg, name) == "exit":
+                log.info("watch: the update runs from its own copy; this watcher stops")
+                return 0
         except Exception:
             log.error("watch: %s", traceback.format_exc())
-        time.sleep(a.interval)
+        idle(a.interval)
+
+
+def idle(seconds, step=5):
+    """Sleep until the next round, or until the runtime asks for something (update-request.json)
+    or an update waits for Discord to close for a restart (then every few seconds)."""
+    paths = updater.Paths(CINDER_HOME)
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(min(step, max(end - time.monotonic(), 0.1)))
+        if os.path.exists(paths.request) or updater.load_state(paths).get("restart"):
+            return
+
+
+def update_round(a, cfg, name):
+    """The watcher's update round (installed Cinder.exe only): check, stage, start the applier."""
+    paths = updater.Paths(CINDER_HOME)
+    record = load_config(paths.record)
+    discord = name.removeprefix("phoenix-") if name else None
+    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid())
 
 
 URL_KEY = r"Software\Classes\discord"
@@ -1007,6 +1032,15 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     return done
 
 
+def apply_update(a):
+    """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher."""
+    paths = updater.Paths(CINDER_HOME)
+    run = lambda cmd: subprocess.call(cmd, creationflags=0x00004000 | 0x08000000, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
+                                wait=lambda: updater.wait_pid(a.wait_pid), restart=a.restart)
+
+
 def config_app_access(cfg):
     """launcher.json's app_access as update.build takes it: "auto" (where ported) or False."""
     return "auto" if cfg.get("app_access") is True else False
@@ -1053,6 +1087,10 @@ def parse_args(argv):
     ap.add_argument("--stock", action="store_true", help="start stock Discord Phoenix")
     ap.add_argument("--retry", action="store_true",
                     help="forget remembered build failures and crashes, then start with Cinder")
+    # the watcher starts a staged release's own Cinder.exe with these (launcher/updater.py)
+    ap.add_argument("--apply-update", metavar="VERSION", help=argparse.SUPPRESS)
+    ap.add_argument("--wait-pid", type=int, default=0, help=argparse.SUPPRESS)
+    ap.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     a.discord_args = extra
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
@@ -1113,6 +1151,8 @@ def main(argv=None):
             return 0
         if a.watch:
             return watch(a)
+        if a.apply_update:
+            return apply_update(a)
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
             rc = launch(a)
         show_notes(a)
@@ -1121,7 +1161,7 @@ def main(argv=None):
         return rc
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
-        if a.build_only or a.watch:
+        if a.build_only or a.watch or (a.apply_update and not a.restart):   # nobody asked for Discord
             return 1
         if getattr(a, "started", None):   # Discord is already on its way
             message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", MB_OK | MB_ICONERROR)
