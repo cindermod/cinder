@@ -130,6 +130,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_finish", "navmenus", navmenus::symbol),
     ("menu_items_grow", "navmenus", navmenus::symbol),
     ("menu_item_new_inner", "navmenus", navmenus::symbol),
+    ("menu_profile_actions_build", "navmenus", navmenus::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -401,11 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_101() {
+    fn symbols_are_unique_and_102() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 101);
+        assert_eq!(n.len(), 102);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 101);
+        assert_eq!(n.len(), 102);
     }
 }

@@ -28,6 +28,9 @@
 //!     page's (its caller refers to "guild settings members"), and the server one, which builds
 //!     Some(guild) from its third argument (`mov R, rdx` ... `mov [rsp + X], 1;
 //!     mov [rsp + X + 8], R`).
+//!   - menu_profile_actions_build(out Vec<item>, user, Option<GuildId> as (tag, id), ...): the
+//!     profile's "..." menu, the one function of user_menu.rs referring to "full_profile_overflow",
+//!     with one caller, pushing with menu_items_grow (it returns its list; nothing finishes it inside).
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -39,6 +42,7 @@ use std::sync::Arc;
 pub struct NavMenus {
     chan: R<Chan>,
     user: R<User>,
+    profile: R<u64>,
 }
 
 #[derive(Clone)]
@@ -73,6 +77,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_user_collect" => user()?.collect,
         "menu_user_build_members" => user()?.members?,
         "menu_user_build_guild" => user()?.guild?,
+        "menu_profile_actions_build" => m.profile.clone()?,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -210,7 +215,18 @@ fn u64_ctor(s: &Scan, t: u64, size: u64) -> Option<Vec<(String, String)>> {
 }
 
 fn search(s: &Scan) -> R<NavMenus> {
-    Ok(NavMenus { chan: chan_menus(s), user: user_menu(s) })
+    let chan = chan_menus(s);
+    let profile = profile_actions(s, &chan);
+    Ok(NavMenus { chan, user: user_menu(s), profile })
+}
+
+fn profile_actions(s: &Scan, chan: &R<Chan>) -> R<u64> {
+    let f = builder(s, "discord-desktop-profile/src\\nav\\user_menu.rs", "full_profile_overflow", "menu_profile_actions_build")?;
+    let grow = chan.clone().map_err(|_| Miss::Error("menu_profile_actions_build: menu_items_grow not known".into()))?.items_grow;
+    if !callees(s, f)?.contains(&grow) { miss!("menu_profile_actions_build {f:#x} does not push with menu_items_grow"); }
+    let n = s.call_sites(f).len();
+    if n != 1 { miss!("menu_profile_actions_build {f:#x}: {n} call sites, not 1"); }
+    Ok(f)
 }
 
 fn chan_menus(s: &Scan) -> R<Chan> {

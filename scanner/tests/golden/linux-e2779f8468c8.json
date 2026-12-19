@@ -396,6 +396,10 @@
     "menu_item_new_inner": {
       "rva": 229706951,
       "head": "4156534881ecf80100004d89c64889fb"
+    },
+    "menu_profile_actions_build": {
+      "rva": 198590186,
+      "head": "554157415641554154534881ecc80600"
     }
   },
   "fields": {

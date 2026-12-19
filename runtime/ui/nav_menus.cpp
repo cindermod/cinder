@@ -422,6 +422,10 @@ R20 __fastcall build_hook(ARGS20) {
 // (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
 R20 __fastcall profile_actions_hook(ARGS20) {
     R20 r = g_orig[PROFILE_ACTIONS](PASS20);
+#if defined(__linux__)
+    // Found by shape on Linux: no items unless a2 is a user id (and a4 a server id when given).
+    if (!snowflake(a2) || ((a3 & 0xff) && !snowflake(a4))) return r;
+#endif
     if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }
