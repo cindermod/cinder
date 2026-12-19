@@ -151,13 +151,17 @@ C.settingsExpanded("Updater", false);
 
 // round 2: wording of the ready notice, no endless spinner, the notification click
 const noticeText = i => U.tell(i, {}).notice?.text;
-check("ready notice, notify without a request: Restart to install", noticeText(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Cinder 0.5.0 is ready. Restart Discord to install it.");
+check("ready notice, notify without a request: Restart to install", noticeText(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Cinder 0.5.0 is ready. Click Restart now to install it.");
 check("ready notice, auto: installs on close", noticeText(mk({ state: "staged", latest: "0.5.0" })), "Cinder 0.5.0 is ready. It installs when you close Discord.");
 const t0 = 1_800_000_000_000;
 check("a request just made: checking", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0 }), t0 + 30_000), ["Checking for updates...", null, true]);
 check("a request nobody takes: say so, Check again", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0 }), t0 + U.REQUEST_STALE_MS + 1), ["The launcher did not take the request.", "check", false]);
 check("an install request nobody takes: Update now again", view0(mk({ state: "available", latest: "0.5.0" }, { mode: "notify", requested: true, requestedSince: t0 }), t0 + U.REQUEST_STALE_MS + 1), ["The launcher did not take the request.", "install", false]);
 const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+check("a request a busy watcher has not taken yet: waiting, no 'did not take'", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0, watcher: true }), t0 + U.REQUEST_STALE_MS + 1), ["Waiting for the launcher...", null, true]);
+check("a busy watcher that never takes it: said after 40 min", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0, watcher: true }), t0 + U.BUSY_WATCHER_MS + 1), ["The launcher did not take the request.", "check", false]);
+const nt = U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "not-installed", at: new Date().toISOString(), why: "x" } }), { result: "old" });
+check("a not-installed give-up is toasted, without 'could not patch'", [nt.toast?.ok, /could not be installed/.test(nt.toast?.text ?? ""), /patch/.test(nt.toast?.text ?? "")], [false, true, false]);
 check("installing", view0(mk({ state: "applying", latest: "0.5.0", applying: { version: "0.5.0", at: iso(t0) } }), t0 + 60_000), ["Installing Cinder 0.5.0...", null, true]);
 check("installing for too long: not busy, says what happens", view0(mk({ state: "applying", latest: "0.5.0", applying: { version: "0.5.0", at: iso(t0) } }), t0 + U.APPLYING_STALE_MS + 1), ["Installing Cinder 0.5.0 did not finish.", null, false]);
 check("a 20-minute download is still downloading", view0(mk({ state: "downloading", latest: "0.5.0", checked_at: t0 / 1000 }), t0 + 20 * 60_000), ["Downloading Cinder 0.5.0...", null, true]);
