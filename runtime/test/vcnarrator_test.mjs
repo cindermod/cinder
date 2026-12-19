@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -30,13 +31,13 @@ const helpers = {
     voices: () => VOICES,
     speak: (text, voice, volume, rate) => { said.push({ text, voice, volume, rate }); return true; },
 };
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+globalThis.__native = fakeNative({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "VcNarrator" ? JSON.stringify(Object.keys(helpers)) : "[]",
     nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args))),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+}, { allowErrors: /Voice "gone" not found/ });   // the removed voice the test picks
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
 const { Plugin, SelectedChannelStore, AuthenticationStore, renderAll } = await import(pathToFileURL(bundle).href);

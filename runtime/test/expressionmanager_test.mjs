@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -36,8 +37,8 @@ const rests = [], toasts = [], uiSlots = new Map();
 let answer = () => [200, "{}", ""];
 let now = 1000;
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { }, toast: msg => { toasts.push(msg); return true; },
+globalThis.__native = fakeNative({
+    now: () => now, pluginEnabled: () => true, toast: msg => { toasts.push(msg); return true; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
@@ -51,7 +52,7 @@ globalThis.__native = new Proxy({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+}, { allowErrors: /Failed to clone wavy to guild full 400/ });   // the API error the test answers with
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;

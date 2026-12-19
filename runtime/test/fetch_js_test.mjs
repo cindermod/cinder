@@ -4,14 +4,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const calls = [], opened = [];
-globalThis.__native = new Proxy({
-    now: () => 1000, log: () => { },
+globalThis.__native = fakeNative({
+    now: () => 1000, 
     fetch: (...a) => { calls.push(a); return true; },
     openUrl: url => { opened.push(url); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+});
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 
 let n = 0, bad = 0;

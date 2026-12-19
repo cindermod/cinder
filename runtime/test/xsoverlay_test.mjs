@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -28,12 +29,12 @@ const helpers = {
     sendToOverlay: data => { sent.push({ via: "udp", data }); return true; },
     closeSocket: () => null,
 };
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+globalThis.__native = fakeNative({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "XSOverlay" ? JSON.stringify(Object.keys(helpers)) : "[]",
     nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args)) ?? null),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+});
 const nodeTimeout = setTimeout;   // cinder.js puts its own timers (run by C.tick) in place
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;

@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -32,8 +33,8 @@ const settle = () => new Promise(r => nodeTimeout(r, 10));
 
 // One start of Discord with Cinder: fresh cinder.js and plugin, same storage and settings.
 async function start() {
-    globalThis.__native = new Proxy({
-        now: () => clock, pluginEnabled: () => true, log: () => { }, appFocused: () => true,
+    globalThis.__native = fakeNative({
+        now: () => clock, pluginEnabled: () => true, appFocused: () => true,
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
         dataLoad: () => data, dataSave: v => { data = v; },
         notify: (title, body) => { notes.push(`${title}: ${body}`); },
@@ -42,7 +43,7 @@ async function start() {
             nodeTimeout(() => globalThis.__cinderRestDone(id, 200, JSON.stringify({ user_sessions: sessions })), 0);
             return true;
         },
-    }, { get: (t, k) => k in t ? t[k] : () => undefined });
+    });
     new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
     const C = globalThis.__cinder;
     const { BetterSessions } = await import(pathToFileURL(bundle).href + `?run=${++run}`);
