@@ -1,8 +1,8 @@
 // Node test: NoServerEmojis. The rows are removed natively (plugins/noServerEmojis/native.cpp, after
 // the autocomplete's search, freed with Phoenix's own row drop); this checks the plugin's side:
-// Vencord's definition and setting, and the selected server's emoji ids it sends the native side
-// for "currentServer" (none in DMs), kept current on channel switches and emoji updates, cleared
-// when it stops. Run: node runtime/test/noserveremojis_test.mjs (needs npm install in runtime/tools).
+// Vencord's definition and setting, and what it sends the native side for "currentServer": each
+// server's emoji ids and channels (to tell the server of the channel the search runs in) and the
+// selected server, kept current one server at a time, cleared when it stops. Run: node runtime/test/noserveremojis_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
 import { R, bootCinder, bundle, check, done } from "./harness.mjs";
@@ -20,13 +20,14 @@ const C = bootCinder({
 const [{ default: Plugin }] = await bundle(["plugins/noServerEmojis/index.ts"]);
 const flux = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
 const last = () => sent[sent.length - 1];
-const ALL = { 100: ["501", "502"], 200: ["601"] };
+const ALL = { 100: { emojis: ["501", "502"], channels: ["110"] }, 200: { emojis: ["601"], channels: ["210"] } };
 
 flux("READY", {
     session_id: "s", user: { id: "1", username: "me" },
     guilds: [
         { id: "100", name: "a", emojis: [{ id: "501", name: "blob" }, { id: "502", name: "cat" }], channels: [{ id: "110", type: 0 }] },
         { id: "200", name: "b", emojis: [{ id: "601", name: "dog" }], channels: [{ id: "210", type: 0 }] },
+        { id: "300", name: "c", emojis: [], channels: [{ id: "310", type: 0 }] },
     ],
     private_channels: [{ id: "900", type: 1, recipient_ids: ["2"] }],
 });
@@ -38,19 +39,30 @@ const opt = Plugin.settings.def.shownEmojis;
 check("Vencord's setting: default onlyUnicode, three choices", [opt.default, opt.options.map(o => o.value)], ["onlyUnicode", ["onlyUnicode", "currentServer", "all"]]);
 check("the native side reads the setting by the same name", Plugin.settings.store.shownEmojis, "onlyUnicode");
 
-check("started with nothing selected: every server's emoji, none selected", last(), { selected: null, guilds: ALL });
+check("started: every server with emoji (and its channels), none selected, the rest dropped", last(), { selected: null, guilds: ALL, replace: true });
 C.paneChannel("110");
 check("a server channel: only the selected server is sent", last(), { selected: "100" });
 C.paneChannel("210");
 check("another server: selected follows", last().selected, "200");
 flux("GUILD_EMOJIS_UPDATE", { guild_id: "200", emojis: [{ id: "601" }, { id: "602" }] });
-check("a server's emoji change: every server sent again", [last().selected, last().guilds["200"], last().guilds["100"]], ["200", ["601", "602"], ["501", "502"]]);
+check("a server's emoji change: only that server again", last(), { guilds: { 200: { emojis: ["601", "602"], channels: ["210"] } } });
+flux("CHANNEL_CREATE", { id: "211", type: 0, guild_id: "200", name: "new" });
+check("a new channel: its server again, with it", last().guilds["200"].channels.sort(), ["210", "211"]);
+flux("CHANNEL_DELETE", { id: "211", type: 0, guild_id: "200" });
+check("a deleted channel: its server again, without it", last().guilds["200"].channels, ["210"]);
+flux("GUILD_CREATE", { id: "400", name: "d", emojis: [{ id: "701", name: "fox" }], channels: [{ id: "410", type: 0 }] });
+check("a joined server: only that one is sent", last(), { guilds: { 400: { emojis: ["701"], channels: ["410"] } } });
+flux("GUILD_DELETE", { id: "400" });
+check("a left server: taken out", last(), { guilds: { 400: null } });
+const n = sent.length;
+flux("GUILD_DELETE", { id: "100", unavailable: true });
+check("a server going unavailable (outage) is kept", sent.length, n);
 C.paneChannel("900");
-check("a DM: no selected server (the native side then hides every server emoji, as Vencord with no guild)", last().selected, null);
+check("a DM: no selected server (the native side then hides every server emoji, as Vencord with no guild)", last(), { selected: null });
 
 enabled = false;
 C.sync();
-check("stopped: cleared", last(), { selected: null, guilds: {} });
+check("stopped: cleared", last(), { selected: null, guilds: {}, replace: true });
 
 const native = fs.readFileSync(path.join(R, "plugins/noServerEmojis/native.cpp"), "utf8");
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
@@ -62,7 +74,7 @@ for (const sym of ["emoji_search", "emoji_rows_drop"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
         [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
 check("rows of another shape: still cut to the limit", /if \(!read_rows\(ptr, len, kinds\.data\(\), ids\.data\(\)\)\) return truncate\(v, len, ptr, limit\);/.test(native), true);
-check("a channel switch keeps the servers' emoji (setGuilds without guilds)", /if \(has_guilds\) g_guilds\.emojis = std::move\(emojis\);/.test(native), true);
+check("currentServer: the search's 3rd argument (its channel) picks the server", /filter\(\(RVec\*\)a1, shown, a3,/.test(native) && /nse::current\(g_guilds, channel\)/.test(native), true);
 check("the search runs without its row limit, then the filter applies it", /g_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12\);\s+filter\(\(RVec\*\)a1, shown, a3, \(size_t\)a10\)/.test(native), true);
 check("removed rows: the Vec shrinks, then Phoenix's drop frees them", /v->len = len - count;\s+g_drop\(first, count\)/.test(native), true);
 // The row logic itself runs in test/noserveremojis_filter_test.cpp (filter.h on made-up rows).

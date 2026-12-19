@@ -38,9 +38,12 @@ def search(limit_slot=0x88, extra=b""):
     return code + call(SEARCH + len(code), TRUNC) + b"\xc3"
 
 
-def trunc(skips_zero=True):
-    """mov rsi, rdx; test rsi, rsi (or not); je ..; ret: sort, then truncate unless the limit is 0."""
-    return bytes.fromhex("4889d6") + (bytes.fromhex("4885f6") if skips_zero else bytes.fromhex("4885c0")) + bytes.fromhex("7400" "c3")
+def trunc(skips_zero=True, past_drop=True):
+    """mov rsi, rdx; test rsi, rsi (or not); je past (or to the drop); call drop; past: ret: sort,
+    then truncate unless the limit is 0."""
+    code = bytes.fromhex("4889d6") + (bytes.fromhex("4885f6") if skips_zero else bytes.fromhex("4885c0"))
+    code += bytes.fromhex("7405" if past_drop else "7400")
+    return code + call(TRUNC + len(code), DROP) + b"\xc3"
 
 
 def caller(stride=0x130, out_ptr=0x30):
@@ -118,6 +121,14 @@ def test_search_refusals():
     assert "row limit" in _refused(P.sym_emoji_search, good({SEARCH: search(limit_slot=0x90)}), SITES)
     assert "row limit" in _refused(P.sym_emoji_search, good({SEARCH: search(extra=bytes.fromhex("488b8588000000"))}), SITES)   # mov rax, [rbp+0x88]
     assert "skip a limit of 0" in _refused(P.sym_emoji_search, good({TRUNC: trunc(skips_zero=False)}), SITES)
+    assert "skip a limit of 0" in _refused(P.sym_emoji_search, good({TRUNC: trunc(past_drop=False)}), SITES)   # je lands on the drop
+    # Once the search is found, a changed shape is Refused: no anchor or caller rule may pick it.
+    for over in ({QUERY: query(stack=0x60)}, {SEARCH: search(limit_slot=0x90)}, {TRUNC: trunc(skips_zero=False)}):
+        try:
+            _run(P.sym_emoji_search, good(over), SITES)
+            raise AssertionError("found")
+        except P.Refused:
+            pass
 
 
 def test_drop_refusals():
