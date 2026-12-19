@@ -38,13 +38,21 @@ export interface UpdateInfo {
     pagesReady: boolean;     // Cinder's settings pages work on this build
     mode: string;            // launcher.json "updates": auto | notify | off
     requested: boolean;      // a request is waiting for the launcher
+    requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
     state: any;              // update.json (launcher/updater.py)
 }
 
-export function readInfo(): UpdateInfo | null {
+let requestedSince = 0;
+export function readInfo(now = Date.now()): UpdateInfo | null {
     try {
         const s = N.updateInfo?.();
-        return s ? JSON.parse(s) : null;
+        const info: UpdateInfo | null = s ? JSON.parse(s) : null;
+        if (info) {
+            if (!info.requested) requestedSince = 0;
+            else if (!requestedSince) requestedSince = now;
+            info.requestedSince = requestedSince || undefined;
+        }
+        return info;
     } catch {
         return null;
     }
@@ -65,6 +73,11 @@ export interface View {
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
 export const STALE_MS = 15 * 60 * 1000;
+export const DOWNLOAD_STALE_MS = 60 * 60 * 1000;   // a slow line may take a while
+// The watcher reads a request within seconds; this long means none is taking it.
+export const REQUEST_STALE_MS = 2 * 60 * 1000;
+// An install (patch at most 30 min, then the rollback) running this long has stopped.
+export const APPLYING_STALE_MS = 45 * 60 * 1000;
 const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
@@ -83,7 +96,12 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const off = info.mode === "off";
     const check: Action = off ? null : "check";
     const checkedAt = typeof st.checked_at === "number" ? st.checked_at * 1000 : 0;
-    const stale = checkedAt > 0 && now - checkedAt > STALE_MS;
+    const stale = checkedAt > 0 && now - checkedAt > (st.state === "downloading" ? DOWNLOAD_STALE_MS : STALE_MS);
+    // a request nobody takes (no watcher could start): say so instead of spinning
+    const waiting = info.requested && !off;
+    const ignored = waiting && !!info.requestedSince && now - info.requestedSince > REQUEST_STALE_MS;
+    const notTaken = { status: "The launcher did not take the request.", detail: "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
+    const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
         case "downloading":
@@ -92,6 +110,8 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
                 ? { ...base, status: "Checking for updates...", action: null, busy: true }
                 : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
         case "applying":
+            if (applyingAt > 0 && now - applyingAt > APPLYING_STALE_MS)
+                return { ...base, status: `Installing ${name} did not finish.`, detail: "The launcher puts the previous release back when it starts again (sign out and in, or restart the PC); if this stays, run the Cinder installer.", action: null, busy: false };
             return { ...base, status: `Installing ${name}...`, action: null, busy: true };
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher puts the previous release back.", action: null, busy: false };
@@ -105,11 +125,13 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             // it needs the installer...): say why, no button that cannot work.
             return error
                 ? { ...base, status: `${name} is available.`, detail: error, action: check, busy: false }
+                : ignored ? { ...base, ...notTaken, action: "install" as Action }
                 : { ...base, status: `${name} is available.`, detail: info.mode === "auto" ? "It is downloading in the background." : undefined, action: "install", busy: info.mode === "auto" || info.requested };
         case "failed":
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
-            if (info.requested && !off) return { ...base, status: "Checking for updates...", action: null, busy: true };
+            if (ignored) return { ...base, ...notTaken };
+            if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
             return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
 }
@@ -266,7 +288,9 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         const key = `staged|${view.latest}`;
         if (seen.notice !== key) {
             out.seen.notice = key;
-            out.notice = { key, text: `Cinder ${view.latest} is ready. It installs when you close Discord.`, button: "Restart now", action: "restart" };
+            out.notice = { key, text: info.mode === "auto" || st.wanted
+                ? `Cinder ${view.latest} is ready. It installs when you close Discord.`
+                : `Cinder ${view.latest} is ready. Restart Discord to install it.`, button: "Restart now", action: "restart" };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
         const key = `available|${view.latest}`;
@@ -276,6 +300,19 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         }
     }
     return out;
+}
+
+export function notificationClick(action: Action, pagesReady: boolean) {
+    if (action === "restart" && pagesReady) {
+        showToast("Open Cinder's settings, Plugins > Updater, to restart and install the update.", Toasts.Type.MESSAGE);
+        return;
+    }
+    if (!request("install")) {
+        showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+        return;
+    }
+    showToast(action === "restart" ? "The Cinder update installs when you close Discord."
+        : "Cinder downloads the update; it installs when you close Discord.", Toasts.Type.MESSAGE);
 }
 
 let tellTimer: any = null;
@@ -296,10 +333,9 @@ export function tellNow() {
                 dismiss?.();
             },
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
-            // that click must not close Discord or start a download, only say where to act.
-            onNotificationClick: () => showToast(info?.pagesReady
-                ? "Open Cinder's settings, Plugins > Updater, to install the update."
-                : "Close Discord to install the Cinder update.", Toasts.Type.MESSAGE),
+            // that click never closes Discord. It asks for the install (a download; it goes in when
+            // Discord closes), or with the settings pages, says where to act.
+            onNotificationClick: () => notificationClick(action, !!info?.pagesReady),
         });
     }
 }

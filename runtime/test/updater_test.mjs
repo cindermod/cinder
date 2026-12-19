@@ -55,6 +55,7 @@ const check = (name, got, want) => {
 };
 const mk = (state, extra = {}) => ({ supported: true, installed: true, build: "phoenix-2.0.101321", pagesReady: true, mode: "auto", requested: false, state, ...extra });
 const view = (i) => { const v = U.describe(i); return [v.status, v.action, v.busy]; };
+const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.action, v.busy]; };
 
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
@@ -147,6 +148,33 @@ info = mk({ state: "idle" }, { installed: false });
 all = text(page() ?? {});
 check("page: a dev build says so, no buttons", [all.includes("development build"), nodes(page()).some(x => x.click && /Check|Update|Restart/.test(text(x)))], [true, false]);
 C.settingsExpanded("Updater", false);
+
+// round 2: wording of the ready notice, no endless spinner, the notification click
+const noticeText = i => U.tell(i, {}).notice?.text;
+check("ready notice, notify without a request: Restart to install", noticeText(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Cinder 0.5.0 is ready. Restart Discord to install it.");
+check("ready notice, auto: installs on close", noticeText(mk({ state: "staged", latest: "0.5.0" })), "Cinder 0.5.0 is ready. It installs when you close Discord.");
+const t0 = 1_800_000_000_000;
+check("a request just made: checking", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0 }), t0 + 30_000), ["Checking for updates...", null, true]);
+check("a request nobody takes: say so, Check again", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0 }), t0 + U.REQUEST_STALE_MS + 1), ["The launcher did not take the request.", "check", false]);
+check("an install request nobody takes: Update now again", view0(mk({ state: "available", latest: "0.5.0" }, { mode: "notify", requested: true, requestedSince: t0 }), t0 + U.REQUEST_STALE_MS + 1), ["The launcher did not take the request.", "install", false]);
+const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+check("installing", view0(mk({ state: "applying", latest: "0.5.0", applying: { version: "0.5.0", at: iso(t0) } }), t0 + 60_000), ["Installing Cinder 0.5.0...", null, true]);
+check("installing for too long: not busy, says what happens", view0(mk({ state: "applying", latest: "0.5.0", applying: { version: "0.5.0", at: iso(t0) } }), t0 + U.APPLYING_STALE_MS + 1), ["Installing Cinder 0.5.0 did not finish.", null, false]);
+check("a 20-minute download is still downloading", view0(mk({ state: "downloading", latest: "0.5.0", checked_at: t0 / 1000 }), t0 + 20 * 60_000), ["Downloading Cinder 0.5.0...", null, true]);
+info = mk({ state: "idle" }, { requested: true });
+const r1 = U.readInfo(t0), r2 = U.readInfo(t0 + 5000);
+info = mk({ state: "idle" });
+const r3 = U.readInfo(t0 + 9000);
+check("readInfo: when the request was first seen", [r1.requestedSince, r2.requestedSince, r3.requestedSince], [t0, t0, undefined]);
+calls.length = 0;
+U.notificationClick("install", false);
+check("notification click, available: asks for the install (a download), never quits", calls, [["request", "install"]]);
+calls.length = 0;
+U.notificationClick("restart", false);
+check("notification click, ready, no pages: install on close, never quits", calls, [["request", "install"]]);
+calls.length = 0;
+U.notificationClick("restart", true);
+check("notification click, ready, pages: only says where", calls, []);
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
