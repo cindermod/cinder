@@ -3076,6 +3076,12 @@ def _ui_site(name):
         hits = _string_funcs(img, text)
         for crate, path in locs:
             hits &= _crate_location_funcs(img, crate, path)
+        if not hits and name == "ui_site_account_panel" and _crate_location_funcs(
+                img, "discord-desktop-workspace", "frame_regions/user_panel.rs"):
+            # A frame region (2.0.101989): no anchor rule may stand in for the site. Those rules
+            # name another function of ui/user_panel.rs here (+0x8d9b544), and the runtime takes
+            # the cards' call (user_panels_child_call) only where this site is not in the map.
+            raise Refused(f"{name}: the account panel is a frame region on this build")
         if len(hits) != 1:
             raise PatchError(f"{name}: {len(hits)} functions with its locations and {text!r}")
         return hits.pop()
@@ -5761,6 +5767,32 @@ def _tray_icon_load(img):
     cache["v"] = fn
     return fn
 
+def sym_user_panels_child_call(img):
+    """2.0.101989: the account panel is a frame region (frame_regions/user_panel.rs). Its builder
+    makes a column with the id "user-panels-host" (absolute, anchored bottom left, no height: its
+    children set it), then adds Discord's "user-panels-card" to it as the first child through
+    ui_child_any(out, &host, &card): 0x8d5ae01 in 0x8d55eea. That call (a `call rel32`) is redirected
+    so the "accountpanel-above" slot goes into the host first (ui/ui_inject.cpp). 2.0.101321 and
+    2.0.101652 build the same host (0x660f599, 0x77d341d) inside the ui_site_account_panel site, which
+    the slot wraps there: the runtime uses this call only where that site is gone."""
+    host = funcs_referencing(img, "user-panels-host")
+    both = host & funcs_referencing(img, "user-panels-card")
+    if len(both) != 1:
+        raise PatchError(f"user_panels_child_call: {len(both)} functions name both user-panels-host and user-panels-card")
+    b, e = both.pop()
+    def sites(text):
+        return sorted(r for s in img.strings(text) for r in img.refs(s) if b <= r < e)
+    hs, cs = sites("user-panels-host"), sites("user-panels-card")
+    if len(hs) != 1 or len(cs) != 1 or cs[0] > hs[0]:
+        raise PatchError(f"user_panels_child_call: host ids at {[hex(x) for x in hs]}, card ids at {[hex(x) for x in cs]}")
+    child = _symbol_any(img, "ui_child_any")
+    calls = [x for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")
+             and int(x.op_str, 16) == child and x.address > hs[0]]
+    if len(calls) != 1 or calls[0].size != 5 or img.data[img.rva_to_off(calls[0].address)] != 0xe8:
+        raise PatchError(f"user_panels_child_call: {len(calls)} ui_child_any calls after the host's id, want one call rel32")
+    return calls[0].address
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -6294,7 +6326,8 @@ def _native_symbols():
                 try:
                     return NATIVE_FALLBACKS[name](img)
                 except PatchError as e2:
-                    raise PatchError(f"{e}; scan: {e2}")
+                    # A scan's refusal stays one: symbols() then tries no anchor rules either.
+                    raise (Refused if isinstance(e2, Refused) else PatchError)(f"{e}; scan: {e2}")
         return find
     return [(name, locate(name), "discord.exe") for name in PATTERNS if name not in FAST_PATTERNS]
 
@@ -6379,6 +6412,8 @@ SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 SYMBOLS.append(("emoji_search", sym_emoji_search, "discord.exe"))
 SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
+# The account panel's card column on 2.0.101989 (accountpanel-above, ui/ui_inject.cpp): a call site
+SYMBOLS.append(("user_panels_child_call", sym_user_panels_child_call, "discord.exe"))
 # BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
