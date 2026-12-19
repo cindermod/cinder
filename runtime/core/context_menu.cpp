@@ -466,9 +466,9 @@ thread_local uint8_t t_last_kind = 0xff;   // kind of the last item the builder 
 
 bool build_extra(uint8_t* out, uint8_t* arg, size_t n);
 
-// `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
-uint8_t* ctx_of(uint8_t* arg) {
-    if (!g_ctx_indirect) return arg;
+// The context `arg` points to; null on a fault. A function of its own so that ctx_of's `arg`,
+// which it also returns as is, does not live across the guard (core/seh.h).
+uint8_t* read_ctx_ptr(uint8_t* arg) {
 #ifndef __APPLE__
     SEH_TRY { return *(uint8_t**)arg; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 #else
@@ -476,6 +476,9 @@ uint8_t* ctx_of(uint8_t* arg) {
     return mac_safe_read(&p, arg, sizeof p) ? p : nullptr;
 #endif
 }
+
+// `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
+uint8_t* ctx_of(uint8_t* arg) { return g_ctx_indirect ? read_ctx_ptr(arg) : arg; }
 
 uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
     if (kind >= kExtraKind) {   // ours (collect_hook); Phoenix's jump table has no such kind
