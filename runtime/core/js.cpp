@@ -35,6 +35,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "quickjs.h"
 #include "core/platform.h"
 #include "core/js_lock.h"
+#include "core/updater_native.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -799,6 +800,7 @@ void install_native() {
         {"messageTopSlot", n_message_top_slot, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
+        {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
