@@ -82,6 +82,10 @@ check("you deafen (mute comes along): deafen is said", (sent(VC1, true, true), t
 check("you undeafen", (sent(VC1, false, false), texts()), [" undeafened"]);
 check("joining another channel muted isn't a mute", (sent(VC2, true, false), texts()), []);
 check("leaving isn't a mute either", (sent(null, false, false), texts()), []);
+sent(VC1, false, false); vs(ME, VC1); said = [];
+vs(ME, VC2); said = [];   // moved by someone else: Phoenix sends nothing for that
+check("moved by someone else, then you mute: said", (sent(VC2, true, false), texts()), [" muted"]);
+sent(null, false, false); vs(ME, null); said = [];
 
 vs(ME, STAGE); said = [];
 check("in a stage channel nothing is said", (vs(BOB, STAGE), texts()), []);
