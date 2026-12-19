@@ -73,10 +73,13 @@ def test_one_sha256_file():
     """One copy: buildinfo's, which linux.py and make_manifest.py (and make_fixtures.py) use."""
     assert linux.sha256_file is buildinfo.sha256_file
     assert make_manifest.sha256_file is buildinfo.sha256_file
-    with tempfile.NamedTemporaryFile() as f:
-        f.write(os.urandom(5_000_000))
-        f.flush()
-        assert buildinfo.sha256_file(f.name) == hashlib.sha256(open(f.name, "rb").read()).hexdigest()
+    # (a closed file in a temporary folder: Windows won't open a NamedTemporaryFile a second time)
+    data = os.urandom(5_000_000)
+    with tempfile.TemporaryDirectory() as t:
+        path = os.path.join(t, "data")
+        with open(path, "wb") as f:
+            f.write(data)
+        assert buildinfo.sha256_file(path) == hashlib.sha256(data).hexdigest()
 
 
 def test_patcher_hashes_keep_their_values():
