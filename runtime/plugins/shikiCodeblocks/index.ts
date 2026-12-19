@@ -11,9 +11,10 @@
  * string, number, built_in, macro, comment, diff additions). Vencord replaces Discord's code block
  * with Shiki's; here the tokens stay Phoenix's and get the chosen VS Code theme's colours: the theme
  * JSON is fetched from the same URLs Vencord uses, its TextMate scopes are resolved to those classes,
- * and native.cpp recolours the text runs at paint time. The block's background stays Phoenix's, so
- * the light themes are left out, and so are the language icons (useDevIcon) and the background
- * opacity.
+ * and native.cpp recolours the text runs at paint time. The block's background is the theme's
+ * (editor.background at bgOpacity, as Vencord's), through Phoenix's background-code theme token, so
+ * light themes work too; that token is inline code's background as well, which Vencord leaves alone.
+ * Language icons (useDevIcon) are not ported.
  */
 
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
@@ -23,56 +24,80 @@ import definePlugin, { OptionType } from "@utils/types";
 const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
     setPalette(colors: (string | null)[] | null): boolean;
 };
+const N = globalThis.__native as any;
 
 const SHIKI_REPO = "shikijs/textmate-grammars-themes";
 const SHIKI_REPO_COMMIT = "bc5436518111d87ea58eb56d97b3f9bec30e6b83";
 const shikiRepoTheme = (name: string) => `https://cdn.jsdelivr.net/gh/${SHIKI_REPO}@${SHIKI_REPO_COMMIT}/packages/tm-themes/themes/${name}.json`;
 
-// Vencord's theme list (api/themes.ts), dark themes only: Phoenix's code block background is dark.
+// Vencord's theme list (api/themes.ts).
 export const themes = {
+    // Default
     DarkPlus: shikiRepoTheme("dark-plus"),
+
+    // Dev Choices
     MaterialCandy: "https://raw.githubusercontent.com/millsp/material-candy/master/material-candy.json",
+
+    // More from Shiki repo
     Andromeeda: shikiRepoTheme("andromeeda"),
     AuroraX: shikiRepoTheme("aurora-x"),
     AyuDark: shikiRepoTheme("ayu-dark"),
+    CatppuccinLatte: shikiRepoTheme("catppuccin-latte"),
     CatppuccinFrappe: shikiRepoTheme("catppuccin-frappe"),
     CatppuccinMacchiato: shikiRepoTheme("catppuccin-macchiato"),
     CatppuccinMocha: shikiRepoTheme("catppuccin-mocha"),
     DraculaSoft: shikiRepoTheme("dracula-soft"),
     Dracula: shikiRepoTheme("dracula"),
     EverforestDark: shikiRepoTheme("everforest-dark"),
+    EverforestLight: shikiRepoTheme("everforest-light"),
     GithubDarkDefault: shikiRepoTheme("github-dark-default"),
     GithubDarkDimmed: shikiRepoTheme("github-dark-dimmed"),
     GithubDarkHighContrast: shikiRepoTheme("github-dark-high-contrast"),
     GithubDark: shikiRepoTheme("github-dark"),
+    GithubLightDefault: shikiRepoTheme("github-light-default"),
+    GithubLightHighContrast: shikiRepoTheme("github-light-high-contrast"),
+    GithubLight: shikiRepoTheme("github-light"),
     GruvBoxDarkHard: shikiRepoTheme("gruvbox-dark-hard"),
     GruvBoxDarkMedium: shikiRepoTheme("gruvbox-dark-medium"),
     GruvBoxDarkSoft: shikiRepoTheme("gruvbox-dark-soft"),
+    GruvBoxLightHard: shikiRepoTheme("gruvbox-light-hard"),
+    GruvBoxLightMedium: shikiRepoTheme("gruvbox-light-medium"),
+    GruvBoxLightSoft: shikiRepoTheme("gruvbox-light-soft"),
     Houston: shikiRepoTheme("houston"),
     KanagawaDragon: shikiRepoTheme("kanagawa-dragon"),
+    KanagawaLotus: shikiRepoTheme("kanagawa-lotus"),
     KanagawaWave: shikiRepoTheme("kanagawa-wave"),
     LaserWave: shikiRepoTheme("laserwave"),
+    LightPlus: shikiRepoTheme("light-plus"),
     MaterialDarker: shikiRepoTheme("material-theme-darker"),
     MaterialDefault: shikiRepoTheme("material-theme"),
+    MaterialLighter: shikiRepoTheme("material-theme-lighter"),
     MaterialOcean: shikiRepoTheme("material-theme-ocean"),
     MaterialPalenight: shikiRepoTheme("material-theme-palenight"),
     MinDark: shikiRepoTheme("min-dark"),
+    MinLight: shikiRepoTheme("min-light"),
     Monokai: shikiRepoTheme("monokai"),
     NightOwl: shikiRepoTheme("night-owl"),
     Nord: shikiRepoTheme("nord"),
     OneDarkPro: shikiRepoTheme("one-dark-pro"),
+    OneLight: shikiRepoTheme("one-light"),
     Plastic: shikiRepoTheme("plastic"),
     Poimandres: shikiRepoTheme("poimandres"),
     Red: shikiRepoTheme("red"),
+    RosePineDawn: shikiRepoTheme("rose-pine-dawn"),
     RosePineMoon: shikiRepoTheme("rose-pine-moon"),
     RosePine: shikiRepoTheme("rose-pine"),
     SlackDark: shikiRepoTheme("slack-dark"),
+    SlackOchin: shikiRepoTheme("slack-ochin"),
+    SnazzyLight: shikiRepoTheme("snazzy-light"),
     SolarizedDark: shikiRepoTheme("solarized-dark"),
+    SolarizedLight: shikiRepoTheme("solarized-light"),
     Synthwave84: shikiRepoTheme("synthwave-84"),
     TokyoNight: shikiRepoTheme("tokyo-night"),
     Vesper: shikiRepoTheme("vesper"),
     VitesseBlack: shikiRepoTheme("vitesse-black"),
     VitesseDark: shikiRepoTheme("vitesse-dark"),
+    VitesseLight: shikiRepoTheme("vitesse-light"),
 };
 
 // Vencord's wordsToTitle(wordsFromPascal(name)): "GruvBoxDarkHard" -> "Gruv Box Dark Hard".
@@ -119,7 +144,7 @@ const settings = definePluginSettings({
     },
     bgOpacity: {
         type: OptionType.SLIDER,
-        description: "Background opacity (not on Cinder yet)",
+        description: "Background opacity",
         markers: [0, 20, 40, 60, 80, 100],
         default: 100,
         stickToMarkers: false,
@@ -127,7 +152,7 @@ const settings = definePluginSettings({
 });
 
 interface ThemeRule { scope?: string | string[]; settings?: { foreground?: string; }; }
-interface ShikiTheme { colors?: Record<string, string>; tokenColors?: ThemeRule[]; settings?: ThemeRule[]; fg?: string; }
+interface ShikiTheme { colors?: Record<string, string>; tokenColors?: ThemeRule[]; settings?: ThemeRule[]; fg?: string; bg?: string; }
 
 // TextMate scopes asked for each of Phoenix's classes, most specific first (native.cpp's order).
 const CLASS_SCOPES: string[][] = [
@@ -178,16 +203,45 @@ function parseTheme(text: string): ShikiTheme {
     return JSON.parse(clean);
 }
 
+// The block background as Vencord's: the theme's editor.background at bgOpacity, 0xRRGGBBAA (a
+// colour's own alpha kept under the opacity); null when the theme has none (Phoenix's stays).
+export function background(theme: ShikiTheme, bgOpacity: number) {
+    const raw = theme.colors?.["editor.background"] ?? theme.bg;
+    const m = /^#([0-9a-f]{3,8})$/i.exec(raw?.trim() ?? "");
+    if (!m) return null;
+    let h = m[1];
+    if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join("");
+    if (h.length !== 6 && h.length !== 8) return null;
+    const a = h.length === 8 ? parseInt(h.slice(6), 16) : 255;
+    const alpha = Math.round(a * Math.max(0, Math.min(100, bgOpacity ?? 100)) / 100);
+    return ((parseInt(h.slice(0, 6), 16) << 8 | alpha) >>> 0);
+}
+
+// Phoenix's code block background (background-code) in every theme; null puts Phoenix's back.
+// False while Cinder's themes aren't ready (tried again on the next tick).
+function setBackground(rgba: number | null) {
+    const colours = rgba == null ? {} : { "background-code": rgba };
+    const n = N.themePluginColors?.("ShikiCodeblocks", JSON.stringify(rgba == null ? {} : { dark: colours, light: colours }));
+    return n !== undefined && n >= 0;
+}
+
 const themeCache = new Map<string, ShikiTheme>();
-let applied = "", timer: ReturnType<typeof setInterval> | undefined;
+let applied = "", bgApplied = "", timer: ReturnType<typeof setInterval> | undefined;
 
 async function apply() {
-    const { theme, customTheme, tryDiscordHighlighter } = settings.store;
+    const { theme, customTheme, tryDiscordHighlighter, bgOpacity } = settings.store;
     const url = (customTheme || theme || themes.DarkPlus) as string;
     const key = `${url}|${tryDiscordHighlighter}`;
-    if (key === applied) return;
+    const bgKey = `${key}|${bgOpacity}`;
+    if (key === applied) {
+        // Only the opacity changed, or the background still waits for Cinder's themes.
+        const t = themeCache.get(url);
+        if (bgKey !== bgApplied && t && tryDiscordHighlighter !== HighlighterSetting.Always && setBackground(background(t, bgOpacity))) bgApplied = bgKey;
+        return;
+    }
     applied = key;
-    if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); return; }
+    bgApplied = "";
+    if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); setBackground(null); bgApplied = bgKey; return; }
     try {
         let t = themeCache.get(url);
         if (!t) {
@@ -196,6 +250,7 @@ async function apply() {
         }
         if (applied !== key) return;   // the settings changed while it loaded
         Native.setPalette(palette(t));
+        if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
     } catch (e) {
         console.error("ShikiCodeblocks: could not load the theme", url, e);
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
@@ -217,7 +272,8 @@ export default definePlugin({
     },
     stop() {
         clearInterval(timer);
-        applied = "";
+        applied = bgApplied = "";
         Native.setPalette(null);
+        setBackground(null);
     },
 });

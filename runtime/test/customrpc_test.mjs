@@ -3,28 +3,14 @@
 // when READY has no settings proto (Phoenix identifies with its cached settings version), from GET
 // /users/@me/settings-proto/1; later USER_SETTINGS_PROTO_UPDATEs change it. Run: node
 // runtime/test/customrpc_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-customrpc-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { settings, activitySharingEnabled } from ${JSON.stringify(path.join(R, "plugins/customRPC/index.tsx"))};`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error" });
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const gets = [];
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
 let held = null;        // when set, the GET's answer waits until release()
-globalThis.__native = new Proxy({
-    now: () => Date.now(), pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => Date.now(), pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url) => {
         const answer = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(remote === null ? {} : { settings: remote }), "");
@@ -34,19 +20,10 @@ globalThis.__native = new Proxy({
         } else setImmediate(() => globalThis.__cinderRestDone(id, "200", "{}", ""));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { settings, activitySharingEnabled } = await import(pathToFileURL(bundle).href);
+});
+const { settings, activitySharingEnabled } = await bundle("plugins/customRPC/index.tsx");
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 // PreloadedUserSettings.status (11) > show_current_game (3, a BoolValue) > value (1). false is an
@@ -110,6 +87,4 @@ update(b64([0x12, 0]), true);
 check("a partial update without it: unchanged", activitySharingEnabled(), true);
 check("kept in the plugin's settings for the next launch", settings.store.activitySharing, true);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

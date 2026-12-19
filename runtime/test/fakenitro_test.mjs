@@ -1,45 +1,19 @@
 // Node test: FakeNitro through the real cinder.js and stores (READY in, then the plugin's HTTP and
 // gateway hooks), with Cinder's url.js as URL. The expected results are what Vencord's FakeNitro
 // gives for the same message. Run: node test/fakenitro_test.mjs (needs tools/npm install).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-fakenitro-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as FakeNitro } from ${JSON.stringify(path.join(R, "plugins/fakeNitro/index.ts"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
-
-const { URL, URLSearchParams } = await import(pathToFileURL(path.join(R, "js/cinder/url.js")).href);
+const { URL, URLSearchParams } = await import("../js/cinder/url.js");
 globalThis.URL = URL; globalThis.URLSearchParams = URLSearchParams;
 
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { FakeNitro } = await import(pathToFileURL(bundle).href);
+});
+const { default: FakeNitro } = await bundle("plugins/fakeNitro/index.ts");
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const set = (key, value) => { FakeNitro.settings.store[key] = value; };
 const gateway = (type, d) => {   // plugins first (as Phoenix gets it), then the stores
     const r = C.intercept(type, JSON.stringify({ op: 0, t: type, d }));
@@ -169,6 +143,4 @@ set("transformEmojis", true);
 const history = JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify([{ id: "1", content: party, embeds: [], attachments: [] }])));
 check("message history is transformed too", history[0].content, "<a:party:104>");
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

@@ -10,7 +10,8 @@ cd "$(dirname "$0")"
 
 say() { printf 'cinder: %s\n' "$*" >&2; }
 
-# Package names per package manager for: compiler, node, npm, python, venv, git.
+# Package names per package manager for: compiler, node, npm, python, venv, git: the names of
+# patcher/linux.py PKGS (patcher/tests/test_pkg_hints.py compares them; this script runs before any Python).
 pkgs_for() {
     if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 python3-venv git"
     elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed gcc nodejs npm python git"

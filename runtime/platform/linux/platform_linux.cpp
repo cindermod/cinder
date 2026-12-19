@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace plat {
 

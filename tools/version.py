@@ -66,7 +66,7 @@ def apply(version, bump):
 
 
 def _git(*args):
-    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
 def _messages(rev_range):
