@@ -113,6 +113,13 @@ has linux-checkout-check "not installed by this script"
 # --phoenix naming no Phoenix stops the install (it would otherwise download one or take another).
 run linux-bad-phoenix     linux x86_64  home-linux-phoenix    1 --yes --phoenix "$out/no-such-phoenix"
 has linux-bad-phoenix "no Phoenix executable in $out/no-such-phoenix (--phoenix)"
+# A Phoenix whose discord-packaging.json names its binary (runtime_executable), as linux.py reads it.
+rx="$out/phoenix-runtime-exe"; rm -rf "$rx"; mkdir -p "$rx/bin"
+cp "$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix" "$rx/bin/discord-custom"
+printf '{"version": 2, "runtime_executable": "bin/discord-custom"}\n' >"$rx/discord-packaging.json"
+run linux-runtime-exe     linux x86_64  home-linux-empty      0 --yes --phoenix "$rx"
+lacks linux-runtime-exe "no Phoenix executable"
+lacks linux-runtime-exe "download Discord's new desktop app"
 
 # Paused, and a release now supports the build: the pause goes with the new release's install, not
 # before it (a failed download would leave the old Cinder running unpaused on that build).
