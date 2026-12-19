@@ -296,6 +296,70 @@ TEOF
    else printf 'FAIL  %-26s exit %s, unpacked in %s, see %s\n' linux-real-phoenix "$rp_rc" "$rp_c" "$out/linux-real-phoenix.sh.txt"; fail=$((fail + 1)); fi
 fi
 
+# Discord's package (336 MB) is downloaded next to its target too, not into the temp folder (often RAM
+# and small): a hidden file, deleted once unpacked, when the step fails, and by the next run. For real
+# (Linux; sourced, with a stand-in fetch that copies the fixture package and notes where it went).
+if [ "$(uname -s)" = Linux ]; then
+   pkg=$(find "$out/fixtures" -path '*/linux/x64/2.0.101652/full.distro' | head -n 1)
+   printf 'not a brotli stream\n' >"$out/bad.distro"
+   # rd_run NAME PACKAGE: get_phoenix in a fresh home ($out/home-NAME), the run's exit code in rd_rc
+   rd_run() {
+      rd_h="$out/home-$1"; rm -rf "$rd_h"; mkdir -p "$rd_h/work"
+      sh -c '
+         . "$1"
+         rd_h=$3 rd_pkg=$4
+         fetch() { printf "%s\n" "$2" >"$rd_h/fetch-dest"; cp "$rd_pkg" "$2"; }
+         os=linux dry_run= verbose= work=$3/work log=$3/log dir_arg=$3/opt/cinder-phoenix phx_owned= prev_owned=
+         owned_default=$dir_arg pick_version=2.0.101652 pick_channel= pick_url=https://stable.dl2.discordapp.net/distro/phoenix/x
+         pick_sha=$(sha256sum "$4" | cut -d" " -f1) pick_size=$(wc -c <"$4" | tr -d " ") sha_cmd=sha256sum
+         plan_drawn= prog_watch= scan_on= win_on= steps=0 g_spin="- +" c_dim= c_reset=
+         trap cleanup EXIT
+         step "Download"; step "Set up"
+         get_phoenix 1 2' sh "$out/install-lib.sh" "$out/x" "$rd_h" "$2" >"$out/linux-$1.sh.txt" 2>&1
+      rd_rc=$?
+   }
+   rd_run real-download "$pkg"
+   if [ "$rd_rc" = 0 ] && [ "$(cat "$rd_h/fetch-dest" 2>/dev/null)" = "$rd_h/opt/.cinder-phoenix.cinder-download" ] &&
+      [ -x "$rd_h/opt/cinder-phoenix/bin/discord-phoenix" ] && [ "$(ls -A "$rd_h/opt")" = cinder-phoenix ]; then
+      printf 'ok    %-26s downloaded next to the target, then deleted\n' linux-real-download
+   else printf 'FAIL  %-26s exit %s, downloaded to %s, left %s, see %s\n' linux-real-download "$rd_rc" \
+      "$(cat "$rd_h/fetch-dest" 2>/dev/null)" "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download.sh.txt"; fail=$((fail + 1)); fi
+   rd_run real-download-bad "$out/bad.distro"
+   if [ "$rd_rc" = 1 ] && [ -z "$(ls -A "$rd_h/opt" 2>/dev/null)" ]; then
+      printf 'ok    %-26s a failed unpack leaves nothing\n' linux-real-download-bad
+   else printf 'FAIL  %-26s exit %s, left %s, see %s\n' linux-real-download-bad "$rd_rc" \
+      "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download-bad.sh.txt"; fail=$((fail + 1)); fi
+   # A run that was killed (no cleanup) left its package and unpack folder: the next real run deletes
+   # them; a dry run changes nothing outside its temp folder, so it leaves them.
+   lo="$out/home-linux-leftover"; rm -rf "$lo"; mkdir -p "$lo/.local/opt/.cinder-phoenix.cinder-new"
+   : >"$lo/.local/opt/.cinder-phoenix.cinder-download"
+   run linux-leftover-dry linux x86_64 home-linux-leftover 0 --yes
+   lo_dry=$(ls -A "$lo/.local/opt" | tr '\n' ' ')
+   sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= owned_default=$2/.local/opt/cinder-phoenix; phoenix_leftovers' \
+      sh "$out/install-lib.sh" "$lo"
+   if [ "$lo_dry" = ".cinder-phoenix.cinder-download .cinder-phoenix.cinder-new " ] && [ -z "$(ls -A "$lo/.local/opt")" ]; then
+      printf 'ok    %-26s a dry run keeps them, a real one deletes them\n' linux-leftover
+   else printf 'FAIL  %-26s after the dry run: %s; after: %s\n' linux-leftover "$lo_dry" "$(ls -A "$lo/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+fi
+
+# Too little room for Discord's app where it goes (a stand-in df: 1 MB free). A real run stops before
+# downloading; a dry run says so and goes on.
+mkdir -p "$out/dfbin"
+printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 100000 98976 1024 99%% /\\n"\n' >"$out/dfbin/df"
+chmod +x "$out/dfbin/df"
+dfpath=$(cd "$out/dfbin" && pwd):$PATH
+PATH=$dfpath run linux-no-room linux x86_64 home-linux-empty 0 --yes
+has linux-no-room "not enough free space for Discord's app in ~/.local/opt/cinder-phoenix: it needs about 8.0 MB, 1.0 MB is free"
+has linux-no-room "(a real run would stop here)"
+nr_out=$(PATH=$dfpath sh -c '. "$1"; os=linux dry_run= verbose= log=/dev/null home=/nonexistent dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
+   pick_size=300000000 c_bad= c_reset= g_bad=x; phoenix_room; echo went on' sh "$out/install-lib.sh" "$out" 2>&1)
+case $nr_out in
+   *"not enough free space"*"it needs about 1.2 GB, 1.0 MB is free"*) case $nr_out in *"went on"*) nr_ok= ;; *) nr_ok=1 ;; esac ;;
+   *) nr_ok= ;;
+esac
+if [ -n "$nr_ok" ]; then printf 'ok    %-26s a real run stops\n' linux-no-room-real
+else printf 'FAIL  %-26s %s\n' linux-no-room-real "$nr_out"; fail=$((fail + 1)); fi
+
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
 # group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
 if command -v pgrep >/dev/null 2>&1; then
