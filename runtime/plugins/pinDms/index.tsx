@@ -90,6 +90,7 @@ function sections(): Section[] {
 // What was last sent to the native side: the headers follow it, so they sit where the pins are.
 let sent = "";
 let shown: Section[] = [];
+let sentHeaders = "";
 // Always the custom order: this order is the categories', and by last message within each one.
 // force: send (and re-sort) even when the order is the same.
 export function syncPins(force = true) {
@@ -103,6 +104,13 @@ export function syncPins(force = true) {
         resort();
     }
     (globalThis as any).__cinder?.uiSchedule?.(true);   // the headers at once, not on the next pass
+    // The list makes room for a header when it rebuilds its rows: once more after the slots are in
+    // (uiSchedule sends them in 16 ms), when the rows that have one changed.
+    const headerKey = secs.map(s => s.first ?? "").join(",");
+    if (headerKey !== sentHeaders) {
+        sentHeaders = headerKey;
+        setTimeout(() => { if (sentHeaders === headerKey) resort(); }, 100);
+    }
 }
 
 function resort() {
@@ -129,11 +137,15 @@ function then(fn: () => void) {
     return () => { fn(); syncPins(false); };
 }
 
+// Phoenix's DM list declares its rows' heights instead of measuring them: the native side adds a
+// slot's height to its row only when the slot's height is fixed (ui/dm_row.cpp).
+const HEADER_HEIGHT = 36;
+
 // Vencord's renderCategory: the name in the category's colour, a chevron, and its menu.
 function CategoryHeader({ category }: { category: Category; }) {
     return (
         <div
-            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 8px 4px 16px" }}
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", height: HEADER_HEIGHT, padding: "0 8px 0 16px" }}
             onClick={then(() => collapseCategory(category.id, !category.collapsed))}
             onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => (
                 <Menu.Menu navId="vc-pindms-header-menu" onClose={() => { }} color="danger" aria-label="Pin DMs Category Menu">
@@ -181,6 +193,7 @@ export default definePlugin({
     stop() {
         removeSlotProvider(headers);
         sent = "";
+        sentHeaders = "";
         shown = [];
         Native.setPins({ ids: [], custom: false });
         resort();

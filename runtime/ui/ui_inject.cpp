@@ -651,6 +651,44 @@ void ui_inject_dm(void* sret, uint64_t channel) {
     decorate(sret, name, nullptr);
 }
 
+namespace {
+float edge_sum(const nlohmann::json& st, const char* key) {   // top + bottom of a "p"/"m" box
+    auto it = st.find(key);
+    if (it == st.end() || !it->is_array() || it->size() != 4 || !(*it)[0].is_number() || !(*it)[2].is_number()) return 0;
+    return (*it)[0].get<float>() + (*it)[2].get<float>();
+}
+
+// A tree's height when it is fixed: a node with "h" (plus its margins), or a column of such nodes
+// (plus its padding, gaps and margins). -1 when it depends on layout.
+float fixed_height(const nlohmann::json& n, int depth) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    if (!n.is_object() || depth > 8) return -1;
+    auto sti = n.find("st");
+    const nlohmann::json& st = sti != n.end() && sti->is_object() ? *sti : kEmpty;
+    float margins = edge_sum(st, "m");
+    if (auto h = st.find("h"); h != st.end() && h->is_number()) return h->get<float>() + margins;
+    auto c = n.find("c");
+    if (n.value("t", "") != "div" || n.value("dir", "") != "col" || c == n.end() || !c->is_array()) return -1;
+    float sum = 0;
+    for (const auto& k : *c) {
+        float h = fixed_height(k, depth + 1);
+        if (h < 0) return -1;
+        sum += h;
+    }
+    float gap = st.value("gap", 0.0f);
+    if (c->size() > 1) sum += gap * (float)(c->size() - 1);
+    return sum + edge_sum(st, "p") + margins;
+}
+}  // namespace
+
+float ui_inject_dm_height(uint64_t channel) {
+    if (g_dm_slots.load() <= 0 || !channel) return 0;
+    char name[40];
+    snprintf(name, sizeof name, "dm-top:%llu", (unsigned long long)channel);
+    auto node = slot(name);
+    return node ? fixed_height(*node, 0) : 0;
+}
+
 // Plugins have elements for above messages (ui/message_top.cpp).
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
