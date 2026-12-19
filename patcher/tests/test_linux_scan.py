@@ -190,6 +190,32 @@ def test_a_hung_scan_is_stopped():
         os.environ.update(saved)
 
 
+def test_a_missing_scanner_keeps_the_cached_scan():
+    """The scan of this Discord build is in the cache, then cinder-scan goes missing (or cannot run):
+    the cached map is used, not thrown away with Cinder turned off. Without a cache it stops."""
+    saved, repo = dict(os.environ), linux.REPO
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            linux.REPO = t
+            phoenix, cache = setup(t)
+            m, errors = linux.symbol_map(phoenix, cache)
+            scanner = os.environ["CINDER_SCAN"]
+            os.chmod(scanner, 0o644)
+            assert linux.symbol_map(phoenix, cache) == (m, errors) and runs(t) == 1
+            os.remove(scanner)
+            assert linux.symbol_map(phoenix, cache) == (m, errors) and runs(t) == 1
+            os.remove(cache)
+            try:
+                linux.symbol_map(phoenix, cache)
+                raise AssertionError("no exit")
+            except SystemExit as e:
+                assert "missing" in str(e.code), e.code
+    finally:
+        linux.REPO = repo
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def test_without_a_scanner_it_says_how_to_build_one():
     saved, repo = dict(os.environ), linux.REPO
     try:
