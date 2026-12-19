@@ -304,12 +304,12 @@ def patching(name, file=None):
 
 # The parts of Discord a headline names, first match wins (prefixes of the symbol id).
 GROUPS = [
-    ("startup", ("crash_reports_", "client_mods")),
+    ("startup", ("crash_reports_", "client_mods", "loading_tip_")),
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
               "reset_composer", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
-              "chat_pane_", "emoji_", "relative_time_")),
+              "chat_pane_", "emoji_", "relative_time_", "typing_dots_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
                       "display_name_")),
     ("widgets", ("ui_", "scroll_handle_", "slider_", "smol_str_")),
