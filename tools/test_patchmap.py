@@ -287,3 +287,57 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print(f"ok    {name}")
+
+
+def test_debug_copy():
+    """build -o also writes <name>.debug.jsonc: the same data with a comment on every entry."""
+    with tempfile.TemporaryDirectory() as d:
+        patched_folder(d)
+        info = json.load(open(os.path.join(d, "build.json")))
+        info["edits"] += [{**e, "why": "x"} for e in loader_edits(b"\0" * 0x400) if "kind" in e]
+        write(os.path.join(d, "build.json"), json.dumps(info).encode())
+        out = os.path.join(d, "stable-win-x64-2.0.101989.json")
+        assert pm.main(["build", d, "--platform", "win", "--arch", "x64", "--channel", "stable",
+                        "--cinder-min", "0.36.0", "--checks", '{"by": "a // b \\"q\\""}', "-o", out]) == 0
+        dbg = os.path.join(d, "stable-win-x64-2.0.101989.debug.jsonc")
+        text = open(dbg, encoding="utf-8").read()
+        m = json.load(open(out, encoding="utf-8"))
+        assert text.splitlines()[0] == "// Debug copy, not signed: Cinder only uses stable-win-x64-2.0.101989.json"
+        assert json.loads(pm.strip_comments(text)) == m        # same data once the comments are gone
+        assert m["checks"] == {"by": 'a // b "q"'}               # // inside a string is not a comment
+        # every entry line carries a comment
+        body = [ln for ln in text.splitlines()[2:-1] if ln.strip() not in ("}", "},", "]", "],")]
+        assert body and all("  // " in ln for ln in body), [ln for ln in body if "  // " not in ln]
+        assert "row_message_id" in text and "message row render" in text
+        assert "[x]" in text                                   # build.json's why per edit
+        # signing writes only the .json, never the debug copy
+        import pytest
+        pytest.importorskip("nacl.signing")
+        before = open(dbg, "rb").read()
+        key = os.path.join(d, "key")
+        with open(key, "w") as f:
+            f.write(__import__("base64").b64encode(b"\1" * 32).decode())
+        assert pm.main(["sign", out, "--key", key]) == 0
+        assert open(dbg, "rb").read() == before
+
+
+def test_debug_cli_and_notes():
+    with tempfile.TemporaryDirectory() as d:
+        patched_folder(d)
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        src = os.path.join(d, "some.unsigned.json")
+        with open(src, "w") as f:
+            json.dump(m, f)
+        assert pm.main(["debug", src, "--folder", d]) == 0
+        text = open(os.path.join(d, "stable-win-x64-2.0.101989.debug.jsonc"), encoding="utf-8").read()
+        assert "Cinder only uses stable-win-x64-2.0.101989.json" in text.splitlines()[0]
+        assert json.loads(pm.strip_comments(text)) == m
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+    import map_notes
+    assert map_notes.field_note("nope", ["a.cpp"]) == "used by: a.cpp"
+    assert map_notes.symbol_note("zz_unknown_thing") == "not named in runtime/"
+    assert map_notes.symbol_note("menu_role_open", ["ui/x.cpp"]) == "the role menu opener; used by: ui/x.cpp"
+    assert "Krisp" in map_notes.edit_note({"patch": "krisp-host-check"})
+    assert map_notes.edit_note({"kind": "append_section", "name": ".vpload"}).startswith(".vpload: ")
+    uses = map_notes.runtime_uses(pm.RUNTIME_DIR, ["menu_ctx_message"])
+    assert "core/context_menu.cpp" in uses["menu_ctx_message"]
