@@ -3,7 +3,7 @@
 // side (iconMarker's 5th argument), so PlatformIndicators' member list icons say which platform
 // they are; an icon outside one, in a Tooltip that is not shown, or in a message decoration (those
 // keep theirs in the time's tooltip) carries none. The native side is checked by its source: hosted
-// by the account panel, a listener holding no Cinder state, a redraw only when the hovered icon
+// by the server list's Home button (a small fixed marker, the button left in the flow), a listener holding no Cinder state, a redraw only when the hovered icon
 // changes and at most every 50 ms, a bubble only once the icon has been drawn again and gone when a
 // later full redraw misses it, tooltip icon slots capped, off (logged, no toast) when what it reads
 // is not where expected, a no-op off Windows.
@@ -64,7 +64,17 @@ check("tooltip texts: their own pool, not part of the icon's key",
     [/std::to_string\(\(int\)\(size \* 4\)\);\n/.test(icons.replace(/\r/g, "")), /std::string\* g_tips\[kSlots\];/.test(icons),
      /if \(tip_slot >= 0\) selector\(m, tip_slot\);/.test(icons), /\*tip = \*img \? -1 : selector_at\(t \+ e, n - e\);/.test(icons), /g_tip_slots|kPlainReserve/.test(icons)],
     [true, true, true, true, false]);
-check("hosted by the account panel", [/\{"account_panel", [^}]*64\.f, true\}/.test(inject), /if \(kSites\[I\]\.tip_host[^\n]*tooltip_host\(sret, kSites\[I\]\.context_height\);/.test(inject)], [true, true]);
+// The host is the server list's Home button (left in the flow, a fixed small marker over it), not
+// the account panel (an absolutely placed frame region on 2.0.101989, which a wrap moves).
+check("hosted by the Home button, not the account panel",
+    [/\{"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0\.f, true\}/.test(inject), /\{"account_panel", [^}]*64\.f\}/.test(inject),
+     /if \(kSites\[I\]\.tip_host && here && [^\n]*tooltip_host\(sret\);/.test(inject), /bool here = !kSites\[I\]\.only \|\| kSites\[I\]\.only\(a1, a2\);/.test(inject)],
+    [true, true, true, true]);
+// Its site is asked of ui_inject: the symbol map's head no longer matches a hooked function.
+check("the host is known from ui_inject, not the hooked symbol",
+    [/!ui_inject_tip_host\(\)/.test(cpp), /cinder_symbol_opt\("ui_site_/.test(cpp), /return g_orig\[i\] != nullptr;/.test(inject)], [true, false, true]);
+check("the marker is small and fixed in size, and checked both ways",
+    [/constexpr float kHostSize = 4;/.test(cpp), /g_host_h = kHostSize;/.test(cpp), /std::fabs\(hb\[2\] - kHostSize\) <= 0\.5f/.test(cpp)], [true, true, true]);
 check("the listener holds no Cinder state (constant data)", /g_push\(inter \+ g_mouse_move_list, \(void\*\)\(uintptr_t\)1, kTipMoveVtable\);/.test(clicks), true);
 // M1: nothing redraws on a timer to check a shown bubble.
 check("no periodic redraw while one shows", [/kVerifyMs/.test(cpp), /Never redraws to check\./.test(cpp)], [false, true]);
@@ -85,13 +95,24 @@ check("no bubble while a context menu is open",
      /if \(menu\) tooltip_note_menu\(\);/.test(fs.readFileSync(path.join(R, "ui/nav_menus.cpp"), "utf8"))],
     [true, true]);
 // L2: the account panel's wrap is SEH-guarded, with no lock or JSON built inside it.
-check("the host's wrap is fault-guarded", [/return native_page_wrap_bottom\(sret, height, &host_decorate, \(void\*\)node\) \? 1 : 0;/.test(cpp), /turn_off\("wrapping the account panel faulted"\)/.test(cpp)], [true, true]);
+{
+    // The marker wrap: the element stays in a plain column (in the flow); the marker is absolute,
+    // inset top/left 0, kHostSize square; `any` is not taken when the marker cannot be styled.
+    const np = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8").replace(/\r/g, "");
+    const m = /bool native_page_wrap_marker\(.*\) \{\n([\s\S]*?)\n\}/.exec(np);
+    const body = m ? m[1] : "";
+    check("the marker takes no place and leaves the element in the flow",
+        [!!m, /S\[kPosition\] = 1;/.test(body), /len\(kWidth, size\);/.test(body) && /len\(kHeight, size\);/.test(body),
+         body.indexOf("if (!S) return false;") >= 0 && body.indexOf("if (!S) return false;") < body.indexOf("F_CHILD_ANY"), /column\(d, 0\);/.test(body)],
+        [true, true, true, true, true]);
+}
+check("the host's wrap is fault-guarded", [/return native_page_wrap_marker\(sret, kHostSize, &host_decorate, \(void\*\)node\) \? 1 : 0;/.test(cpp), /turn_off\("wrapping the server list's Home button faulted"\)/.test(cpp)], [true, true]);
 check("no WindowFromPoint (it would call back into gpui)", /WindowFromPoint/.test(cpp), false);
 check("redraws at most every 50 ms", /kMinGapMs = 50/.test(cpp), true);
 check("checks what it reads, then turns off with a log line only",
     [/std::fabs\(hb\[3\] - g_host_h\) <= 0\.5f/.test(cpp), /hovered != 1 \|\| inside\(hb, pos, 1\)/.test(cpp), /turn_off\("the hitbox or the mouse position/.test(cpp), /toast/.test(cpp.replace(/^\/\/.*$/gm, ""))],
     [true, true, true, false]);
 check("hidden on wheels and when Phoenix is not in front or the mouse left it", [/WM_MOUSEWHEEL/.test(cpp), /g_regions\.clear\(\);\s*if \(g_target_set\) hide = drop_target\(\);/.test(cpp), /HWND h = GetForegroundWindow\(\);/.test(cpp) && /PtInRect\(&r, p\)/.test(cpp)], [true, true, true]);
-check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*, float\) \{ return false; \}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
+check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*\) \{ return false; \}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
 
 done();

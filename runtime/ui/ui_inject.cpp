@@ -106,8 +106,9 @@ struct Site {
     // element is absolutely positioned at the bottom of its parent, context_height tall.
     const char* context = nullptr;
     float context_height = 0;
-    // Hosts the hover tooltips of icons drawn in text (ui/tooltip.cpp), wrapped like the context
-    // menu's element (context_height tall). One site, always on screen in the main window.
+    // Hosts the hover tooltips of icons drawn in text (ui/tooltip.cpp): a small marker over the
+    // element's top left, the element itself left in the flow (only where `only` says). One site,
+    // always on screen in the main window.
     bool tip_host = false;
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
@@ -130,9 +131,11 @@ bool rail_home(void* rail, void* ix) {
 
 const Site kSites[] = {
     // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
-    {"rail_item", nullptr, "serverlist-above", &rail_home},
+    // It also hosts the hover tooltips (on every build, always on screen in the main window).
+    {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f, true},
+    // Not on 2.0.101989 and Linux, where it is an absolutely placed frame region (no site there).
+    {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
@@ -162,9 +165,11 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
-    if (kSites[I].tip_host && !g_failed && native_page_ready()) tooltip_host(sret, kSites[I].context_height);
+    bool here = !kSites[I].only || kSites[I].only(a1, a2);
+    // Before the slots, so the marker sits over Phoenix's element.
+    if (kSites[I].tip_host && here && !g_failed && native_page_ready()) tooltip_host(sret);
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
-    if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
+    if (here) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }
 
@@ -690,6 +695,12 @@ void ui_inject_replace_draft(const std::string& expected, const std::string& tex
 // The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right
 // now, or nullptr: lets a SmolStr filter act only inside one view (TypingTweaks' avatars).
 const char* ui_inject_current_site() { return t_site; }
+
+bool ui_inject_tip_host() {
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].tip_host) return g_orig[i] != nullptr;
+    return false;
+}
 
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);

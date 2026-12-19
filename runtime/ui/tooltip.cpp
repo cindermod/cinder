@@ -11,10 +11,13 @@
 //
 //   cinder_tooltip_region(bounds, tip): from paint, each icon with a tooltip as it is drawn, in
 //     window pixels, with when it was drawn.
-//   The host: the account panel (ui/ui_inject.cpp), always on screen in the main window, wrapped the
-//     way its context menu is (native_page_wrap_bottom: an overlay over it, absolute, inset 0). The
-//     overlay gets a mouse-move listener (ui/click_actions.cpp), which gpui calls for every move in
-//     the window with the overlay's hitbox: where the mouse is and where the host is.
+//   The host: the server list's Home button (ui/ui_inject.cpp's rail_item site), always on screen
+//     in the main window. It stays where it is, in the flow (native_page_wrap_marker: a plain column
+//     around it, as its serverlist-above slot has), with a marker over its top left: absolute,
+//     kHostSize square, taking no place. The marker gets a mouse-move listener (ui/click_actions.cpp),
+//     which gpui calls for every move in the window with the marker's hitbox: where the mouse is
+//     and where the host is. (Until 2.0.101989 the host was the account panel; there it became an
+//     absolutely placed frame region that a wrap moves.)
 //   On a move, the region under the mouse (the last one drawn there) is the target. Showing it costs
 //     one full redraw (app_refresh_windows: Phoenix's cached views render again, the host puts the
 //     bubble in its overlay, a zero-size box at the icon's top centre holding a deferred layer), and
@@ -34,9 +37,9 @@
 //
 // What can't be checked before it runs: the hitbox's bounds at +8 ({x, y, w, h} after the HitboxId)
 // and the mouse-move event's position at +0 (as the mouse-down event's, ui/click_actions.cpp). Each
-// move checks them against what is known: the host is exactly as tall as it was made, and while
+// move checks them against what is known: the marker is exactly the size it was made, and while
 // gpui says its hitbox is hovered the mouse is inside it (bounds and content mask swapped would fail
-// the height check: the mask is the sidebar's or the window's). After kMaxMismatch misses in the
+// the height check: the mask is the server list's or the window's). After kMaxMismatch misses in the
 // session tooltips turn off (logged once).
 #include "ui/tooltip.h"
 
@@ -55,6 +58,7 @@
 #include "core/log.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/ui_inject.h"
 
 bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app));
 
@@ -74,6 +78,8 @@ constexpr size_t kEvPosition = 0x00, kHitboxBounds = 0x08;
 // The bubble, as the JS Tooltip's: #111214 on #dbdee1, 14px, weight 500, radius 4, 7/12 padding,
 // 32 tall, 8 above the icon. Centred in a row kTipRow wide (so its text keeps to one line).
 constexpr float kTipH = 32, kTipGap = 8, kTipRow = 600;
+// The host's marker: small and fixed, so nothing it is over changes.
+constexpr float kHostSize = 4;
 
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;
@@ -305,7 +311,7 @@ void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window
 // Under g_mu: checks the move, keeps where the host is and picks the target.
 Redraw target_changed(const float* pos, const float* hb, int hovered, const void* window) {
     bool sane = std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(hb[0]) && std::isfinite(hb[1]) &&
-                std::fabs(hb[3] - g_host_h) <= 0.5f && hb[2] > 0 && hb[2] < 100000 && (hovered != 1 || inside(hb, pos, 1));
+                std::fabs(hb[3] - g_host_h) <= 0.5f && std::fabs(hb[2] - kHostSize) <= 0.5f && (hovered != 1 || inside(hb, pos, 1));
     if (!sane) {
         if (++g_mismatch <= kMaxMismatch)
             vp_log("tooltips: unexpected move %d of %d before they turn off (mouse %.1f,%.1f, host %.1f,%.1f %.1fx%.1f, want height %.1f, hovered %d)",
@@ -348,9 +354,9 @@ void host_decorate(uint8_t* div, void* ctx) {
 }
 
 // 1 wrapped, 0 not (not ready), -1 faulted.
-int wrap_guarded(void* sret, float height, const nlohmann::json* node) {
+int wrap_guarded(void* sret, const nlohmann::json* node) {
     SEH_TRY {
-        return native_page_wrap_bottom(sret, height, &host_decorate, (void*)node) ? 1 : 0;
+        return native_page_wrap_marker(sret, kHostSize, &host_decorate, (void*)node) ? 1 : 0;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -378,9 +384,10 @@ bool init() {
     if (g_inited) return g_refresh != nullptr;
     g_inited = true;
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
-    // No host on this build (its account panel site not found): no region is kept either.
+    // No host on this build (the Home button's site not hooked): no region is kept either. Asked of
+    // ui_inject, not the symbol map: a hooked function's first bytes no longer match its map entry.
     const char* missing = !g_refresh ? "app_refresh_windows not found on this build"
-                          : !cinder_symbol_opt("ui_site_account_panel") ? "the account panel (their host) not found on this build" : nullptr;
+                          : !ui_inject_tip_host() ? "the server list's Home button (their host) not found on this build" : nullptr;
     if (missing) {
         g_refresh = nullptr;
         std::lock_guard<std::mutex> lk(g_mu);
@@ -388,7 +395,7 @@ bool init() {
         return false;
     }
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, &msg_hook, nullptr, GetCurrentThreadId());
-    vp_log("tooltips: on (hosted by the account panel)%s", g_hook ? "" : ", no input hook");
+    vp_log("tooltips: on (hosted by the server list's Home button)%s", g_hook ? "" : ", no input hook");
     return true;
 }
 
@@ -429,7 +436,7 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
     if (show) refresh(app, 0);   // from paint: applied when this update ends, the host shows it
 }
 
-bool tooltip_host(void* sret, float height) {
+bool tooltip_host(void* sret) {
     if (!sret || g_off.load(std::memory_order_relaxed) || !g_any.load(std::memory_order_relaxed) || !native_page_ready())
         return false;
     if (!init()) return false;
@@ -437,13 +444,13 @@ bool tooltip_host(void* sret, float height) {
     bool has = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_host_h = height;
+        g_host_h = kHostSize;
         has = bubble(node);
     }
-    int w = wrap_guarded(sret, height, has ? &node : nullptr);
+    int w = wrap_guarded(sret, has ? &node : nullptr);
     if (w < 0) {
         std::lock_guard<std::mutex> lk(g_mu);
-        turn_off("wrapping the account panel faulted");
+        turn_off("wrapping the server list's Home button faulted");
     } else if (g_no_listener.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lk(g_mu);
         turn_off("no mouse-move listeners on this build");
@@ -457,6 +464,6 @@ void tooltip_note_menu() {
 
 #else
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
-bool tooltip_host(void*, float) { return false; }
+bool tooltip_host(void*) { return false; }
 void tooltip_note_menu() {}
 #endif
