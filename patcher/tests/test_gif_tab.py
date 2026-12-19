@@ -1,10 +1,11 @@
 """phxpatch._gif_tab (BetterGifPicker on the expression picker's GIF tab, 2.0.101989 on;
 runtime/plugins/betterGifPicker/native.cpp).
 
-On code made up here: GifTab::new (an rbp frame, `mov rbx, rcx`, the view started at 0xff with
-`mov word ptr [rbx + V - 1], 0xff01`, `call load_favorites`, the tab copied out to rbx and
-returned), the Favorites tile's message (`mov al, 1; mov byte ptr [r14 + V], al; ...;
-mov qword ptr [rdx + 8], 1; mov byte ptr [rdx + 0x18], al; mov rcx, r14; call load_favorites`)
+On code made up here: GifTab::new (an rbp frame, `mov rbx, rcx`, `mov r12, r9` (cx), the view
+started at 0xff with `mov word ptr [rbx + V - 1], 0xff01`, `call load_favorites` with a None query
+and cx, the tab copied out to rbx and returned), the Favorites tile's message (`mov al, 1;
+mov byte ptr [r14 + V], al; ...; the query {0, 1, 0}; mov byte ptr [rdx + 0x18], al; mov rcx, r14;
+call load_favorites`)
 and an untracked load, and what it refuses. On 2.0.101989 when it is on this machine (the
 installed one, CINDER_TEST_PHOENIX or PHX_EXE_101989): the functions read by hand; 2.0.101321
 and 2.0.101652 have no GifTab (skipped, saying so, without them).
@@ -24,17 +25,21 @@ def call(at, target):
     return b"\xe8" + struct.pack("<i", target - (at + 5))
 
 
-def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=True, arg=None, rewrite=False):
-    """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80]; mov rbx, rcx;
-    mov word ptr [rbx + view - 1], start; [mov rax, [rbp + arg]]; xor r8d, r8d; call LOAD;
+def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=True, arg=None, rewrite=False,
+        cx=True, none=True, keep_reg="rbx"):
+    """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80]; mov rbx, rcx; mov r12, r9;
+    mov word ptr [rbx + view - 1], start; [mov rax, [rbp + arg]]; lea rdx, [rbp - 0x20];
+    mov qword ptr [rdx], -1; mov r8, r12; call LOAD;
     [mov rbx, rax]; lea rdx, [rbp - 0x40]; mov r8d, size; mov rcx, rbx; call MEMCPY;
     mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
-    code += bytes.fromhex("4889cb") if keep else bytes.fromhex("4889c3")   # mov rbx, rcx / rax
+    code += bytes.fromhex({"rbx": "4889cb", "rsi": "4889ce"}[keep_reg]) if keep else bytes.fromhex("4889c3")   # mov rbx, rcx / rax
+    code += bytes.fromhex("4d89cc")   # mov r12, r9
     code += bytes.fromhex("66c783") + struct.pack("<iH", view - 1, start)
     if arg is not None:
         code += bytes.fromhex("488b85") + struct.pack("<i", arg)
-    code += bytes.fromhex("4531c0")
+    code += bytes.fromhex("488d55e0") + bytes.fromhex("48c702ffffffff" if none else "48c70200000000")
+    code += bytes.fromhex("4d89e0" if cx else "4531c0")   # mov r8, r12 / xor r8d, r8d
     code += call(NEW + len(code), LOAD) if loads else bytes.fromhex("9090909090")
     if rewrite:
         code += bytes.fromhex("4889c3")
@@ -46,11 +51,12 @@ def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=Tru
 
 
 def handler(base, view=0x480, al=1, track=True, query=True, self_reg="r14"):
-    """mov al, al; mov byte ptr [r14 + view], al; lea rdx, [rbp + 0x30];
-    mov qword ptr [rdx + 8], 1; mov byte ptr [rdx + 0x18], al; mov rcx, self_reg; call LOAD; ret."""
+    """mov al, al; mov byte ptr [r14 + view], al; xor ecx, ecx; lea rdx, [rbp + 0x30];
+    mov qword ptr [rdx], rcx; mov qword ptr [rdx + 8], 1; mov qword ptr [rdx + 0x10], rcx;
+    mov byte ptr [rdx + 0x18], al; mov rcx, self_reg; call LOAD; ret."""
     code = bytearray(b"\xb0" + bytes([al]))
     code += bytes.fromhex("418886") + struct.pack("<i", view)
-    code += bytes.fromhex("488d5530")
+    code += bytes.fromhex("31c9" "488d5530" "48890a" "48894a10")
     code += bytes.fromhex("48c7420801000000" if query else "48c7420802000000")
     if track:
         code += bytes.fromhex("884218")
@@ -114,7 +120,7 @@ def good(**kw):
 
 
 def test_found():
-    assert _find(good()) == {"new": NEW, "view_store": HANDLER + 2, "view": 0x480}
+    assert _find(good()) == {"new": NEW, "view_store": HANDLER + 2, "view": 0x480, "load": LOAD}
     assert _find({**good(view=0x4a0), NEW: new(view=0x4a0, size=0x4a8)})["view"] == 0x4a0
 
 
@@ -133,6 +139,9 @@ def test_refusals():
     assert "copy the tab out" in _refused({**good(), NEW: new(size=0x480)})
     assert "return its first argument" in _refused({**good(), NEW: new(returns=False)})
     assert "7th argument" in _refused({**good(), NEW: new(arg=0xc8)})
+    assert "keep its first argument" in _refused({**good(), NEW: new(keep_reg="rsi")})   # rep movs writes rsi/rdi
+    assert "not (None, cx)" in _refused({**good(), NEW: new(cx=False)})
+    assert "not (None, cx)" in _refused({**good(), NEW: new(none=False)})
     assert _find({**good(), NEW: new(arg=0xc0, size=0x481)})["new"] == NEW   # a 6th is passed on
 
 
@@ -142,7 +151,7 @@ BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), None),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), None),
     "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"),
-               {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480}),
+               {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480, "load": 0x11fe2fc0}),
 }
 
 

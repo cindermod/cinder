@@ -4243,6 +4243,11 @@ def _gif_tab(img):
       favourites with track = al (`mov byte ptr [rdx + 0x18], al`) and an empty query
       (`mov qword ptr [rdx + 8], 1`). The symbol view_store is that store: the runtime reads V
       from it. A tab that new left at 0xff gets 1.
+    - The query is an Option<(String, bool)>: String {cap, ptr, len} at +0 (None: cap = -1, as new
+      passes it), track at +0x18; the tile's empty one is {0, 1, 0}. new's load only refreshes the
+      favourite markers (the task gives the grid's list only for Some), so the runtime loads again
+      with Some(("", false)) after new returns (load_favorites, symbol gif_tab_load_favorites), with
+      new's cx: its fourth argument, which new hands its own load (`mov C, r9` ... `mov r8, C`).
 
     The expression picker builds a GifTab when it switches to the GIF tab (0x11ff16be ->
     0x11ff1e3d -> new, traced statically). 0x11fe47f1 / 0x1201811a (V = 0x480) on 2.0.101989; 2.0.101321 and 2.0.101652
@@ -4279,8 +4284,12 @@ def _gif_tab(img):
             if ("mov", "byte ptr [rdx + 0x18], al") not in ops:
                 continue   # not the tracked (tile) load
             reg, view = store.fullmatch(win[k].op_str).groups()
-            if ("mov", "qword ptr [rdx + 8], 1") not in ops:
-                raise Refused(f"gif tab: the favourites load at {c:#x} is not given an empty query")
+            zeroed = {x.op_str.split(", ")[0] for x in win if x.mnemonic == "xor" and len(set(x.op_str.split(", "))) == 1}
+            zeros = {"0"} | {"r" + z[1:] if z.startswith("e") else z.removesuffix("d") for z in zeroed}   # ecx -> rcx, r9d -> r9
+            stores = {o.split(", ")[0]: o.split(", ")[1] for m, o in ops if m == "mov" and o.startswith("qword ptr [rdx")}
+            if (("mov", "qword ptr [rdx + 8], 1") not in ops or stores.get("qword ptr [rdx]") not in zeros
+                    or stores.get("qword ptr [rdx + 0x10]") not in zeros):
+                raise Refused(f"gif tab: the favourites load at {c:#x} is not given an empty query {{0, 1, 0}}")
             rcx = next((x for x in reversed(win[k + 1:]) if x.op_str.split(",")[0] in ("rcx", "ecx")), None)
             if rcx is None or rcx.op_str != f"rcx, {reg}":
                 raise Refused(f"gif tab: the favourites load at {c:#x} is not on the tab it sets ({reg})")
@@ -4290,10 +4299,10 @@ def _gif_tab(img):
         at, view = found[0]
         if not 0x100 <= view <= 0x2000:
             raise Refused(f"gif tab: view offset {view:#x}")
-        _gif_tab_new_checks(img, new, view)
+        _gif_tab_new_checks(img, new, view, load)
     except (ValueError, StopIteration, IndexError) as ex:
         raise Refused(f"gif tab: unexpected code ({ex})")
-    cache["tab"] = {"new": new, "view_store": at, "view": view}
+    cache["tab"] = {"new": new, "view_store": at, "view": view, "load": load}
     return cache["tab"]
 
 
@@ -4311,11 +4320,12 @@ def _gif_tab_methods(img, closure):
     return {img.func_of(c)[0] for c in _call_sites(img, spawners.pop())}
 
 
-def _gif_tab_new_checks(img, new, view):
+def _gif_tab_new_checks(img, new, view, load):
     """GifTab::new starts the view at 0xff (`mov word ptr [reg + view - 1], 0xffNN`) and returns
     the tab through its first argument: rcx is kept in a register R that nothing else writes,
     the built tab (at least view + 1 bytes) is copied to R (`mov r8d, size; mov rcx, R; call`)
-    and `mov rax, R` comes before every `ret`."""
+    and `mov rax, R` comes before every `ret`. Its own favourites load passes None (`mov qword ptr
+    [rdx], -1`) and, as cx, new's fourth argument (`mov C, r9` in the prologue, `mov r8, C`)."""
     import re
     b, e = img.func_of(new)
     ins = img.disasm(b, e)
@@ -4342,7 +4352,8 @@ def _gif_tab_new_checks(img, new, view):
         m = re.search(r"\[rbp \+ (0x[0-9a-f]+)\]", x.op_str)
         if m and int(m.group(1), 16) >= arg7:
             raise Refused(f"gif_tab_new reads a 7th argument at {x.address:#x}")
-    keep = next((x for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), rcx", x.op_str)), None)
+    # not rsi or rdi: new copies with rep movs*, which writes them without naming them
+    keep = next((x for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|r1[2-5]), rcx", x.op_str)), None)
     if keep is None:
         raise Refused("gif_tab_new does not keep its first argument")
     reg = keep.op_str.split(",")[0]
@@ -4359,6 +4370,15 @@ def _gif_tab_new_checks(img, new, view):
     for k, x in enumerate(ins):
         if x.mnemonic == "ret" and not any(y.mnemonic == "mov" and y.op_str == f"rax, {reg}" for y in ins[max(0, k - 16):k]):
             raise Refused(f"gif_tab_new does not return its first argument at {x.address:#x}")
+    cx = next((x.op_str.split(",")[0] for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), r9", x.op_str)), None)
+    calls = [k for k, x in enumerate(ins) if x.mnemonic == "call" and x.op_str == f"{load:#x}"]
+    if cx is None or len(calls) != 1:
+        raise Refused(f"gif_tab_new: cx not kept ({cx}) or {len(calls)} favourites loads")
+    if any(x.op_str.split(",")[0] == cx and x.mnemonic not in ("push", "pop", "cmp", "test") and x.op_str != f"{cx}, r9" for x in ins):
+        raise Refused(f"gif_tab_new writes {cx} again")
+    before = [(x.mnemonic, x.op_str) for x in ins[max(0, calls[0] - 8):calls[0]]]
+    if ("mov", f"r8, {cx}") not in before or ("mov", "qword ptr [rdx], 0xffffffffffffffff") not in before:
+        raise Refused(f"gif_tab_new: its favourites load is not (None, cx) ({before})")
 
 
 def _returns_struct(img, fn, size):
@@ -5706,6 +5726,7 @@ SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.
 SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
+SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))

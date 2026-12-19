@@ -37,7 +37,7 @@ EXPECTED = {
         },
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
-                   "gif_tab_new", "gif_tab_view_store"],
+                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
@@ -62,7 +62,7 @@ EXPECTED = {
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
-                   "gif_tab_new", "gif_tab_view_store"],
+                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
@@ -81,7 +81,7 @@ EXPECTED = {
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
             "gif_picker_new": 0x2f2e4f7, "gif_picker_view_store": 0x2f31a1b,
-            "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a,
+            "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a, "gif_tab_load_favorites": 0x11fe2fc0,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
