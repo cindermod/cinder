@@ -1086,7 +1086,7 @@
 
         // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
         // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an
-        // object replaces it, returning null drops the event, returning undefined keeps it.
+        // object replaces it, returning null (or false) drops the event, returning undefined keeps it.
         // Returns the new frame text, "DROP", or "" when nothing changed.
         // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
         // those can be changed but not dropped.

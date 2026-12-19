@@ -1,6 +1,6 @@
 // Cinder extension (Vencord patches webpack instead): see and change gateway dispatches before
 // Phoenix handles them. The handler gets the raw payload `d` (snake_case, as Discord sends it);
-// return a new object to replace it, null to drop the event, or nothing to leave it as is.
+// return a new object to replace it, null (or false) to drop the event, or nothing to leave it as is.
 // Plugins can also use the `gateway: { MESSAGE_CREATE(d) {...} }` field of definePlugin.
 const C = globalThis.__cinder;
 
