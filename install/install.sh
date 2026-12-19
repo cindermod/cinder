@@ -156,10 +156,8 @@ cleanup() {
       wait "$step_pid" 2>/dev/null
       step_pid=
    fi
-   # A Phoenix unpack the run stopped in the middle of (install_phoenix)
-   if [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] && [ -n "${pick_version:-}" ]; then
-      rm -rf "$(phoenix_stage "$(phoenix_home)")"
-   fi
+   # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
+   [ -n "${pick_version:-}" ] && phoenix_leftovers
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1180,6 +1178,53 @@ phoenix_home() { printf '%s' "${dir_arg:-${phx_owned:-${prev_owned:-$owned_defau
 # looks at dot folders), next to TARGET, so on its filesystem.
 phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")"; }
 
+# Linux: where Discord's package for TARGET is downloaded: a hidden file next to it, so on the
+# filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
+phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
+
+# Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
+phoenix_leftovers() {
+   [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
+   pl_t=$(phoenix_home)
+   rm -rf "$(phoenix_stage "$pl_t")"
+   rm -f "$(phoenix_package "$pl_t")"
+}
+
+# How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).
+PHOENIX_UNPACKED=3
+
+# phoenix_room: the filesystem the picked Phoenix goes to has room for the package and the app
+# unpacked from it, both there until the package is deleted. Linux; a dry run only warns. Not checked
+# when the size or the free space is unknown.
+phoenix_room() {
+   [ "$os" = linux ] || return 0
+   case ${pick_size:-} in '' | 0 | *[!0-9]*) vlog "Phoenix package size unknown: free space not checked"; return 0 ;; esac
+   pr_d=$(dirname "$(phoenix_home)")
+   while [ ! -d "$pr_d" ]; do pr_d=$(dirname "$pr_d"); done
+   pr_free=$(df -Pk "$pr_d" 2>/dev/null | awk 'NR == 2 { print $4 }')
+   case $pr_free in '' | *[!0-9]*) vlog "free space in $pr_d unknown: not checked"; return 0 ;; esac
+   pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED)))
+   vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
+   [ "$pr_free" -ge "$pr_need" ] && return 0
+   pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): it needs about $(human $((pr_need * 1024))), $(human $((pr_free * 1024))) is free. Free some space, or pick another folder with --dir"
+   if [ -n "$dry_run" ]; then warn "$pr_msg (a real run would stop here)"; return 0; fi
+   die "$pr_msg"
+}
+
+# get_phoenix DOWNLOAD_STEP SETUP_STEP: downloads the picked Phoenix and installs it. Linux downloads
+# it next to its folder (phoenix_package); the package goes once unpacked, and on a failure or a stop
+# (cleanup). Dry run and macOS: the temp folder.
+get_phoenix() {
+   gp_pkg=$work/phoenix.distro
+   if [ "$os" = linux ] && [ -z "$dry_run" ]; then
+      gp_pkg=$(phoenix_package "$(phoenix_home)")
+      mkdir -p "$(dirname "$gp_pkg")" || die "could not create $(dirname "$gp_pkg")"
+   fi
+   download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha"
+   run_step "$2" install_phoenix "$gp_pkg"
+   [ "$gp_pkg" = "$work/phoenix.distro" ] || rm -f "$gp_pkg"
+}
+
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
 # Python's brotli module: python3's own, or pip installed into the scanner's venv (brotli_python).
 # Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
@@ -1355,6 +1400,7 @@ do_install() {
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    find_phoenix
+   phoenix_leftovers
    arch_from_phoenix
    show_facts
 
@@ -1393,6 +1439,7 @@ do_install() {
    gate_note
 
    if [ "$os" = linux ]; then linux_preflight; fi
+   [ -n "$want_phoenix" ] && phoenix_room
 
    # A Phoenix this script downloaded earlier that this install stops using (--phoenix or --dir
    # elsewhere): offer to remove it, as --uninstall does, rather than leave it with no record.
@@ -1446,8 +1493,7 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
 
    draw_plan "Installing"
    if [ -n "$want_phoenix" ]; then
-      download "$s_pdl" "$pick_url" "$work/phoenix.distro" "$pick_size" "$pick_sha"
-      run_step "$s_pin" install_phoenix "$work/phoenix.distro"
+      get_phoenix "$s_pdl" "$s_pin"
       if [ "$os" = linux ]; then
          ph=$(phoenix_home)
          phx=$(linux_phoenix_binary "$ph" 2>/dev/null || echo "$ph/bin/discord-phoenix") phx_owned=$ph
@@ -1971,7 +2017,7 @@ mac_uninstall() {
 remove_owned_phoenix() {
    if [ "$os" = linux ]; then
       [ -f "$1/.cinder-phoenix" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
-      act rm -rf "$1"
+      act rm -rf "$1" "$(phoenix_stage "$1")" "$(phoenix_package "$1")"
    else
       m=$(dirname "$1")/.cinder-phoenix
       [ -f "$m" ] && [ "$(sed -n 3p "$m")" = "$(basename "$1")" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
@@ -2002,6 +2048,7 @@ do_check_update() {
    [ -n "$gui" ] || banner "update check · $os"
    load_manifest
    find_phoenix
+   phoenix_leftovers
    arch_from_phoenix
    current=$(discord_build_now)
    offered=
@@ -2088,9 +2135,9 @@ install_offered() {
    steps=0
    step "Download Phoenix $pick_version from Discord"
    step "Unpack and install Phoenix"
+   phoenix_room
    draw_plan "Updating Phoenix"
-   download 1 "$pick_url" "$work/phoenix.distro" "$pick_size" "$pick_sha"
-   run_step 2 install_phoenix "$work/phoenix.distro"
+   get_phoenix 1 2
    end_plan
    if [ "$os" = linux ] && [ -f "$state_dir/paused" ] && [ -z "$dry_run" ]; then
       # the pause names the binary; it is a new one now

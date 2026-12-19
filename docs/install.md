@@ -217,10 +217,23 @@ after a brotli decoder:
 
 It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 (version, channel); the scripts replace or remove only folders with that marker and never touch
-Discord's own install. On Linux it is unpacked into a hidden folder next to that one
-(`.<name>.cinder-new`), then swapped in by renames. It is not unpacked in the temp folder, which is
-often RAM (tmpfs) on another filesystem, where the swap would be a copy that a stopped run leaves
-half done. The download itself still goes to the temp folder. `--uninstall` removes it (asked; `--keep-phoenix` keeps it).
+Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
+(tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
+half done:
+- The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
+  `.<name>.cinder-download`.
+- It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames.
+- The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
+  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
+- A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
+
+Before the download, `install.sh` checks the free space on that folder's filesystem (`df -Pk` on the
+nearest folder that exists). It needs room for the package plus the app, about 4 times the package
+(the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
+anything and says how much is needed and free ("Free some space, or pick another folder with
+`--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
+unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
+`--uninstall` removes the folder (asked; `--keep-phoenix` keeps it), with any leftovers next to it.
 
 ## Discord's access gate
 
