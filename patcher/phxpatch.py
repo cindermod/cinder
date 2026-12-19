@@ -4448,9 +4448,10 @@ def _typing_dots(img):
     before `test eax, eax; sete al; and al, byte ptr [props]`; the three dots pulse only while it
     answers running (1), and are drawn still otherwise. The driver's own no-animation exit drops
     the id and answers 0 without scheduling a frame; it is taken when the spec's Duration at +0
-    (secs u64, nanos u32 at +8) is zero and the Option<Duration> at +0x10 is None (nanos at +0x18
-    holding the niche 1_000_000_000). Checked here, since the plugin hands the dots' call such a
-    spec (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
+    (secs u64, nanos u32 at +8) is zero, or when the three-state value at +0x10 (a Duration, or one
+    of two states without data niched into its nanos at +0x18 as 1_000_000_000 and 1_000_000_001)
+    is in its first state. Checked here, since the plugin hands the dots' call a copy of its spec
+    with both set (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
     the driver and the return address of the render's call to it."""
     cache = img.__dict__.setdefault("_typing_dots", {})
     if "v" in cache:
@@ -4471,13 +4472,34 @@ def _typing_dots(img):
         call = next((j for j in range(k - 3, max(0, k - 8), -1) if ins[j].mnemonic == "call"), None)
         if call is None or not ins[call].op_str.startswith("0x"):
             continue
-        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size))
+        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size, call))
     if len(hits) != 1:
         raise PatchError(f"typing_dots: expected 1 `anim(); test eax, eax; sete al; and al, [props]`, found {len(hits)}")
-    anim, ret = hits[0]
+    anim, ret, call = hits[0]
+    _typing_dots_check_spec(ins, call)
     _typing_dots_check_anim(img, anim)
     cache["v"] = {"anim": anim, "anim_ret": ret}
     return cache["v"]
+
+
+def _typing_dots_check_spec(ins, call):
+    """The spec the render hands the driver is 0x50 bytes (the plugin copies that much): right
+    before the call, `lea rdx, [R + X]` and five 16-byte stores filling [R + X, R + X + 0x50)
+    (`movaps xmmword ptr [R + X + 0x10 * i], xmm`), the same on 2.0.101321 to 2.0.101989."""
+    import re
+    before = ins[max(0, call - 24):call]
+    lea = next((m for i in reversed(before) if i.mnemonic == "lea"
+                for m in [re.match(r"^rdx, \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\]$", i.op_str)] if m), None)
+    if lea is None:
+        raise PatchError("typing_dots: the spec is not `lea rdx, [r + X]` before the driver call")
+    base, at = lea.group(1), int(lea.group(2), 16)
+    stored = set()
+    for i in before:
+        m = re.match(r"^xmmword ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], xmm\d+$", i.op_str)
+        if i.mnemonic in ("movaps", "movups", "movdqa", "movdqu") and m and m.group(1) == base:
+            stored.add(int(m.group(2), 16) - at)
+    if not {0, 0x10, 0x20, 0x30, 0x40} <= stored or 0x50 in stored:
+        raise PatchError(f"typing_dots: the spec is not 0x50 bytes (stores at {sorted(hex(o) for o in stored)})")
 
 
 def _typing_dots_check_anim(img, anim):
@@ -4512,6 +4534,78 @@ def _typing_dots_check_anim(img, anim):
     exit_ins = list(img.disasm(none_exits.pop(), end))[:2]
     if len(exit_ins) < 2 or exit_ins[0].mnemonic != "call" or (exit_ins[1].mnemonic, exit_ins[1].op_str) != ("xor", "eax, eax"):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
+
+
+# "[" {} "](" {} ")": rustc's format template for format!("[{}]({})"), one constant shared by every
+# such format! in the binary (the same bytes on 2.0.101321 to 2.0.101989).
+_MASKED_LINK_TEMPLATE = bytes.fromhex("015bc0025d28c0012900")
+
+
+_MASKED_LINK_THUNK = [
+    ("push", "rsi"), ("sub", "rsp, 0x30"), ("mov", "rax, r9"), ("mov", "rdx, r8"), ("mov", "rsi, rcx"),
+    ("mov", "r9, qword ptr [rsp + 0x60]"), ("mov", "rcx, qword ptr [rsp + 0x68]"),
+    ("mov", "qword ptr [rsp + 0x20], rcx"), ("mov", "rcx, rsi"), ("mov", "r8, rax"), ("call", ""),
+    ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
+
+
+def _masked_link_paste(img):
+    """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
+    and the other rich text fields) install it as a trait object; its method masked(out, selection,
+    pasted) -> Option<String> (0xaed23c0 on 2.0.101321, 0xe2e4320 on 2.0.101652, 0x115e20a0 on
+    2.0.101989, behind a one-call vtable thunk) parses the pasted text as a link (`call parse`,
+    `cmp [..], -1`: None when it is not one) and answers None, so the paste goes in as it is; when
+    the selected text is a link too it answers the pasted link; otherwise format!("[{}]({})",
+    selection, link), the masked link. It is the one function that uses the template above and has
+    that shape: rsi = out from rcx, two calls to the same parser each checked for None, None
+    written as `mov qword ptr [rsi], -1`, and `mov rax, rsi` before its ret. Its only direct
+    caller is the thunk, which is called through the vtable (no direct callers). Returns its RVA."""
+    cache = img.__dict__.setdefault("_masked_link_paste", {})
+    if "v" in cache:
+        return cache["v"]
+    users = set()
+    for name in (".rdata",):
+        s = img.secs[name]
+        raw = bytes(img.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+        at = raw.find(_MASKED_LINK_TEMPLATE)
+        while at >= 0:
+            for site in img.refs(s.VirtualAddress + at):
+                try:
+                    users.add(img.func_of(site)[0])
+                except PatchError:
+                    pass
+            at = raw.find(_MASKED_LINK_TEMPLATE, at + 1)
+
+    def shaped(f):
+        beg, end = img.func_of(f)
+        ins = list(img.disasm(beg, end))
+        ops = [(i.mnemonic, i.op_str) for i in ins]
+        if ("mov", "rsi, rcx") not in ops[:12] or ("mov", "qword ptr [rsi], 0xffffffffffffffff") not in ops:
+            return False
+        rets = [k for k, (m, _) in enumerate(ops) if m == "ret"]
+        if len(rets) != 1 or ("mov", "rax, rsi") not in ops[max(0, rets[0] - 8):rets[0]]:
+            return False
+        checked = {}
+        for k, (m, o) in enumerate(ops):
+            if m == "call" and o.startswith("0x") and any(
+                    mm == "cmp" and oo.startswith("qword ptr [rbp") and oo.endswith(", -1") for mm, oo in ops[k + 1:k + 4]):
+                checked[o] = checked.get(o, 0) + 1
+        return sorted(checked.values()) == [2]
+
+    fn = _one([f for f in users if shaped(f)], "masked_link_paste: the paste-a-link hook (format!(\"[{}]({})\"))")
+    thunks = _callers(img, fn)
+    if len(thunks) != 1 or _callers(img, next(iter(thunks))):
+        raise PatchError(f"masked_link_paste: expected one caller, a thunk with no direct callers, "
+                         f"found {[hex(t) for t in thunks]}")
+    # The thunk pins the argument count the runtime's hook passes through: it drops its self (rdx)
+    # and passes out, selection (ptr, len) and pasted (ptr, len): four registers and one stack
+    # argument. The same 14 instructions on 2.0.101321 to 2.0.101989.
+    beg, end = img.func_of(next(iter(thunks)))
+    got = [(i.mnemonic, i.op_str if i.mnemonic != "call" else hex(fn)) for i in img.disasm(beg, end)]
+    if got != [(m, o if m != "call" else hex(fn)) for m, o in _MASKED_LINK_THUNK]:
+        raise PatchError(f"masked_link_paste: the thunk at {beg:#x} does not pass (out, selection, pasted) "
+                         f"as five arguments: {got}")
+    cache["v"] = fn
+    return fn
 
 
 def sym_volume_slider_call_ret(img):
@@ -4824,8 +4918,10 @@ def _win_redraw(img):
     token (`lea eax, [r - 0x401]; cmp eax, 0x13; ...; mov e?x, MASK; bt e?x, eax`):
     2.0.101321 and 2.0.101652 compare it inline (`cmp rdx, [rcx + T]`, rcx the window's RcBox);
     2.0.101989 hands the window (RcBox + 0x10) to a function that compares it first
-    (`cmp r9, [rcx + T]`) and has the jump table. The message is the one validated case that only
-    draws: `mov r8b, 1` (force) and a direct call. {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
+    (`cmp r9, [rcx + T]`) and has the jump table; the window is handed over with `add rcx, imm` or
+    `lea rcx, [rcx + imm]`. The message is the one validated case that only draws: before its first
+    branch, `mov r8b, 1` (force) and a direct call to the draw function, the one function the same
+    code calls both forced and unforced (`xor r8d, r8d`, the paint path). {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
     "ui_redraw_token": T from the RcBox (0x1ac8 on 2.0.101652, 0x1b20 on 2.0.101989)}."""
     cache = img.__dict__.setdefault("_win_redraw", {})
     if "v" not in cache:
@@ -4875,15 +4971,17 @@ def _win_redraw_find(img):
     if mask is None:
         raise PatchError("redraw: no validated-message mask")
     token = cases = None
-    base = 0
+    base, owner = 0, ins
     for j in range(k + 1, min(len(ins), k + 12)):
         x = ins[j]
         m = tok.match(x.op_str)
         if x.mnemonic == "cmp" and m:                                   # checked inline
             token, cases = int(m.group(1), 16), table(ins, j)
             break
-        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str)
-        if x.mnemonic == "add" and a:
+        # the window handed to the callee: `add rcx, imm` or `lea rcx, [rcx + imm]`
+        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "add" else \
+            re.match(r"^rcx, \[rcx \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "lea" else None
+        if a:
             base = int(a.group(1), 16)
         if x.mnemonic == "call" and x.op_str.startswith("0x"):         # checked in a callee
             h = img.disasm(*img.func_of(int(x.op_str, 16)))
@@ -4892,19 +4990,48 @@ def _win_redraw_find(img):
                 if y.mnemonic == "cmp" and m and y.op_str.startswith("r9, "):
                     hk = dispatch(h, i)
                     if hk is not None:
-                        token, cases = base + int(m.group(1), 16), table(h, hk)
+                        token, cases, owner = base + int(m.group(1), 16), table(h, hk), h
                     break
             break
     if token is None or not cases:
         raise PatchError("redraw: no window token check before the message cases")
+    # The draw function: the one function the cases' function calls both forced (`mov r8b, 1`) and
+    # unforced (`xor r8d, r8d`, the paint path), r8 set within the 4 instructions before the call
+    # and after any earlier call or branch; the force-draw case must call that one.
+    def r8_at(i):
+        for y in reversed(owner[max(0, i - 4):i]):
+            if y.mnemonic == "call" or y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                return None
+            if re.match(r"^r8[bdw]?, ", y.op_str):
+                return (y.mnemonic, y.op_str)
+        return None
+
+    plain, forced_calls = set(), set()
+    for i, x in enumerate(owner):
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            r8 = r8_at(i)
+            if r8 == ("xor", "r8d, r8d"):
+                plain.add(int(x.op_str, 16))
+            elif r8 == ("mov", "r8b, 1"):
+                forced_calls.add(int(x.op_str, 16))
+    draw = _one(plain & forced_calls, "redraw: draw function (called forced and unforced)")
     draws = []
     for msg, at in cases.items():
         if not mask >> (msg - 0x401) & 1:
             continue
-        head = img.disasm(at, at + 0x20)[:5]
-        if any(y.mnemonic == "mov" and y.op_str == "r8b, 1" for y in head) and \
-                any(y.mnemonic == "call" and y.op_str.startswith("0x") for y in head):
-            draws.append(msg)
+        head = []
+        for y in img.disasm(at, at + 0x20)[:5]:
+            if y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                break
+            head.append(y)
+        forced = False
+        for y in head:
+            if y.mnemonic == "mov" and y.op_str == "r8b, 1":
+                forced = True
+            elif y.mnemonic == "call":
+                if forced and y.op_str.startswith("0x") and int(y.op_str, 16) == draw:
+                    draws.append(msg)
+                break
     msg = _one(set(draws), "ui_redraw_msg (force-draw case)")
     if not 0x1000 <= token < 0x10000:
         raise PatchError(f"redraw: token offset {token:#x} out of range")
@@ -5105,6 +5232,8 @@ SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "disc
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
+# NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
+SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 
 
 def _workspace_hooks(img):

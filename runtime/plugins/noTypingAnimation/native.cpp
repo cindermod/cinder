@@ -5,12 +5,12 @@
 // animation driver (typing_dots_anim: 0x94b5840 on 2.0.101321, 0xa02ef70 on 2.0.101652, 0xb1ba820
 // on 2.0.101989) for the pulse's state, anim(id, &spec, ..) -> (running in eax, progress in xmm0),
 // and the dots only pulse while it answers running. The driver's own no-animation exit (taken
-// when the spec's Duration is zero and its Option<Duration> is None) drops the id, answers 0 and
-// schedules no frame; the dots are then drawn still, as Phoenix draws them when not animating.
-// The patcher (phxpatch._typing_dots) finds the driver, checks that exit and that spec layout,
-// and gives the return address of the render's call (typing_dots_anim_ret). While the plugin is
-// on, that one call gets a spec that takes the exit. The driver has ~24 other callers, all left
-// alone.
+// when the spec's Duration is zero, or its three-state value at +0x10 is in its first state) drops
+// the id, answers 0 and schedules no frame; the dots are then drawn still, as Phoenix draws them
+// when not animating. The patcher (phxpatch._typing_dots) finds the driver, checks that exit and
+// that spec layout, and gives the return address of the render's call (typing_dots_anim_ret).
+// While the plugin is on, that one call gets a copy of its own spec with those two fields set so
+// the exit is taken. The driver has ~24 other callers, all left alone.
 //
 // The driver returns two registers (eax and xmm0), so this is a pre-hook (core/prehook.h): a stub
 // that runs on_anim with every register saved, then jumps into the original. on_anim swaps the
@@ -18,6 +18,7 @@
 // return address, so the saved rdx is at entry_rsp - 0x10 (core/prehook.cpp).
 #include <windows.h>
 #include <cstdint>
+#include <cstring>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/prehook.h"
@@ -28,27 +29,41 @@
 
 namespace {
 
-// The spec the driver's no-animation exit wants: Duration { secs 0, nanos 0 } at +0, None at
-// +0x10 (an Option<Duration> whose nanos at +0x18 holds the niche 1_000_000_000). The dots' own
-// spec (2.0.101989) is { 1.2 s, Some(2.4 s), easing fn at +0x20 }; the exit reads none of the
-// rest, which is zeroed to the same size.
-struct alignas(16) Spec {
-    uint64_t secs = 0;
-    uint32_t nanos = 0, pad = 0;
-    uint64_t opt_secs = 0;
-    uint32_t opt_nanos = 1000000000, opt_pad = 0;
-    uint64_t rest[2] = {};
-};
-Spec g_no_animation;
+// Phoenix's animation spec, 0x50 bytes: the dots' render copies its own ({ 1.2 s, 2.4 s at +0x10,
+// easing fn at +0x20, .. }) from .rdata in five 16-byte stores right before `lea rdx, [spec]; call
+// anim` (2.0.101321, 2.0.101652, 2.0.101989; the patcher checks it, phxpatch._typing_dots_check_spec).
+// Two fields decide the driver's no-animation exit:
+//   +0x00  Duration { secs u64, nanos u32 at +8 }: zero exits
+//   +0x10  a three-state value: a Duration, or one of two states without data kept in the
+//          Duration's nanos at +0x18 as 1_000_000_000 and 1_000_000_001 (the driver computes
+//          `nanos >= 1e9 ? nanos - 1e9 : 2`); the first (1_000_000_000) exits
+// The dots' call gets a copy of its own spec with both set, so everything else the driver might
+// read stays Phoenix's. One copy per thread (the driver reads it during the call only).
+constexpr size_t kSpec = 0x50;
+alignas(16) thread_local uint8_t t_spec[kSpec];
 uint8_t* g_ret = nullptr;
 void* g_tramp = nullptr;
 
 void __cdecl on_anim(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
     if (*(uint8_t**)entry_rsp != g_ret || !cinder_plugin_enabled("NoTypingAnimation", false)) return;
-    *(uintptr_t*)(entry_rsp - 0x10) = (uintptr_t)&g_no_animation;   // the stub's saved rdx
+    uintptr_t* rdx = (uintptr_t*)(entry_rsp - 0x10);   // the stub's saved rdx: the dots' spec
+    if (!*rdx) return;
+    memcpy(t_spec, (const void*)*rdx, kSpec);
+    const uint64_t secs = 0;
+    const uint32_t nanos = 0, first_state = 1000000000;
+    memcpy(t_spec + 0x00, &secs, 8);
+    memcpy(t_spec + 0x08, &nanos, 4);
+    memcpy(t_spec + 0x18, &first_state, 4);
+    *rdx = (uintptr_t)t_spec;
 }
 
 void start() {
+#ifndef _WIN32
+    // The patcher finds the dots on Windows only (typing_dots_* are "w" symbols), and Linux has no
+    // pre-hook stub yet (platform/linux/os.cpp).
+    vp_log("NoTypingAnimation: Windows only for now, off on this platform");
+    return;
+#endif
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* fn = cinder_symbol_opt("typing_dots_anim");
