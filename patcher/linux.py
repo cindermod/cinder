@@ -504,6 +504,19 @@ def map_symbols(phoenix, exe_sha, root):
     return mapapply.symbol_map(found, f"linux-{exe_sha[:12]}")
 
 
+def scanner_runnable():
+    scanner = scanner_binary()
+    return bool(scanner) and os.access(scanner, os.X_OK)
+
+
+def cache_fresh(hit, runnable):
+    """Whether a symbols-cache.json entry still holds: made by this patcher and scanner; or, from the
+    same patcher modules, a signed map's symbols (the scanner played no part), or any entry while no
+    scanner can run (better the last scan than no Cinder)."""
+    return bool(hit) and (hit.get("patcher") == patcher_hash()
+                          or (hit.get("patch_map") or not runnable) and hit.get("modules") == modules_hash())
+
+
 def symbol_map(phoenix, cache_path, rescan=False):
     """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
     exe_sha = phoenix_sha256(phoenix, os.path.dirname(os.path.abspath(cache_path)))
@@ -521,12 +534,10 @@ def symbol_map(phoenix, cache_path, rescan=False):
     # kept in the cache), so the totals match: "found 77 of 83" both times.
     # With no scanner that can run (gone from the app folder, or on a noexec mount) the scan of this
     # build from the same patcher is used rather than nothing: Cinder stays on, and says why.
-    scanner = scanner_binary()
-    runnable = bool(scanner) and os.access(scanner, os.X_OK)
-    fresh = hit and (hit.get("patcher") == patcher_hash()
-                     or not runnable and hit.get("modules") == modules_hash())
-    if fresh and "names" in hit and not rescan:
-        if not runnable:
+    # A signed map's symbols do not depend on the scanner, so its entry holds while the modules do.
+    runnable = scanner_runnable()
+    if cache_fresh(hit, runnable) and "names" in hit and not rescan:
+        if not runnable and not hit.get("patch_map"):
             log(f"{SCANNER} is missing or cannot run: using this Discord build's last scan "
                 "(reinstall Cinder to fix it)")
         report = progress_text.ScanReport(detail)
@@ -550,8 +561,9 @@ def symbol_map(phoenix, cache_path, rescan=False):
     if m is not None:
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])
-        cache[exe_sha] = {"patcher": patcher_hash(), "map": m, "errors": [], "scanned": int(time.time()),
-                          "seconds": 0, "names": sorted(m["symbols"]), "optional": [], "patch_map": True}
+        cache[exe_sha] = {"patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": [],
+                          "scanned": int(time.time()), "seconds": 0, "names": sorted(m["symbols"]), "optional": [],
+                          "patch_map": True}
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         json.dump(cache, open(cache_path + ".new", "w"))
         os.replace(cache_path + ".new", cache_path)
@@ -1165,10 +1177,16 @@ def status(root):
         if hit:
             m = hit["map"]
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(hit.get("scanned", 0))) if hit.get("scanned") else "?"
+            how = "from the signed patch map" if hit.get("patch_map") else "scanned"
             print(f"  scan       {m['version']}: {len(m['symbols'])} symbols, {len(m.get('fields', {}))} fields, "
-                  f"scanned {when}{'' if hit.get('patcher') == patcher_hash() else ' (patcher changed: rescans at next start)'}")
+                  f"{how} {when}{'' if cache_fresh(hit, scanner_runnable()) else ' (patcher changed: rescans at next start)'}")
             for name, err in hit.get("errors", []):
                 print(f"             off: {name}: {str(err)[:100]}")
+            try:   # where the last start's symbols came from (prepare)
+                with open(os.path.join(root, "runtime", "patch-source.txt")) as f:
+                    print(f"  source     {f.readline().strip()}")
+            except OSError:
+                pass
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
     so = conf.get("runtime", "")
