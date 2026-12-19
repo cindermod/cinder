@@ -4434,11 +4434,28 @@ def _window_modifiers(img):
     return off
 
 
+def _win_element_id(img):
+    """Interactivity's element_id (Option<ElementId>, tag byte 0xff = None) on Windows, as
+    _lx_element_id finds it on Linux: mana's Scroll gives its div the id "mana-scroll" when it has
+    none, `call interactivity; cmp byte ptr [rax + X], 0xff`. 0x390 on 2.0.101321 and 2.0.101652,
+    0x3c8 on 2.0.101989 (with the style box, 0x410 -> 0x448)."""
+    import re
+    offs = set()
+    for f, e in funcs_referencing(img, "mana-scroll"):
+        for x in img.disasm(f, min(e, f + 0x200)):
+            m = re.match(r"^byte ptr \[rax \+ (0x[0-9a-f]+)\], 0xff$", x.op_str)
+            if x.mnemonic == "cmp" and m:
+                offs.add(int(m.group(1), 16))
+                break
+    return _one(offs, "ui_element_id (mana-scroll)")
+
+
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
 # Linux reads the same names from linux_fields.
 DERIVED_FIELDS.update(_win_widget_fields())
 DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
+    "ui_element_id": _win_element_id,
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "listeners_mouse_move": _listener_mouse_move,

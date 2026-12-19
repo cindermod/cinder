@@ -2709,9 +2709,10 @@ void* div_style_byte(void* out, void* self, size_t off, uint8_t v) {
 void* div_flex(void* out, void* self) { return div_style_byte(out, self, 0x277, 1); }
 void* div_flex_col(void* out, void* self) { return div_style_byte(out, self, 0x278, 1); }
 
-// The Interactivity layout: the style box from the map (field ui_style_box; 0x410 on 2.0.101321
-// and 2.0.101652). Where it moved, gpui reordered Interactivity, so the element id offset (0x390,
-// checked on 2.0.101321) is not used: no scrolling in element trees there.
+// The Interactivity layout: the style box and the element id from the map (fields ui_style_box
+// and ui_element_id; 0x410 and 0x390 on 2.0.101321 and 2.0.101652, 0x448 and 0x3c8 on
+// 2.0.101989). A map without the element id keeps 0x390 only beside the 0x410 style box it was
+// checked with; elsewhere element trees do not scroll (nor clip what they would scroll).
 bool win_dims() {
     int64_t box = cinder_field("ui_style_box", 0x410);
     if (box < 0x100 || box >= 0x1000 || box % 8) {
@@ -2719,7 +2720,11 @@ bool win_dims() {
         return false;
     }
     kStyleBox = (size_t)box;
-    if (kStyleBox != 0x410) kElementId = 0;
+    // ElementId is 0x20 bytes (Option tag 0xff = None); it must not run into the style box.
+    int64_t eid = cinder_field("ui_element_id", 0x390);
+    if (eid > 0x100 && eid < 0x1000 && (eid + 0x20 <= box || eid >= box + 8)) kElementId = (size_t)eid;
+    else if (eid != kNoField || kStyleBox != 0x410) kElementId = 0;
+    if (!kElementId) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
