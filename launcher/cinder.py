@@ -691,8 +691,9 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
     KILLED_EXITS, leaves it as it is). Gone with a crash code: one more crash in a row for this
-    build and runtime; at CRASH_LIMIT the user is asked right away: Yes starts Discord without Cinder, No clears the count and starts the Cinder
-    build again (watched the same way). Returns the last exit code, or None for a good start."""
+    build and runtime; at CRASH_LIMIT the user is asked right away: Yes starts Discord without
+    Cinder, No clears the count and starts the Cinder build again (watched the same way). Returns
+    the last exit code, or None for a good start."""
     proc, key, src, exe = started
     rc = None
     while proc is not None:
