@@ -1,15 +1,19 @@
 // ImageLink: a message whose text is only the link to its image or gif keeps that link shown, as
 // Vencord's makes Discord's `SimpleEmbedTypes.has(embed.type) && isEmbedInline(embed)` false.
 //
-// Phoenix: the check is one small function (msg_image_link_hide: 0xf2cf090 on 2.0.101321,
-// 0xbf9d150 on 2.0.101652, 0xe83e700 on 2.0.101989),
+// Phoenix asks the question in two places, and the plugin answers false in both:
+// - msg_image_link_hide (0xf2cf090 on 2.0.101321, 0xbf9d150 on 2.0.101652, 0xe83e700 on 2.0.101989),
 //     hide(content, content_len, embeds, embeds_len, a5, a6) -> bool (al)
-// true when there is exactly one embed, its type is "image" or "gifv", it is drawn inline, and the
-// text is a single node of a link kind. Two of its three callers then draw no text (they store
-// None, -2, as the content); the third, the reply preview's, shows its stand-in for a message
-// without text. The patcher (phxpatch.sym_msg_image_link_hide) finds it by that shape. While the
-// plugin is on, the hook answers false for all three, so the link is drawn as any other text, in
-// the message and in replies to it.
+//   true when there is exactly one embed, its type is "image" or "gifv", it is drawn inline, and
+//   the text is a single node of a link kind. Three callers: the message body and a second message
+//   view (not identified yet) then store None (-2) as the text and draw none; the message requests
+//   row (MessageRenderedContent) shows its stand-in for a message without text.
+// - msg_image_link_reply (0xf2cf1c0 / 0xbf9d280 / 0xe83e830), the reply quote's inlined copy of the
+//   same test, check(message) -> bool (al): it picks the message's (or forward snapshot's) content
+//   and embeds itself. When true, the quote shows its stand-in instead of the link.
+// The patcher (phxpatch.sym_msg_image_link_hide / sym_msg_image_link_reply) finds both by shape;
+// each is optional, and a build without one keeps Phoenix's behaviour there. While the plugin is
+// on, the link is drawn as any other text in the message, in replies to it and in message requests.
 #include <windows.h>
 #include <cstdint>
 #include "MinHook.h"
@@ -22,22 +26,36 @@ namespace {
 
 #ifdef _WIN32
 using hide_t = bool(__fastcall*)(void*, uintptr_t, void*, uintptr_t, uintptr_t, uintptr_t);
+using reply_t = bool(__fastcall*)(void*);
 hide_t g_orig = nullptr;
+reply_t g_orig_reply = nullptr;
 
 bool __fastcall hide_hook(void* content, uintptr_t content_len, void* embeds, uintptr_t embeds_len, uintptr_t a5,
                           uintptr_t a6) {
+    // Phoenix's own first test (`cmp r9, 1; jne -> false`), ahead of the settings lookup.
+    if (embeds_len != 1) return false;
     if (cinder_plugin_enabled("ImageLink", false)) return false;
     return g_orig(content, content_len, embeds, embeds_len, a5, a6);
+}
+
+bool __fastcall reply_hook(void* message) {
+    if (cinder_plugin_enabled("ImageLink", false)) return false;
+    return g_orig_reply(message);
+}
+
+void hook(uint8_t* exe, const char* sym, const char* what, void* detour, void** orig) {
+    uint8_t* fn = cinder_symbol_opt(sym);
+    if (!fn) { vp_log("ImageLink: %s is not found on this build", what); return; }
+    MH_STATUS st = MH_CreateHook(fn, detour, orig);
+    if (st == MH_OK) st = MH_EnableHook(fn);
+    vp_log("ImageLink: %s hook @ +%#llx: %s", what, (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    uint8_t* fn = cinder_symbol_opt("msg_image_link_hide");
-    if (!fn) { vp_log("ImageLink: the image link check is not found on this build"); return; }
-    MH_STATUS st = MH_CreateHook(fn, (void*)&hide_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
-    vp_log("ImageLink: hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
+    hook(exe, "msg_image_link_hide", "the image link check", (void*)&hide_hook, (void**)&g_orig);
+    hook(exe, "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook, (void**)&g_orig_reply);
 }
 #else
 void start() { vp_log("ImageLink: Windows only for now, off on this platform"); }
@@ -46,7 +64,7 @@ void start() { vp_log("ImageLink: Windows only for now, off on this platform"); 
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
-// Portable: the check's arguments and bool result. Compared on 2.0.101321, 2.0.101652 and
-// 2.0.101989: the same code, but for the link kinds' bit mask (0xb00000 on 2.0.101321, 0x1600000
-// later), which the hook does not read.
+// Portable: the checks' arguments and bool results. Compared on 2.0.101321, 2.0.101652 and
+// 2.0.101989: the same code, but for the link kinds' bit mask and its bound (0xb00000 and 0x17 on
+// 2.0.101321 and 2.0.101652, 0x1600000 and 0x18 on 2.0.101989), which the hooks do not read.
 static NativePatch reg{"ImageLink", start, true};
