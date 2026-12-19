@@ -27,9 +27,32 @@ impl Atom {
 #[derive(Debug)]
 pub struct Pat { atoms: Vec<Atom>, off: usize, anchor: Vec<u8> }
 
-/// Bytes common in x86-64 code: a literal of them finds many hits, so a run is scored by its
-/// other bytes first.
-const COMMON: &[u8] = b"\x00\xff\x48\x89\x8b\x24\x0f\x4c\x8d\x01\x44\x41\x49\x85\x83\x74\x75\xc7\xe8\x84\xc0\x10\x08\x20\x40\x45\x8c";
+/// How common each byte is in x86-64 code, 0 the rarest, 255 the most common: the byte counts
+/// of Discord's .text (the same order on both reference builds). An anchor and the byte pair
+/// memmem looks for are chosen by it; its default table is for text and picks badly in code.
+const RANK: [u8; 256] = [
+    255, 243, 235, 234, 232, 219, 211, 203, 241, 198, 195, 202, 204, 210, 189, 250,
+    244, 220,  92,  87, 131, 245,  86,  69, 225, 110,  63,  44,  95,  58,  55, 115,
+    228, 104,  45,  36, 252, 127,  47,  38, 221, 207,  31,  62,  80,  64, 100,  46,
+    215, 201,  28,  66, 107, 136,  41,  39, 191, 157,  43, 116, 142, 155,  76,  90,
+    224, 246, 129, 182, 239, 184, 170, 144, 254, 242,  85, 125, 248, 197, 135, 106,
+    206,  57,  67, 192, 199, 165, 190, 174, 161,  65,  16, 196, 176, 164, 193, 163,
+    181,  33,  32,  82, 121,  49, 217,  27, 153,  56,  19,  54, 141,  29,  78, 148,
+    180,  20, 113, 117, 236, 216, 109,  83, 151,  25,  18, 149, 233,  61, 114, 138,
+    213, 186,  52, 240, 237, 222, 112,  99, 185, 253, 119, 247, 166, 249,  73,  23,
+    159,  12,  30,  40, 150,  42,  17,  15, 134,   3,   0,  11, 101,   6,   5,   9,
+    152,   2,   1,  26,  70,  98,  10,   8, 137,   4,  24,  37,  89,   7,  14,  34,
+    171,  53,  13,  77, 178,  96, 154,  97, 167, 156, 179, 162, 223,  51, 175, 139,
+    227, 188, 122, 231, 209, 140, 226, 230, 168, 133,  79,  48, 214,  50,  74,  71,
+    158,  93, 123,  75,  68,  81, 111, 128, 160,  59,  72,  84,  21,  22, 108, 212,
+    169, 105, 102,  35,  88,  60, 126, 173, 238, 218,  91, 229, 177, 145, 132, 147,
+    208, 120, 146, 200,  94, 103, 183, 205, 187, 130, 124, 172, 118, 143, 194, 251,
+];
+
+struct CodeRank;
+impl memchr::arch::all::packedpair::HeuristicFrequencyRank for CodeRank {
+    fn rank(&self, b: u8) -> u8 { RANK[b as usize] }
+}
 
 impl Pat {
     /// The pattern, if it is one this module takes (else None: use the regex).
@@ -99,16 +122,19 @@ impl Pat {
         }
         if atoms.iter().all(|a| a.opt) { return None; }   // could match empty
         // The anchor: a run of single bytes at a fixed offset (only mandatory bytes before it),
-        // the run with the most uncommon bytes, then the longest, then the first.
+        // the run whose two rarest bytes are rarest (by their summed rank; one byte counts
+        // as a rare byte and the most common), then the longest, then the first.
         let fixed = atoms.iter().position(|a| a.opt).unwrap_or(atoms.len());
-        let (mut best, mut at) = ((0usize, 0usize), None::<(usize, usize)>);
+        let (mut best, mut at) = ((usize::MAX, 0usize), None::<(usize, usize)>);
         let mut k = 0;
         while k < fixed {
             if atoms[k].single().is_none() { k += 1; continue; }
             let s = k;
             while k < fixed && atoms[k].single().is_some() { k += 1; }
-            let rare = atoms[s..k].iter().filter(|a| !COMMON.contains(&a.single().unwrap())).count();
-            if (rare, k - s) > best { best = (rare, k - s); at = Some((s, k)); }
+            let mut r: Vec<usize> = atoms[s..k].iter().map(|a| RANK[a.single().unwrap() as usize] as usize).collect();
+            r.sort_unstable();
+            let score = r[0] + r.get(1).copied().unwrap_or(255);
+            if score < best.0 || (score == best.0 && k - s > best.1) { best = (score, k - s); at = Some((s, k)); }
         }
         let (s, e) = at?;
         let anchor = atoms[s..e].iter().map(|a| a.single().unwrap()).collect();
@@ -133,7 +159,7 @@ impl Pat {
     /// `find`, with pieces of at least `min` bytes.
     fn find_by(&self, pool: &Pool, hay: &[u8], min: usize) -> Vec<(usize, usize)> {
         let n = hay.len();
-        let fin = memchr::memmem::Finder::new(&self.anchor);
+        let fin = memchr::memmem::FinderBuilder::new().build_forward_with_ranker(CodeRank, &self.anchor);
         let (off, alen) = (self.off, self.anchor.len());
         // Matches starting in r: anchors at r + off, read up to the anchor's end.
         let all = sweep_by(pool, n, min, |r| {
@@ -216,6 +242,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_anchor_is_the_rarest_run() {
+        // only bytes before an optional one are at a fixed offset
+        let p = Pat::parse(r"\xf3[\x40-\x4f]?\x0f\x10[\x80-\xbf]....").unwrap();
+        assert_eq!((p.anchor.as_slice(), p.off), (&b"\xf3"[..], 0));
+        // the run whose rarest bytes are rarest in code (0x79, 0xb8), not the later run of
+        // more common ones (0x0f 0x10 0x01 0x0f 0x11 0x80)
+        let p = Pat::parse(r"\x48\x89\xf8\x48\x8b\x79\x10\x48\x89\xb8..\x00\x00\x0f\x10\x01\x0f\x11\x80").unwrap();
+        assert_eq!((p.anchor.as_slice(), p.off), (&b"\x48\x89\xf8\x48\x8b\x79\x10\x48\x89\xb8"[..], 0));
     }
 
     #[test]
