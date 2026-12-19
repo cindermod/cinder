@@ -1,0 +1,149 @@
+// core/js_lock.h: the JS thread runs a burst of jobs while Phoenix's gateway thread waits for the
+// JS lock to rewrite a frame. The gateway must get the lock within the wait it is given (a dropped
+// or rewritten type: its 100 ms run budget), not after the whole burst; a wait that runs out must
+// end close to its limit and report the time it waited; READY waits without a bound. Built and run by test/js_lock_test.sh.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <thread>
+#include <vector>
+#include "core/js_lock.h"
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+using Clock = std::chrono::steady_clock;
+static double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+static void post(JsQueue& q, std::function<void()> fn) {
+    { std::lock_guard<std::mutex> lk(q.mu); q.jobs.push_back(std::move(fn)); q.wake = true; }
+    q.cv.notify_one();
+}
+
+// A burst of jobs (a busy channel, a reconnect replay): each holds JS for job_ms. The JS thread runs
+// them as core/js.cpp's js_thread does; meanwhile a gateway thread asks for the lock `tries` times
+// with the wait a rewritten type gets. Every try must get the lock, each within that wait.
+static void burst(const char* what, bool rewrites, int jobs, int job_ms, int tries, int gap_ms, bool plain_lock = false) {
+    JsLock lock;
+    JsQueue q;
+    std::atomic<int> ran{0}, order_bad{0};
+    std::atomic<bool> started{false};
+    for (int i = 0; i < jobs; i++)
+        post(q, [&, i] {
+            if (ran.load() != i) order_bad++;
+            started = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(job_ms));
+            ran++;
+        });
+    std::thread js([&] {
+        js_run_queued(lock, q, [&](const auto& job) { std::lock_guard<JsLock> lk(lock); job(); });
+    });
+    while (!started) std::this_thread::yield();
+
+    uint32_t limit = js_gateway_wait_ms(false, rewrites);
+    int got = 0;
+    double worst = 0;
+    for (int t = 0; t < tries; t++) {
+        auto t0 = Clock::now();
+        uint32_t waited = 0;
+        bool ok = true;
+        if (plain_lock) lock.lock();
+        else ok = lock.lock_for(limit, &waited);
+        double ms = ms_since(t0);
+        if (ok) {
+            got++;
+            lock.unlock();
+        }
+        if (ms > worst) worst = ms;
+        std::this_thread::sleep_for(std::chrono::milliseconds(gap_ms));
+    }
+    js.join();
+    printf("%s: %d/%d took the lock while %d jobs of %d ms ran, longest wait %.1f ms (limit %u ms)\n", what, got, tries,
+           jobs, job_ms, worst, plain_lock ? 0u : limit);
+    CHECK(got == tries);
+    CHECK(worst < job_ms + 25.0);   // at most the job that was running, plus scheduling
+    CHECK(ran == jobs);
+    CHECK(order_bad == 0);
+}
+
+int main() {
+    // The gateway rewrite of a dropped / rewritten type during a burst (B1).
+    CHECK(js_gateway_wait_ms(false, true) >= kGatewayRewriteBudgetMs);
+    burst("rewrite during a burst", true, 60, 10, 20, 7);
+    // A thread that waits without a bound (the outgoing presence, a menu being built) is let in
+    // between jobs too, rather than after the burst.
+    burst("unbounded wait during a burst", true, 60, 10, 20, 7, true);
+
+    // A wait that runs out ends near its limit, measured (B2: Windows' sleep rounding made the
+    // 5 ms wait one ~16 ms retry), and the time reported is the time waited.
+    {
+        JsLock lock;
+        std::atomic<bool> held{false}, done{false};
+        std::thread holder([&] { lock.lock(); held = true; while (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1)); lock.unlock(); });
+        while (!held) std::this_thread::yield();
+        for (uint32_t limit : {kGatewayWatchWaitMs, kGatewayRewriteBudgetMs}) {
+            uint32_t waited = 0;
+            auto t0 = Clock::now();
+            bool ok = lock.lock_for(limit, &waited);
+            double ms = ms_since(t0);
+            printf("held elsewhere: a %u ms wait gave up after %.2f ms (reported %.2f ms)\n", limit, ms, waited / 1000.0);
+            CHECK(!ok);
+            CHECK(ms >= limit && ms < limit + 10.0);
+            CHECK(waited >= limit * 1000u && waited / 1000.0 <= ms + 0.5);
+        }
+        CHECK(lock.waiting() == 0);
+        done = true;
+        holder.join();
+    }
+
+    // READY waits for the lock however long JS holds it (the plugins starting one by one at startup,
+    // longer than READY's 2 s run budget): it is never passed on without its rewrite.
+    {
+        JsLock lock;
+        std::atomic<bool> held{false};
+        std::thread starting([&] {
+            std::lock_guard<JsLock> lk(lock);
+            held = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(kGatewayReadyBudgetMs + 500));
+        });
+        while (!held) std::this_thread::yield();
+        uint32_t waited = 0;
+        bool ok = lock.lock_for(js_gateway_wait_ms(true, true), &waited);
+        printf("READY: %s after %.0f ms\n", ok ? "took the lock" : "gave up", waited / 1000.0);
+        CHECK(ok);
+        if (ok) lock.unlock();
+        starting.join();
+    }
+
+    // JS off (cinder.js failed): the queue is closed. What was queued is dropped and freed, and
+    // later jobs are refused, so nothing piles up with no thread to run it.
+    {
+        JsQueue q;
+        auto held = std::make_shared<int>(1);
+        CHECK(js_post(q, [held] {}));
+        js_queue_close(q);
+        int refused = 0;
+        for (int i = 0; i < 1000; i++) refused += !js_post(q, [held] {});
+        size_t left;
+        { std::lock_guard<std::mutex> lk(q.mu); left = q.jobs.size(); }
+        printf("JS off: %zu job(s) left queued, %d of 1000 later posts refused, %ld reference(s) to their data\n", left,
+               refused, (long)held.use_count());
+        CHECK(left == 0);
+        CHECK(refused == 1000);
+        CHECK(held.use_count() == 1);
+    }
+
+    // The lock stays recursive: a thread that holds it gets it again at once.
+    {
+        JsLock lock;
+        lock.lock();
+        uint32_t waited = 1;
+        CHECK(lock.lock_for(5, &waited) && waited == 0);
+        lock.unlock();
+        lock.unlock();
+    }
+
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

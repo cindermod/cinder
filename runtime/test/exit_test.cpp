@@ -5,6 +5,7 @@
 // if this does not exit in time.
 #include <cstdio>
 #include "core/deferred.h"
+#include "core/log.h"
 
 void vp_log(const char*, ...) {}
 

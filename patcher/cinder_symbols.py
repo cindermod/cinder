@@ -54,6 +54,12 @@ GROUPS = [
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
+    ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
+        ("loading_tip_text", "w", ""),
+    ]),
+    ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
+        ("asset_embedded_get", "w", ""),
+    ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
         ("wrapped_line_paint", "wm", "w"),
@@ -63,7 +69,8 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", ""),               # 2.0.101989 passes the entry by reference: not supported yet
+        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 has message_menu_entry_item
+        ("message_menu_entry_item", "w", ""),          # 2.0.101989: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wm", ""),
     ]),
@@ -219,6 +226,9 @@ GROUPS = [
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wm", ""),
         ("menu_user_collect", "w", ""),
+        ("menu_user_kind_build", "w", ""),             # 2.0.101989: the user menu's per-kind builder
+        ("menu_user_build_guild", "w", ""),
+        ("menu_user_build_members", "w", ""),
         ("menu_channel_build", "wm", ""),
         ("menu_gdm_build", "wm", ""),
         ("menu_finish", "w", ""),
@@ -263,6 +273,8 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
+        ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
@@ -270,6 +282,9 @@ GROUPS = [
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
+        ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),

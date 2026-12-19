@@ -30,7 +30,7 @@
 #include "ui/native_page.h"
 #include "plugins/messageLogger/logger.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 bool ui_inject_message_top_wanted();                                              // ui/ui_inject.cpp

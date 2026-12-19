@@ -28,10 +28,6 @@
 #include <atomic>
 #include <string>
 
-// <windows.h> has min/max macros; code written for it calls them unqualified.
-using std::min;
-using std::max;
-
 // ---------------------------------------------------------------- types
 typedef int BOOL;
 typedef unsigned char BYTE, UINT8, *LPBYTE, *PBYTE;
@@ -291,3 +287,6 @@ inline short GetAsyncKeyState(int) { return 0; }
 // Base address and mapped size of Phoenix's executable (the PIE the runtime was preloaded into).
 uint8_t* cinder_exe_lo();
 uint8_t* cinder_exe_hi();
+// Whether [p, p + n) lies inside one readable segment of it (PT_LOAD: the gaps between segments are
+// not mapped).
+bool cinder_exe_readable(const void* p, size_t n);

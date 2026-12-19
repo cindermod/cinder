@@ -10,7 +10,7 @@
 // ui/ui_inject.cpp), which only the main message box has (not the edit box), so isMainChat and
 // isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
-import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
+import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
 import { ChannelStore, DraftStore, DraftType, PermissionsBits, PermissionStore, SelectedChannelStore } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
@@ -19,7 +19,8 @@ const C = globalThis.__cinder;
 
 export const ChatBarButtonMap = new Map();   // id -> { render, icon }
 
-export const addChatBarButton = (id, render, icon) => { ChatBarButtonMap.set(id, { render, icon }); sync(); };
+// Each button renders, and its handlers run, under the owner that added it (js/cinder.js "owners").
+export const addChatBarButton = (id, render, icon) => { ChatBarButtonMap.set(id, { render: C.claim(render), icon }); sync(); };
 export const removeChatBarButton = id => { ChatBarButtonMap.delete(id); sync(); };
 
 // Vencord's ChatBarButton: an icon button with a tooltip. Right-click calls onContextMenu.
@@ -62,20 +63,21 @@ function enabled(id) {
     try { return Settings.uiElements?.chatBarButtons?.[id]?.enabled !== false; } catch { return true; }
 }
 
-function render() {
+// The bar's own renderer: no plugin's, even when the first button is added from one's start().
+const render = C.unowned(function render() {
     const props = chatProps();
     if (!props || props.disabled) return null;
     const buttons = [];
     for (const [id, { render: Button }] of ChatBarButtonMap) {
         if (!enabled(id)) continue;
         try {
-            const el = Button(props);
-            if (el != null && el !== false) buttons.push(el);
+            const el = C.callOwned(Button, undefined, props);
+            if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button)));
         } catch (e) { C.report?.(`${id} chat bar button`, e); }
     }
     if (!buttons.length) return null;
     return { type: "div", props: { style: { display: "flex", gap: 8, marginRight: 10 }, children: buttons } };
-}
+});
 
 let on = false;
 function sync() {

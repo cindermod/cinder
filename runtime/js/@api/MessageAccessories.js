@@ -13,17 +13,19 @@
 // message text instead, under the author, where Vencord's MessageLogger draws it: the slot
 // "message-top:<id>" (ui/message_top.cpp, platform/mac/message_top_mac.cpp). Until that slot has
 // drawn on this build it is drawn under the message like the others.
-import { addSlotProvider, removeSlotProvider } from "cinder/ui";
+import { addSlotProvider, removeSlotProvider, owned } from "cinder/ui";
 import { ChannelStore, MessageStore, SelectedChannelStore } from "cinder/stores";
 
 export const accessories = new Map();   // identifier -> { render, position, top }
 const N = globalThis.__native;
+const C = globalThis.__cinder;
 
 const MESSAGES = 80;      // the open channel's newest messages get accessories
 const TEXT_INSET = 72;    // a message's text starts this far from the row's left edge
 
 export function addMessageAccessory(identifier, render, position, options) {
-    accessories.set(identifier, { render, position, top: !!options?.top });
+    // Rendered, and its handlers run, under the owner that added it (js/cinder.js "owners").
+    accessories.set(identifier, { render: C.claim(render), position, top: !!options?.top });
     sync();
 }
 
@@ -35,7 +37,7 @@ export function removeMessageAccessory(identifier) {
 // Vencord's patch hook; Cinder renders through the slot provider below.
 export function _modifyAccessories(elements, props) {
     for (const [key, accessory] of sorted()) {
-        try { elements.push(accessory.render(props)); } catch (e) { globalThis.__cinder.report?.(`${key} message accessory`, e); }
+        try { elements.push(owned(C.callOwned(accessory.render, undefined, props), C.ownerOf(accessory.render))); } catch (e) { globalThis.__cinder.report?.(`${key} message accessory`, e); }
     }
     return elements;
 }
@@ -44,7 +46,8 @@ function sorted() {
     return [...accessories.entries()].sort(([, a], [, b]) => (a.position ?? Infinity) - (b.position ?? Infinity));
 }
 
-function provide() {
+// The provider is the API's own, no plugin's (even when added from one's start()).
+const provide = C.unowned(function provide() {
     const out = new Map();
     const channelId = SelectedChannelStore.getChannelId();
     if (!channelId || !accessories.size) return out;
@@ -56,8 +59,8 @@ function provide() {
         const items = [], top = [];
         for (const [key, accessory] of sorted()) {
             try {
-                const el = accessory.render(props);
-                if (el != null && el !== false) (accessory.top && topSlot ? top : items).push(el);
+                const el = C.callOwned(accessory.render, undefined, props);
+                if (el != null && el !== false) (accessory.top && topSlot ? top : items).push(owned(el, C.ownerOf(accessory.render)));
             } catch (e) { globalThis.__cinder.report?.(`${key} message accessory`, e); }
         }
         // Inside the message's content column: already at the text's inset.
@@ -72,7 +75,7 @@ function provide() {
         }));
     }
     return out;
-}
+});
 
 let on = false, topWanted = false;
 function sync() {

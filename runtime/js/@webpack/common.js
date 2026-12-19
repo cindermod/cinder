@@ -30,10 +30,13 @@ function toGateway(action) {
 export const FluxDispatcher = {
     subscribe(type, fn) {
         if (!C.fluxListeners.has(type)) C.fluxListeners.set(type, new Set());
-        C.fluxListeners.get(type).add(fn);
-        N.fluxWant(type);
+        const set = C.fluxListeners.get(type);
+        // Counted natively (one want per listener, one unwant when it goes): the gateway thread
+        // only copies events of a type into JS while something wants them.
+        // The listener runs under the owner it was added under (js/cinder.js "owners").
+        if (!set.has(fn)) { set.add(C.claim(fn)); N.fluxWant(type); }
     },
-    unsubscribe(type, fn) { C.fluxListeners.get(type)?.delete(fn); },
+    unsubscribe(type, fn) { if (C.fluxListeners.get(type)?.delete(fn)) N.fluxUnwant?.(type); },
     dispatch(action) {
         if (!action?.type) return Promise.resolve();
         if (action.type === "CREATE_PENDING_REPLY") {
@@ -195,11 +198,35 @@ export const MessageActions = {
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },
+    // Discord's "Wave to say hi!" (POST /channels/:id/greet), with the options of
+    // getSendMessageOptionsForReply below (reply to that message, mention or not).
+    sendGreetMessage(channelId, stickerId, options = {}) {
+        const body = { sticker_ids: [stickerId] };
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        return RestAPI_.post({ url: `/channels/${channelId}/greet`, body });
+    },
+    // Discord's internal send, for messages without files: `message` as Discord's composer gives it
+    // ({ content, tts }), `options` as getSendMessageOptionsForReply's plus stickerIds, flags and
+    // poll. Other options (attachments, ...) are not sent: files go through @api/Upload's sendFiles.
+    // Sent through Phoenix's client as a plain API request (Phoenix's composer is not involved).
+    _sendMessage(channelId, message = {}, options = {}) {
+        const body = { content: message.content ?? "", tts: !!message.tts, flags: options.flags ?? 0, nonce: String((BigInt(Date.now() - 1420070400000) << 22n)) };
+        if (options.stickerIds?.length) body.sticker_ids = options.stickerIds;
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        if (options.poll) body.poll = options.poll;
+        return RestAPI_.post({ url: `/channels/${channelId}/messages`, body });
+    },
     // Reply options for sendMessage from a PendingReplyStore entry (Vencord's shape).
     getSendMessageOptionsForReply(reply) {
         if (!reply?.message) return {};
         return {
-            messageReference: { channel_id: reply.channel?.id ?? reply.message.channel_id, message_id: reply.message.id },
+            messageReference: {
+                guild_id: reply.channel?.guild_id ?? reply.message.guild_id ?? C.channelGuild?.(reply.channel?.id ?? reply.message.channel_id) ?? undefined,
+                channel_id: reply.channel?.id ?? reply.message.channel_id,
+                message_id: reply.message.id,
+            },
             allowedMentions: reply.shouldMention === false ? { parse: ["users", "roles", "everyone"], replied_user: false } : undefined,
         };
     },

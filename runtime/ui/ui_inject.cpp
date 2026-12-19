@@ -24,7 +24,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
@@ -383,19 +383,27 @@ std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
 
 bool g_pane_layout_bad = false;   // UI thread only
 
-void read_channel(const uint8_t* pane) {
-    if (g_pane_layout_bad) return;
-    uint64_t id = 0;
-    uint8_t tag = 0;
+// The pane's Option<ChannelId> as read (ok false: not read, or a fault). A function of its own so
+// that nothing read_channel uses afterwards is written inside the guard (core/seh.h).
+struct PaneChannel { bool ok; uint8_t tag; uint64_t id; };
+PaneChannel pane_channel(const uint8_t* pane) {
     SEH_TRY {
 #ifdef __linux__
-        if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+        if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return {};
 #else
-        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return {};
 #endif
-        tag = pane[0];
-        if (tag == 1) id = *(const uint64_t*)(pane + 8);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+        uint8_t tag = pane[0];
+        return {true, tag, tag == 1 ? *(const uint64_t*)(pane + 8) : 0};
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
+}
+
+void read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return;
+    PaneChannel pc = pane_channel(pane);
+    if (!pc.ok) return;
+    uint8_t tag = pc.tag;
+    uint64_t id = pc.id;
     if (tag > 1) {
         g_pane_layout_bad = true;
         vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);

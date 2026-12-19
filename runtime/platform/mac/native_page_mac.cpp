@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <mutex>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 extern "C" {
 __attribute__((used)) void* cinder_sret_targets[64];

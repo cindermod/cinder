@@ -11,6 +11,9 @@
 // Slots are rendered again when something changes (any Flux event, at most every 250 ms, and once
 // a second), and sent to the native side only when the description changed.
 
+// Rendering, hover and click timers are the UI's, not a plugin's (cinder/timers).
+import { setTimeout, setInterval, clearTimeout, clearInterval } from "cinder/timers";
+
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
@@ -115,6 +118,10 @@ let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
 // run when that changes.
 const hovered = new Set();
 const hoverFns = new Map();   // key -> the handlers from the latest render
+// A slot's elements are gone (the slot was removed): none of them is hovered any more.
+function forgetHovers(prefix) {
+    for (const k of hoverFns.keys()) if (k.startsWith(prefix + "/")) { hoverFns.delete(k); hovered.delete(k); }
+}
 // Leaving the window in one jump sends no move event to see it by: while something is hovered,
 // ask every 200 ms whether the pointer is still over one of Phoenix's windows.
 let leaveTimer = null;
@@ -126,7 +133,8 @@ function watchLeave() {
         const keys = [...hovered];
         hovered.clear();
         for (const k of keys) {
-            try { hoverFns.get(k)?.leave?.({ preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
+            const fns = hoverFns.get(k);
+            try { if (fns?.leave) C.runAs(fns.owner, fns.leave, undefined, { preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
             catch (e) { C.report?.("ui hover", e); }
         }
         schedule(true);
@@ -145,8 +153,9 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
+// The handlers run under the owner the element was described under (see owned()).
 function handlers(p, clicks) {
-    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave };
+    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
     if (!ptr && !hv) return null;
@@ -161,6 +170,12 @@ function handlers(p, clicks) {
 // marked with a Symbol so the description sent to the native side stays the same. Icons are text
 // runs too (their marker) but are not marked.
 const PLAIN = Symbol("plain");
+
+// A tree that belongs to a plugin, inside a slot that may hold several plugins' trees (the chat bar
+// buttons, the accessories under a message): its components are called and its handlers run under
+// that owner. A slot renderer's own tree is marked so by renderSlot.
+const OWNED = Symbol("owned");
+export const owned = (tree, owner) => ({ [OWNED]: true, owner: owner ?? null, tree });
 const plainText = s => ({ t: "text", s, [PLAIN]: true });
 
 // Adjacent plain runs as one: JSX splits "a {x} b" into several strings, and each run is its own
@@ -180,6 +195,7 @@ function convert(node, out, clicks) {
     if (typeof node === "string" || typeof node === "number") { out.push(plainText(String(node))); return; }
     if (Array.isArray(node)) { for (const n of node) convert(n, out, clicks); return; }
     if (typeof node !== "object") return;
+    if (node[OWNED]) { C.runAs(node.owner, convert, undefined, node.tree, out, clicks); return; }
     const p = node.props ?? {};
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
@@ -192,7 +208,7 @@ function convert(node, out, clicks) {
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
-        if (typeof fn === "function") inputFns.set(id, fn);
+        if (typeof fn === "function") inputFns.set(id, { fn, owner: C.currentOwner() });
         const n = { t: "input", id, ph: String(p.placeholder ?? ""), st: styleOf(type, p) };
         const v = p.value ?? p.defaultValue;
         if (v != null) n.v = String(v);
@@ -283,10 +299,10 @@ export function addElementContextMenu(name, fn) {
     if (id === undefined) throw new Error(`Cinder has no element "${name}" (known: ${Object.keys(ELEMENT_IDS).join(", ")})`);
     if (!elementMenus.has(name)) {
         elementMenus.set(name, new Set());
-        clickFns.set(id, { menu: e => { for (const f of [...elementMenus.get(name) ?? []]) f(e); } });
+        clickFns.set(id, { menu: e => { for (const f of [...elementMenus.get(name) ?? []]) C.callOwned(f, undefined, e); } });
         N.uiSet?.(`${name}:context`, "{}");
     }
-    elementMenus.get(name).add(fn);
+    elementMenus.get(name).add(C.claim(fn));
 }
 export function removeElementContextMenu(name, fn) {
     const set = elementMenus.get(name);
@@ -298,7 +314,7 @@ export function removeElementContextMenu(name, fn) {
 
 export function addSlotRenderer(slot, fn) {
     if (!slots.has(slot)) slots.set(slot, { renderers: new Set(), last: "", clicks: [], epoch: ++epochs });
-    slots.get(slot).renderers.add(fn);
+    slots.get(slot).renderers.add(C.claim(fn));   // renders under the owner that added it
     schedule();
 }
 export function removeSlotRenderer(slot, fn) {
@@ -311,6 +327,7 @@ export function removeSlotRenderer(slot, fn) {
         const prefix = prefixOf(slot, s);
         for (const id of inputFns.keys()) if (id.startsWith(prefix)) inputFns.delete(id);
         C.dropHookScope(prefix);
+        forgetHovers(prefix);
         if (s.last) N.uiSet?.(slot, "");
         slots.delete(slot);
     }
@@ -325,7 +342,7 @@ function renderSlot(name, s) {
     const d = C.withHooks(prefix, () => {
         const trees = [];
         for (const fn of s.renderers) {
-            try { trees.push(fn()); } catch (e) { C.report?.("ui " + name, e); }
+            try { trees.push(owned(C.callOwned(fn), C.ownerOf(fn))); } catch (e) { C.report?.("ui " + name, e); }
         }
         return describe(trees, clicks, prefix);
     });
@@ -342,24 +359,26 @@ function renderSlot(name, s) {
 // Slots named at render time (one per message, ...): fn() -> Map<slot, () => tree>. A slot it no
 // longer names is cleared.
 const providers = new Map();   // fn -> Map<slot, { last, clicks }>
-export function addSlotProvider(fn) { providers.set(fn, new Map()); schedule(); }
+export function addSlotProvider(fn) { providers.set(C.claim(fn), new Map()); schedule(); }
 export function removeSlotProvider(fn) {
     const had = providers.get(fn);
     providers.delete(fn);
-    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
+    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
 
 function renderProvider(fn, had) {
     let want;
-    try { want = fn(); } catch (e) { C.report?.("ui slots", e); return; }
+    try { want = C.callOwned(fn); } catch (e) { C.report?.("ui slots", e); return; }
     for (const [name, s] of had) {
         if (want?.has(name)) continue;
         for (const id of s.clicks) forgetClick(id);
         C.dropHookScope(prefixOf(name, s));
+        forgetHovers(prefixOf(name, s));
         if (s.last) N.uiSet?.(name, "");
         had.delete(name);
     }
     for (const [name, render] of want ?? []) {
+        C.claim(render, C.ownerOf(fn));   // a slot's renderer is the provider's owner's
         if (!had.has(name)) had.set(name, { renderers: new Set(), last: "", clicks: [] });
         const s = had.get(name);
         s.renderers = new Set([render]);
@@ -393,7 +412,7 @@ C.uiClick = (id, button) => {
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
     if (!fn) return;
     try {
-        fn({ button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
+        C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);
 };
@@ -401,11 +420,11 @@ C.uiClick = (id, button) => {
 // From the native side: text typed into an input. React-style handlers get an event; Cinder's
 // TextInput passes the value on (see @webpack/common).
 C.uiInput = (id, text) => {
-    const fn = inputFns.get(id);
-    if (!fn) return;
+    const input = inputFns.get(id);
+    if (!input) return;
     const target = { value: text };
     try {
-        fn({ target, currentTarget: target, type: "change", preventDefault() {}, stopPropagation() {} });
+        C.runAs(input.owner, input.fn, undefined, { target, currentTarget: target, type: "change", preventDefault() {}, stopPropagation() {} });
     } catch (e) { C.report?.("ui input", e); }
     schedule(true);
 };
@@ -432,7 +451,9 @@ C.settingsExpanded = (name, open) => {
             plugin,
         });
         settingRenderers.set(slot, fn);
-        addSlotRenderer(slot, fn);
+        // No plugin's: the settings page works while the plugin is off, when a timer of the
+        // plugin's (a debounced save) would not be set.
+        addSlotRenderer(slot, C.unowned(fn));
     }
 };
 

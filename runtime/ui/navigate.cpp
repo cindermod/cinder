@@ -13,9 +13,9 @@
 #include <functional>
 #include <string>
 
+#include "core/log.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
 extern uint8_t* cinder_exe_base();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 

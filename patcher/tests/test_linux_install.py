@@ -1,0 +1,299 @@
+"""linux.py's install records, launcher and uninstall, in a temp home (nothing of the real install is
+touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper program runs).
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
+"""
+import contextlib, io, json, os, subprocess, sys, tempfile, types
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import linux  # noqa: E402
+
+ELF = b"\x7fELF" + b"\0" * 60
+
+
+@contextlib.contextmanager
+def temp_home():
+    """A temp home with Cinder's data folder; the environment and linux.REPO come back after."""
+    saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
+    with tempfile.TemporaryDirectory() as t:
+        os.environ["HOME"] = os.environ["USERPROFILE"] = t   # (expanduser reads USERPROFILE on Windows)
+        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER"):
+            os.environ.pop(k, None)
+        root = os.path.join(t, ".local", "share", "cinder")
+        os.environ["CINDER_DATA_DIR"] = root
+        os.makedirs(root)
+        calls = []
+        subprocess.call = lambda cmd, *a, **k: calls.append(cmd) or 0   # no scan, no xdg-mime
+        try:
+            yield types.SimpleNamespace(home=t, root=root, calls=calls)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+            linux.REPO, subprocess.call = saved_repo, saved_call
+
+
+def write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb" if isinstance(text, bytes) else "w") as f:
+        f.write(text)
+    if mode:
+        os.chmod(path, mode)
+    return path
+
+
+def fake_install(h, checkout):
+    """linux.install() from a checkout (install-linux.sh next to it) or a release bundle."""
+    repo = os.path.join(h.home, "src" if checkout else "bundle")
+    write(os.path.join(repo, "VERSION"), "0.9.0+test\n")
+    if checkout:
+        write(os.path.join(repo, "install-linux.sh"), "#!/bin/sh\n")
+    linux.REPO = repo
+    phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
+    write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
+    runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
+    saved = linux.ensure_scan_python
+    linux.ensure_scan_python = lambda root: sys.executable
+    try:
+        a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+        assert linux.install(a, h.root) == 0
+    finally:
+        linux.ensure_scan_python = saved
+
+
+def test_checkout_install_takes_over_from_the_one_line_installer():
+    """A source install over a script install: the saved install.sh would make the launcher check
+    for (and install) a release at the next Discord update, and the pause would keep Cinder off."""
+    with temp_home() as h:
+        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
+        write(os.path.join(h.root, "install.conf"), "version=0.8.0\nphoenix_owned=/x\n")
+        fake_install(h, checkout=True)
+        assert not os.path.exists(os.path.join(h.root, "install.sh"))
+        assert not os.path.exists(os.path.join(h.root, "paused"))
+        # kept: the only record of a Phoenix the installer downloaded (its --uninstall offers it)
+        assert os.path.exists(os.path.join(h.root, "install.conf"))
+        assert linux.load_conf(h.root)["source"] == linux.REPO
+
+
+def test_release_install_drops_the_checkout_it_replaced():
+    """A script install over a checkout install: `cinder --update` must not git-pull the old checkout."""
+    with temp_home() as h:
+        linux.save_conf(h.root, {"source": "/old/checkout", "version": "0.8.0 (dev)"})
+        fake_install(h, checkout=False)
+        assert "source" not in linux.load_conf(h.root)
+
+
+def test_launcher_keeps_odd_paths_as_they_are():
+    """The launcher's shell variables hold any path: a quote, `$(...)`, a backslash or a space is
+    neither cut nor run."""
+    if os.name == "nt":
+        return   # (runs the launcher with sh)
+    with temp_home() as h:
+        odd = os.path.join(h.home, "it's $(touch PWNED) \\x `id` a")
+        py = write(os.path.join(odd, "python"), '#!/bin/sh\nprintf "%s\\n" "$CINDER_DATA_DIR" "$@"\n', 0o755)
+        conf = {"python": py, "cli": os.path.join(odd, "linux.py"), "phoenix": os.path.join(odd, "bin"),
+                "runtime": os.path.join(odd, "libcinder.so"), "version": "0.9.0", "desktop_id": "com.discord.libdiscord",
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        launcher = linux.write_launcher(conf, os.path.join(odd, "data"))
+        out = subprocess.run(["sh", launcher, "--status"], capture_output=True, text=True, cwd=h.home)
+        assert out.stdout.splitlines() == [os.path.join(odd, "data"), conf["cli"], "--status"], out
+        assert not os.path.exists(os.path.join(h.home, "PWNED"))
+        assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
+
+
+def test_undo_keeps_what_it_could_not_undo():
+    """installer-undo keeps the lines that failed (and uninstall keeps the backups they name);
+    the ones that worked are gone from it."""
+    with temp_home() as h:
+        cmd = write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "#!/bin/sh\n# the user's own\n", 0o755)
+        blocked = write(os.path.join(h.home, "not-a-folder"), "")   # the restore's target folder is a file
+        failing = f"restore\t{backup}\t{blocked}/discord"
+        write(os.path.join(h.root, "installer-undo"), f"remove\t{cmd}\tcinder-install\n{failing}\n")
+        linux.uninstall(h.root, purge=False, force=True)
+        assert not os.path.exists(cmd)
+        assert open(os.path.join(h.root, "installer-undo")).read() == failing + "\n"
+        assert os.path.isfile(backup)
+        write(os.path.join(h.root, "settings.json"), "{}")
+        linux.uninstall(h.root, purge=True, force=True)
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"]
+        assert os.path.isfile(backup)
+
+
+def test_temp_home_is_home_on_windows_too():
+    """expanduser("~") is the temp home with Windows' rules too (USERPROFILE), so a run there never
+    writes into the real home."""
+    import ntpath
+    with temp_home() as h:
+        assert ntpath.expanduser("~") == h.home
+        assert os.path.expanduser("~") == h.home
+
+
+def test_failed_remove_keeps_its_restore():
+    """linux_mode's real order: the restore of the user's own `discord`, then the remove of Cinder's
+    (undone last line first). When the remove fails, the restore is not done either: it fails too
+    and keeps its line and its backup, or the user's command would only survive in backup/. The same
+    case as run_sh.sh linux-real-undo-order."""
+    if os.name == "nt" or os.geteuid() == 0:
+        return   # (a read-only folder: posix, not root)
+    with temp_home() as h:
+        b = os.path.join(h.home, ".local", "bin")
+        cmd = write(os.path.join(b, "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "#!/bin/sh\n# the user's own\n", 0o755)
+        lines = [f"restore\t{backup}\t{cmd}", f"remove\t{cmd}\tcinder-install"]
+        write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        os.chmod(b, 0o555)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert linux.undo_installer_extras(h.root) == lines
+        finally:
+            os.chmod(b, 0o755)
+        assert open(os.path.join(h.root, "installer-undo")).read().splitlines() == lines
+        assert os.path.isfile(backup)
+
+
+def test_checkout_install_that_fails_keeps_the_one_line_installer():
+    """The one-line installer's install.sh and pause go only once the checkout is installed: an
+    install that fails before (here: writing the launcher) leaves them as they were."""
+    with temp_home() as h:
+        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
+        saved = linux.write_launcher
+        def fail(conf, root):
+            raise OSError("disk full")
+        linux.write_launcher = fail
+        try:
+            try:
+                fake_install(h, checkout=True)
+            except OSError:
+                pass
+        finally:
+            linux.write_launcher = saved
+        assert os.path.exists(os.path.join(h.root, "install.sh"))
+        assert os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_purge_that_cannot_remove_a_file_says_what_it_kept():
+    """--purge with something kept (an undo line that failed): a file that cannot be removed does not
+    stop the rest, and the log names what stayed instead of saying everything went."""
+    with temp_home() as h:
+        blocked = write(os.path.join(h.home, "not-a-folder"), "")
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "x")
+        write(os.path.join(h.root, "installer-undo"), f"restore\t{backup}\t{blocked}/discord\n")
+        write(os.path.join(h.root, "settings.json"), "{}")
+        write(os.path.join(h.root, "linux.json"), "{}")
+        saved = os.remove
+        def remove(p, *a, **k):
+            if os.path.basename(p) == "settings.json":
+                raise PermissionError(13, "Permission denied", p)
+            return saved(p, *a, **k)
+        os.remove = remove
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                linux.uninstall(h.root, purge=True, force=True)
+        finally:
+            os.remove = saved
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo", "settings.json"]
+        assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
+        assert "except backup, installer-undo, settings.json" in err.getvalue()
+
+
+def test_undo_links():
+    """The same cases as install/tests/run_sh.sh (linux-real-undo-links): a link whose own text
+    carries the marker is the installer's and goes (also dangling); a link to a file with the
+    marker is not (the installer writes files, never such a link) and stays, as does a file
+    without it. A restore treats a link, dangling or not, as there."""
+    if os.name == "nt":
+        return   # (links: posix)
+    with temp_home() as h:
+        b = os.path.join(h.home, "bin")
+        backup = os.path.join(h.root, "backup")
+        os.makedirs(b)
+        os.makedirs(backup)
+        write(os.path.join(h.home, "ours-file"), "# cinder-install\n")
+        os.symlink(os.path.join(h.home, "gone", "cinder-install-wrapper"), os.path.join(b, "ours-link"))
+        write(os.path.join(h.home, "their-copy"), "# cinder-install\n")
+        os.symlink(os.path.join(h.home, "their-copy"), os.path.join(b, "their-link"))
+        write(os.path.join(b, "their-file"), "# the user own\n")
+        os.symlink(os.path.join(h.home, "gone", "original"), os.path.join(backup, "dangling"))
+        os.symlink(os.path.join(h.home, "gone", "theirs"), os.path.join(b, "taken"))
+        write(os.path.join(backup, "taken"), "x\n")
+        lines = [f"remove\t{os.path.join(h.home, f)}\tcinder-install"
+                 for f in ("ours-file", "bin/ours-link", "bin/their-link", "bin/their-file")]
+        lines += [f"restore\t{os.path.join(backup, 'dangling')}\t{os.path.join(b, 'restored')}",
+                  f"restore\t{os.path.join(backup, 'taken')}\t{os.path.join(b, 'taken')}"]
+        write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert linux.undo_installer_extras(h.root) == []
+        assert not os.path.lexists(os.path.join(h.home, "ours-file"))
+        assert not os.path.lexists(os.path.join(b, "ours-link"))
+        assert os.path.islink(os.path.join(b, "their-link"))
+        assert os.path.isfile(os.path.join(b, "their-file"))
+        assert os.readlink(os.path.join(b, "restored")) == os.path.join(h.home, "gone", "original")
+        assert os.readlink(os.path.join(b, "taken")) == os.path.join(h.home, "gone", "theirs")
+
+
+def test_choose_phoenix_among_several():
+    """The layouts of install/tests/make_fixtures.py several_phoenix, which run_sh.sh gives
+    install.sh find_phoenix: both pick the same install (the newest binary by whole seconds, ties
+    by path; before the search the installer's download folder and the last install)."""
+    if os.name == "nt":
+        return   # (POSIX paths and mtimes, as on Linux)
+    sys.path.insert(0, os.path.join(os.path.dirname(PATCHER), "install", "tests"))
+    import make_fixtures
+    for how in (None, "owned", "last"):
+        with temp_home() as h:
+            want = make_fixtures.several_phoenix(h.home, how)
+            got, _ = linux.choose_phoenix(None, h.root)
+            assert got == os.path.join(os.path.realpath(h.home), want), (how, got, want)
+
+
+def run_main(*argv):
+    """linux.main() with these arguments; an exec is caught and returned as ("exec", file, args, env)."""
+    saved_argv, saved_exec = sys.argv, os.execvpe
+    def fake_exec(file, args, env):
+        raise StopIteration(("exec", file, args, env))
+    sys.argv, os.execvpe = ["linux.py", *argv], fake_exec
+    try:
+        return linux.main()
+    except StopIteration as e:
+        return e.value
+    finally:
+        sys.argv, os.execvpe = saved_argv, saved_exec
+
+
+def test_uninstall_hands_off_to_the_one_line_installer():
+    """`cinder --uninstall` of a script install is install.sh --uninstall: it alone knows the Phoenix
+    it downloaded (install.conf), which linux.py's own uninstall would leave behind with no record."""
+    with temp_home() as h:
+        one_line = write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        conf = write(os.path.join(h.root, "install.conf"), "version=0.9.0\n")
+        r = run_main("--uninstall")
+        assert r[0] == "exec" and r[2] == ["sh", one_line, "--uninstall"], r
+        assert r[3]["CINDER_INSTALLER"] == "1" and r[3]["CINDER_DATA_DIR"] == h.root
+        assert run_main("--purge")[2] == ["sh", one_line, "--uninstall", "--purge"]
+        assert os.path.isfile(conf)
+        # install.sh's own call (CINDER_INSTALLER set) does the work here, so it never comes back
+        os.environ["CINDER_INSTALLER"] = "1"
+        assert run_main("--uninstall", "--force") == 0
+        assert not os.path.exists(conf)
+
+
+def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
+    with temp_home() as h:
+        px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+        write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
+        write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
+        linux.save_conf(h.root, {"source": "/src/cinder"})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run_main("--uninstall") == 0
+        assert px in err.getvalue() and os.path.isdir(px)
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)
