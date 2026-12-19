@@ -360,8 +360,40 @@ def test_launch_app_access_only_with_flag(tmp_path):
 def test_launch_build_only_failure_is_silent(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "boom")
-    assert e.run("--build-only") == 1
+    assert e.run("--build-only") == 2      # the patcher's own record: the self-update gives the release up
     assert e.started == [] and e.boxes == []
+    (tmp_path / "2").mkdir()
+    e = Env(tmp_path / "2")
+    e.patch_record = False
+    e.patch_result = (False, "MemoryError")
+    assert e.run("--build-only") == 1      # anything else: worth another try
+
+
+def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
+    e = Env(tmp_path)
+    started, boxes = [], []
+    a = e.args()
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
+         mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
+         mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text)):
+        assert cinder.installing_now(a)
+    assert started == [os.path.join(e.src_dir, "Discord.exe")] and "installing an update" in boxes[0]
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: False), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}):
+        assert not cinder.installing_now(a)                      # a stale "applying": a normal start
+
+
+def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
+    home = str(tmp_path / "home")
+    paths = cinder.updater.Paths(home)
+    with mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder.time, "sleep", lambda s: None):
+        cinder.updater.write_json(paths.state, {"state": "idle", "restart": True})
+        assert cinder.idle(0.3, step=0.1) is None                # a stale restart flag does not spin
+        cinder.updater.write_json(paths.state, {"state": "staged", "restart": True})
+        assert cinder.idle(10, step=0.1) == "restart"
+        cinder.updater.write_json(paths.request, {"action": "check"})
+        assert cinder.idle(10, step=0.1) == "request"
 
 
 def test_launch_no_install(tmp_path):
@@ -461,7 +493,7 @@ def test_failed_build_after_yes_starts_stock_without_asking_again(tmp_path):
 def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "boom")
-    assert e.run("--build-only") == 1      # the watcher's child
+    assert e.run("--build-only") == 2      # the watcher's child
     e.answer = 7
     e.run()
     assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
