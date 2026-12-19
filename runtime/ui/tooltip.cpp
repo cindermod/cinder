@@ -16,7 +16,8 @@
 //     around it, as its serverlist-above slot has), with a marker over its top left: absolute,
 //     kHostSize square, taking no place. The marker gets a mouse-move listener (ui/click_actions.cpp),
 //     which gpui calls for every move in the window with the marker's hitbox: where the mouse is
-//     and where the host is. (Until 2.0.101989 the host was the account panel; there it became an
+//     and where the host is. It listens in the capture phase: in the bubble phase an element drawn
+//     after the host (the DM list, the member list) can stop the move before it gets there. (Until 2.0.101989 the host was the account panel; there it became an
 //     absolutely placed frame region that a wrap moves.)
 //   On a move, the region under the mouse (the last one drawn there) is the target. Showing it costs
 //     one full redraw (app_refresh_windows: Phoenix's cached views render again, the host puts the
@@ -109,6 +110,13 @@ std::atomic<bool> g_off{false};
 std::atomic<bool> g_no_listener{false};
 int g_mismatch = 0;
 bool g_inited = false;
+// For the log (a few lines, once): the first regions, host renders and moves, and a host that
+// stopped being built (Home scrolled out of a server list that only builds what is visible).
+int g_log_regions = 0, g_log_hosts = 0, g_log_moves = 0;
+std::atomic<uint64_t> g_skipped{0};   // server list items built that are not Home
+ULONGLONG g_host_at = 0, g_no_host_logged_at = 0;
+constexpr int kLogFirst = 2;
+constexpr ULONGLONG kNoHostLogMs = 60000;
 void* g_app = nullptr;
 ULONGLONG g_last_refresh = 0;
 UINT_PTR g_refresh_timer = 0, g_watch_timer = 0, g_dwell_timer = 0;
@@ -303,6 +311,9 @@ void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window
     Redraw r;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        if (g_log_moves < kLogFirst)
+            vp_log("tooltips: move %d: mouse %.1f,%.1f, host %.1f,%.1f %.1fx%.1f, hovered %d, %zu region(s)", ++g_log_moves,
+                   pos[0], pos[1], hb[0], hb[1], hb[2], hb[3], hovered, g_regions.size());
         r = target_changed(pos, hb, hovered, window);
     }
     if (r != Redraw::NONE) refresh(app, r == Redraw::NOW ? 0 : kLeaveMs);   // outside the lock
@@ -353,12 +364,12 @@ void host_decorate(uint8_t* div, void* ctx) {
     if (native_tree_build(*node, any, nullptr)) native_div_append(div, any);
 }
 
-// 1 wrapped, 0 not (not ready), -1 faulted.
+// 1 wrapped, 0 not (not ready), -1 the marker's style can't be set, -2 faulted.
 int wrap_guarded(void* sret, const nlohmann::json* node) {
     SEH_TRY {
-        return native_page_wrap_marker(sret, kHostSize, &host_decorate, (void*)node) ? 1 : 0;
+        return native_page_wrap_marker(sret, kHostSize, &host_decorate, (void*)node);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
+        return -2;
     }
 }
 
@@ -416,6 +427,16 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
     bool show = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        if (g_log_regions < kLogFirst)
+            vp_log("tooltips: region %d: %.1f,%.1f %.1fx%.1f, %zu byte(s) of text", ++g_log_regions, r.b[0], r.b[1], r.b[2], r.b[3], tip.size());
+        // Icons are drawn, but the last full redraw (which renders every cached view again) did not
+        // build the host: no move reaches the tooltips. Logged at most once a minute.
+        if (g_last_refresh > g_host_at && r.seen - g_last_refresh >= kSettleMs && r.seen - g_no_host_logged_at >= kNoHostLogMs) {
+            g_no_host_logged_at = r.seen;
+            vp_log("tooltips: icons are drawn but the last full redraw didn't build the server list's Home button "
+                   "(their host; %llu other server list item(s) were built), so no tooltip can show; scrolled out of view?",
+                   (unsigned long long)g_skipped.load(std::memory_order_relaxed));
+        }
         for (size_t i = 0; i < g_regions.size(); i++)
             if (same(g_regions[i], r)) { g_regions.erase(g_regions.begin() + i); break; }
         if (g_regions.size() >= kRegions) g_regions.erase(g_regions.begin(), g_regions.begin() + kRegions / 2);
@@ -440,6 +461,12 @@ bool tooltip_host(void* sret) {
     if (!sret || g_off.load(std::memory_order_relaxed) || !g_any.load(std::memory_order_relaxed) || !native_page_ready())
         return false;
     if (!init()) return false;
+    if (!native_page_layers()) {
+        // The bubble hangs off the marker inside the server list: without a layer it is clipped there.
+        std::lock_guard<std::mutex> lk(g_mu);
+        turn_off("no layers (gpui's deferred) on this build, the bubble would be clipped to the server list");
+        return false;
+    }
     nlohmann::json node;
     bool has = false;
     {
@@ -448,14 +475,18 @@ bool tooltip_host(void* sret) {
         has = bubble(node);
     }
     int w = wrap_guarded(sret, has ? &node : nullptr);
-    if (w < 0) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        turn_off("wrapping the server list's Home button faulted");
-    } else if (g_no_listener.load(std::memory_order_relaxed)) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        turn_off("no mouse-move listeners on this build");
-    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (w > 0) g_host_at = GetTickCount64();
+    if (g_log_hosts < kLogFirst && w != 0)
+        vp_log("tooltips: host %d: the Home button %s%s", ++g_log_hosts, w > 0 ? "wrapped" : "not wrapped", has ? ", with the bubble" : "");
+    if (w == -2) turn_off("wrapping the server list's Home button faulted");
+    else if (w == -1) turn_off("the host's marker can't be styled on this build");
+    else if (g_no_listener.load(std::memory_order_relaxed)) turn_off("no mouse-move listeners on this build");
     return w > 0;
+}
+
+void tooltip_host_skipped() {
+    if (g_any.load(std::memory_order_relaxed)) g_skipped.fetch_add(1, std::memory_order_relaxed);
 }
 
 void tooltip_note_menu() {
@@ -465,5 +496,6 @@ void tooltip_note_menu() {
 #else
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
 bool tooltip_host(void*) { return false; }
+void tooltip_host_skipped() {}
 void tooltip_note_menu() {}
 #endif

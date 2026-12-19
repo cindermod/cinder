@@ -32,7 +32,10 @@ bool native_div_append(void* div, void* any);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Wraps an element in the flow (as native_page_wrap) and adds a marker over its top left corner:
 // absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).
-bool native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// 1 done, 0 not ready (nothing built), -1 the marker's style can't be set (`any` untouched).
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent.
+bool native_page_layers();
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.
 // click(div, id) is called for every box with an onClick, to add its listener.

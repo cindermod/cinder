@@ -10,6 +10,8 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
 // left in the flow, with a small marker the tooltips are shown from. False when nothing was done
 // (no tooltips yet, or they are off).
 bool tooltip_host(void* sret);
+// From the same site: it built another server list item (not Home), for the log.
+void tooltip_host_skipped();
 // From Phoenix's context menu builders (ui/nav_menus.cpp): a menu is open, so no tooltip shows
 // until the next click or key.
 void tooltip_note_menu();
