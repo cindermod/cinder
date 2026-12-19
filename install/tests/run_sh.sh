@@ -130,7 +130,9 @@ lacks linux-runtime-exe "download Discord's new desktop app"
 # installer downloads to, then a search for the newest binary (whole seconds, ties by path).
 # patcher/tests/test_linux_install.py checks linux.py on the same layout.
 sed '$d' "$script" >"$out/install-lib.sh"
-for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
+# (not under Git Bash: Python names the paths with backslashes there, so they never compare equal)
+case $(uname -s) in MINGW* | MSYS* | CYGWIN*) sv_list= ;; *) sv_list=1 ;; esac
+[ -n "$sv_list" ] && for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
           home-linux-several-last:Applications/discord-phoenix; do
    sv_h="$out/${sv%%:*}"
    sv_want="$sv_h/${sv#*:}/bin/discord-phoenix"
@@ -242,9 +244,9 @@ if [ "$(uname -s)" = Linux ]; then
       [ "$(cat "$ud/installer-undo" 2>/dev/null)" = "$(printf 'restore\t%s\t%s' "$ud/backup/bin/discord" "$uh/not-a-folder/discord")" ]; then
       printf 'ok    %-26s keeps what it could not undo\n' linux-real-undo
    else printf 'FAIL  %-26s installer-undo or its backup lost, see %s\n' linux-real-undo "$out/linux-real-undo.sh.txt"; fail=$((fail + 1)); fi
+   # ... and says so where the user sees it, not only in the step's log
+   has linux-real-undo "could not put back everything the installer changed"
 fi
-# ... and says so where the user sees it, not only in the step's log
-has linux-real-undo "could not put back everything the installer changed"
 
 # A remove that fails keeps the restore that goes with it, in linux_mode's real order (the restore of
 # the user's own `discord` first, then the remove of Cinder's; undone last line first). Here the
