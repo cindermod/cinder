@@ -42,6 +42,12 @@ lacks() {
    if grep -qF -- "$2" "$out/$1.sh.txt"; then printf 'FAIL  %-26s has "%s"\n' "$1" "$2"; fail=$((fail + 1))
    else printf 'ok    %-26s lacks "%s"\n' "$1" "$2"; fi
 }
+before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and before any SECOND
+   b1=$(grep -nF -- "$2" "$out/$1.sh.txt" | head -n 1 | cut -d: -f1)
+   b2=$(grep -nF -- "$3" "$out/$1.sh.txt" | head -n 1 | cut -d: -f1)
+   if [ -n "$b1" ] && { [ -z "$b2" ] || [ "$b1" -lt "$b2" ]; }; then printf 'ok    %-26s "%s" before "%s"\n' "$1" "$2" "$3"
+   else printf 'FAIL  %-26s not "%s" before "%s"\n' "$1" "$2" "$3"; fail=$((fail + 1)); fi
+}
 # Plain by default: one line for the scan, the access gate said first, a short end box. The
 # counts and ids are --verbose detail (and always in install.log).
 has linux-no-phoenix "Cinder works with this version of Discord"
@@ -82,6 +88,19 @@ run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes -
 lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
 lacks linux-repair-same "Remove the copy of Discord's app Cinder no longer uses"
+
+# lrun: run, then the run's install.log (every "would run:") on the end of its transcript.
+lrun() {
+   CINDER_TEST_LOG="$out/$1.log" run "$@"
+   cat "$out/$1.log" >>"$out/$1.sh.txt" 2>/dev/null
+}
+# A reinstall says the mode's desktop id every time (linux.json keeps one of its own: a failed
+# switch must not leave it behind), and the last install's extras go only once linux.py succeeded.
+lrun linux-repair-log     linux x86_64  home-linux-installed  0 --repair --yes
+has linux-repair-log "--desktop-id com.discord.libdiscord"
+before linux-repair-log "linux.py --install" "would run: rm -f $out/home-linux-installed/.local/bin/discord"
+lrun linux-repair-along   linux x86_64  home-linux-installed  0 --repair --yes --mode alongside
+has linux-repair-along "--desktop-id none"
 
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose

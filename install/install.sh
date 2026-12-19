@@ -1585,11 +1585,10 @@ linux_unpack() {
 
 linux_install() {
    [ -n "$phx" ] || { echo "no Phoenix"; return 1; }
-   # Switching modes or reinstalling: first put back what the last install's extras replaced.
-   undo_extras
    set -- --install --runtime "$work/bundle/libcinder.so" --phoenix "$phx"
-   [ "$mode" = alongside ] && set -- "$@" --desktop-id none
-   [ "$mode" = replace ] && [ "$prev_mode" = alongside ] && set -- "$@" --desktop-id com.discord.libdiscord
+   # The mode's desktop id every time: linux.json keeps its own, and a switch that failed after
+   # linux.py saved it (install.conf still names the old mode) would otherwise never be put right.
+   if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
    act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
    scan_replay
 }
@@ -1598,6 +1597,9 @@ linux_install() {
 # uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
 linux_mode() {
+   # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
+   # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
+   undo_extras
    launcher=$bindir/cinder
    apps=$data_home/applications
    undo=$state_dir/installer-undo
