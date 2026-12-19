@@ -627,6 +627,7 @@ def test_a_pending_rollback_is_not_dropped_by_a_check():
     h.request("check")
     assert h.tick(w, now=10 ** 9) is None
     assert h.state()["state"] == "rollback-pending" and os.path.isdir(h.paths.prev)
+    assert not os.path.exists(h.paths.request)                      # no busy wake-ups meanwhile
     assert updater.check(h.paths, h.cfg, h.record, "2.0.7", w.open)[0]["state"] == "rollback-pending"
 
 
@@ -656,6 +657,36 @@ def test_the_patch_runs_unpaused_and_a_rollback_pauses_again():
                          start=h.start, procs={})
     assert seen == [{"source": "x"}]                                 # --build-only patches, not "paused"
     assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7", "source": "x"}
+
+
+def test_a_killed_applier_pauses_again():
+    h, w = _staged_home()
+    updater.write_json(h.paths.config, {"paused": "phoenix-2.0.7"})
+
+    def killed(cmd):
+        raise SystemExit("killed")                                    # the applier dies during the patch
+    try:
+        updater.apply_update(h.paths, "0.15.0", run=killed, start=h.start, procs={})
+    except SystemExit:
+        pass
+    assert h.state()["state"] == "applying" and "paused" not in updater.read_json(h.paths.config)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7"}
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_an_install_deferred_for_discord_waits_no_retry_window():
+    h, w = _staged_home()
+    st = h.state()
+    st.update(attempts={"version": "0.15.0", "count": 1}, retry_after=10 ** 10)
+    updater.save_state(h.paths, st)
+    discord = {7: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs=discord) == 1
+    assert "retry_after" not in h.state() and h.state()["attempts"]["count"] == 0
+
+
+def test_a_dirty_build_id_is_a_version():
+    assert updater.parse_version("0.3.1+1a2b3c4-dirty") == (0, 3, 1)
 
 
 def test_off_mode_drops_a_restart_and_answers_only_check():

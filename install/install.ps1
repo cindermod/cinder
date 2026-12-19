@@ -1643,7 +1643,10 @@ function Do-CheckUpdate {
             # watcher's own updater, launcher/updater.py, which honours "updates" and rolls back).
             if ($Gui) {
                 if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }   # a new folder; the watcher patches it
-                if ($script:InstalledVersion -ne $script:ReleaseBuild) { Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")." }
+                if ($script:InstalledVersion -ne $script:ReleaseBuild) {
+                    if ($script:LCfg['updates'] -eq 'off') { Say "Cinder $($script:Release) is out, but updates are off (launcher.json `"updates`"): run install.ps1 -Update to install it." }
+                    else { Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")." }
+                }
                 return
             }
             Say 'Updating Cinder and patching Discord...'
