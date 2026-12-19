@@ -3,9 +3,8 @@
 use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// phxpatch's SETTINGS_BORROWED_PAGE: the page Cinder borrows (Developer Options).
 const SETTINGS_BORROWED_PAGE: u8 = 24;
@@ -27,7 +26,7 @@ pub struct Settings {
     pub keep_page: u8,
     /// Python fills its cache before raising "jump table not found", so only the first caller of
     /// `_linux_settings` sees that error; later ones get the cached values with the jump table 0.
-    jump_raised: Cell<bool>,
+    jump_raised: std::sync::atomic::AtomicBool,
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -66,9 +65,9 @@ pub fn icon_names(s: &Scan) -> R<u64> {
 }
 
 /// `_linux_settings(img)`, cached like Python's (see `jump_raised`).
-pub fn find(s: &Scan) -> R<Rc<Settings>> {
+pub fn find(s: &Scan) -> R<Arc<Settings>> {
     let t = s.memo("_linux_settings", || search(s))?;
-    if t.jump_table == 0 && !t.jump_raised.replace(true) {
+    if t.jump_table == 0 && !t.jump_raised.swap(true, std::sync::atomic::Ordering::SeqCst) {
         miss!("settings body dispatcher: jump table not found");
     }
     Ok(t)
@@ -294,6 +293,6 @@ fn search(s: &Scan) -> R<Settings> {
     Ok(Settings {
         title, visible, header, icons, dispatch, changed,
         page_off: off, prev_off: prev, category_table: table, jump_table: jump.unwrap_or(0), keep_page: keep[0],
-        jump_raised: Cell::new(false),
+        jump_raised: std::sync::atomic::AtomicBool::new(false),
     })
 }

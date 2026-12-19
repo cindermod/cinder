@@ -4,7 +4,7 @@ use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Footer {
     copy_text: u64,
@@ -30,7 +30,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 /// `_lx_footer_text(img)["fields"]`.
 pub fn fields(s: &Scan) -> R<Fields> { Ok(find(s)?.fields.clone()) }
 
-fn find(s: &Scan) -> R<Rc<Footer>> { s.memo("_lx_footer_text", || search(s)) }
+fn find(s: &Scan) -> R<Arc<Footer>> { s.memo("_lx_footer_text", || search(s)) }
 
 /// The instructions before `ins[k]`, nearest first, back to the previous call, at most `n`
 /// (`args(k)` in `_lx_footer_text` with n = 4, `setup` in `_lx_copy_field` with n = 10).

@@ -8,7 +8,26 @@
 use memmap2::{MmapMut, MmapOptions};
 use std::collections::HashMap;
 use std::fs::File;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+
+/// Threads an index sweep may use (finders::scan sets it; 1 until then).
+pub static SWEEP_THREADS: AtomicUsize = AtomicUsize::new(1);
+
+/// Runs `f` over 0..n split into one contiguous range per thread and joins the results in range
+/// order, so the output is exactly what `f(0..n)` gives on one thread.
+pub fn sweep<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
+    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(n / (1 << 20) + 1);
+    if k == 1 { return f(0..n); }
+    let step = n.div_ceil(k);
+    let parts: Vec<Vec<T>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..k).map(|j| { let f = &f; sc.spawn(move || f(j * step..((j + 1) * step).min(n))) }).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    });
+    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+    for p in parts { out.extend(p); }
+    out
+}
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -211,14 +230,17 @@ impl Elf {
         self.rip.get_or_init(|| {
             let b = self.text_bytes();
             let t0 = self.text.0 as i64;
-            let mut v: Vec<(i64, u32)> = Vec::new();
-            for i in 0..b.len().saturating_sub(7) {
-                let (rex, op, modrm) = (b[i], b[i + 1], b[i + 2]);
-                if rex & 0xF8 == 0x48 && (op == 0x8D || op == 0x8B) && modrm & 0xC7 == 0x05 {
-                    let site = t0 + i as i64;
-                    v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
+            let mut v: Vec<(i64, u32)> = sweep(b.len().saturating_sub(7), |r| {
+                let mut v = Vec::new();
+                for i in r {
+                    let (rex, op, modrm) = (b[i], b[i + 1], b[i + 2]);
+                    if rex & 0xF8 == 0x48 && (op == 0x8D || op == 0x8B) && modrm & 0xC7 == 0x05 {
+                        let site = t0 + i as i64;
+                        v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
+                    }
                 }
-            }
+                v
+            });
             v.sort_by_key(|p| p.0);
             v.into_iter().unzip()
         })
@@ -237,20 +259,20 @@ impl Elf {
             let b = self.text_bytes();
             let (t0, tn) = (self.text.0 as i64, self.text.1 as i64);
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
-            let mut gc = GotCalls { sites: Vec::new(), targets: Vec::new(), ops: Vec::new() };
-            for i in 0..b.len().saturating_sub(6) {
-                if b[i] != 0xFF || (b[i + 1] != 0x15 && b[i + 1] != 0x25) { continue; }
-                let site = t0 + i as i64;
-                let slot = site + 6 + i32le(b, i + 2) as i64;
-                if slot < g0 || slot + 8 > g0 + gn { continue; }
-                let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
-                if tgt >= t0 && tgt < t0 + tn {
-                    gc.sites.push(site as u32);
-                    gc.targets.push(tgt as u32);
-                    gc.ops.push(b[i + 1]);
+            let hits: Vec<(u32, u32, u8)> = sweep(b.len().saturating_sub(6), |r| {
+                let mut v = Vec::new();
+                for i in r {
+                    if b[i] != 0xFF || (b[i + 1] != 0x15 && b[i + 1] != 0x25) { continue; }
+                    let site = t0 + i as i64;
+                    let slot = site + 6 + i32le(b, i + 2) as i64;
+                    if slot < g0 || slot + 8 > g0 + gn { continue; }
+                    let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
+                    if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, tgt as u32, b[i + 1])); }
                 }
-            }
-            gc
+                v
+            });
+            GotCalls { sites: hits.iter().map(|h| h.0).collect(), targets: hits.iter().map(|h| h.1).collect(),
+                       ops: hits.iter().map(|h| h.2).collect() }
         })
     }
 
@@ -263,4 +285,22 @@ impl Elf {
 
 fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
     loads.iter().find(|l| va >= l.vaddr && va + len <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_split_sweep_joins_in_order() {
+        let f = |r: std::ops::Range<usize>| r.filter(|i| i % 7 == 3).collect::<Vec<_>>();
+        let n = 5 << 20;
+        SWEEP_THREADS.store(1, Ordering::Relaxed);
+        let one = sweep(n, f);
+        for k in [2, 3, 4, 8] {
+            SWEEP_THREADS.store(k, Ordering::Relaxed);
+            assert_eq!(sweep(n, f), one, "{k} threads");
+        }
+        SWEEP_THREADS.store(1, Ordering::Relaxed);
+    }
 }

@@ -7,7 +7,7 @@ use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Native {
     syms: Vec<(&'static str, u64)>,
@@ -30,7 +30,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 pub fn fields(s: &Scan) -> R<Fields> { Ok(find(s)?.fields.clone()) }
 
 /// `_linux_native(img)`: found once per scan, its error remembered too.
-pub fn find(s: &Scan) -> R<Rc<Native>> {
+pub fn find(s: &Scan) -> R<Arc<Native>> {
     s.memo("_linux_native", || search(s))
 }
 
