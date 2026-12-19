@@ -3076,6 +3076,12 @@ def _ui_site(name):
         hits = _string_funcs(img, text)
         for crate, path in locs:
             hits &= _crate_location_funcs(img, crate, path)
+        if not hits and name == "ui_site_account_panel" and _crate_location_funcs(
+                img, "discord-desktop-workspace", "frame_regions/user_panel.rs"):
+            # A frame region (2.0.101989): no anchor rule may stand in for the site. Those rules
+            # name another function of ui/user_panel.rs here (+0x8d9b544), and the runtime takes
+            # the cards' call (user_panels_child_call) only where this site is not in the map.
+            raise Refused(f"{name}: the account panel is a frame region on this build")
         if len(hits) != 1:
             raise PatchError(f"{name}: {len(hits)} functions with its locations and {text!r}")
         return hits.pop()
@@ -5611,7 +5617,8 @@ def _native_symbols():
                 try:
                     return NATIVE_FALLBACKS[name](img)
                 except PatchError as e2:
-                    raise PatchError(f"{e}; scan: {e2}")
+                    # A scan's refusal stays one: symbols() then tries no anchor rules either.
+                    raise (Refused if isinstance(e2, Refused) else PatchError)(f"{e}; scan: {e2}")
         return find
     return [(name, locate(name), "discord.exe") for name in PATTERNS if name not in FAST_PATTERNS]
 
