@@ -189,7 +189,9 @@ def collect(dist):
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
-            t.add(scan, "cinder-scan")
+            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
+            # needs it, but a bundle unpacked by hand should run as it is.
+            t.add(scan, "cinder-scan", filter=lambda ti: (setattr(ti, "mode", 0o755), ti)[1])
             # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
             for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
                 t.add(os.path.join(REPO, doc), doc)
