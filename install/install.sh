@@ -1879,14 +1879,16 @@ do_check_update() {
    [ -n "$gui" ] || { section "Discord update check"; fact "Installed" "${current:-?}${seen_build:+ (last check: $seen_build)}"; [ -n "$offered" ] && fact "Discord offers" "$offered"; fact "Cinder" "$installed_version (release $release_build)"; }
    if supported "$target"; then
       say "Discord $target is supported by Cinder $release ($cp_status)."
-      if [ -n "$paused_build" ]; then act rm -f "$state_dir/paused"; fi
-      conf_set paused "" discord_build "$target"
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
       if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
          say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
+         # A pause is lifted by save_record, once the release that supports $target is in: a failed
+         # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
       else
+         if [ -n "$paused_build" ]; then act rm -f "$state_dir/paused"; fi
+         conf_set paused "" discord_build "$target"
          repatch
       fi
       return 0

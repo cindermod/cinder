@@ -215,7 +215,9 @@ runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
-  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches.
+  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. On Linux/macOS, when
+  Cinder needs that update, the pause is cleared only once the update is installed, so a failed
+  download leaves it paused.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS `paused` in the Cinder data folder. Entry points stay with
