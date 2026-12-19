@@ -234,14 +234,49 @@ fn check(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     Ok(report.exit_code())
 }
 
+/// `strings|refs|callers|dis <binary> ...`: the reverse-engineering queries (query.rs).
+fn query(cmd: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use cinder_scan::query::{parse_addr, Query};
+    let (pos, opts) = options(args, &["--func"], &["--len", "--depth", "--limit", "--threads"])?;
+    let Some((path, rest)) = pos.split_first() else { return Err(format!("{cmd} needs a binary").into()) };
+    let num = |name: &str, default: u64| -> Result<u64, String> { opt(&opts, name).map_or(Ok(default), parse_addr) };
+    let t = Instant::now();
+    let img = Elf::open(path, cinder_scan::finders::scan_threads(opt(&opts, "--threads"))?)?;
+    let q = Query::new(&img);
+    let one_addr = || -> Result<u64, String> {
+        match rest { [a] => parse_addr(a), _ => Err(format!("{cmd} takes one address")) }
+    };
+    let out = match cmd {
+        "strings" if !rest.is_empty() => q.strings(rest, num("--limit", 20)? as usize),
+        "strings" => return Err("strings needs the text to look for".into()),
+        "refs" => q.refs(one_addr()?)?,
+        "callers" => q.callers(one_addr()?, num("--depth", 1)?.max(1) as usize, num("--limit", 200)? as usize)?,
+        "dis" => {
+            if opts.iter().any(|o| o.0 == "--func") && opt(&opts, "--len").is_some() { return Err("dis: --len or --func, not both".into()); }
+            q.dis(one_addr()?, num("--len", 0x40)?, opts.iter().any(|o| o.0 == "--func"))?
+        }
+        _ => unreachable!(),
+    };
+    print!("{out}");
+    stats(cmd, t);
+    Ok(())
+}
+
 const USAGE: &str = "\
 usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]
        cinder-scan check <phoenix binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]
+       cinder-scan strings <phoenix binary> <text>... [--limit N]
+       cinder-scan refs <phoenix binary> <addr>
+       cinder-scan callers <phoenix binary> <func addr> [--depth N] [--limit N]
+       cinder-scan dis <phoenix binary> <addr> [--len N | --func]
        cinder-scan dump-index <phoenix binary> [strings...]
 scan: write the symbol map (vp-symbols.json).
 check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
   or --json); --baseline: what moved, appeared or vanished since an earlier map; --out: also write the
   map. Exit 0: every required symbol found, 1: one is missing, 2: not checked.
+strings, refs, callers, dis: where a string is and the code using it; what refers to an address (lea/mov,
+  calls, jumps, pointers); who calls a function (--depth levels up); the code at an address (--len bytes,
+  default 0x40, or --func: the whole function). Addresses: 0x-prefixed hex, or decimal.
 --threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)";
 
 fn main() {
@@ -255,6 +290,7 @@ fn main() {
             Ok(code) => std::process::exit(code),
             Err(e) => { eprintln!("cinder-scan: {e}"); std::process::exit(cinder_scan::check::EXIT_ERROR) }
         },
+        Some(c @ ("strings" | "refs" | "callers" | "dis")) if args.len() >= 3 => query(c, &args[2..]),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2)
