@@ -40,11 +40,11 @@ check("the native side reads the setting by the same name", Plugin.settings.stor
 
 check("started with nothing selected: every server's emoji, none selected", last(), { selected: null, guilds: ALL });
 C.paneChannel("110");
-check("a server channel: selected is that server", last(), { selected: "100", guilds: ALL });
+check("a server channel: only the selected server is sent", last(), { selected: "100" });
 C.paneChannel("210");
 check("another server: selected follows", last().selected, "200");
 flux("GUILD_EMOJIS_UPDATE", { guild_id: "200", emojis: [{ id: "601" }, { id: "602" }] });
-check("a server's emoji change: sent again", last().guilds["200"], ["601", "602"]);
+check("a server's emoji change: every server sent again", [last().selected, last().guilds["200"], last().guilds["100"]], ["200", ["601", "602"], ["501", "502"]]);
 C.paneChannel("900");
 check("a DM: no selected server (the native side then hides every server emoji, as Vencord with no guild)", last().selected, null);
 
@@ -61,6 +61,8 @@ check("native side keyed to the plugin, its setting and its helper",
 for (const sym of ["emoji_search", "emoji_rows_drop"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
         [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+check("rows of another shape: still cut to the limit", /if \(!read_rows\(ptr, len, kinds\.data\(\), ids\.data\(\)\)\) return truncate\(v, len, ptr, limit\);/.test(native), true);
+check("a channel switch keeps the servers' emoji (setGuilds without guilds)", /if \(has_guilds\) g_guilds\.emojis = std::move\(emojis\);/.test(native), true);
 check("the search runs without its row limit, then the filter applies it", /g_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12\);\s+filter\(\(RVec\*\)a1, shown, a3, \(size_t\)a10\)/.test(native), true);
 check("removed rows: the Vec shrinks, then Phoenix's drop frees them", /v->len = len - count;\s+g_drop\(first, count\)/.test(native), true);
 // The row logic itself runs in test/noserveremojis_filter_test.cpp (filter.h on made-up rows).
