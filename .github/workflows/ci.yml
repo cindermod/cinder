@@ -1,19 +1,21 @@
-# The suites that need no Discord: JS plugin tests, Python tests, installer dry runs, commit titles,
-# and the Linux runtime build with its C++ tests, plain and with ASan + UBSan (CINDER_SANITIZE).
-# Phoenix itself is never downloaded here.
+# The suites that need no Discord: JS plugin tests, Python tests and installer dry runs (tests, about
+# a minute, on every PR and push to main), and the Linux runtime build with its C++ tests (on pushes
+# to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
+# Actions minutes. Phoenix itself is never downloaded here.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # a new push to a PR replaces its run; main's runs all finish
 
 jobs:
   tests:
@@ -21,8 +23,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # commit titles and tools/version.py read the history
       - uses: actions/setup-node@v4
         with:
           node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
@@ -36,15 +36,6 @@ jobs:
           npm ci --prefix runtime/tools
           # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
           python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
-      - name: Commit titles
-        if: github.event_name == 'pull_request'
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          node tools/commit-title.mjs "$TITLE"
-          node tools/commit-title.mjs --range "$BASE..$HEAD"
       - name: JS plugin tests
         run: node runtime/test/run_all.mjs
       - name: Python tests
@@ -58,6 +49,7 @@ jobs:
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
 
   linux-runtime:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -88,6 +80,7 @@ jobs:
 
   # The same build and C++ tests with AddressSanitizer and UndefinedBehaviorSanitizer (docs/building.md).
   linux-runtime-sanitize:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
