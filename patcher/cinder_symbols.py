@@ -63,7 +63,8 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", ""),               # 2.0.101989 passes the entry by reference: not supported yet
+        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 has message_menu_entry_item
+        ("message_menu_entry_item", "w", ""),          # 2.0.101989: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wm", ""),
     ]),

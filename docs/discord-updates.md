@@ -162,17 +162,26 @@ own check before they ship.
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
   rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
-- The message context menu builder now takes a 16-byte menu entry by reference, the item ids sit
-  in a separate leaf and items are 0x220 bytes. The runtime cannot use that yet: the finder
-  refuses it (`Refused`, no anchor fallback) and plugin message menu items are off. The user menu
-  builder was restructured too (no builders.rs function pushes items with the list's grow_one any
-  more), so user menu items stay off. The channel, group DM and server menus' items grew (0x220,
-  server 0x4b0): the item template only grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18,
-  server id +0x1a0 and label +0x1b8 as before, and each item is read back off the baseline), so
-  nav_menus.cpp takes those sizes, and ContextMenuApi.openContextMenu (the same items) works. The
-  disabled flag of a 0x220 item is +0x203 (the template's `mov word [item+0x1e3], 0`, 8 bytes on
-  from 2.0.101652's); a server record's is not known on this build (disabled items there keep the
-  normal style and never run).
+- The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
+  &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
+  sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
+  (kind 0 is add-reaction). message_menu_item (the by-value builder) is refused there, and the
+  patcher finds this one as `message_menu_entry_item`: the one function calling the id leaf, which
+  sits right before the item-id blob. message_menu_collect is Vec::from_iter over the entries as on
+  2.0.101652 (`add r, 0x10` per entry), and the context is read as there (`menu_ctx_message`
+  +0x40, through fields.py FUNC_ALIASES). core/context_menu.cpp hooks the pair with 16-byte
+  entries: Phoenix's entries pass on as they are, Cinder's and the donors' as {kind, flag, 0...}.
+- The user menu builder was restructured: a function called through a pointer (0x1265530) walks a
+  list of 0x28-byte item kinds, builds each kind's items with 0x1260b26 into a Vec and hands the
+  whole list to 0xa0587cd(out, &Vec). Its arguments are not those of 2.0.101652's (out, user,
+  Option<guild>), so user menu items stay off until a live run shows where the user id is.
+- The channel, group DM and server menus' items grew (0x220, server 0x4b0): the item template only
+  grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18, server id +0x1a0 and label +0x1b8 as
+  before, and each item is read back off the baseline), so nav_menus.cpp takes those sizes, and
+  ContextMenuApi.openContextMenu (the same items) works. The disabled flag of a 0x220 item is
+  +0x203 (the template's `mov word [item+0x1e3], 0`, 8 bytes on from 2.0.101652's); a server
+  record's is +0x49e (`xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy at three sites,
+  as +0x486 of 0x498 at three sites on 2.0.101652).
 - The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
   page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`: a navigation
   id, then the page) instead of `88 91 disp32`. The sidebar, page list, icons, visibility, header
