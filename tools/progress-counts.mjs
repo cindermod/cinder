@@ -110,17 +110,28 @@ export function fixPriority(text, listText) {
     return { text, stale };
 }
 
+// A Windows checkout (core.autocrlf) has CRLF line endings: count on LF, and write a file back with
+// its own endings.
+function readLf(file) {
+    const raw = fs.readFileSync(file, "utf8");
+    return { text: raw.replace(/\r\n/g, "\n"), crlf: raw.includes("\r\n") };
+}
+function writeAs(file, text, crlf) {
+    fs.writeFileSync(file, crlf ? text.replace(/\n/g, "\r\n") : text);
+}
+
 export function run(write, root = ROOT) {
     const files = {
         progress: path.join(root, "PROGRESS.md"),
         priority: path.join(root, "docs", "priority-status.md"),
         list: path.join(root, "docs", "priority-plugins.txt"),
     };
-    const p = fixProgress(fs.readFileSync(files.progress, "utf8"));
-    const q = fixPriority(fs.readFileSync(files.priority, "utf8"), fs.readFileSync(files.list, "utf8"));
+    const progress = readLf(files.progress), priority = readLf(files.priority);
+    const p = fixProgress(progress.text);
+    const q = fixPriority(priority.text, readLf(files.list).text);
     if (write) {
-        fs.writeFileSync(files.progress, p.text);
-        fs.writeFileSync(files.priority, q.text);
+        writeAs(files.progress, p.text, progress.crlf);
+        writeAs(files.priority, q.text, priority.crlf);
     }
     return [...p.stale, ...q.stale];
 }
