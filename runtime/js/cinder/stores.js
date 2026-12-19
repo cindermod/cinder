@@ -983,6 +983,37 @@ export const DraftStore = {
     getName: () => "DraftStore",
 };
 C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
+// Vencord's UploadAttachmentStore and UploadManager, for the files of commands' ATTACHMENT options
+// (DraftType.SlashCommand): Phoenix's message box cannot take a file for a Cinder command, so
+// @api/Commands asks for it with the system Open dialog when the command runs and keeps it here
+// until the command is done, as Discord clears them. An upload is { id, filename, mimeType, isImage,
+// isVideo, spoiler, description, item: { file, platform } }, its file a File.
+const uploads = new Map();   // "channelId:draftType" -> Map(option name -> upload)
+const uploadKey = (channelId, draftType) => `${channelId}:${draftType ?? DraftType.ChannelMessage}`;
+export const UploadAttachmentStore = {
+    ...listeners(),
+    getUpload: (channelId, name, draftType) => uploads.get(uploadKey(channelId, draftType))?.get(name),
+    getUploads: (channelId, draftType) => [...(uploads.get(uploadKey(channelId, draftType))?.values() ?? [])],
+    getFirstUpload: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType)[0] ?? null,
+    hasAdditionalUploads: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length > 1,
+    getUploadCount: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length,
+    getName: () => "UploadAttachmentStore",
+};
+export const UploadManager = {
+    clearAll(channelId, draftType) {
+        if (uploads.delete(uploadKey(channelId, draftType))) UploadAttachmentStore.emitChange?.();
+    },
+    remove(channelId, name, draftType) {
+        if (uploads.get(uploadKey(channelId, draftType))?.delete(name)) UploadAttachmentStore.emitChange?.();
+    },
+};
+// Cinder: @api/Commands adds the file it asked for.
+export function addUpload(channelId, name, draftType, upload) {
+    const k = uploadKey(channelId, draftType);
+    if (!uploads.has(k)) uploads.set(k, new Map());
+    uploads.get(k).set(name, upload);
+    UploadAttachmentStore.emitChange?.();
+}
 // The voice channel this client is in: this account's voice state from this session (another
 // client of the account, say the phone, can be in voice too); any session before READY says which.
 function myVoiceChannelId() {
