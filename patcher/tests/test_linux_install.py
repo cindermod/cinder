@@ -84,6 +84,22 @@ def test_release_install_drops_the_checkout_it_replaced():
         assert "source" not in linux.load_conf(h.root)
 
 
+def test_launcher_keeps_odd_paths_as_they_are():
+    """The launcher's shell variables hold any path: a quote, `$(...)`, a backslash or a space is
+    neither cut nor run."""
+    with temp_home() as h:
+        odd = os.path.join(h.home, "it's $(touch PWNED) \\x `id` a")
+        py = write(os.path.join(odd, "python"), '#!/bin/sh\nprintf "%s\\n" "$CINDER_DATA_DIR" "$@"\n', 0o755)
+        conf = {"python": py, "cli": os.path.join(odd, "linux.py"), "phoenix": os.path.join(odd, "bin"),
+                "runtime": os.path.join(odd, "libcinder.so"), "version": "0.9.0", "desktop_id": "com.discord.libdiscord",
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        launcher = linux.write_launcher(conf, os.path.join(odd, "data"))
+        out = subprocess.run(["sh", launcher, "--status"], capture_output=True, text=True, cwd=h.home)
+        assert out.stdout.splitlines() == [os.path.join(odd, "data"), conf["cli"], "--status"], out
+        assert not os.path.exists(os.path.join(h.home, "PWNED"))
+        assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

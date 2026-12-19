@@ -38,7 +38,7 @@ it. Without it: $CINDER_PHOENIX, then the install chosen last time, then a searc
 places (~/Applications, ~/.local/share, ~/.local/opt, ~/opt, /opt, ~/Downloads, ~). When the chosen
 install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, time
+import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -426,11 +426,11 @@ def prepare(phoenix, runtime, root, rescan=False):
 
 LAUNCHER = """#!/bin/sh
 # Discord (Phoenix) with Cinder {version}. Written by `linux.py --install`{mode}; `cinder --help`.
-data={data!r}
-py={python!r}
-cli={cli!r}
-bin={phoenix!r}
-so={runtime!r}
+data={data}
+py={python}
+cli={cli}
+bin={phoenix}
+so={runtime}
 rt="$data/runtime"
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
@@ -459,7 +459,7 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
          exit 1 ;;
    esac
 fi
-CINDER_DATA_DIR="$data" LD_PRELOAD="$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id!r} \\
+CINDER_DATA_DIR="$data" LD_PRELOAD="$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    exec "$bin" "$@"
 """
 
@@ -543,9 +543,12 @@ def copy_app(root, runtime):
 def write_launcher(conf, root):
     launcher = launcher_path(conf)
     os.makedirs(os.path.dirname(launcher), exist_ok=True)
+    # shlex.quote, not repr: Python's quoting is not the shell's (a path with a quote or a `$` would
+    # be cut or run).
+    q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
-                           data=root, python=conf["python"], cli=conf["cli"], phoenix=conf["phoenix"],
-                           runtime=conf["runtime"], relocated=EXIT_RELOCATED, desktop_id=desktop_id(conf))
+                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
+                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)
