@@ -60,14 +60,19 @@ const platformMap = {
     vr: "VR"
 };
 
-// The badge images: custom emoji ids on a Cinder server, `${platform}_${status}` (Vencord's icons as
+// The badge images: custom emoji ids on the cinder forge server, `${platform}_${status}` (Vencord's icons as
 // PNGs in the status colours). A platform or status without one gets no badge.
 export const BADGE_EMOJI: Record<string, string> = {
-    desktop_online: "", desktop_idle: "", desktop_dnd: "", desktop_offline: "",
-    web_online: "", web_idle: "", web_dnd: "", web_offline: "",
-    mobile_online: "", mobile_idle: "", mobile_dnd: "", mobile_offline: "",
-    embedded_online: "", embedded_idle: "", embedded_dnd: "", embedded_offline: "",
-    vr_online: "", vr_idle: "", vr_dnd: "", vr_offline: "",
+    desktop_online: "1583686558735933480", desktop_idle: "1583686587999322342",
+    desktop_dnd: "1583686602255769712", desktop_offline: "1583686615417491556",
+    web_online: "1583686629451628616", web_idle: "1583686642810622176",
+    web_dnd: "1583686655196397648", web_offline: "1583686669549305897",
+    mobile_online: "1583686684891942912", mobile_idle: "1583686698653716541",
+    mobile_dnd: "1583686724243169290", mobile_offline: "1583686737232924766",
+    embedded_online: "1583686750369358037", embedded_idle: "1583686764625920131",
+    embedded_dnd: "1583686778244694066", embedded_offline: "1583686790412505098",
+    vr_online: "1583686803263590400", vr_idle: "1583686817520287764",
+    vr_dnd: "1583686833240547328", vr_offline: "1583686846410522644",
 };
 
 const badge: ProfileBadge = {
