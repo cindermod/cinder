@@ -198,6 +198,10 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "typing_dots_anim": "the typing dots",
+    "typing_dots_anim_ret": "the typing dots' animation check",
+    "masked_link_paste": "pasting a link over selected text",
+    "loading_tip_text": "the connecting screen's tip",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",
@@ -303,12 +307,13 @@ def patching(name, file=None):
 
 # The parts of Discord a headline names, first match wins (prefixes of the symbol id).
 GROUPS = [
-    ("startup", ("crash_reports_", "client_mods")),
+    ("startup", ("crash_reports_", "client_mods", "loading_tip_")),
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
               "reset_composer", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
-              "chat_pane_", "emoji_", "relative_time_")),
+              "chat_pane_", "emoji_", "relative_time_", "typing_dots_",
+              "masked_link_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
                       "display_name_")),
     ("widgets", ("ui_", "scroll_handle_", "slider_", "smol_str_")),

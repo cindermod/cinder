@@ -41,6 +41,7 @@ EXPECTED = {
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
+            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8,
             # 2.0.101321's Switch, Select and Button styles have no finder: the runtime's defaults
             "ui_switch_size": None, "ui_switch_inner": None, "ui_switch_slot": None, "ui_select_size": None,
             "ui_select_slot": None, "ui_select_option_size": None, "ui_button_icon": None,
@@ -62,6 +63,7 @@ EXPECTED = {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
+            "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8,
             "ui_switch_size": 0x258, "ui_switch_inner": 0x1e8, "ui_switch_slot": 0x240,
             "ui_button_size": 0x330, "ui_button_slot": 0x2c0, "ui_button_icon": 0x312, "ui_button_scale": 0x325,
             "ui_button_variant": 0x32c, "ui_select_size": 0x470, "ui_select_slot": 0x398,
@@ -85,6 +87,7 @@ EXPECTED = {
             "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
+            "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20,
             "ui_switch_size": 0x260, "ui_switch_inner": 0x1f0, "ui_switch_slot": 0x248,
             "ui_button_size": 0x360, "ui_button_slot": 0x2e8, "ui_button_icon": 0x33a, "ui_button_scale": 0x350,
             "ui_button_variant": 0x357, "ui_select_size": 0x478, "ui_select_slot": 0x3a0,

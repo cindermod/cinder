@@ -230,6 +230,16 @@ own check before they ship.
   cmp byte [rax + X], 0xff` before it names its div "mana-scroll", the same accessor and X in
   every such function); without it element trees neither scroll nor clip. Only the baseline keeps
   0x390 when the map lacks the field; other builds then leave scrolling off.
+- Redraws (a wheel or a key over a Cinder modal, a click's settle frames): Cinder posts GPUI's
+  "force update window" message with the window's validation token, and that message moved from
+  WM_USER + 5 (0x405) to WM_USER + 4 (0x404). The token check also moved out of the window
+  procedure into the function that handles the validated WM_USER messages (`cmp r9, [rcx + T]`,
+  rcx the window inside its RcBox), and the token from RcBox+0x1ac8 to +0x1b20. The runtime's old
+  byte scan found nothing, so nothing redrew: a View Raw body clipped but did not move under the
+  wheel until something else drew. The patcher now reads both off the window procedure (fields
+  `ui_redraw_msg`, `ui_redraw_token`: the validated case that, before its first branch, calls the
+  draw with force set, the draw being the function the same code also calls unforced);
+  without them only the baseline scans for itself.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
   +0x10; App's propagate byte moved from +0x5f0 to +0x5f8 (fields `listeners_mouse_down`,

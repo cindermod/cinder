@@ -180,6 +180,27 @@ calls.length = 0;
 U.notificationClick("restart", true);
 check("notification click, ready, pages: only says where", calls, []);
 
+// Updates off by hand while an older notice still offers Restart now: refused here, Discord stays.
+info = mk({ state: "staged", latest: "0.5.0" }, { mode: "off" });
+calls.length = 0;
+check("off: Restart now is refused and does not close Discord", [U.request("restart"), calls], ["off", []]);
+U.notificationClick("restart", false);
+check("off: a notification click asks for nothing", calls, []);
+check("off: Check for Updates is still asked", [U.request("check"), calls], ["sent", [["request", "check"]]]);
+
+// Update now, notify mode, still "available" while the launcher downloads: no second notice.
+info = mk({ state: "available", latest: "0.7.0" }, { mode: "notify", requested: true });
+U.request("install");
+// (told: the notice key tell() records once a notice is shown; an earlier one still queued holds
+// the bar itself.)
+const told = () => { C.sync?.(); const v = stored.get("Updater.seen"); return v ? JSON.parse(JSON.parse(v) || "{}").notice : undefined; };
+shown.length = 0;
+U.tellNow();
+check("Update now: the available notice is not shown again while it downloads", [shown, told()], [[], "available|0.6.0"]);
+U.stopSoon();   // the 15 s rounds are over (or the plugin stopped)
+U.tellNow();
+check("no download under way: the available notice is told", told(), "available|0.7.0");
+
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
