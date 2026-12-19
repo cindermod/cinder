@@ -158,6 +158,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
+   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || rm -rf "$state_dir/.brotli-venv"
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1233,7 +1234,7 @@ get_phoenix() {
 }
 
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
-# Python's brotli module: python3's own, or pip installed into a venv in the temp folder (brotli_python).
+# Python's brotli module: python3's own, or pip installed into a venv (brotli_python).
 # Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
 has_decoder() {
    [ -n "$dry_run" ] && [ "${CINDER_TEST_NO_DECODER:-}" = 1 ] && return 1
@@ -1259,11 +1260,19 @@ needs_brotli_venv() {
    [ -n "$want_phoenix" ] && ! has_decoder brotli && ! has_decoder node && ! py_has_brotli
 }
 
-# brotli_python: prints a Python that can import brotli: python3, else a venv in the temp folder
-# with brotli pip-installed into it (needs internet), removed with the rest of the temp folder.
+# brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
+# brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
+# never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
+brotli_venv() {
+   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
+}
+
+# brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
+# brotli pip-installed into it (needs internet).
 brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
-   bp_venv=$work/brotli-venv
+   bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
       echo "setting up a Python venv in $bp_venv for brotli" >&2
@@ -1302,6 +1311,7 @@ unpack_phoenix() {
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
+      [ "$up_py" = python3 ] || rm -rf "$(brotli_venv)"
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
@@ -1802,7 +1812,10 @@ source_fallback() {
 linux_unpack() {
    mkdir -p "$work/bundle"
    tar -xzf "$main_file" -C "$work/bundle" || return 1
-   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] && [ -x "$work/bundle/cinder-scan" ] ||
+   # cinder-scan by its ELF header, not `[ -x ]`: on a /tmp mounted noexec nothing there can run,
+   # whatever its mode. linux.py copies it into <data>/app, makes it executable and runs it there.
+   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] && [ -f "$work/bundle/cinder-scan" ] &&
+      [ "$(od -An -tx1 -N4 "$work/bundle/cinder-scan" | tr -d ' \n')" = 7f454c46 ] ||
       { echo "bundle is incomplete"; return 1; }
    vlog "bundle: $(cat "$work/bundle/VERSION" 2>/dev/null)"
 }
