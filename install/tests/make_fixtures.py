@@ -177,6 +177,13 @@ def main(out):
           json.dumps({"version": "0.8.0", "phoenix": "/opt/discord-phoenix/discord-phoenix"}, indent=2))
     write(os.path.join(out, "home-windows-gui", "AppData", "Local", "Cinder", "app", "version.txt"), "0.8.0\n")
     os.makedirs(os.path.join(out, "home-windows-gui", "AppData", "Roaming"), exist_ok=True)
+    # a patch map (CINDER_MAP_URL) for the map runs: format 1, unsigned (a real run would refuse it
+    # and scan; a dry run only says which way it would go)
+    write(os.path.join(fix, "patch-map.json"), json.dumps({
+        "format": 1, "status": "supported", "discord": {"build": "2.0.101989", "platform": "win", "arch": "x64",
+                                                        "channel": "stable"},
+        "cinder_min": "0.36.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {},
+        "signature": None}, indent=1))
     print(f"fixtures in {out}")
 
 

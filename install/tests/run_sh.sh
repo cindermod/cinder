@@ -33,6 +33,10 @@ run macos-check-update    macos arm64   home-macos-installed  0 --check-update -
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
+# a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
+CINDER_MAP_URL="$out/fixtures/patch-map.json"; export CINDER_MAP_URL
+run linux-map             linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
+unset CINDER_MAP_URL
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -639,4 +643,5 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
+has linux-map "would use $out/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
 exit $fail
