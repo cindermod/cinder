@@ -4391,24 +4391,28 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
-def sym_msg_image_link_hide(img):
+def _image_link_hide(img):
     """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
     made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
     isEmbedInline(embed)`, which Vencord's ImageLink turns off). 0xf2cf090 on 2.0.101321, 0xbf9d150
-    on 2.0.101652, 0xe83e700 on 2.0.101989. Three callers: two store None (-2) as the text to draw
-    when it answers true; the third (the reply preview's, with "[Original Message Deleted]") shows
-    its stand-in for a message without text instead of the link.
+    on 2.0.101652, 0xe83e700 on 2.0.101989. Three callers: two (the message body, and a message
+    view not identified yet) store None (-2) as the text to draw when it answers true; the third,
+    the message requests row (MessageRenderedContent, mr-row-leaf), shows its stand-in for a
+    message without text instead of the link. The reply quote does not call it: it has its own
+    inlined copy (sym_msg_image_link_reply).
     hide(content, content_len, embeds, embeds_len, ..) -> bool in al:
         there is exactly one embed,
         its type (a &str, "rich" when absent) is "gifv" or "image",
-        inline(embed, ..) is true,
+        inline(embed, ..) is true                    (isEmbedInline: compares "gifv" and "rich"),
         and the text is one node, of a link kind     (up to N, in the bit mask MASK).
     Found as the one small function holding both type compares, a `bt` and a single call, that
-    starts by testing r9 against 1."""
+    starts by testing r9 against 1, and that has a caller doing `call; test al, al; je; mov qword
+    ptr [r], -2` (the None store). Returns {"fn", "inline", "mask"}; the reply copy's finder
+    keys on the last two."""
     import re
     text = _text_bytes(img)
     gifv = (0x76666967).to_bytes(4, "little")
-    seen, hits = set(), []
+    seen, hits = set(), {}
     for k in (m.start() for m in re.finditer(re.escape(gifv), text)):
         try:
             beg, end = img.func_of(img.text_rva + k)
@@ -4426,17 +4430,101 @@ def sym_msg_image_link_hide(img):
             continue
         if not any(m == "mov" and o.endswith(", 0x67616d69") for m, o in ops) or ("xor", "eax, 0x65") not in ops:
             continue
-        calls = [o for m, o in ops if m == "call"]
+        calls = [i for i in ins if i.mnemonic == "call"]
         bts = [t for t, (m, o) in enumerate(ops) if m == "bt"]
         if len(calls) != 1 or len(bts) != 1:
             continue
         mask_reg = ops[bts[0]][1].split(",")[0]
         if not (bts[0] > 0 and ops[bts[0] - 1][0] == "mov" and ops[bts[0] - 1][1].startswith(mask_reg + ", 0x")):
             continue
-        if not any(m == "sete" and o == "al" for m, o in ops[bts[0]:]):
+        mask = int(ops[bts[0] - 1][1].split(", ")[1], 16)
+        # the answer: `cmp <text len>, 1` right before the `sete al`
+        if not any(ops[t] == ("sete", "al") and ops[t - 1][0] == "cmp" and ops[t - 1][1].endswith(", 1")
+                   for t in range(bts[0] + 1, len(ops))):
+            continue
+        inline = int(calls[0].op_str, 16) if calls[0].op_str.startswith("0x") else None
+        if inline is None or not _image_link_is_inline(img, inline):
+            continue
+        if not any(_image_link_none_store(img, s) for s in _call_sites(img, beg)):
+            continue
+        hits[beg] = {"fn": beg, "inline": inline, "mask": mask}
+    return hits[_one(set(hits), "image link hide check")]
+
+
+def _image_link_is_inline(img, fn):
+    """isEmbedInline(embed, ..): it compares the embed's type with "gifv" (true) and "rich"."""
+    try:
+        beg, end = img.func_of(fn)
+    except PatchError:
+        return False
+    if beg != fn:
+        return False
+    imms = {o.split(", ")[-1] for i in img.disasm(beg, end) if i.mnemonic == "cmp" for o in [i.op_str]}
+    return {"0x76666967", "0x68636972"} <= imms
+
+
+def _image_link_none_store(img, site):
+    """`call hide; test al, al; je X; mov qword ptr [r], -2`: a caller storing None as the text."""
+    import re
+    ops = [(i.mnemonic, i.op_str) for i in list(img.disasm(site, site + 0x20))[:4]]
+    return (len(ops) == 4 and ops[1] == ("test", "al, al") and ops[2][0] == "je" and ops[3][0] == "mov"
+            and re.fullmatch(r"qword ptr \[\w+\], 0xfffffffffffffffe", ops[3][1]) is not None)
+
+
+def sym_msg_image_link_hide(img):
+    return _image_link_hide(img)["fn"]
+
+
+_IMAGE_LINK_R32 = {"al": "eax", "bl": "ebx", "cl": "ecx", "dl": "edx", "sil": "esi", "dil": "edi", "bpl": "ebp"}
+
+
+def sym_msg_image_link_reply(img):
+    """ImageLink: the reply quote's copy of the image link check, inlined into a function of its
+    own (0xf2cf1c0 on 2.0.101321, 0xbf9d280 on 2.0.101652, 0xe83e830 on 2.0.101989, 0x239 bytes),
+    reached from the reply quote (REPLY_QUOTE_MESSAGE_*) through two callers that test al. It takes
+    the message in rcx, picks its content and embeds (the forward snapshot's for a forward), parses
+    the content, and answers the same question as msg_image_link_hide:
+        exactly one embed, "gifv" / "image" as in the hide check, the hide check's own
+        isEmbedInline and mask, and a text of one node.
+    check(message) -> bool in al. Found among isEmbedInline's other callers as the one of
+    0x100..0x400 bytes with that shape; it needs the hide check found first."""
+    import re
+    hide = _image_link_hide(img)
+    hits = []
+    for beg in sorted(_callers(img, hide["inline"]) - {hide["fn"]}):
+        try:
+            b0, end = img.func_of(beg)
+        except PatchError:
+            continue
+        if b0 != beg or not 0x100 < end - beg <= 0x400:
+            continue
+        ins = list(img.disasm(beg, end))
+        ops = [(i.mnemonic, i.op_str) for i in ins]
+        gifv = [t for t, (m, o) in enumerate(ops) if m == "cmp" and o.endswith(", 0x76666967")]
+        calls = [t for t, (m, o) in enumerate(ops) if m == "call" and o == f"{hide['inline']:#x}"]
+        if len(gifv) != 1 or len(calls) != 1 or calls[0] < gifv[0]:
+            continue
+        if not any(m == "mov" and o.endswith(", 0x67616d69") for m, o in ops) or ("xor", "eax, 0x65") not in ops:
+            continue
+        # one embed: `cmp <reg>, 1; jne` ahead of the type compares
+        if not any(m == "cmp" and re.fullmatch(r"r\w+, 1", o) and ops[t + 1][0] == "jne"
+                   for t, (m, o) in enumerate(ops[:gifv[0]])):
+            continue
+        bts = [t for t, (m, o) in enumerate(ops) if m == "bt"]
+        if len(bts) != 1 or bts[0] < calls[0]:
+            continue
+        mask_reg = ops[bts[0]][1].split(",")[0]
+        if ops[bts[0] - 1] != ("mov", f"{mask_reg}, {hide['mask']:#x}"):
+            continue
+        k = next((t for t in range(bts[0] + 1, min(bts[0] + 5, len(ops))) if ops[t][0] == "sete"), None)
+        if k is None or ops[k - 1][0] != "cmp" or not ops[k - 1][1].endswith(", 1"):
+            continue
+        r8 = ops[k][1]
+        r32 = _IMAGE_LINK_R32.get(r8) or (re.sub(r"b$", "d", r8) if re.fullmatch(r"r\d+b", r8) else None)
+        if r32 is None or ops[-1][0] != "ret" or ("mov", f"eax, {r32}") not in ops[k:]:
             continue
         hits.append(beg)
-    return _one(set(hits), "image link hide check")
+    return _one(set(hits), "reply quote image link check")
 
 
 def _typing_dots(img):
@@ -5232,6 +5320,7 @@ SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "disc
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
+SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 
