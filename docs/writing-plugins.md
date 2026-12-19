@@ -58,7 +58,8 @@ From nothing to a plugin running in Discord, with a test:
    `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
    Change the generated test to check what your plugin does (see "Testing" below).
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
-   TypeScript/JSX errors); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
+   syntax errors and imports that don't resolve; esbuild strips types without checking them, so a
+   type error only shows when the code runs); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
    Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
@@ -106,6 +107,15 @@ the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and 
 (stores), REST bodies with `__cinder.http`, menus with `__cinder.navMenu` / `__cinder.menuAction`.
 `runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
 are what Vencord's plugin gives for the same input.
+
+`runtime/test/harness.mjs` has the shared parts, so a test is only its fakes and its checks:
+`bootCinder` (the fake native side plus `js/cinder.js`), `bundle` (bundles and imports a plugin as
+the build does), `check` / `ok` and `done` (the pass/fail lines and the exit code) and `fakeNative`;
+the test `new-plugin.mjs` writes uses them. Its fake native side throws when something calls a
+`__native` function `core/js.cpp` doesn't have, and an error logged (a plugin's start, stop or
+handler threw) fails the test unless the test expects it (`allowErrors`).
+`runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
+listeners, interceptors, intervals or keybinds behind, or logs an error.
 
 Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the

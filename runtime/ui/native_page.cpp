@@ -73,7 +73,7 @@ bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #ifdef _WIN32
@@ -3060,7 +3060,7 @@ bool native_page_build_modal(const std::string& key, void* out, void* window, vo
     bool ok = build_modal_guarded(key, out, &code);
     if (!ok && code) {
         g_ready = false;
-        vp_log("native page: building modal %s faulted (%#lx), native pages off", key.c_str(), code);
+        vp_log("native page: building modal %s faulted (%#lx), native pages off", key.c_str(), (unsigned long)code);
     }
     return ok;
 }

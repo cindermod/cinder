@@ -2,28 +2,7 @@
 // send Vencord's response, /tags creates, lists and deletes them, MessageTags settings move over,
 // and the create / edit dialog and the settings list work. Run: node runtime/test/customcommands_test.mjs
 // (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-customcommands-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { default as Plugin, parseTagArguments } from ${JSON.stringify(path.join(R, "plugins/customCommands/index.tsx"))};`,
-    `export { FluxDispatcher } from "@webpack/common";`,
-    `export { renderAll } from "cinder/ui";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 // Vencord's own code (src/plugins/customCommands/index.ts), to compare with.
 const VArgumentRegex = /{{(.+?)}}/g;
@@ -51,8 +30,8 @@ const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     pluginSettings: p => {
         const o = {};
@@ -63,22 +42,13 @@ globalThis.__native = new Proxy({
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
+}, { allowErrors: /executing command "greet" user is required/ });   // a command run without its required option
 
 // A tag saved under the plugin's old name (MessageTags), as a Vencord settings import may have it.
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));
-const { Plugin, parseTagArguments, FluxDispatcher, renderAll } = await import(pathToFileURL(bundle).href);
+const [{ default: Plugin, parseTagArguments }, { FluxDispatcher }, { renderAll }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui"]);
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 const local = [];
 FluxDispatcher.subscribe("MESSAGE_CREATE", a => local.push(a.message.content));
@@ -179,6 +149,4 @@ check("start registers saved tags", C.hasCommand("/a"), true);
 Plugin.stop();
 check("stop unregisters them", C.hasCommand("/a"), false);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

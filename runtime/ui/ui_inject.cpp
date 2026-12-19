@@ -24,7 +24,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));

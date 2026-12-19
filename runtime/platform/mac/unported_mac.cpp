@@ -12,7 +12,7 @@
 #include "core/platform.h"
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 // core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }

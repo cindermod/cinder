@@ -23,7 +23,7 @@
 #include <mutex>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

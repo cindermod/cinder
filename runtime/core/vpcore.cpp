@@ -5,6 +5,7 @@
 // hooks with MinHook (platform/linux/minhook.cpp on Linux).
 #include <windows.h>
 #include "core/seh.h"
+#include "core/log.h"
 #ifdef _WIN32
 #include <shlobj.h>
 #include <intrin.h>
@@ -407,7 +408,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
-    vp_log("vpcore loaded: pid=%lu exe_base=%p", GetCurrentProcessId(), (void*)exe);
+    vp_log("vpcore loaded: pid=%lu exe_base=%p", (unsigned long)GetCurrentProcessId(), (void*)exe);
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
@@ -619,12 +620,21 @@ __attribute__((constructor)) static void cinder_linux_init() {
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     bool ours = target && *target && n > 0 && strcmp(exe, target) == 0;
     // Children (helpers, the crash reporter, xdg-open) must not load Cinder: drop our entry from
-    // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces).
+    // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces). A runtime built
+    // with CINDER_SANITIZE=address also drops the libasan the launcher put first for it (linux.py
+    // write_preload): the children are not instrumented, and LeakSanitizer would change their exit
+    // codes.
+#if defined(__SANITIZE_ADDRESS__)
+    const bool asan = true;
+#else
+    const bool asan = false;
+#endif
     if (const char* pre = getenv("LD_PRELOAD"); pre && strstr(pre, "libcinder")) {
         std::string kept, item;
         for (const char* p = pre;; ++p) {
             if (*p && *p != ':' && *p != ' ') { item += *p; continue; }
-            if (!item.empty() && item.find("libcinder") == std::string::npos) kept += (kept.empty() ? "" : ":") + item;
+            bool drop = item.find("libcinder") != std::string::npos || (asan && item.find("/libasan.so") != std::string::npos);
+            if (!item.empty() && !drop) kept += (kept.empty() ? "" : ":") + item;
             item.clear();
             if (!*p) break;
         }

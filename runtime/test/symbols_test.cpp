@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include "json.hpp"
+#include "core/log.h"
 
 // What symbols.cpp links against, stubbed.
 void vp_log(const char* fmt, ...) { (void)fmt; }
