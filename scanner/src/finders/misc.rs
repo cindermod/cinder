@@ -104,11 +104,14 @@ pub fn viewport(s: &Scan) -> R<Fields> {
     let begs = &s.img.funcs()?.0;
     // (offset, function start) for every `movss xmm, [reg + off]`; deduplicated it is Python's `per`.
     let mut per: Vec<(u32, u32)> = Vec::new();
-    for c in bre(r"\xf3[\x40-\x4f]?\x0f\x10([\x80-\xbf])(....)").captures_iter(d) {
-        if c[1][0] & 7 == 4 { continue; }
-        let off = u32::from_le_bytes(c[2].try_into().unwrap());
+    // The captures are the match's last 5 bytes (modrm, disp32): sliced from plain matches, which
+    // are the same as captures' and much faster.
+    for m in bre(r"\xf3[\x40-\x4f]?\x0f\x10[\x80-\xbf]....").find_iter(d) {
+        let e = m.end();
+        if d[e - 5] & 7 == 4 { continue; }
+        let off = u32::from_le_bytes(d[e - 4..e].try_into().unwrap());
         if !(0x800..0x40000).contains(&off) { continue; }
-        let a = t0 + c.get(0).unwrap().start() as u64;
+        let a = t0 + m.start() as u64;
         let i = begs.partition_point(|&b| b as u64 <= a);
         // numpy's begs[-1] when a lies before the first function
         let fb = if i == 0 { *begs.last().unwrap() } else { begs[i - 1] };
@@ -221,11 +224,13 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
     let t0 = s.img.text.0;
     let limit = s.img.size_of_image as i64 - 0x30;
     let mut vecs = Counter::new();
-    for c in bre(r"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)").captures_iter(d) {
-        let a = u32::from_le_bytes(c[1].try_into().unwrap()) as u64;
-        let b = u32::from_le_bytes(c[2].try_into().unwrap()) as u64;
+    // Fixed length (14 bytes): the captures are bytes 3..7 and the last 4, sliced from plain matches.
+    for m in bre(r"[\x48\x4c]\x8b[\x80-\xbf]....[\x48\x4c]\x3b[\x80-\xbf]....").find_iter(d) {
+        let (st, e) = (m.start(), m.end());
+        let a = u32::from_le_bytes(d[st + 3..st + 7].try_into().unwrap()) as u64;
+        let b = u32::from_le_bytes(d[e - 4..e].try_into().unwrap()) as u64;
         if a != b + 0x10 || !(0x100..=0x400).contains(&b) { continue; }
-        let site = t0 + c.get(0).unwrap().start() as u64;
+        let site = t0 + m.start() as u64;
         for x in s.disasm(site, site + 0x60).unwrap_or_default() {
             if x.mnemonic != "lea" || !x.op_str.contains("rip") { continue; }
             let Some(v) = rip_target(&x) else { continue };

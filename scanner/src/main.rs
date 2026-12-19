@@ -95,21 +95,11 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
     let img = Elf::open(path)?;
     let t_open = t.elapsed().as_secs_f64();
-    // --profile: build the shared indexes up front, each timed, so the finder times below are the
-    // finders' own (without it the first finder that needs an index pays for it).
-    let mut index_times = Vec::new();
-    cinder_scan::image::SWEEP_THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
-    if profile {
-        let mut time = |n: &str, f: &dyn Fn()| { let t = Instant::now(); f(); index_times.push((n.to_string(), t.elapsed().as_secs_f64())); };
-        time("index: funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
-        time("index: rip-relative lea/mov", &|| { img.rip_index(); });
-        time("index: GOT calls", &|| { img.got_calls(); });
-    }
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
     let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
-    let found = cinder_scan::finders::scan(&img, only.as_deref(), threads, &mut |p| match p {
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), threads, profile, &mut |p| match p {
         cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
         cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
     });
@@ -132,8 +122,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
     if profile {
         // Each line: start and length in seconds from the start of the scan (indexes: before it).
-        let mut all: Vec<(String, f64, f64)> = index_times.into_iter().map(|(n, d)| (n, -1.0, d))
-            .chain(found.times.iter().cloned()).collect();
+        let mut all: Vec<(String, f64, f64)> = found.times.clone();
         let sum: f64 = all.iter().map(|x| x.2).sum();
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
         eprintln!("cinder-scan profile: open {t_open:.3} s, scan {t_scan:.3} s wall, {sum:.3} s in finders and indexes");

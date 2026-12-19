@@ -227,12 +227,25 @@ pub fn default_threads() -> usize {
 /// checking one group. `threads`: how many threads run finder chains; the result does not depend
 /// on it (each finder's result depends only on the image), and progress is reported in symbol
 /// order as the symbols before it finish.
-pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, threads: usize, progress: &mut dyn FnMut(Progress)) -> Found {
+pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, threads: usize, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
     crate::image::SWEEP_THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
     let s = Scan::new(img);
     let todo: Vec<(&str, &str, Finder)> = SYMBOLS.iter().copied()
         .filter(|(n, _, _)| only.is_none_or(|o| o.iter().any(|x| x == n))).collect();
     let chains = chains(&todo, only.is_none());
+    let mut times = Vec::new();
+    if index_first {
+        // --profile: the shared indexes built first, each timed, so the finder times are the
+        // finders' own. Not otherwise: built by the first finder needing each, beside the other
+        // chains, the scan is ~15% faster (1.08 vs 1.27 s at 4 threads).
+        let mut time = |n: &str, f: &dyn Fn()| { let t = std::time::Instant::now(); f(); times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64())); };
+        time("funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
+        time("rip-relative lea/mov", &|| { img.rip_index(); });
+        time("GOT calls", &|| { img.got_calls(); });
+        time("calls", &|| { s.lx_call_index(); });
+        time("jumps", &|| { s.rel32_index(0xE9); });
+        time("pointers", &|| { s.qword_index(); });
+    }
     let t_scan = std::time::Instant::now();
     let run = |job: Job| -> (Done, (f64, f64)) {
         let t = std::time::Instant::now();
@@ -282,7 +295,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, threads: usize, pr
         });
     }
     drop(store);
-    let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), times: Vec::new() };
+    let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), times };
     for (i, slot) in syms.into_iter().enumerate() {
         let (r, t) = slot.expect("every symbol ran");
         let name = todo[i].0;

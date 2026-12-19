@@ -1,7 +1,7 @@
 //! Ports `_lx_crash_gate` / `_lx_crash_gate_n`, `_lx_paint_line`, `_lx_text_align_x` /
 //! `_lx_text_align`, `_lx_rich_text_glyph_runs` and `_lx_paint_svg` (phxpatch.py). See the Python
 //! docstrings for what each one is.
-use super::util::{bre, one, parse_int, rmatch, rsearch, Fields, Miss, Scan, LX_GPUI, R};
+use super::util::{one, parse_int, rmatch, rsearch, Fields, Miss, Scan, LX_GPUI, R};
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -37,12 +37,10 @@ fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
         let t0 = s.img.text.0 as i64;
         let mut sites = Vec::new();
         // movups/movaps/lea with a rip-relative operand (optional REX), target = end of instruction + disp
-        let re = bre(r"[\x40-\x4f]?(?:\x0f[\x10\x28]|\x8d)[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](....)");
-        for c in re.captures_iter(d) {
-            let (m, g) = (c.get(0).unwrap(), c.get(1).unwrap());
-            let disp = i32::from_le_bytes(g.as_bytes().try_into().unwrap()) as i64;
-            if nodsn.contains(&((t0 + m.end() as i64 + disp) as u64)) {
-                sites.push((t0 + m.start() as i64) as u64);
+        for (a, e) in rip_loads(d) {
+            let disp = i32::from_le_bytes(d[e - 4..e].try_into().unwrap()) as i64;
+            if nodsn.contains(&((t0 + e as i64 + disp) as u64)) {
+                sites.push((t0 + a as i64) as u64);
             }
         }
         let fns: BTreeSet<(u64, u64)> = sites.iter().filter_map(|&a| s.lx_fn(a)).collect();
@@ -64,6 +62,48 @@ fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
         if !(1..=4).contains(&hits.len()) { miss!("crash gate: {} DSN checks into the no-DSN block", hits.len()); }
         Ok(hits)
     })
+}
+
+/// Python's `re.finditer(rb"[\x40-\x4f]?(?:\x0f[\x10\x28]|\x8d)[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....",
+/// d, re.S)` as (start, end), several times faster than the regex: memchr finds each opcode byte
+/// (0x0f or 0x8d), the match starts at the REX before it when there is one, else at it (the `?` is
+/// greedy and the REX is leftmost), and the next search starts at the match's end.
+fn rip_loads(d: &[u8]) -> Vec<(usize, usize)> {
+    let rm = |i: usize| d.get(i).is_some_and(|&x| x & 0xC7 == 0x05);
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(j) = memchr::memchr2(0x0f, 0x8d, &d[pos..]) {
+        let q = pos + j;
+        let end = if d[q] == 0x8d { rm(q + 1).then_some(q + 6) } else {
+            (d.get(q + 1).is_some_and(|&x| x == 0x10 || x == 0x28) && rm(q + 2)).then_some(q + 7)
+        }.filter(|&e| e <= d.len());
+        match end {
+            Some(e) => {
+                let a = if q > pos && (0x40..=0x4f).contains(&d[q - 1]) { q - 1 } else { q };
+                out.push((a, e));
+                pos = e;
+            }
+            None => pos = q + 1,
+        }
+        if pos >= d.len() { break; }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rip_loads_match_the_regex() {
+        let re = crate::finders::util::bre(r"[\x40-\x4f]?(?:\x0f[\x10\x28]|\x8d)[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....");
+        // bytes drawn mostly from the pattern's own, so matches overlap and chain
+        let pick = [0x40u8, 0x48, 0x4f, 0x0f, 0x10, 0x28, 0x8d, 0x05, 0x0d, 0x3d, 0x00, 0xff, 0x41];
+        let mut x: u64 = 0x9e3779b97f4a7c15;
+        for n in [0usize, 1, 5, 6, 7, 8, 9, 50, 4000, 200_000] {
+            let d: Vec<u8> = (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; pick[(x % pick.len() as u64) as usize] }).collect();
+            let want: Vec<(usize, usize)> = re.find_iter(&d).map(|m| (m.start(), m.end())).collect();
+            assert_eq!(super::rip_loads(&d), want, "{n} bytes");
+        }
+    }
 }
 
 /// `_lx_crash_gate_n(i)(img)`: branches past the build's last are Absent.
