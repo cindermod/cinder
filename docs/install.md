@@ -31,7 +31,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 
 | install.sh | install.ps1 | |
 |---|---|---|
-| (none) | (none) | install; asks: Phoenix build (only when none is installed or `--channel`), mode, Windows: access gate |
+| (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1: Phoenix build, mode, access gate |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it) |
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
@@ -67,9 +67,10 @@ and the last 8 found scroll under it, each with its id and address:
       ✓ the form field's text (ui_field_state_text) at 0x1403741cd
 ```
 
-At the end the list gives way to a summary ("found 203 of 205 Discord functions", then the ids of
-the optional and the required ones that are missing). With `--verbose` / `-Verbose` every function
-is printed instead. Without Unicode the marks are `+` and `x`. The records come from the patcher
+At the end the list gives way to one line: install.sh says "Cinder works with this version of
+Discord (found 203 of 205 functions)", or "Some of Cinder's features are off on this version of
+Discord" when a required one is missing (then `cinder --status` has the details). With `--verbose` /
+`-Verbose` the summary names the missing ids and every function is printed. Without Unicode the marks are `+` and `x`. The records come from the patcher
 (`patcher/progress_text.py`, `ScanReport`), one tab-separated line each in `progress-detail.txt` next
 to `progress.txt` (whose single `<percent>\t<text>` line the installer windows read is unchanged):
 
@@ -83,13 +84,20 @@ to `progress.txt` (whose single `<percent>\t<text>` line the installer windows r
 
 An empty field is `-` (a shell `read` would merge empty tab-separated fields). Missing functions
 are reported at the end of the scan: a finder's miss can still turn up later through its callers.
-After the scan the list gives way to "found N of M Discord functions" and the optional and required
-ones missing, wrapped to the terminal's width over at most 4 lines (then "... and K more"; the full
+With `--verbose`, after the scan the list gives way to "found N of M Discord functions" and the
+optional and required ones missing, wrapped to the terminal's width over at most 4 lines (then "... and K more"; the full
 list is in `install.log`). The same line twice in a row shows once.
 The same list goes to the launcher's log, and `build.json` gets a `scan` entry (counts, each
 function's address, every missing one with why).
 
 ## Modes
+
+install.sh on Linux picks the mode itself (no question; `--mode` overrides, and a reinstall keeps
+the last one): **alongside** when a regular Discord app is installed (a `discord`, `discord-ptb`,
+`discord-canary`, Flatpak `com.discordapp.Discord` or Snap menu entry that is not Cinder's), so the
+Discord the user has keeps opening as before (it may be the only one Discord lets them into, see the
+access gate); **replace** otherwise, and always when the user already runs a Phoenix the script did not
+download. macOS still asks ("Open Cinder when you open Discord?").
 
 - **Replace Discord** (default): opening Discord opens Cinder.
   - Windows: every `Discord.lnk` in the Start Menu (also `Discord Inc\`), on the desktop and pinned to
@@ -155,8 +163,10 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
   ("read inline on this build"), so the TUI says the gate stays as it is.
-- Linux and macOS: Cinder has no gate code. The scripts say so. Linux builds from DiscordPhoenixPatcher
-  open it themselves; a build downloaded from Discord's servers does not.
+- Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
+  downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
+  regular Discord keeps working). It shows for every install, also with a Phoenix the user already
+  has or names with `--phoenix`: an official build that was never logged in to is just as gated.
 
 ## Discord update gate (`--check-update`)
 

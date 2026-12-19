@@ -215,7 +215,14 @@ tilde_cmd() { case $1 in "$home"/*) printf '~/"%s"' "${1#"$home"/}" ;; *) printf
 tilde() { case $1 in "$home"/*) printf '~%s' "${1#"$home"}" ;; *) printf '%s' "$1" ;; esac; }
 
 section() { printf '\n%s%s%s\n' "$c_bold" "$*" "$c_reset"; }
-fact() { printf '  %s%-16s%s %s\n' "$c_dim" "$1" "$c_reset" "$2"; }
+# Facts are detail: shown with --verbose, always written to install.log.
+fact() {
+   printf '  %-16s %s\n' "$1" "$2" >>"$log"
+   [ -n "$verbose" ] && printf '  %s%-16s%s %s\n' "$c_dim" "$1" "$c_reset" "$2"
+   return 0
+}
+# A section of facts: its heading only shows when they do.
+dsection() { printf '\n%s\n' "$*" >>"$log"; [ -n "$verbose" ] && section "$*"; return 0; }
 
 # A box around lines (one argument per line) for the summary.
 box() {
@@ -578,12 +585,19 @@ scan_end() {
       [ -n "$plan_drawn" ] && plan_rows 0
       return 0
    fi
-   if [ -n "$scan_req" ]; then se_1="$c_bad$g_bad found $scan_found of $scan_total Discord functions$c_reset"
-   else se_1="$c_ok$g_ok$c_reset found $scan_found of $scan_total Discord functions"; fi
-   se_rest=$(
-      [ -n "$scan_opt" ] && scan_wrap 'optional missing' "$scan_opt" "      $c_warn" "$c_reset"
-      [ -n "$scan_req" ] && scan_wrap 'required missing' "$scan_req" "      $c_bad" "$c_reset"
-   )
+   if [ -n "$verbose" ]; then
+      if [ -n "$scan_req" ]; then se_1="$c_bad$g_bad found $scan_found of $scan_total Discord functions$c_reset"
+      else se_1="$c_ok$g_ok$c_reset found $scan_found of $scan_total Discord functions"; fi
+      se_rest=$(
+         [ -n "$scan_opt" ] && scan_wrap 'optional missing' "$scan_opt" "      $c_warn" "$c_reset"
+         [ -n "$scan_req" ] && scan_wrap 'required missing' "$scan_req" "      $c_bad" "$c_reset"
+      )
+   elif [ -n "$scan_req" ]; then
+      se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
+      se_rest="      ${c_dim}details: cinder --status$c_reset"
+   else
+      se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord $c_dim(found $scan_found of $scan_total functions)$c_reset" se_rest=
+   fi
    vlog "scan: found $scan_found of $scan_total${scan_opt:+; optional missing: $scan_opt}${scan_req:+; required missing: $scan_req}"
    if [ -n "$plan_drawn" ]; then
       se_n=1
@@ -862,7 +876,9 @@ download() {
    fi
    eval "st_time_$d_n=\"\$(elapsed \$start)\""
    if [ "$rc" = 0 ]; then
-      eval "st_title_$d_n=\"\$st_title_$d_n (\$(human \$got), SHA-256 ok)\" st_state_$d_n=ok"
+      d_ok=verified
+      [ -n "$verbose" ] && d_ok="SHA-256 ok"
+      eval "st_title_$d_n=\"\$st_title_$d_n (\$(human \$got), \$d_ok)\" st_state_$d_n=ok"
       redraw "$d_n"
       return 0
    fi
@@ -1167,7 +1183,7 @@ install_phoenix() {
 # ===================================================================== install
 
 show_facts() {
-   section "This system"
+   dsection "This system"
    fact "System" "$os ($osarch; arch from $arch_how)"
    if [ -n "$phx" ]; then
       ba=
@@ -1240,12 +1256,12 @@ do_install() {
       choose_phoenix
    fi
    if [ -z "$mode" ]; then
-      if [ -n "$prev_mode" ] && [ "$action" != install ]; then mode=$prev_mode
-      elif [ -n "$prev_mode" ] && [ -n "$yes" ]; then mode=$prev_mode
+      if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode
+      elif [ "$os" = linux ]; then auto_mode
       else
-         menu m "$([ "$prev_mode" = alongside ] && echo 2 || echo 1)" "How should Cinder sit next to Discord?" \
-            "Replace Discord: opening Discord opens Cinder (recommended)" \
-            "Install alongside: Cinder is its own app, stock Discord stays as it is"
+         menu m "$([ "$prev_mode" = alongside ] && echo 2 || echo 1)" "Open Cinder when you open Discord?" \
+            "Yes (recommended)" \
+            "No, make Cinder its own app and leave Discord as it is"
          [ "$m" = 1 ] && mode=replace || mode=alongside
       fi
    fi
@@ -1261,7 +1277,7 @@ do_install() {
       [ -n "$want_phoenix" ] && final_owned=$(phoenix_home)
       if [ "$final_owned" != "$prev_owned" ]; then
          ro=1
-         menu ro 1 "Phoenix at $(tilde "$prev_owned") was installed by Cinder and is no longer used" \
+         menu ro 1 "Cinder downloaded Discord's app to $(tilde "$prev_owned") and no longer uses it" \
             "Remove it (your Discord login and data stay)" "Keep it"
          [ "$ro" = 1 ] && remove_owned=$prev_owned
       fi
@@ -1269,28 +1285,29 @@ do_install() {
 
    # ---- the plan
    steps=0
-   [ -n "$want_phoenix" ] && { step "Download Phoenix $pick_version from Discord"; s_pdl=$steps; step "Unpack and install Phoenix"; s_pin=$steps; }
+   [ -n "$want_phoenix" ] && { step "Download Discord's new app from Discord"; s_pdl=$steps; step "Set up Discord's new app"; s_pin=$steps; }
    asset "$(main_role)" || die "the manifest lists no $(main_role) for $osarch"
-   step "Download Cinder $release ($a_name)"; s_dl=$steps
-   step "Download this installer for later updates"; s_self=$steps
+   step "Download Cinder $release"; s_dl=$steps
+   step "Download Cinder's updater"; s_self=$steps
    if [ "$os" = linux ]; then
       step "Unpack Cinder"; s_unpack=$steps
-      step "Install Cinder and scan Discord (a few minutes the first time)"; s_inst=$steps
-      step "$([ "$mode" = replace ] && echo "Take over Discord's entry points (menu, links, discord command)" || echo "Add a Cinder menu entry")"; s_mode=$steps
+      step "Get Cinder ready for your Discord (about 2 minutes)"; s_inst=$steps
+      step "$([ "$mode" = replace ] && echo "Make Discord open with Cinder" || echo "Add Cinder to your app menu")"; s_mode=$steps
    else
-      step "Unpack Cinder Installer"; s_unpack=$steps
-      step "Install Cinder.app and prepare Discord"; s_inst=$steps
+      step "Unpack Cinder"; s_unpack=$steps
+      step "Install Cinder and get it ready for your Discord"; s_inst=$steps
    fi
-   [ -n "$remove_owned" ] && { step "Remove the Phoenix Cinder no longer uses"; s_px=$steps; }
-   step "Save the install record"; s_rec=$steps
+   [ -n "$remove_owned" ] && { step "Remove the copy of Discord's app Cinder no longer uses"; s_px=$steps; }
+   step "Finish"; s_rec=$steps
 
-   if [ -z "$yes" ] && [ "$action" = install ]; then
+   if [ -n "$verbose" ] && [ -z "$yes" ] && [ "$action" = install ]; then
       section "Plan"
       i=1
       while [ $i -le $steps ]; do eval "say \"  $g_dot \$st_title_$i\""; i=$((i + 1)); done
       say "  $g_dot Mode: $mode"
-      confirm "Go ahead?" || die "cancelled"
    fi
+   [ "$action" = install ] && plain_plan
+   if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
 
    draw_plan "Installing"
    if [ -n "$want_phoenix" ]; then
@@ -1332,13 +1349,13 @@ pinned_newer() {
 }
 
 choose_phoenix() {
-   section "Discord Phoenix"
+   dsection "Discord Phoenix"
    if [ "$DOWNLOAD_PHOENIX_ALLOWED" != 1 ]; then
       [ -n "$phx" ] && return 0
       die "no Phoenix install found. Install Discord's new desktop app first (or pass --phoenix PATH)."
    fi
-   [ -z "$phx" ] && say "  No Phoenix install found. Cinder can download it from Discord's own servers."
-   [ -n "$phx_owned" ] && say "  Phoenix $phx_version was installed by Cinder; a newer tested build is available."
+   [ -z "$phx" ] && vlog "No Phoenix install found. Cinder can download it from Discord's own servers."
+   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; a newer tested build is available."
    phoenix_offers
    [ -s "$offers" ] || { [ -n "$phx" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
    set --
@@ -1353,8 +1370,11 @@ choose_phoenix() {
             return 1 }
          $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
          END { print (line ? line : keep) }' "$offers")
-   else
+   elif [ -n "$channel" ] || [ -n "$verbose" ]; then
       menu pick 1 "Which Phoenix build?" "$@"
+   else
+      pick=1   # the build this release was tested with (phoenix_offers lists it first)
+      vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
       [ -n "$phx" ] && return 0
@@ -1385,34 +1405,98 @@ head_size() {
    curl -fsSIL --proto '=https' --proto-redir '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
 }
 
+# Discord's access gate, said before anything is downloaded: Discord opens its new desktop app
+# (Phoenix) to some accounts only, and Cinder does not change that. Not said when the user already
+# runs a Phoenix this script did not download (they have access), nor on --update/--repair.
 gate_note() {
-   v=${pick_version:-$phx_version}
-   section "Discord's access gate"
-   say "  Phoenix only lets in accounts Discord has given access (\"No Access\" otherwise)."
-   say "  Cinder cannot open that gate on $os yet: its runtime has no hook for it here (Windows only,"
-   say "  where it is a patch, and only on the Discord builds it is ported to)."
-   [ "$os" = linux ] && say "  Builds from DiscordPhoenixPatcher open it themselves; a build from Discord's servers does not."
-   [ -n "$v" ] && say "  Phoenix $v: the gate stays as Discord has it."
+   # Also for a Phoenix the user already has or names with --phoenix: an official build that was
+   # never logged in to is just as gated.
+   [ "$action" = install ] || return 0
+   section "Good to know"
+   say "  Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only."
+   say "  If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't"
+   say "  change that, and your regular Discord keeps working either way."
    return 0
 }
 
-# Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv).
+# Linux, no --mode and no earlier install: open Discord with Cinder unless the user has a regular
+# Discord app. Then Cinder becomes its own app, so their Discord keeps opening as before (it may be
+# the only one that lets them in; see gate_note).
+auto_mode() {
+   if [ -n "$phx" ] && [ -z "$phx_owned" ]; then mode=replace   # they already run Discord's new app
+   elif stock_discord; then mode=alongside
+   else mode=replace; fi
+   vlog "mode: $mode (chosen: ${stock_how:-no regular Discord found})"
+}
+
+# stock_discord: is a regular Discord app installed (deb/rpm/tarball, Flatpak, Snap)? Sets stock_how.
+stock_discord() {
+   stock_how=
+   for d in /usr/share/applications /usr/local/share/applications "$data_home/applications" \
+            /var/lib/flatpak/exports/share/applications "$data_home/flatpak/exports/share/applications" \
+            /var/lib/snapd/desktop/applications; do
+      for f in "$d"/discord.desktop "$d"/discord-ptb.desktop "$d"/discord-canary.desktop \
+               "$d"/com.discordapp.Discord*.desktop "$d"/discord_discord.desktop; do
+         [ -f "$f" ] || continue
+         grep -q 'cinder' "$f" 2>/dev/null && continue
+         stock_how=$f
+         return 0
+      done
+   done
+   return 1
+}
+
+# What will happen, in a few plain lines, before the one question.
+plain_plan() {
+   section "Cinder will"
+   [ -n "$want_phoenix" ] && say "  $g_dot download Discord's new desktop app from Discord ($(human "${pick_size:-0}"))"
+   if [ "$mode" = replace ]; then say "  $g_dot open whenever you open Discord"
+   else say "  $g_dot be its own app in your menu; your regular Discord stays as it is"; fi
+   [ -n "$want_phoenix" ] && say "  $g_dot ask you to log in to Discord once, in the new app"
+   [ -n "$remove_owned" ] && say "  $g_dot remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
+   return 0
+}
+
+# Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv). With a terminal the
+# installer offers to install what is missing through the distribution's package manager (sudo asks
+# for the password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   pf_missing
+   [ -z "$miss" ] && return 0
+   if need apt-get; then h="sudo apt install python3 python3-venv" pf_cmd="apt-get install -y python3 python3-venv"
+   elif need pacman; then h="sudo pacman -S --needed python" pf_cmd="pacman -S --needed --noconfirm python"
+   elif need dnf; then h="sudo dnf install python3" pf_cmd="dnf install -y python3"
+   elif need zypper; then h="sudo zypper install python3" pf_cmd="zypper --non-interactive install python3"
+   else h="your distribution's package manager" pf_cmd=; fi
+   case $miss in *tar*) pf_cmd=${pf_cmd:+$pf_cmd tar} h="$h tar" ;; esac
+   [ -n "$dry_run" ] && { warn "missing:$miss (install with: $h); a real run would offer to install it"; return 0; }
+   # With a terminal: show the command and ask (--yes accepts); sudo asks for the password there.
+   # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
+   # where nobody sees it.
+   if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
+      section "One thing first"
+      say "  Cinder needs Python's venv module, which isn't installed yet. This installs it:"
+      say "    sudo $pf_cmd"
+      if confirm "Install it now? (your password may be asked)"; then
+         if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
+            pf_missing
+            [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
+         fi
+         die "could not install:$miss. Try: $h (details: $log)"
+      fi
+   fi
+   die "Cinder needs:$miss. Install it with: $h
+  then run this installer again."
+}
+
+pf_missing() {
    miss=
-   need python3 || miss=python3
+   need python3 || miss=" python3"
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
       python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
    fi
    need tar || miss="$miss tar"
-   [ -z "$miss" ] && return 0
-   if need apt-get; then h="sudo apt install python3 python3-venv"
-   elif need pacman; then h="sudo pacman -S --needed python"
-   elif need dnf; then h="sudo dnf install python3"
-   elif need zypper; then h="sudo zypper install python3"
-   else h="your distribution's package manager"; fi
-   [ -n "$dry_run" ] && { warn "missing:$miss (install with: $h); a real run would stop here"; return 0; }
-   die "missing:$miss. Install with: $h"
 }
 
 source_fallback() {
@@ -1545,22 +1629,39 @@ save_record() {
 
 summary_install() {
    section "Done"
-   if [ "$os" = linux ]; then
-      start="cinder (or Discord in your app menu)"
-      [ "$mode" = alongside ] && start="cinder (or Cinder in your app menu)"
-      where="$(tilde "$state_dir") (launcher: $(tilde "$bindir/cinder"))"
-   else
-      start="Discord (or Cinder in ~/Applications)"
-      [ "$mode" = alongside ] && start="Cinder in ~/Applications or the Dock"
-      where="$(tilde "$home/Applications/Cinder.app"), data in $(tilde "$state_dir")"
+   if [ -n "$verbose" ]; then
+      if [ "$os" = linux ]; then
+         start="cinder (or Discord in your app menu)"
+         [ "$mode" = alongside ] && start="cinder (or Cinder in your app menu)"
+         where="$(tilde "$state_dir") (launcher: $(tilde "$bindir/cinder"))"
+      else
+         start="Discord (or Cinder in ~/Applications)"
+         [ "$mode" = alongside ] && start="Cinder in ~/Applications or the Dock"
+         where="$(tilde "$home/Applications/Cinder.app"), data in $(tilde "$state_dir")"
+      fi
+      box "Cinder $release_build installed${dry_run:+ (dry run: nothing changed)}" \
+         "Mode:      $mode" \
+         "Phoenix:   ${phx_version:-?}${phx_foreign:+ (build id)} at $(tilde "$phx")" \
+         "Where:     $where" \
+         "Start:     $start" \
+         "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
+         "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+      return 0
    fi
-   box "Cinder $release_build installed${dry_run:+ (dry run: nothing changed)}" \
-      "Mode:      $mode" \
-      "Phoenix:   ${phx_version:-?}${phx_foreign:+ (build id)} at $(tilde "$phx")" \
-      "Where:     $where" \
-      "Start:     $start" \
-      "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
-      "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+   if [ "$os" = linux ]; then
+      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
+      else open_line="Open Cinder from your app menu."; fi
+      later="Later: cinder --update to update, cinder --uninstall to remove it."
+   else
+      if [ "$mode" = replace ]; then open_line="Open Discord, as always."
+      else open_line="Open Cinder from Applications or the Dock."; fi
+      later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."
+   fi
+   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
+   box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
+      "$open_line" \
+      ${login_line:+"$login_line"} \
+      "$later"
 }
 
 # The Discord build that is installed now (best effort, for the update check).
