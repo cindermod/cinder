@@ -136,7 +136,7 @@ const char* const kFns[F_COUNT] = {
 };
 
 void* g_fn[F_COUNT] = {};
-bool g_ready = false;
+std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
