@@ -18,7 +18,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool cinder_js_message_extra_kinds(std::string& out);   // core/js.cpp
 
 namespace {

@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <thread>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace plat {
 namespace {

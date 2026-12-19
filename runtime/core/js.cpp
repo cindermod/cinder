@@ -45,7 +45,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <string>
 #include <vector>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 using json = nlohmann::json;
 

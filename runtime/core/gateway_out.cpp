@@ -14,7 +14,7 @@
 #include <string>
 #include "core/js.h"
 #include "core/symbols.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uint64_t* frame);

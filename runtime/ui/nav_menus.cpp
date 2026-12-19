@@ -41,7 +41,7 @@
 #include <vector>
 #include "MinHook.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
@@ -229,7 +229,7 @@ void run_phoenix_action(const std::string& plugin, const std::string& json) {
         u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
         if (!user) return;
         ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
-        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), user, guild);
+        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
         return;
     }

@@ -19,7 +19,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 

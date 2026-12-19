@@ -21,7 +21,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 bool cinder_js_favorite_emojis(std::string& out);
 
 namespace {
