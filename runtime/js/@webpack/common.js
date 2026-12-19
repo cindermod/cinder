@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/webpack/common. Phoenix has no webpack; these are Cinder's native equivalents.
 const C = globalThis.__cinder;
 const N = globalThis.__native;

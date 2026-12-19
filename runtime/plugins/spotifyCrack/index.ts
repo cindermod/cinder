@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's SpotifyCrack (Devs.Cyn, Devs.Nuckyz).
  *
  * What it does on Phoenix: noSpotifyAutoPause stops Discord from pausing your Spotify while you

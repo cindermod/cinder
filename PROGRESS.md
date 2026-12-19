@@ -21,7 +21,7 @@ Last updated: 2026-12-18
 
 ## Summary
 
-✅ 72 · 🧩 9 · ⚠️ 29 · 🚧 0 · ⌛ 18 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
+✅ 76 · 🧩 9 · ⚠️ 25 · 🚧 0 · ⌛ 18 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 7
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -40,9 +40,9 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | AlwaysTrust | ⌛ |  | Removes the annoying untrusted domain and suspicious file popup | Needs a hook on Phoenix's link-trust check |
 | AnonymiseFileNames | ✅ |  | Anonymise uploaded file names | Renames uploads; no per-file toggle, the default setting decides |
 | AutoDNDWhilePlaying | ⚠️ |  | Automatically updates your online status (online, idle, dnd) when launching games | Changes the synced status setting while Phoenix's presence has a detected game, puts it back after (as Vencord). Not checked live yet |
-| BadgeAPI | ⚠️ | ⭐ | API to add badges to users | Badges via the profile response; no non-CDN images, components or onClick |
+| BadgeAPI | ✅ | ⭐ | API to add badges to users | Badges via the profile response. Phoenix limits: it only loads badge images from Discord's CDN and draws badges itself, so no images from other hosts, `component` badges or `onClick` |
 | BetterFolders | ❌ |  | Shows server folders on dedicated sidebar and adds folder related improvements | Triage: needs a render hook for a folder sidebar |
-| BetterFormatting | ⚠️ | ⭐ | Extra text formats when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&& and more | Not in Vencord; BetterFormattingRedux port, no formatting toolbar |
+| BetterFormatting | ✅ | ⭐ | Extra text formats when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&& and more | Not in Vencord; BetterFormattingRedux port, all ten formats. Phoenix limit: its message box is native, so there is no formatting toolbar |
 | BetterGifAltText | ❌ |  | Change GIF alt text from simply being 'GIF' to containing the gif tags / filename | Triage: DOM alt text, nothing like it on Phoenix |
 | BetterGifPicker | ❌ |  | Makes the gif picker open the favourite category by default | Triage: needs a GIF picker hook |
 | BetterRoleContext | ⚠️ | ⭐ | Adds options to copy role color / edit role / view role icon when right clicking roles in the user profile or in the member list | Copy Role Color, View Role Icon; no Edit Role; needs Developer Mode |
@@ -188,7 +188,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | SilentMessageToggle | ✅ | ⭐ | Adds a button to the chat bar to toggle sending a silent message. | Chat bar button, sends with SUPPRESS_NOTIFICATIONS |
 | SilentTyping | ✅ | ⭐ | Hide that you are typing | Typing blocked; chat bar button and /silenttype |
 | SortFriendRequests | ❌ |  | Sorts friend requests by date of receipt | Triage: Friends UI |
-| SpotifyControls | ⚠️ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel; volume slider is menu items |
+| SpotifyControls | ✅ | ⭐ | Adds a Spotify player above the account panel | Player above the account panel. Phoenix limit: its menus have no slider row, so the volume slider is Lower/Raise menu items |
 | SpotifyCrack | ⚠️ | ⭐ | Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling | No auto-pause; no premium spoof or keep-activity-on-idle |
 | SpotifyShareCommands | ✅ | ⭐ | Share your current Spotify track, album or artist via slash command (/track, /album, /artist) | /track, /album, /artist |
 | StartupTimings | 🚫 | ⭐ | Adds Startup Timings to the Settings menu | Electron/React timings |
@@ -218,7 +218,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ViewRaw | ✅ | ⭐ | Copy and view the raw content/data of any message, channel or guild | Modal from server, channel, user, role and message menus |
 | VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
-| VoiceMessages | ⚠️ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file; recording is stock Phoenix |
+| VoiceMessages | ✅ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
 | VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session; back to 200% after a restart |
 | WebContextMenus | 🚫 |  | Re-adds context menus missing in the web version of Discord: Links & Images (Copy/Open Link/Image), Text Area (Copy, Cut, Paste, SpellCheck) | Web only |
 | WebKeybinds | 🚫 |  | Re-adds keybinds missing in the web version of Discord. Only works fully on Vesktop/Legcord, not inside your browser | Web only |
@@ -275,7 +275,7 @@ What Cinder gives plugins, next to what Vencord's `src/api` has. Built-in plugin
 
 | Vencord API | Status | Cinder |
 |---|:-:|---|
-| Badges | ⚠️ | `@api/Badges`: CDN images only, no components or onClick |
+| Badges | ✅ | `@api/Badges`. Phoenix limits: images from Discord's CDN only, no components or onClick |
 | ChatButtons | ✅ | `@api/ChatButtons` |
 | Commands | 🧩 | `@api/Commands`, subcommands included; not listed in Phoenix's command picker |
 | ContextMenu | ✅ | `@api/ContextMenu`, `openContextMenu` |

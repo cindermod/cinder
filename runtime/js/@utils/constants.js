@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/constants.ts. Devs.<Name> works for any name, so ported plugins keep their
 // author lists; the id is unknown (0n) unless listed here.
 const known = {

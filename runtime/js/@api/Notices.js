@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/Notices.tsx. A notice is Discord's bar across the top of the window; on Phoenix
 // it is shown in Phoenix's own notice bar (core/notice.cpp): the message's text, the notice's
 // button (buttonText, runs callback) and Phoenix's Dismiss button as the close button. One notice
