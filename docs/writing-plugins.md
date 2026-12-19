@@ -108,6 +108,13 @@ the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and 
 `runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
 are what Vencord's plugin gives for the same input.
 
+`runtime/test/harness.mjs` has the shared parts (`bootCinder`, `bundlePlugin`, `fakeNative`; the
+test `new-plugin.mjs` writes uses them). Its fake native side throws when something calls a
+`__native` function `core/js.cpp` doesn't have, and an error logged (a plugin's start, stop or
+handler threw) fails the test unless the test expects it (`allowErrors`).
+`runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
+listeners, interceptors, intervals or keybinds behind, or logs an error.
+
 Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
 exit code is 1 if any test fails.
