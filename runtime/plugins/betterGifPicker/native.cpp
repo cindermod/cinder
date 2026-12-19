@@ -15,17 +15,23 @@
 // expression picker's GIF tab (0x301aa70). Only a picker new() left on the front page is changed:
 // one opened with a query (view 1) keeps it. "Back" and Escape still go to the front page. The
 // plugin is checked on each new(), so turning it on or off applies to the next picker.
+//
+// With no favourite GIFs the picker opens on an empty Favorites view, as the Favorites tile shows
+// it (the result handler marks the favourites as shown only when there are some); Back shows the
+// tiles. Vencord opens Favorites unconditionally too.
+//
+// The patcher also checked that new() returns the picker through its first argument (it keeps
+// rcx, copies the built struct, larger than the view, to it, and returns it in rax) and that the
+// tile handler's store is on the picker it hands load_favorites.
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
+#include "core/log.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
-
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 
 namespace {
 
