@@ -201,6 +201,8 @@ DESCRIPTIONS = {
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "masked_link_paste": "pasting a link over selected text",
+    "masked_link_trusted": "the trusted link domains check",
+    "masked_link_download_warning": "the suspicious download warning",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
