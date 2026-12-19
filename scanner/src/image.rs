@@ -125,7 +125,34 @@ impl Elf {
         Some(self.bytes(rva, 1).map_or(0, |b| b[0]))
     }
 
+    /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
+    pub fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> {
+        let end = rva + len;
+        let mut v: Vec<(u64, &[u8])> = self.loads.iter().filter_map(|l| {
+            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
+            (lo < hi).then(|| { let o = (lo - l.vaddr + l.off) as usize; (lo, &self.map[o..o + (hi - lo) as usize]) })
+        }).collect();
+        v.sort_by_key(|p| p.0);
+        v
+    }
+
     pub fn u64_at(&self, rva: u64) -> Option<u64> { self.bytes(rva, 8).map(|b| u64le(b, 0)) }
+
+    /// `len` bytes at `rva` as phxpatch's `bytes(img.data[rva:rva + len])`: zeros where no file
+    /// data backs the image (bss, gaps between segments), cut short at the end of the image.
+    pub fn read(&self, rva: u64, len: u64) -> std::borrow::Cow<'_, [u8]> {
+        if let Some(b) = self.bytes(rva, len) { return std::borrow::Cow::Borrowed(b); }
+        let end = (rva.saturating_add(len)).min(self.size_of_image);
+        let mut out = vec![0u8; end.saturating_sub(rva) as usize];
+        for l in &self.loads {
+            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
+            if lo < hi {
+                let o = (lo - l.vaddr + l.off) as usize;
+                out[(lo - rva) as usize..(hi - rva) as usize].copy_from_slice(&self.map[o..o + (hi - lo) as usize]);
+            }
+        }
+        std::borrow::Cow::Owned(out)
+    }
 
     pub fn text_bytes(&self) -> &[u8] { self.bytes(self.text.0, self.text.1).expect(".text in the file") }
     pub fn rodata_bytes(&self) -> &[u8] { self.bytes(self.rodata.0, self.rodata.1).expect(".rodata in the file") }
