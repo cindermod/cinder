@@ -1348,7 +1348,7 @@ arch_from_phoenix() {
 do_install() {
    banner "installer · $os"
    if [ -n "$win" ] && ! win_ok; then
-      gui_note "Cinder's installer needs zenity to show its windows ($(pkg_hint zenity))."
+      gui_note "Cinder's installer needs zenity to show its windows ($(pkg_hint dialog))."
       win=''
       die "--window needs zenity and a desktop session (Linux)"
    fi
@@ -1524,9 +1524,10 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   unbrotli_cmd >/dev/null || die "unpacking Discord's package needs brotli (or node, or on Linux python3): install it, e.g.
-    Debian/Ubuntu: sudo apt install brotli    Fedora: sudo dnf install brotli
-    Arch: sudo pacman -S brotli               macOS: brew install brotli"
+   if ! unbrotli_cmd >/dev/null; then
+      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
+      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
    fi
@@ -1597,13 +1598,52 @@ plain_plan() {
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
 
-# pkg_hint PACKAGE: how to install PACKAGE on this distribution, for a message.
+# ---- package hints: the same names as patcher/linux.py PKGS and INSTALL_CMD (this script is
+# standalone, so it carries its own copy; patcher/tests/test_pkg_hints.py checks they agree).
+pkg_mgr() {
+   if need apt-get; then echo apt
+   elif need pacman; then echo pacman
+   elif need dnf; then echo dnf
+   elif need zypper; then echo zypper; fi
+}
+
+# pkg_names PM FEATURE...: the packages for these features (none where the base system has it:
+# python's venv module comes with python3 except on Debian/Ubuntu).
+pkg_names() {
+   pn_pm=$1 pn_out=
+   shift
+   for pn_f in "$@"; do
+      case $pn_pm:$pn_f in
+         apt:python | dnf:python | zypper:python) pn_p=python3 ;;
+         pacman:python) pn_p=python ;;
+         apt:venv) pn_p=python3-venv ;;
+         *:tar) pn_p=tar ;;
+         *:dialog) pn_p=zenity ;;
+         *:brotli) pn_p=brotli ;;
+         *) pn_p= ;;
+      esac
+      [ -n "$pn_p" ] && pn_out="$pn_out${pn_out:+ }$pn_p"
+   done
+   printf '%s' "$pn_out"
+}
+
+# pkg_cmd PM: the command a person runs; pkg_auto PM: the same without questions (run under sudo).
+pkg_cmd() {
+   case $1 in apt) echo "sudo apt install" ;; pacman) echo "sudo pacman -S --needed" ;;
+      dnf) echo "sudo dnf install" ;; zypper) echo "sudo zypper install" ;; esac
+}
+pkg_auto() {
+   case $1 in apt) echo "apt-get install -y" ;; pacman) echo "pacman -S --needed --noconfirm" ;;
+      dnf) echo "dnf install -y" ;; zypper) echo "zypper --non-interactive install" ;; esac
+}
+
+# pkg_hint FEATURE...: how to install them on this distribution, for a message.
 pkg_hint() {
-   if need apt-get; then printf 'sudo apt install %s' "$1"
-   elif need pacman; then printf 'sudo pacman -S %s' "$1"
-   elif need dnf; then printf 'sudo dnf install %s' "$1"
-   elif need zypper; then printf 'sudo zypper install %s' "$1"
-   else printf "install %s with your distribution's package manager" "$1"; fi
+   ph_pm=$(pkg_mgr)
+   ph_p=
+   [ -n "$ph_pm" ] && ph_p=$(pkg_names "$ph_pm" "$@")
+   if [ -n "$ph_p" ]; then printf '%s %s' "$(pkg_cmd "$ph_pm")" "$ph_p"
+   else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
 # Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv). With a terminal the
@@ -1612,12 +1652,7 @@ pkg_hint() {
 linux_preflight() {
    pf_missing
    [ -z "$miss" ] && return 0
-   if need apt-get; then h="sudo apt install python3 python3-venv" pf_cmd="apt-get install -y python3 python3-venv"
-   elif need pacman; then h="sudo pacman -S --needed python" pf_cmd="pacman -S --needed --noconfirm python"
-   elif need dnf; then h="sudo dnf install python3" pf_cmd="dnf install -y python3"
-   elif need zypper; then h="sudo zypper install python3" pf_cmd="zypper --non-interactive install python3"
-   else h="your distribution's package manager" pf_cmd=; fi
-   case $miss in *tar*) pf_cmd=${pf_cmd:+$pf_cmd tar} h="$h tar" ;; esac
+   preflight_cmds
    [ -n "$dry_run" ] && { warn "missing:$miss (install with: $h); a real run would offer to install it"; return 0; }
    # With a terminal: show the command and ask (--yes accepts); sudo asks for the password there.
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
@@ -1636,6 +1671,21 @@ linux_preflight() {
    fi
    die "Cinder needs:$miss. Install it with: $h
   then run this installer again."
+}
+
+# preflight_cmds: h (what a person runs) and pf_cmd (what sudo runs; empty without a known package
+# manager) for what pf_missing found missing.
+preflight_cmds() {
+   pf_f="python venv"
+   case $miss in *tar*) pf_f="$pf_f tar" ;; esac
+   pf_pm=$(pkg_mgr)
+   if [ -n "$pf_pm" ]; then
+      # shellcheck disable=SC2086  # feature names, one word each
+      pf_p=$(pkg_names "$pf_pm" $pf_f)
+      h="$(pkg_cmd "$pf_pm") $pf_p" pf_cmd="$(pkg_auto "$pf_pm") $pf_p"
+   else
+      h="your distribution's package manager" pf_cmd=
+   fi
 }
 
 pf_missing() {
