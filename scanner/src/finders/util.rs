@@ -165,6 +165,7 @@ impl<'a> Scan<'a> {
                 let i = r.start + i;
                 let site = t0 + i as i64;
                 let to = site + 5 + i32::from_le_bytes(b[i + 1..i + 5].try_into().unwrap()) as i64;
+                // site fits: .text lies in the image, which open() keeps under 4 GiB
                 if (lo..hi).contains(&to) { v.push((to, site as u32)); }
             }
             v
@@ -410,6 +411,15 @@ pub fn parse_int(s: &str) -> Option<i64> {
     Some(if neg { -v } else { v })
 }
 
+/// `n.to_bytes(4, "little")`, for a size or offset put into a byte pattern. Python raises
+/// OverflowError for one outside 0..2^32; a miss here, never a wrapped value.
+pub fn le32(n: i64, what: &str) -> R<[u8; 4]> {
+    match u32::try_from(n) {
+        Ok(v) => Ok(v.to_le_bytes()),
+        Err(_) => miss!("{what}: {} does not fit in 4 bytes", if n < 0 { format!("-{:#x}", n.unsigned_abs()) } else { format!("{n:#x}") }),
+    }
+}
+
 /// Python's `hex(n)` for a non-negative number ("0x1f").
 pub fn hex(n: u64) -> String { format!("{n:#x}") }
 
@@ -463,6 +473,15 @@ mod tests {
 
     /// par_map on real threads, at the item counts where a split once ran past the end (305 over
     /// 19 threads, 1025 over 64) and around them; image::tests checks every split.
+    /// Sizes and offsets put into byte patterns: 4 bytes, little-endian, or a miss.
+    #[test]
+    fn le32_refuses_what_does_not_fit() {
+        assert_eq!(le32(0x1234, "x"), Ok([0x34, 0x12, 0, 0]));
+        assert_eq!(le32(u32::MAX as i64, "x"), Ok([0xff; 4]));
+        assert_eq!(le32(1 << 32, "size"), Err(Miss::Error("size: 0x100000000 does not fit in 4 bytes".into())));
+        assert_eq!(le32(-8, "size - 8"), Err(Miss::Error("size - 8: -0x8 does not fit in 4 bytes".into())));
+    }
+
     #[test]
     fn par_map_is_the_sequential_map() {
         let f = |x: &u64| x * x + 1;
