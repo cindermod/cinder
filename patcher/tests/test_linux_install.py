@@ -100,6 +100,24 @@ def test_launcher_keeps_odd_paths_as_they_are():
         assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
 
 
+def test_undo_keeps_what_it_could_not_undo():
+    """installer-undo keeps the lines that failed (and uninstall keeps the backups they name);
+    the ones that worked are gone from it."""
+    with temp_home() as h:
+        cmd = write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+        backup = write(os.path.join(h.root, "backup", "bin", "discord"), "#!/bin/sh\n# the user's own\n", 0o755)
+        blocked = write(os.path.join(h.home, "not-a-folder"), "")   # the restore's target folder is a file
+        failing = f"restore\t{backup}\t{blocked}/discord"
+        write(os.path.join(h.root, "installer-undo"), f"remove\t{cmd}\tcinder-install\n{failing}\n")
+        linux.uninstall(h.root, purge=False, force=True)
+        assert not os.path.exists(cmd)
+        assert open(os.path.join(h.root, "installer-undo")).read() == failing + "\n"
+        assert os.path.isfile(backup)
+        write(os.path.join(h.root, "settings.json"), "{}")
+        linux.uninstall(h.root, purge=True, force=True)
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"]
+        assert os.path.isfile(backup)
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

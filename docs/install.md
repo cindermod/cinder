@@ -155,7 +155,9 @@ Stock Discord files are never modified in either mode. Everything a mode changes
 mode switch, each item only while it still points at Cinder (if Discord rewrote it, Discord's version
 stays). On Linux a switch undoes the old mode's extras only after `linux.py --install` succeeded, and
 every install passes the mode's desktop id (`com.discord.libdiscord` or `none`), so a switch that
-failed halfway is put right by running the installer again. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+failed halfway is put right by running the installer again. A line of `installer-undo` that cannot be
+undone (an error, not "Discord rewrote it") stays in the file, and its backup stays in `backup/`, also
+with `--purge`; the lines that worked are removed. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no

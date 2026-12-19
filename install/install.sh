@@ -1656,17 +1656,27 @@ add_undo() {
    grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null || printf '%s\n' "$1" >>"$state_dir/installer-undo"
 }
 
-# Same rules as linux.py's undo_installer_extras, last line first.
+# Same rules as linux.py's undo_installer_extras, last line first. A line that fails stays in the
+# list (its backup with it: linux.py --uninstall keeps backup/ then); the rest go.
 undo_extras() {
    undo=$state_dir/installer-undo
    [ -f "$undo" ] || return 0
+   left=$work/undo.left
+   : >"$left"
    sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
+      ue_rc=0
       case $what in
-         remove) if [ -f "$a" ] && grep -q "$b" "$a" 2>/dev/null; then act rm -f "$a"; fi ;;
-         restore) if [ -e "$a" ] && [ ! -e "$b" ]; then act mkdir -p "$(dirname "$b")"; act mv "$a" "$b"; fi ;;
+         remove) if [ -f "$a" ] && grep -q "$b" "$a" 2>/dev/null; then act rm -f "$a" || ue_rc=1; fi ;;
+         restore) if [ -e "$a" ] && [ ! -e "$b" ]; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
       esac
+      [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
    done
-   act rm -f "$undo"
+   if [ -s "$left" ]; then
+      echo "could not put back everything the installer changed; what is left stays in $undo"
+      if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo"; fi
+   else
+      act rm -f "$undo"
+   fi
 }
 
 mac_unpack() {
@@ -1832,7 +1842,8 @@ remove_owned_phoenix() {
 }
 
 remove_installer_files() {
-   for f in install.sh install.conf paused installer-undo install.log progress-detail.txt; do
+   # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras)
+   for f in install.sh install.conf paused install.log progress-detail.txt; do
       [ -e "$state_dir/$f" ] && act rm -f "$state_dir/$f"
    done
    return 0
