@@ -156,7 +156,7 @@ const many = msg("400000000000000011", GEN, [21, 22, 22, 23, 24, 25, 26, 27].map
 check("at most 5 cards, each message once", ["n21", "n22", "n23", "n24", "n25", "n26"].map(t => view(many).text.includes(t)), [true, true, true, true, true, false]);
 
 check("forwarded-message previews get no card", Plugin.renderMessageAccessory({ message: linking, isMessageSnapshot: true }), null);
-check("timestamps shown as dates", plainText("<t:0:R>") === new Date(0).toLocaleString(), true);
+check("timestamps as Discord shows them (relative)", /^\d+ years ago$/.test(plainText("<t:0:R>")), true);
 requests.length = 0;
 messageCache.clear();
 view(gone); await settle();
