@@ -42,6 +42,14 @@ sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking 
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
   the entry goes back to installing it.
 
+`cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
+`<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
+same things as the script, including the Phoenix the script downloaded (asked; the default is to
+remove it). `linux.py`'s own uninstall deletes `install.conf`, the only record of that Phoenix. A
+checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which names a downloaded
+Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
+itself, so the handoff does not loop.
+
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
 under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
 refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither

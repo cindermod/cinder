@@ -3,7 +3,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
-import contextlib, json, os, subprocess, sys, tempfile, types
+import contextlib, io, json, os, subprocess, sys, tempfile, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -117,6 +117,48 @@ def test_undo_keeps_what_it_could_not_undo():
         linux.uninstall(h.root, purge=True, force=True)
         assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"]
         assert os.path.isfile(backup)
+
+def run_main(*argv):
+    """linux.main() with these arguments; an exec is caught and returned as ("exec", file, args, env)."""
+    saved_argv, saved_exec = sys.argv, os.execvpe
+    def fake_exec(file, args, env):
+        raise StopIteration(("exec", file, args, env))
+    sys.argv, os.execvpe = ["linux.py", *argv], fake_exec
+    try:
+        return linux.main()
+    except StopIteration as e:
+        return e.value
+    finally:
+        sys.argv, os.execvpe = saved_argv, saved_exec
+
+
+def test_uninstall_hands_off_to_the_one_line_installer():
+    """`cinder --uninstall` of a script install is install.sh --uninstall: it alone knows the Phoenix
+    it downloaded (install.conf), which linux.py's own uninstall would leave behind with no record."""
+    with temp_home() as h:
+        one_line = write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        conf = write(os.path.join(h.root, "install.conf"), "version=0.9.0\n")
+        r = run_main("--uninstall")
+        assert r[0] == "exec" and r[2] == ["sh", one_line, "--uninstall"], r
+        assert r[3]["CINDER_INSTALLER"] == "1" and r[3]["CINDER_DATA_DIR"] == h.root
+        assert run_main("--purge")[2] == ["sh", one_line, "--uninstall", "--purge"]
+        assert os.path.isfile(conf)
+        # install.sh's own call (CINDER_INSTALLER set) does the work here, so it never comes back
+        os.environ["CINDER_INSTALLER"] = "1"
+        assert run_main("--uninstall", "--force") == 0
+        assert not os.path.exists(conf)
+
+
+def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
+    with temp_home() as h:
+        px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+        write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
+        write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
+        linux.save_conf(h.root, {"source": "/src/cinder"})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            assert run_main("--uninstall") == 0
+        assert px in err.getvalue() and os.path.isdir(px)
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
