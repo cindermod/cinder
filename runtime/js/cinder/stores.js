@@ -609,7 +609,14 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
-C.paneChannel = id => { paneKnown = true; if (id !== selectedChannelId) { C.setSelected(id); C.uiSchedule?.(); } };
+// A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel.
+C.paneChannel = id => {
+    paneKnown = true;
+    if (id === selectedChannelId) return;
+    C.setSelected(id);
+    C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
+    C.uiSchedule?.();
+};
 // Once the pane has said which channel is open, traffic no longer moves the selection, but it can
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
 // isn't known yet.

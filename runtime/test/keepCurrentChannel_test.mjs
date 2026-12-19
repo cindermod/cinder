@@ -1,0 +1,109 @@
+// Node test: KeepCurrentChannel through the real cinder.js, with the native side faked. Run:
+// node runtime/test/keepCurrentChannel_test.mjs, or all tests: node runtime/test/run_all.mjs
+// (needs npm install in runtime/tools).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+
+// The plugin bundled with Cinder's own js/ modules ("@webpack/common", "@api/...", ...), after the
+// modules Cinder loads at startup (core/js.cpp's boot list): they wire up plugin fields such as
+// onBeforeMessageSend.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-keepCurrentChannel-"));
+const entry = path.join(tmp, "entry.js");
+fs.writeFileSync(entry, [
+    ...["cinder/collate", "cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"].map(m => `import "${m}";`),
+    `export * as DataStore from "@api/DataStore";`,
+    `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/keepCurrentChannel/index.ts"))};`,
+].join("\n"));
+const alias = { cinder: path.join(R, "js/cinder") };
+for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
+const bundle = path.join(tmp, "bundle.mjs");
+await build({
+    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
+    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
+});
+
+// The native side: settings in a Map, a saved channel in the DataStore file, and the links
+// __native.navigate was asked to open.
+const stored = new Map();
+const navigated = [];
+globalThis.__native = new Proxy({
+    now: () => 1000, pluginEnabled: () => true, log: () => { },
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    dataLoad: () => JSON.stringify({ VencordStore: { KeepCurrentChannel_previousData: { guildId: null, channelId: "200" } } }),
+    navigate: path => { navigated.push(path); return true; },
+}, { get: (t, k) => k in t ? t[k] : () => undefined });
+const nodeTimeout = setTimeout;   // cinder.js puts its own timers in its place
+new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
+const C = globalThis.__cinder;
+const { Plugin, DataStore } = await import(pathToFileURL(bundle).href);
+C.sync();   // starts enabled plugins
+const settle = () => new Promise(r => nodeTimeout(r, 0));
+const saved = async () => (await DataStore.get("KeepCurrentChannel_previousData")) ?? null;
+await settle();
+
+let n = 0, bad = 0;
+const check = (name, got, want) => {
+    n++;
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (!ok) bad++;
+    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
+};
+
+const READY = () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+    user: { id: "1", username: "me" },
+    guilds: [{ id: "100", owner_id: "1", roles: [{ id: "100", permissions: "3072" }], channels: [{ id: "200", type: 0 }, { id: "201", type: 0 }] }],
+    private_channels: [{ id: "500", type: 1, recipient_ids: ["8"] }],
+} }));
+
+check("store key as Vencord's", (await DataStore.keys()).includes("KeepCurrentChannel_previousData"), true);
+
+// Started before READY with channel 200 saved (its server not saved). Phoenix opens its own last
+// channel first: that is not saved over 200.
+check("before READY: nothing opened yet", navigated, []);
+C.paneChannel("500");
+await settle();
+check("Phoenix's own channel before the restore: not saved", await saved(), { guildId: null, channelId: "200" });
+READY();
+await settle();
+check("once the channel is known: opened, in its server", navigated, ["/channels/100/200"]);
+
+C.paneChannel("200");
+await settle();
+check("channel changes are saved again", await saved(), { guildId: "100", channelId: "200" });
+C.paneChannel("500");
+await settle();
+check("a DM is saved without a server", await saved(), { guildId: null, channelId: "500" });
+
+// Restarted with the saved channel already open: nothing to do.
+Plugin.stop();
+await Plugin.start();
+await settle();
+check("saved channel already open: not opened again", navigated.length, 1);
+
+// Restarted with a channel you can't see any more: nothing opened, and saving goes on.
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "999" });
+Plugin.stop();
+await Plugin.start();
+await settle();
+READY();
+await settle();
+check("saved channel gone: nothing opened", navigated.length, 1);
+C.paneChannel("201");
+await settle();
+check("and the next channel is saved", await saved(), { guildId: "100", channelId: "201" });
+
+// Restarted after READY: the saved channel is known, so it opens at once.
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "200" });
+Plugin.stop();
+await Plugin.start();
+await settle();
+check("after READY: opened at start", navigated.at(-1), "/channels/100/200");
+
+process.stdout.write(`\n${n - bad}/${n} passed\n`);
+fs.rmSync(tmp, { recursive: true, force: true });
+process.exit(bad ? 1 : 0);
