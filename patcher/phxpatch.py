@@ -4120,18 +4120,57 @@ def sym_hover_bar_render(img):
 _GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
 
 
-def _gif_task_callers(img, closure):
-    """The functions that start one of GifPicker's tasks. Each task's future is named by its
-    closure's type name ("GifPicker::load_favorites::{{closure}}"); the one function referring to
-    that name is called once, by the task's spawner, and the spawner's callers are the methods."""
-    names = img.strings(_GIF_PICKER + closure + "::{{closure}}")
-    refs = {img.func_of(r)[0] for s in names for r in img.refs(s)}
+def _task_callers(img, name, what):
+    """The functions that start a task whose future is named by the closure type name `name`
+    ("...::load_favorites::{{closure}}"): the one function referring to that name is called once,
+    by the task's spawner, and the spawner's callers are the methods."""
+    refs = {img.func_of(r)[0] for s in img.strings(name) for r in img.refs(s)}
     if len(refs) != 1:
-        raise PatchError(f"gif picker: {len(refs)} functions name the {closure} task")
+        raise PatchError(f"{what}: {len(refs)} functions name the task")
     spawners = {img.func_of(c)[0] for c in _call_sites(img, refs.pop())}
     if len(spawners) != 1:
-        raise PatchError(f"gif picker: {len(spawners)} spawners of the {closure} task")
+        raise PatchError(f"{what}: {len(spawners)} spawners of the task")
     return [(c, img.func_of(c)[0]) for c in _call_sites(img, spawners.pop())]
+
+
+def _gif_task_callers(img, closure):
+    """The functions that start one of GifPicker's tasks ("GifPicker::load_favorites::{{closure}}")."""
+    return _task_callers(img, _GIF_PICKER + closure + "::{{closure}}", f"gif picker {closure}")
+
+
+def _rbp_frame(img, fn, what):
+    """(start, end, entry) of a function with an rbp frame (`push`es, `sub rsp, N` or `mov eax, N;
+    call __chkstk; sub rsp, rax`, then `lea rbp, [rsp + K]`): [rbp + entry] is its return address,
+    so stack argument n (from 5) is at [rbp + entry + 8 * n]."""
+    b, e = img.func_of(fn)
+    head = img.disasm(b, min(e, b + 0x60))
+    pushes = 0
+    for x in head:
+        if x.mnemonic != "push":
+            break
+        pushes += 1
+    frame = None
+    for k, x in enumerate(head):
+        if x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+            frame = int(x.op_str.split(", ")[1], 16)
+        elif x.mnemonic == "sub" and x.op_str == "rsp, rax" and k >= 2 and head[k - 2].op_str.startswith("eax, 0x"):
+            frame = int(head[k - 2].op_str.split(", ")[1], 16)
+        elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x"):
+            if frame is None:
+                break
+            return b, e, frame + 8 * pushes - int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+    raise Refused(f"{what}: no rbp frame")
+
+
+def _reads_stack_arg(img, b, e, entry, n):
+    """The first instruction in [b, e) reading stack argument n or a later one, or None."""
+    import re
+    disp = re.compile(r"\[rbp \+ (0x[0-9a-f]+)\]")
+    for y in img.disasm(b, e):
+        m = disp.search(y.op_str)
+        if m and int(m.group(1), 16) >= entry + 8 * n:
+            return y
+    return None
 
 
 def _gif_picker(img):
@@ -4165,33 +4204,10 @@ def _gif_picker(img):
     try:
         if not any(img.func_of(c)[0] == new for c in sites):
             raise Refused("gif_picker_new does not load the favourites")
-        b, e = img.func_of(new)
-        head = img.disasm(b, min(e, b + 0x60))
-        pushes = 0
-        for x in head:
-            if x.mnemonic != "push":
-                break
-            pushes += 1
-        frame = None
-        for k, x in enumerate(head):
-            if x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
-                frame = int(x.op_str.split(", ")[1], 16)
-            elif x.mnemonic == "sub" and x.op_str == "rsp, rax" and k >= 2 and head[k - 2].op_str.startswith("eax, 0x"):
-                frame = int(head[k - 2].op_str.split(", ")[1], 16)
-            elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x"):
-                if frame is None:
-                    break
-                arg6 = 0x30 + frame + 8 * pushes - int(x.op_str.split("+ ")[1].rstrip("]"), 16)
-                disp = re.compile(r"\[rbp \+ (0x[0-9a-f]+)\]")
-                for y in img.disasm(b, e):
-                    m = disp.search(y.op_str)
-                    if m and int(m.group(1), 16) >= arg6:
-                        raise Refused(f"gif_picker_new reads a 6th argument at {y.address:#x}")
-                break
-        else:
-            raise Refused("gif_picker_new: no rbp frame")
-        if frame is None:
-            raise Refused("gif_picker_new: no rbp frame")
+        b, e, entry = _rbp_frame(img, new, "gif_picker_new")
+        y = _reads_stack_arg(img, b, e, entry, 6)
+        if y is not None:
+            raise Refused(f"gif_picker_new reads a 6th argument at {y.address:#x}")
 
         store = re.compile(r"byte ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], 4")
         found = []
@@ -4418,6 +4434,137 @@ def _returns_struct(img, fn, size):
             raise Refused(f"gif_picker_new does not copy the picker out at {ins[k].address:#x}")
         if sizes[0] < size:
             raise Refused(f"gif_picker_new copies {sizes[0]:#x} bytes, less than the view at {size - 2:#x}")
+
+
+_PANE_PICKERS = ("<discord_desktop_chat::chat::pane::ChatPaneView as "
+                 "discord_desktop_chat::chat::pane_pickers::PanePickers>::")
+
+
+def _gif_paste(img):
+    """GifPaste: the chat pane's handler for a GIF picked in the GIF picker.
+
+    - chat_send_gif_link (it sends the GIF's link as a message) is the one caller of its task's
+      spawner (`PanePickers>::chat_send_gif_link::{{closure}}`), and the handler is its one caller.
+    - handler(self, url, _, _, insert: bool, window, cx) loads `insert` (stack argument 5) and
+      `test`s it: 0 jumps to the block that calls chat_send_gif_link; otherwise it updates the
+      composer's RichTextState with a closure that inserts a space (if the text doesn't end in one)
+      and the link, then focuses the composer, and sends nothing. pick_gif passes Shift
+      (bit 16 of the click's modifiers) as `insert`. Both paths first run the same common code.
+    - Before the `test`, the common code may hand `insert` on once more: when the picker state it
+      takes from self+0xa38 holds a callback, the handler calls it with (url, insert, window, cx)
+      (`mov r9d, <flag>; call [rip + guard dispatch]`) and returns without sending or inserting.
+      That one forward is accepted; any other use of the flag before the `test` is refused.
+    - The handler reads no stack argument after the 7th.
+
+    2.0.101989: handler 0x615c592 (insert at [rbp + 0x740]); 2.0.101321: 0x6e14c0e."""
+    cache = img.__dict__.setdefault("_gif_paste_cache", {})
+    if "handler" in cache:
+        return cache["handler"]
+    import re
+    sends = {f for _, f in _task_callers(img, _PANE_PICKERS + "chat_send_gif_link::{{closure}}",
+                                        "gif paste chat_send_gif_link")}
+    if len(sends) != 1:
+        raise PatchError(f"gif paste: {len(sends)} callers of the chat_send_gif_link spawner")
+    send = sends.pop()
+    calls = [(c, img.func_of(c)[0]) for c in _call_sites(img, send)]
+    if len(calls) != 1:
+        raise PatchError(f"gif paste: {len(calls)} calls of chat_send_gif_link")
+    site, handler = calls[0]
+    try:
+        b, e, entry = _rbp_frame(img, handler, "gif paste handler")
+        y = _reads_stack_arg(img, b, e, entry, 8)
+        if y is not None:
+            raise Refused(f"gif paste handler reads an 8th argument at {y.address:#x}")
+        ins = img.disasm(b, e)
+        at = {x.address: k for k, x in enumerate(ins)}
+        arg5 = re.compile(rf"(\w+), byte ptr \[rbp \+ {entry + 0x28:#x}\]")
+        loads = [x for x in ins if x.mnemonic in ("mov", "movzx") and arg5.fullmatch(x.op_str)]
+        if len(loads) != 1:
+            raise Refused(f"gif paste handler: {len(loads)} loads of the insert flag")
+        reg = arg5.fullmatch(loads[0].op_str).group(1)
+        tests = [k for k, x in enumerate(ins) if x.mnemonic == "test" and x.op_str == f"{reg}, {reg}"
+                 and x.address > loads[0].address]
+        if len(tests) != 1 or ins[tests[0] + 1].mnemonic != "je":
+            raise Refused("gif paste handler: the insert flag is not tested once")
+        # Between the load and the test the flag is only handed to the picker callback, once.
+        fam = _reg_family(reg)
+        uses = [j for j in range(at[loads[0].address] + 1, tests[0])
+                if fam & set(re.findall(r"\b\w+\b", ins[j].op_str))]
+        fwd = [j for j in uses if ins[j].mnemonic == "mov" and ins[j].op_str.startswith("r9d, ")
+               and ins[j].op_str.split(", ")[1] in fam and ins[j + 1].mnemonic == "call"
+               and ins[j + 1].op_str.startswith("qword ptr [rip")]
+        if len(uses) != len(fwd) or len(fwd) > 1:
+            other = next((ins[j] for j in uses if j not in fwd), ins[fwd[-1]] if fwd else None)
+            raise Refused(f"gif paste handler: the insert flag is used before its test at {other.address:#x}")
+        k = tests[0] + 1
+        target = int(ins[k].op_str, 16)
+        if target not in at or site not in at or not target <= site:
+            raise Refused("gif paste handler: chat_send_gif_link is not on the flag's 0 branch")
+        for x in ins[at[target]:at[site]]:
+            if x.mnemonic == "ret" or (x.mnemonic == "jmp" and x.op_str.startswith("0x")):
+                raise Refused(f"gif paste handler: the send branch leaves at {x.address:#x}")
+        ins_path = ins[k + 1:at[target]]   # the flag set: no send (the handler calls it once)
+        # The insert branch's closure: `lea rax, [rip + vtable]`, whose call_mut inserts the link.
+        inserts = sum(1 for x in ins_path if x.mnemonic == "lea" and rip_target(x)
+                      and _inserts_link(img, _closure_fn(img, rip_target(x))))
+        if inserts != 1:
+            raise Refused(f"gif paste handler: {inserts} link inserts on the insert branch")
+    except (ValueError, StopIteration, IndexError, KeyError) as ex:
+        raise Refused(f"gif paste: unexpected code ({ex!r})")
+    cache["handler"] = handler
+    return handler
+
+
+def _reg_family(reg):
+    """Every name of the general register `reg` is part of (r14b -> r14, r14d, r14w, r14b)."""
+    legacy = {"a": "rax eax ax al ah", "b": "rbx ebx bx bl bh", "c": "rcx ecx cx cl ch", "d": "rdx edx dx dl dh",
+              "si": "rsi esi si sil", "di": "rdi edi di dil", "bp": "rbp ebp bp bpl", "sp": "rsp esp sp spl"}
+    for names in legacy.values():
+        if reg in names.split():
+            return set(names.split())
+    import re
+    m = re.fullmatch(r"(r(?:[89]|1[0-5]))[bwd]?", reg)
+    if not m:
+        raise Refused(f"gif paste handler: the insert flag is in {reg}")
+    return {m.group(1)} | {m.group(1) + x for x in "bwd"}
+
+
+def _closure_fn(img, vtable):
+    """The call_mut of a Rust closure's vtable (drop, size, align, call_once, call_mut), or None
+    when `vtable` isn't one."""
+    import struct
+    try:
+        o = img.rva_to_off(vtable + 0x20)
+        fn = struct.unpack("<Q", bytes(img.data[o:o + 8]))[0] - img.base
+        return fn if img.func_of(fn)[0] == fn else None
+    except (PatchError, struct.error, TypeError, ValueError):
+        return None
+
+
+def _inserts_link(img, fn):
+    """GifPaste: the composer closure inserts text with one function, called first with " " of
+    length 1 (`lea rdx, [rip + " "]; mov r8d, 1` or `push 1; pop r8`) and again after (the link)."""
+    if fn is None:
+        return False
+    b, e = img.func_of(fn)
+    body = img.disasm(b, e)
+    for j, c in enumerate(body):
+        if c.mnemonic != "call" or not c.op_str.startswith("0x"):
+            continue
+        prev = body[max(0, j - 6):j]
+        one = (any(p.mnemonic == "mov" and p.op_str == "r8d, 1" for p in prev)
+               or any(p.mnemonic == "push" and p.op_str == "1" and q.mnemonic == "pop" and q.op_str == "r8"
+                      for p, q in zip(prev, prev[1:])))
+        space = [rip_target(p) for p in prev if p.mnemonic == "lea" and p.op_str.startswith("rdx, [rip")]
+        if not one or len(space) != 1:
+            continue
+        try:
+            so = img.rva_to_off(space[0])
+        except PatchError:
+            continue
+        if bytes(img.data[so:so + 1]) == b" " and any(d.mnemonic == "call" and d.op_str == c.op_str for d in body[j + 1:]):
+            return True
+    return False
 
 
 def _char_count_host_callers(img, path=None):
@@ -6249,6 +6396,7 @@ SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.e
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
+SYMBOLS.append(("gif_picker_chat_pick", _gif_paste, "discord.exe"))
 SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
