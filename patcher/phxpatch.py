@@ -8230,7 +8230,7 @@ def _anchor(img, name):
 
 # ---------------------------------------------------------------- runtime loader
 
-def add_entry_loader(data, dll):
+def add_entry_loader(data, dll, record=None):
     """Return new PE bytes that load `dll` from the app folder before the real entry.
 
     Discord.exe sets DependentLoadFlags = LOAD_LIBRARY_SEARCH_SYSTEM32, so a
@@ -8252,7 +8252,12 @@ def add_entry_loader(data, dll):
     in the app folder; every other import stays System32-only. If the DLL is
     missing, LoadLibraryExW fails and the app starts unmodded. The (already
     invalid) Authenticode certificate is stripped.
+
+    With a `record` list, also appends what was done, for build.json's edits and the patch maps
+    (docs/patch-maps.md): a strip_cert entry, byte edits (PE header fields, the new section header
+    and the entry's tail jmp; header offsets are their own RVAs) and an append_section entry.
     """
+    import hashlib
     import struct
     pe = pefile.PE(data=bytes(data), fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
@@ -8264,6 +8269,11 @@ def add_entry_loader(data, dll):
     out = bytearray(data)
     sec = oh.DATA_DIRECTORY[4]
     if sec.VirtualAddress:
+        if record is not None:
+            blob = bytes(data[sec.VirtualAddress:sec.VirtualAddress + sec.Size])
+            record.append({"kind": "strip_cert", "offset": hex(sec.VirtualAddress), "size": sec.Size,
+                           "file_size": len(data), "blob_sha256": hashlib.sha256(blob).hexdigest(),
+                           "why": "drop the Authenticode certificate (and anything after it)"})
         del out[sec.VirtualAddress:]
     last = pe.sections[-1]
     falign, salign = oh.FileAlignment, oh.SectionAlignment
@@ -8311,6 +8321,27 @@ def add_entry_loader(data, dll):
     struct.pack_into("<I", out, o + 56, up(va + len(body), salign))       # SizeOfImage
     struct.pack_into("<I", out, o + 64, 0)                                # CheckSum
     struct.pack_into("<II", out, o + 112 + 4 * 8, 0, 0)                   # security dir
+    if record is not None:
+        hdr = oh.SizeOfHeaders
+        i = 0
+        while i < hdr:                      # header changes as byte edits, runs at most 8 bytes apart
+            if out[i] == data[i]:
+                i += 1
+                continue
+            j = i
+            k = i + 1
+            while k < hdr and k - j <= 8:
+                if out[k] != data[k]:
+                    j = k
+                k += 1
+            record.append({"rva": hex(i), "old": bytes(data[i:j + 1]).hex(), "new": bytes(out[i:j + 1]).hex(),
+                           "why": "PE header: .vpload section, SizeOfImage, CheckSum, security dir"})
+            i = j + 1
+        record.append({"rva": hex(tail), "old": bytes(data[toff:toff + 5]).hex(), "new": bytes(out[toff:toff + 5]).hex(),
+                       "why": f"entry tail jmp -> .vpload stub {va:#x} (loads {dll})"})
+        record.append({"kind": "append_section", "name": ".vpload", "rva": hex(va), "offset": hex(raw_off),
+                       "raw_size": raw_size, "characteristics": "0x60000060", "body": body.hex(),
+                       "why": f"stub that loads {dll} from the app folder, then jumps to {entry:#x}"})
     return bytes(out)
 
 
