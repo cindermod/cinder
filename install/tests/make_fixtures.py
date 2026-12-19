@@ -142,10 +142,11 @@ def main(out):
     write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
     t = io.BytesIO()
     with tarfile.open(fileobj=t, mode="w:gz") as tf:
-        for name, data in (("libcinder.so", ELF_X64), ("patcher/linux.py", b"# fake linux.py\n"),
-                           ("VERSION", b"0.9.0+fake\n")):
+        for name, data in (("libcinder.so", ELF_X64), ("cinder-scan", ELF_X64),
+                           ("patcher/linux.py", b"# fake linux.py\n"), ("VERSION", b"0.9.0+fake\n")):
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            info.mode = 0o755
             tf.addfile(info, io.BytesIO(data))
     write(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), t.getvalue())
     z = io.BytesIO()

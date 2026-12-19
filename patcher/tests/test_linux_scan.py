@@ -11,6 +11,8 @@ PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
 
+linux.notify = lambda *a, **k: None   # no notify-send from the tests
+
 # Argv as linux.run_scanner passes it; finds a and b, misses c (an error) and d (absent).
 FAKE = r'''#!PYTHON
 import json, sys
