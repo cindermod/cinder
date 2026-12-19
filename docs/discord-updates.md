@@ -313,6 +313,11 @@ own check before they ship.
   ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
   player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
   menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+- gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
+  tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
+  whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).
+  Without it the native page logged "deferred not found, zIndex ignored" and hover tooltips stayed
+  off ("no layers").
 
 ## Discord's own updates
 

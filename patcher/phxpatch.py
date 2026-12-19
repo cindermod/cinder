@@ -1160,6 +1160,67 @@ def _div_children(img):
     return out
 
 
+def sym_ui_deferred_into_any(img):
+    """gpui's AnyElement::new::<Deferred>(out, deferred: {child AnyElement 0x20, priority usize}):
+    the arena into_any whose element vtable is Deferred's (0xaa7bc40 on 2.0.101652; its pattern
+    no longer fits on 2.0.101989). Anchor: Deferred's Element methods are the callers of the
+    functions with a gpui-pre/src/elements/deferred.rs panic Location; its vtable holds them (or
+    the one-jmp thunks to them) from slot 3 on, after drop, size and align; the into_any is the small
+    function that copies the 0x28-byte element (its last qword at +0x20), stores that vtable at
+    out+0x10, and calls the boxed fallback that stores it too."""
+    D = _location_funcs_any(img, _DESKTOP + "vendor/gpui-pre/src\\elements\\deferred.rs")
+    if not D:
+        raise PatchError("ui_deferred_into_any: no deferred.rs Locations")
+    methods = set()
+    for d in D:
+        for c in _call_sites(img, d):
+            try:
+                methods.add(img.func_of(c)[0])
+            except PatchError:
+                pass
+    entries = set(methods)
+    for m in methods:
+        entries |= {j for j in _jmp_sites(img, m) if img.data[img.rva_to_off(j) - 1] == 0xCC}   # thunks
+    want = np.array(sorted(img.base + e for e in entries), dtype=np.uint64)
+    starts = set()
+    for sec_rva, q in _qwords(img):
+        for i in np.nonzero(np.isin(q, want))[0]:
+            for k in range(3, 10):
+                if i >= k and int(q[i - k + 1]) <= 0x400 and int(q[i - k + 2]) in (8, 16):   # size, align
+                    starts.add(sec_rva + int(i - k) * 8)
+    hits = set()
+    for v in starts:
+        for site in img.refs(v):
+            try:
+                b, e = img.func_of(site)
+            except PatchError:
+                continue
+            if e - b > 0x300:
+                continue
+            ins = img.disasm(b, e)
+            k = next((n for n, x in enumerate(ins) if x.address == site), None)
+            if k is None or ins[k].mnemonic != "lea":
+                continue
+            reg = ins[k].op_str.split(",")[0]
+            stores = any(x.mnemonic == "mov" and x.op_str.endswith(f"+ 0x10], {reg}") for x in ins[k + 1:k + 3])
+            copies = any(x.mnemonic == "mov" and x.op_str.endswith("+ 0x20]") and x.op_str.startswith("r")
+                         for x in ins)
+            if stores and copies:
+                hits.add(b)
+    # Two store it: the arena path, and the one it falls back to off the arena (a boxed element,
+    # also used elsewhere). The arena path is the one that calls the other.
+    if len(hits) == 2:
+        a, b = sorted(hits)
+        calls = lambda f, g: any(x.mnemonic == "call" and x.op_str == hex(g) for x in img.disasm(*img.func_of(f)))
+        ab, ba = calls(a, b), calls(b, a)
+        if ab != ba:
+            hits = {a if ab else b}
+    if len(hits) != 1:
+        raise PatchError(f"ui_deferred_into_any: {len(hits)} into_any functions store Deferred's vtable: "
+                         f"{[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
 def sym_ui_div_into_any(img):
     """fn(out: *mut AnyElement, div: *mut Div) -> out: boxes a 0x88-byte Div. Of the into_any
     functions Div::child calls, the one that moves 0x88 bytes."""
@@ -5272,6 +5333,7 @@ NATIVE_FALLBACKS = {
     "click_hitbox_is_hovered": sym_click_hitbox_is_hovered,
     "paint_svg": sym_paint_svg,
     "ui_div_into_any": sym_ui_div_into_any,
+    "ui_deferred_into_any": sym_ui_deferred_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
     "ui_select_label": _either(lambda img: _select_setters(img)["label"], _key(_win_select, "label")),
     "ui_select_value": _either(lambda img: _select_setters(img)["value"], _key(_win_select, "value")),
