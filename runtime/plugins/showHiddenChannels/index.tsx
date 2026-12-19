@@ -1,0 +1,498 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
+ * Cinder port of Vencord's ShowHiddenChannels (Devs.BigDuck, Devs.AverageReactEnjoyer,
+ * Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini).
+ *
+ * Discord sends every channel of a guild, including the ones you cannot see. Vencord patches the
+ * client's permission checks; here each hidden channel gets a local overwrite letting you view it
+ * (Phoenix only, nothing is sent to Discord), so it shows in the channel list. Opening one shows
+ * no messages: Discord still refuses to send them.
+ *
+ * Turning the plugin (or a setting) on or off needs no restart: the hidden channels are handed to
+ * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches.
+ *
+ * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
+ * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
+ * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
+ * channel's context menu ("Hidden Channel Info", the only way for voice channels).
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
+import { Devs } from "@utils/constants";
+import { requestRedraw } from "@utils/misc";
+import { closeModal, openModal } from "@utils/modal";
+import definePlugin, { OptionType } from "@utils/types";
+import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
+
+// Vencord's values, so a Vencord settings import carries the choice over.
+const enum ChannelFilter { All, VoiceChannels, VoiceChannelsWithUsers }
+const enum ShowMode { LockIcon, HiddenIconWithMutedStyle }
+
+// Changing a setting hands the hidden channels to Phoenix again with it applied.
+const reapplyOnChange = () => { if (running) reapply(); };
+
+export const settings = definePluginSettings({
+    channelFilter: {
+        description: "Which hidden channels to show. Other hidden channels only show their name and topic if Discord didn't hide them, but in voice channels you can still see who's connected.",
+        type: OptionType.SELECT,
+        options: [
+            { label: "All hidden channels", value: ChannelFilter.All, default: true },
+            { label: "Only voice and stage channels", value: ChannelFilter.VoiceChannels },
+            { label: "Only voice and stage channels with users connected", value: ChannelFilter.VoiceChannelsWithUsers },
+        ],
+        onChange: reapplyOnChange,
+    },
+    showMode: {
+        description: "The mode used to display hidden channels (Cinder: a lock icon before the name, or an eye-slash icon after it; no muted colour).",
+        type: OptionType.SELECT,
+        options: [
+            { label: "Plain style with Lock Icon instead", value: ShowMode.LockIcon, default: true },
+            { label: "Muted style with hidden eye icon on the right", value: ShowMode.HiddenIconWithMutedStyle },
+        ],
+        // Phoenix keeps text rows until a channel changes: handed over again, they are drawn anew.
+        onChange: reapplyOnChange,
+    },
+    namePrefix: {
+        description: "Put in front of hidden channels' names. Empty: \"🔒 \" only where Cinder can't draw the icon (Linux, macOS, categories).",
+        type: OptionType.STRING,
+        default: "",
+        onChange: reapplyOnChange,
+    },
+});
+
+const VIEW_CHANNEL = 1n << 10n;
+const ADMINISTRATOR = 1n << 3n;
+const VOICE_TYPES = new Set([2, 13]);
+const THREAD_TYPES = new Set([10, 11, 12]);
+const CATEGORY = 4;
+const OBFUSCATED = 1 << 17, REQUIRE_TAG = 1 << 4, IS_SPOILER_CHANNEL = 1 << 21;
+const FALLBACK_PREFIX = "🔒 ";
+const BATCH = 50, BATCH_MS = 50;        // CHANNEL_UPDATEs handed to Phoenix per tick
+const SELECT_WINDOW_MS = 2000;          // a refused message fetch opens the lock screen this soon after a select
+
+const big = (v: any) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
+const now = () => globalThis.__native?.now?.() ?? Date.now();
+const clone = (o: any) => JSON.parse(JSON.stringify(o));
+
+function canView(channel: any, guild: { id: string; ownerId?: string; roles: Record<string, any>; }, me: string, myRoles: string[]) {
+    if (guild.ownerId === me) return true;
+    let perms = big(guild.roles[guild.id]?.permissions);
+    for (const r of myRoles) perms |= big(guild.roles[r]?.permissions);
+    if (perms & ADMINISTRATOR) return true;
+    const ows: any[] = channel.permission_overwrites ?? [];
+    const everyone = ows.find(o => o.id === guild.id);
+    if (everyone) perms = (perms & ~big(everyone.deny)) | big(everyone.allow);
+    let allow = 0n, deny = 0n;
+    for (const o of ows) if (o.type === 0 && o.id !== guild.id && myRoles.includes(o.id)) { allow |= big(o.allow); deny |= big(o.deny); }
+    perms = (perms & ~deny) | allow;
+    const mine = ows.find(o => o.type === 1 && o.id === me);
+    if (mine) perms = (perms & ~big(mine.deny)) | big(mine.allow);
+    return (perms & VIEW_CHANNEL) !== 0n;
+}
+
+function wanted(channel: any, hasUsers: (channelId: string) => boolean) {
+    switch (settings.store.channelFilter) {
+        case ChannelFilter.VoiceChannels: return VOICE_TYPES.has(channel.type);
+        case ChannelFilter.VoiceChannelsWithUsers: return VOICE_TYPES.has(channel.type) && hasUsers(channel.id);
+        default: return true;
+    }
+}
+
+// Whether the channel list draws plugin names (the lock icon) on this channel's row:
+// __native.channelListRows() bit 1 voice rows, bit 2 text rows; categories never.
+function iconRow(channel: any) {
+    const rows = globalThis.__native?.channelListRows?.() ?? 0;
+    if (channel.type === CATEGORY) return false;
+    return !!(rows & (VOICE_TYPES.has(channel.type) ? 1 : 2));
+}
+
+function prefixFor(channel: any) {
+    return settings.store.namePrefix || (iconRow(channel) ? "" : FALLBACK_PREFIX);
+}
+
+// Hidden channels Phoenix has been given with the overwrite (id -> the channel as Discord sent it).
+export const hidden = new Map<string, any>();
+let running = false;
+let idleAt = 0;   // when the CHANNEL_UPDATEs handed out last have all gone
+
+// Gives `channel` the overwrite (in place); true if it was hidden and wanted. Keeps the original.
+function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUsers: (id: string) => boolean) {
+    if (!channel?.id || THREAD_TYPES.has(channel.type)) return false;
+    if (channel.type === CATEGORY && settings.store.channelFilter !== ChannelFilter.All) return false;
+    if (canView(channel, guild, me, myRoles) || !wanted(channel, hasUsers)) {
+        hidden.delete(channel.id);   // visible now (or no longer wanted): Discord's own data stands
+        return false;
+    }
+    const original = clone(channel);
+    original.guild_id ??= guild.id;   // a GUILD_CREATE's channels carry none; a CHANNEL_UPDATE needs it
+    original.permission_overwrites ??= [];   // handed back, it must replace the overwrite in Cinder's stores too
+    const ows = channel.permission_overwrites ??= [];
+    const mine = ows.find((o: any) => o.type === 1 && o.id === me);
+    if (mine) {
+        mine.deny = String(big(mine.deny) & ~VIEW_CHANNEL);
+        mine.allow = String(big(mine.allow) | VIEW_CHANNEL);
+    } else {
+        ows.push({ id: me, type: 1, allow: String(VIEW_CHANNEL), deny: "0" });
+    }
+    const prefix = prefixFor(channel);
+    if (prefix && typeof channel.name === "string" && !channel.name.startsWith(prefix)) channel.name = prefix + channel.name;
+    hidden.set(channel.id, original);
+    return true;
+}
+
+function guildInfo(g: any) {
+    const list = g.roles ?? g.properties?.roles ?? [];
+    const roles = Array.isArray(list) ? Object.fromEntries(list.map((r: any) => [r.id, r])) : list;
+    return { id: g.id, ownerId: g.owner_id ?? g.properties?.owner_id, roles };
+}
+
+function revealGuild(g: any, me: string, myRoles: string[]) {
+    if (!g?.channels) return false;
+    const info = guildInfo(g);
+    const states: any[] = g.voice_states ?? [];
+    const hasUsers = (id: string) => states.some(v => v.channel_id === id);
+    let any = false;
+    for (const c of g.channels) any = reveal(c, info, me, myRoles, hasUsers) || any;
+    return any;
+}
+
+const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
+
+// A channel record from Cinder's ChannelStore as Discord sends it (no helpers, no Cinder fields).
+function rawChannel(ch: any) {
+    const out: any = {};
+    for (const [k, v] of Object.entries(ch)) if (typeof v !== "function" && k !== "guildId") out[k] = v;
+    return clone(out);
+}
+
+// CHANNEL_UPDATEs not handed to Phoenix yet. Every batch's timer is set when the batch is made:
+// after stop() only timers stop() itself sets still run, and they can set no further ones.
+type Batch = { frames: any[]; restore: boolean; sent: boolean; };
+let outbox: Batch[] = [];
+
+// Hands Phoenix CHANNEL_UPDATEs, BATCH per tick; the first batch right away.
+function send(frames: any[], restore: boolean) {
+    if (!frames.length) return;
+    console.info(`ShowHiddenChannels: ${restore ? "hiding" : "showing"} ${frames.length} hidden channel(s)`);
+    for (let i = 0; i < frames.length; i += BATCH) {
+        const b: Batch = { frames: frames.slice(i, i + BATCH), restore, sent: false };
+        const go = () => {
+            if (b.sent) return;
+            b.sent = true;
+            outbox = outbox.filter(x => x !== b);
+            for (const d of b.frames) FluxDispatcher.dispatch({ type: "CHANNEL_UPDATE", d });
+        };
+        outbox.push(b);
+        if (i === 0) go();
+        else setTimeout(go, (i / BATCH) * BATCH_MS);
+    }
+    idleAt = Math.max(idleAt, now() + Math.floor((frames.length - 1) / BATCH) * BATCH_MS);
+}
+
+// Every hidden channel Cinder's stores know, revealed (the plugin turned on after login).
+function revealAll() {
+    const me = UserStore.getCurrentUser()?.id;
+    if (!me || !running) return;
+    const frames: any[] = [];
+    for (const g of Object.values(GuildStore.getGuilds()) as any[]) {
+        const info = guildInfo(g);
+        const roles = rolesFromStore(g.id, me);
+        const states = VoiceStateStore.getVoiceStates(g.id);
+        const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
+        for (const ch of Object.values(ChannelStore.getMutableGuildChannelsForGuild(g.id)) as any[]) {
+            if (hidden.has(ch.id)) continue;
+            const d = rawChannel(ch);
+            d.guild_id ??= g.id;
+            if (reveal(d, info, me, roles, hasUsers)) frames.push(d);
+        }
+    }
+    send(frames, false);
+    requestRedraw();
+}
+
+// Every revealed channel handed back as Discord sent it. On stop() also the hand-backs still
+// waiting (their timers go with the stop): sent again from here. Reveals still waiting are dropped
+// (their channels are handed back anyway, which changes nothing).
+function restoreAll(stopping = false) {
+    const frames = stopping ? outbox.filter(b => b.restore && !b.sent).flatMap(b => b.frames) : [];
+    if (stopping) {
+        for (const b of outbox) b.sent = true;
+        outbox = [];
+    }
+    frames.push(...hidden.values());
+    hidden.clear();
+    send(frames, true);
+    requestRedraw();
+}
+
+// Settings changed: back to Discord's data, then revealed again once those updates have gone.
+function reapply() {
+    restoreAll();
+    const wait = Math.max(0, idleAt - now());
+    if (wait) setTimeout(revealAll, wait + BATCH_MS);
+    else revealAll();
+}
+
+// ---- the lock screen ------------------------------------------------------------------------------
+
+const TYPE_NAMES: Record<number, string> = { 0: "Text", 5: "Announcement", 15: "Forum", 16: "Media", 2: "Voice", 13: "Stage", 4: "Category" };
+const FORUM_LAYOUTS: Record<number, string> = { 0: "Not set", 1: "List", 2: "Gallery" };
+const SORT_ORDERS: Record<number, string> = { 0: "Latest activity", 1: "Creation date" };
+const VIDEO_QUALITY: Record<number, string> = { 1: "Auto", 2: "720p" };
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const isForumLike = (c: any) => c.type === 15 || c.type === 16;
+const isVocal = (c: any) => VOICE_TYPES.has(c.type);
+const hasFlag = (c: any, f: number) => ((c.flags ?? 0) & f) !== 0;
+// The channel as Discord sent it: without the overwrite and the name prefix.
+const original = (c: any) => hidden.get(c.id) ?? c;
+
+export function formatDuration(amount: number, unit: "seconds" | "minutes") {
+    let s = Math.round(unit === "minutes" ? amount * 60 : amount);
+    const parts: string[] = [];
+    for (const [name, size] of [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]] as const) {
+        const n = Math.floor(s / size);
+        s -= n * size;
+        if (n) parts.push(`${n} ${name}${n === 1 ? "" : "s"}`);
+    }
+    return parts.join(", ") || "0 seconds";
+}
+const slowmode = (seconds: number | undefined) => seconds ? formatDuration(seconds, "seconds") : "Off";
+
+function categoryName(c: any) {
+    if (c.parent_id == null) return "None";
+    const parent = ChannelStore.getChannel(c.parent_id);
+    if (!parent || hasFlag(parent, OBFUSCATED)) return "Hidden Category Name";
+    return original(parent).name ?? "Hidden Category Name";
+}
+
+function createdOn(id: string) {
+    const d = new Date(SnowflakeUtils.extractTimestamp(id));
+    return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+export function channelDetails(c: any): [string, string][] {
+    const out: [string, string][] = [["Category", categoryName(c)], ["Created", createdOn(c.id)]];
+    // Discord only guarantees the id, type, position and parent of obfuscated channels.
+    if (hasFlag(c, OBFUSCATED)) return out;
+    if (c.type !== 5) out.push([isForumLike(c) ? "Post slowmode" : "Slowmode", slowmode(c.rate_limit_per_user)]);
+    if (isForumLike(c)) out.push(["Slowmode in posts", slowmode(c.default_thread_rate_limit_per_user)]);
+    if (c.type === 0 || c.type === 5 || isForumLike(c)) {
+        // Discord falls back to 3 days when the channel doesn't set it
+        out.push([`Hides inactive ${isForumLike(c) ? "post" : "thread"}s after`, formatDuration(c.default_auto_archive_duration ?? 4320, "minutes")]);
+    }
+    if (c.type === 15) out.push(["Default layout", FORUM_LAYOUTS[c.default_forum_layout ?? 0] ?? "Not set"]);
+    if (isForumLike(c)) out.push(["Default sort order", SORT_ORDERS[c.default_sort_order ?? 0] ?? "Latest activity"]);
+    if (isVocal(c)) {
+        // Stage channels are capped at 64 kbps regardless of the stored bitrate
+        const bitrate = c.type === 13 ? Math.min(c.bitrate ?? 0, 64000) : c.bitrate ?? 0;
+        out.push(["Bitrate", `${Math.round(bitrate / 1000)} kbps`]);
+        out.push(["User limit", c.user_limit > 0 ? `${c.user_limit} users` : "Unlimited"]);
+        out.push(["Video quality", VIDEO_QUALITY[c.video_quality_mode ?? 1] ?? "Auto"]);
+        // Stage channels don't have a region setting, and null means automatic
+        if (c.type === 2 && c.rtc_region !== undefined) out.push(["Region", c.rtc_region ?? "Automatic"]);
+    }
+    return out;
+}
+
+function channelTags(c: any) {
+    const tags: string[] = [];
+    if (c.nsfw) tags.push("Age-restricted");
+    if (hasFlag(c, IS_SPOILER_CHANNEL)) tags.push("Spoiler");
+    if (hasFlag(c, REQUIRE_TAG)) tags.push("Posts require a tag");
+    return tags;
+}
+
+const sectionTitle = (text: string) => <div style={{ fontSize: 16, fontWeight: 600, color: "var(--header-primary)" }}>{text}</div>;
+
+function Header({ c }: { c: any; }) {
+    const typeName = (TYPE_NAMES[c.type] ?? "Unknown").toLowerCase();
+    const obfuscated = hasFlag(c, OBFUSCATED);
+    const tags = obfuscated ? [] : channelTags(c);
+    return (
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "8px 0" }}>
+            <PhoenixIcon name="Lock" size={48} color="#b5bac1" />
+            <div style={{ fontSize: 22, fontWeight: 700, color: "var(--header-primary)", textAlign: "center" }}>
+                {obfuscated ? `Hidden ${typeName} channel` : c.name}
+            </div>
+            {!obfuscated && c.topic && <div style={{ color: "var(--text-normal)", textAlign: "center" }}>{c.topic}</div>}
+            <div style={{ color: "var(--text-muted)", textAlign: "center" }}>
+                {obfuscated ? "You don't have access, so Discord hides its name and contents." : `You don't have access to this ${typeName} channel.`}
+            </div>
+            {tags.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
+                    {tags.map(t => <div style={{ fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 4, background: "#4e5058", color: "#ffffff" }}>{t}</div>)}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function ConnectedUsers({ c }: { c: any; }) {
+    const ids = Object.keys(VoiceStateStore.getVoiceStatesForChannel(c.id) ?? {});
+    const guildId = c.guild_id;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {sectionTitle(ids.length ? `Connected - ${ids.length}` : "Connected")}
+            {ids.length === 0
+                ? <div style={{ color: "var(--text-muted)" }}>Nobody is connected right now.</div>
+                : ids.map(id => {
+                    const user = UserStore.getUser(id);
+                    const name = GuildMemberStore.getNick(guildId, id) ?? user?.global_name ?? user?.globalName ?? user?.username ?? "Unknown user";
+                    return (
+                        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            {user?.getAvatarURL && <img src={user.getAvatarURL(guildId, 40)} style={{ width: 24, height: 24, borderRadius: "50%" }} />}
+                            <div style={{ fontWeight: 500, color: "var(--text-normal)" }}>{name}</div>
+                        </div>
+                    );
+                })}
+        </div>
+    );
+}
+
+function Details({ c }: { c: any; }) {
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {sectionTitle("Details")}
+            {channelDetails(c).map(([label, value]) => (
+                <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                    <div style={{ width: 200, fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>{label}</div>
+                    <div style={{ fontWeight: 500, color: "var(--text-normal)" }}>{value}</div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+let lockKey: string | undefined;
+
+export function openLockScreen(channelId: string) {
+    if (lockKey) closeModal(lockKey);
+    lockKey = openModal(props => {
+        // Drawn from the stores each time: who is connected stays current.
+        const c = original(ChannelStore.getChannel(channelId) ?? { id: channelId });
+        return (
+            <Modal {...props} title="Hidden Channel" size="medium">
+                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                    <Header c={c} />
+                    {isVocal(c) && <ConnectedUsers c={c} />}
+                    <Details c={c} />
+                </div>
+            </Modal>
+        );
+    }, { modalKey: `shc-lock-${channelId}`, onCloseCallback: () => { lockKey = undefined; } });
+}
+
+// The lock screen opens once per selection of a hidden channel.
+let selected = { id: null as string | null, at: 0, opened: false };
+
+export default definePlugin({
+    name: "ShowHiddenChannels",
+    description: "Shows hidden channels. Discord heavily limited this functionality.",
+    authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini],
+    tags: ["Servers", "Utility"],
+    settings,
+
+    start() {
+        // Cinder stored this choice as "all" / "voice" / "voiceWithUsers" before it used Vencord's values.
+        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[settings.store.channelFilter as any];
+        if (old !== undefined) settings.store.channelFilter = old;
+        running = true;
+        selected = { id: null, at: 0, opened: false };
+        // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
+        // before) must finish first.
+        const wait = Math.max(0, idleAt - now());
+        if (wait) setTimeout(revealAll, wait + BATCH_MS);
+        else revealAll();
+    },
+
+    stop() {
+        running = false;
+        if (lockKey) closeModal(lockKey);
+        restoreAll(true);
+    },
+
+    gateway: {
+        READY(d: any) {
+            const me = d?.user?.id;
+            if (!me) return;
+            hidden.clear();   // a new session: Phoenix gets all channels afresh
+            let any = false;
+            (d.guilds ?? []).forEach((g: any, i: number) => {
+                const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
+                any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
+            });
+            if (any) console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
+            return any ? d : undefined;
+        },
+        GUILD_CREATE(d: any) { return this.onGuild(d); },
+        INITIAL_GUILD(d: any) { return this.onGuild(d); },
+        CHANNEL_CREATE(d: any) { return this.onChannel(d); },
+        CHANNEL_UPDATE(d: any) { return this.onChannel(d); },
+        CHANNEL_DELETE(d: any) { hidden.delete(d?.id); },
+    },
+
+    onGuild(d: any) {
+        const me = UserStore.getCurrentUser()?.id;
+        if (!me) return;
+        const self = (d.members ?? []).find((m: any) => m.user?.id === me);
+        // The guild's channels come afresh: what was revealed before is replaced.
+        for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
+        const before = hidden.size;
+        if (!revealGuild(d, me, self?.roles ?? rolesFromStore(d.id, me))) return;
+        console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in ${d.id}`);
+        return d;
+    },
+
+    onChannel(d: any) {
+        const me = UserStore.getCurrentUser()?.id;
+        const g = d?.guild_id && GuildStore.getGuild(d.guild_id);
+        if (!me || !g) return;
+        const info = { id: g.id, ownerId: g.owner_id, roles: g.roles ?? {} };
+        const states = VoiceStateStore.getVoiceStates(g.id);
+        const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
+        return reveal(d, info, me, rolesFromStore(g.id, me), hasUsers) ? d : undefined;
+    },
+
+    channelListName(channel: any, name: string) {
+        if (!hidden.has(channel?.id)) return;
+        if (settings.store.showMode === ShowMode.HiddenIconWithMutedStyle) return [name, " ", <PhoenixIcon name="EyeSlash" />];
+        return [<PhoenixIcon name="Lock" />, " ", name];
+    },
+
+    flux: {
+        CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
+            const id = channelId ?? null;
+            if (id !== selected.id) selected = { id, at: now(), opened: false };
+            if (id && hidden.has(id) && !selected.opened) {
+                selected.opened = true;
+                openLockScreen(id);
+            }
+        },
+    },
+
+    httpResponse: {
+        // Discord refused the messages of the channel just opened (one the select above didn't know
+        // as hidden yet). A fetch long after the select (a background one) opens nothing.
+        "GET /channels/:id/messages"(_body: any, { path, status }: { path: string; status: number; }) {
+            if (status !== 403) return;
+            const id = /\/channels\/(\d+)\/messages(?:[?/]|$)/.exec(path)?.[1];
+            if (!id || id !== selected.id || selected.opened || !hidden.has(id) || now() - selected.at > SELECT_WINDOW_MS) return;
+            selected.opened = true;
+            openLockScreen(id);
+        },
+    },
+
+    contextMenus: {
+        "channel-context"(children: any[], { channel }: any) {
+            if (!channel?.id || !hidden.has(channel.id)) return;
+            children.push(<Menu.MenuItem id="vc-shc-info" label="Hidden Channel Info" icon="Lock" action={() => openLockScreen(channel.id)} />);
+        },
+    },
+});
