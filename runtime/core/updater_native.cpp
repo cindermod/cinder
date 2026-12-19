@@ -206,7 +206,7 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
         }
     }
     cfg["updates"] = mode;
-    if (!plat::write_file_atomic(p, cfg.dump(2))) return JS_FALSE;
+    if (!plat::write_file_atomic(p, cfg.dump(2, ' ', false, json::error_handler_t::replace))) return JS_FALSE;
     vp_log("updater ui: updates set to %s", mode.c_str());
     return JS_TRUE;
 } catch (const std::exception& e) {
@@ -223,9 +223,12 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     // would close and nothing would install the update or start Discord again.
     bool watcher = watcher_running();
     bool doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
-    if (!installed() || state != "staged" || !asked || !watcher || doomed) {
-        vp_log("updater ui: restart refused (state %s, request %s, watcher %s)", state.c_str(),
-               asked ? "in" : "missing", !watcher ? "not running" : doomed ? "in Discord's kill-on-close job" : "running");
+    // "off": the watcher drops a restart, so Discord would close and not come back.
+    bool off = mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off";
+    if (!installed() || state != "staged" || !asked || !watcher || doomed || off) {
+        vp_log("updater ui: restart refused (state %s, request %s, watcher %s%s)", state.c_str(),
+               asked ? "in" : "missing", !watcher ? "not running" : doomed ? "in Discord's kill-on-close job" : "running",
+               off ? ", updates off" : "");
         return JS_FALSE;
     }
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
