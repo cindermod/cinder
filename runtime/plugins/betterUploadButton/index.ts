@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's BetterUploadButton (Devs.fawn, Devs.Ven).
  *
  * What it does on Phoenix: a click on the composer's "+" opens the file picker, a right click

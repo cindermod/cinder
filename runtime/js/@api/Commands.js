@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's Commands API (src/api/Commands). Plugins list `commands` in definePlugin, or call
 // registerCommand(); each has a name, options and execute(args, ctx). On Phoenix the command picker
 // is not extensible, so a command runs when a message typed as "/name ..." is sent: Cinder parses

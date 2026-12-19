@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's MessageEvents API on Phoenix: pre-send / pre-edit listeners run on the REST request
 // that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
 // Listeners may change messageObj.content / tts and options.allowedMentions. Async listeners are

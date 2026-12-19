@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's webpack finders. Phoenix is not a web app, so there are no webpack modules: stores
 // resolve to Cinder's stores by name, everything else is a stand-in that logs what was asked for
 // and does nothing (calls return undefined, properties are further stand-ins).
