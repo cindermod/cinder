@@ -4627,6 +4627,100 @@ def _typing_dots_check_anim(img, anim):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
 
 
+def _asset_tables(img, name):
+    """The embedded asset bundles that hold `name`: [(descriptor, names)] for every sorted name
+    table with an entry {ptr, len, index} for it, and the descriptor {names, count, entries, count,
+    ...} that points at that table (all in .rdata)."""
+    import struct
+    sec = img.secs[".rdata"]
+    blob = img.__dict__.get("_rdata_blob")
+    if blob is None:
+        blob = img._rdata_blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    lo, size = sec.VirtualAddress, len(blob)
+
+    def q(rva, k=0):
+        o = rva - lo + 8 * k
+        return struct.unpack_from("<Q", blob, o)[0] if 0 <= o <= size - 8 else None
+
+    def text(p, n):   # a name the table points at, or None
+        r = p - img.base if p else -1
+        return blob[r - lo:r - lo + n] if lo <= r and r - lo + n <= size else None
+
+    def entry(rva):
+        p, n, i = q(rva), q(rva, 1), q(rva, 2)
+        if p is None or n is None or i is None or not 0 < n < 512 or i > 1 << 20:
+            return None
+        return text(p, n)
+
+    out = []
+    for at in img.strings(name):
+        pat = struct.pack("<QQ", img.base + at, len(name))
+        i = blob.find(pat)
+        while i >= 0:
+            if i % 8 == 0:
+                start = lo + i
+                while entry(start - 24) is not None:
+                    start -= 24
+                end = lo + i
+                while entry(end) is not None:
+                    end += 24
+                count = (end - start) // 24
+                names = [entry(r) for r in range(start, end, 24)]
+                if names == sorted(names):
+                    j = blob.find(struct.pack("<QQ", img.base + start, count))
+                    while j >= 0:
+                        if j % 8 == 0 and q(lo + j, 3) == count:
+                            out.append((lo + j, start))
+                        j = blob.find(struct.pack("<QQ", img.base + start, count), j + 1)
+            i = blob.find(pat, i + 1)
+    return out
+
+
+def sym_asset_embedded_get(img):
+    """Asset overrides (core/asset_overrides.cpp): the lookup of Phoenix's embedded asset bundles,
+    get(out, bundle, path, path_len) -> out (0x1268e03b on 2.0.101989, 0x11f397b3 on 2.0.101652,
+    0xfdeefea on 2.0.101321). Every bundle (lottie/, mana/, rive/, ...) is a sorted name table plus
+    zstd-compressed data; the lookup decompresses the file into a Vec<u8> {cap, ptr, len} in out, or
+    stores 0xfffffffffffffffe in out[0] when the bundle has no such path. Found from the bundle that
+    holds mana/status-online.svg: the call its descriptor is passed to in rdx."""
+    tables = _asset_tables(img, "mana/status-online.svg")
+    if not tables:
+        raise PatchError("asset_embedded_get: no bundle holds mana/status-online.svg")
+    hits = set()
+    for desc, _ in tables:
+        for r in img.refs(desc):
+            ins = img.disasm(r, r + 0x30)
+            if not ins or not ins[0].op_str.startswith("rdx, "):
+                continue
+            for i in ins[1:8]:
+                if i.mnemonic == "call":
+                    if i.op_str.startswith("0x"):
+                        hits.add(int(i.op_str, 16))
+                    break
+                if i.op_str.split(",")[0] in ("rdx", "edx"):
+                    break
+    good = []
+    for t in hits:
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue   # a leaf without unwind data (the bundle's name iterator)
+        if b != t:
+            continue
+        ins = img.disasm(b, min(e, b + 0x800))
+        head = ins[:24]
+        out = next((i.op_str.split(",")[0] for i in head if i.mnemonic == "mov" and i.op_str.endswith(", rcx")), None)
+        bundle = next((i.op_str.split(",")[0] for i in head if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+        if not out or not bundle:
+            continue
+        none = any(i.mnemonic == "mov" and i.op_str == f"qword ptr [{out}], 0xfffffffffffffffe" for i in ins)
+        stores = {i.op_str.split(",")[0] for i in ins if i.mnemonic == "mov" and i.op_str.startswith(f"qword ptr [{out}")}
+        vec = {f"qword ptr [{out}]", f"qword ptr [{out} + 8]", f"qword ptr [{out} + 0x10]"} <= stores
+        names = any(i.mnemonic == "mov" and (i.op_str.endswith(f"qword ptr [{bundle} + 0x10]") or i.op_str.endswith("qword ptr [rdx + 0x10]"))
+                    for i in head)   # the bundle's entries
+        if none and vec and names:
+            good.append(t)
+    return _one(set(good), "asset_embedded_get: the bundle lookup")
 # "[" {} "](" {} ")": rustc's format template for format!("[{}]({})"), one constant shared by every
 # such format! in the binary (the same bytes on 2.0.101321 to 2.0.101989).
 _MASKED_LINK_TEMPLATE = bytes.fromhex("015bc0025d28c0012900")
@@ -5324,6 +5418,8 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# Asset overrides: the lookup of Phoenix's embedded asset bundles
+SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 
