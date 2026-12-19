@@ -200,13 +200,13 @@ GROUPS = [("breaking", "Changes that need attention"), ("feat", "New"), ("plugin
 
 
 def _git(*args):
-    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
 def previous_tag(head="HEAD"):
     """The newest v<version> tag reachable from head, or None."""
     r = subprocess.run(["git", "-C", REPO, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", head],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout.strip() or None if r.returncode == 0 else None
 
 
@@ -467,7 +467,7 @@ class GitHub:
 def _run_git(*args):
     """(returncode, stdout) of a git command in REPO; (None, error) when git cannot run."""
     try:
-        r = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
         return r.returncode, r.stdout
     except OSError as e:
         return None, str(e)
