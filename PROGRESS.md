@@ -125,7 +125,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MessageLogger | ⚠️ | ⭐ | Temporarily logs deleted and edited messages. | Deletes and edit history kept; no overlay style or deleted attachments |
 | MessagePopoverAPI | 🧩 | ⭐ | API to add buttons to message popovers. | Covered by the message context menu (no hover bar buttons) |
 | MessageUpdaterAPI | 🧩 | ⭐ | API for updating and re-rendering messages. | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
-| MoreQuickReactions | ❌ |  | Increases the number of reactions available in the Quick React hover menu | Triage: hover bar UI |
+| MoreQuickReactions | ❌ |  | Increases the number of reactions available in the Quick React hover menu | Triage 2026-12-19: on 2.0.101989 the hover bar draws whatever reactions its props hold; the list comes from a selector (hover_bar::quick::HoverQuickReactions) reached only through the selector machinery's vtables, and no count limit was found near it |
 | MusicRichPresence | ⌛ |  | Rich Presence for Last.FM/Listenbrainz | Needs Cinder to send its own presence updates (gateway op 3), like CustomRPC |
 | MutedServersActivityBadge | ❌ |  | Keeps the servers activity badge visible even when server is muted. | Triage: server list render condition |
 | MutualGroupDMs | ✅ | ⭐ | Shows mutual group dms in profiles | Ported |
@@ -135,7 +135,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoF1 | ✅ | ⭐ | Disables F1 help bind. | Ported |
 | NoMaskedUrlPaste | ❌ |  | Pasting a link while having text selected will not paste as masked URL | Triage: composer paste behaviour |
 | NoMiddleClickPaste | 🚫 |  | Disable Linux middle-click paste - Linux only | Linux DOM only |
-| NoMosaic | ❌ |  | Removes Discord image mosaic | Looked at on 2.0.101989: no column count to force; the grid is a layout function's rows of tiles (Rust Vecs Phoenix frees), with fixups after it keyed to the item count. 2.0.101321 and 2.0.101652 lay out media with other code (mana_gpui layout_image) |
+| NoMosaic | ❌ |  | Removes Discord image mosaic | Triage 2026-12-19: on 2.0.101989 no column count to force; the grid is a layout function's rows of tiles (Rust Vecs Phoenix frees), with fixups after it keyed to the item count. 2.0.101321 and 2.0.101652 lay out media with other code (mana_gpui layout_image) |
 | NoOnboardingDelay | ⌛ | ⭐ | Skips the slow and annoying onboarding delay | Needs a server with onboarding to test; delay not located |
 | NoPendingCount | ⌛ |  | Removes the ping count of incoming friend requests, message requests, and nitro offers. | Needs a hook on Phoenix's badge counts |
 | NoProfileThemes | ✅ |  | Completely removes Nitro profile themes from everyone but yourself | Strips others' Nitro themes from profiles; not checked live yet |
