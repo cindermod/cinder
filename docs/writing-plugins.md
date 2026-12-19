@@ -449,6 +449,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   colour, like Discord's icons, so colours inside it are ignored. Phoenix's own icons work too:
   `<PhoenixIcon name="Screen" color="#23a55a" />` from `@components/PhoenixIcon` draws
   `icons/Screen.svg` from Phoenix's assets. Up to 240 distinct icon/colour/size combinations.
+  An icon that can't be drawn (a build without icons in text, or all 240 used) shows its
+  `aria-label` as text instead, unless it is `aria-hidden`.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
   to keep it. The first started plugin that answers wins. Only the header changes (the member
