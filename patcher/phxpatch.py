@@ -4528,6 +4528,145 @@ def sym_msg_image_link_reply(img):
     return _one(set(hits), "reply quote image link check")
 
 
+def sym_emoji_search(img):
+    """NoServerEmojis: the emoji autocomplete's search, search(out: &mut Vec<Row>, ..). emoji_query
+    (FavoriteEmojiFirst's hook) keeps its out pointer from rcx and hands it to this one call
+    (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
+    the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
+    plugins can be on."""
+    import re
+    q = _symbol_any(img, "emoji_query")
+    beg, end = img.func_of(q)
+    ins = list(img.disasm(beg, end))
+    out = next((i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and i.op_str.endswith(", rcx")), None)
+    if out is None:
+        raise PatchError("emoji_search: emoji_query does not keep rcx (its out Vec)")
+    def rcx_is_out(k):   # the last write to rcx before the call (within 4) is `mov rcx, out`
+        for j in reversed(ins[max(0, k - 4):k]):
+            if j.mnemonic == "call":
+                return False
+            if j.op_str.split(",")[0] in ("rcx", "ecx"):
+                return j.mnemonic == "mov" and j.op_str == f"rcx, {out}"
+        return False
+    hits = {int(i.op_str, 16) for k, i in enumerate(ins)
+            if i.mnemonic == "call" and i.op_str.startswith("0x") and rcx_is_out(k)}
+    search = _one(hits, "emoji_search: emoji_query's call with its out Vec")
+    if len(_call_sites(img, search)) != 1:
+        raise Refused("emoji_search: called from more than emoji_query")
+    try:
+        _emoji_search_shape(img, ins, out, search)
+    except (ValueError, StopIteration, IndexError) as e:   # code this does not read: not the shape checked
+        raise Refused(f"emoji_search: unexpected code around the search ({type(e).__name__})") from e
+    return search
+
+
+def _emoji_search_shape(img, ins, out, search):
+    """emoji_search's checks once it is found; a failure is Refused (no fallback may pick it)."""
+    import re
+    # The hook passes 12 arguments through (4 registers, 8 on the stack up to [rsp + 0x58]) and
+    # reads the Vec after the search returns, so: no stack argument past that, and emoji_query
+    # neither writes its out Vec after the call nor reads the search's return value.
+    at = next(k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == hex(search))
+    args = [int(m.group(1), 16) for i in ins[max(0, at - 24):at]
+            for m in [re.search(r"ptr \[rsp \+ (0x[0-9a-f]+)\], ", i.op_str)] if m and i.mnemonic in ("mov", "and")]
+    if args and max(args) > 0x58:
+        raise Refused("emoji_search: more stack arguments than the hook passes through")
+    returned = True   # rax / rdx / xmm0 still hold what the search returned
+    for i in ins[at + 1:]:
+        if i.mnemonic == "ret":
+            break
+        dst, _, src = i.op_str.partition(", ")
+        if re.match(rf"\w+ ptr \[{out}\b", dst):
+            raise Refused("emoji_search: emoji_query writes its out Vec after the search")
+        if i.mnemonic in ("call", "jmp"):
+            returned = False
+        elif returned and (re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", src)
+                           or (i.mnemonic not in ("mov", "lea") and re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", dst))):
+            raise Refused("emoji_search: emoji_query reads the search's return value")
+    _emoji_search_limit(img, search)
+
+
+def _emoji_search_limit(img, search):
+    """The search's 10th argument is the row limit (the autocomplete's 10): its only use is as rdx
+    of the call that sorts the matches and truncates them to it, `truncate(&matches, limit)`, which
+    skips the truncate for 0. NoServerEmojis passes 0 and truncates after filtering, so a build
+    where the argument is anything else is refused. The argument sits at entry rsp + 0x50, read
+    through rbp (`lea rbp, [rsp + K]` after the pushes and `sub rsp, N`)."""
+    import re
+    b, e = img.func_of(search)
+    ins = list(img.disasm(b, e))
+    pushes, sub, k = 0, None, None
+    for i in ins[:20]:
+        if i.mnemonic == "push":
+            pushes += 1
+        elif i.mnemonic == "sub" and i.op_str.startswith("rsp, "):
+            sub = int(i.op_str.split(", ")[1], 16)
+        elif i.mnemonic == "lea" and (m := re.fullmatch(r"rbp, \[rsp \+ (0x[0-9a-f]+)\]", i.op_str)):
+            k = int(m.group(1), 16)
+            break
+    if sub is None or k is None:
+        raise Refused("emoji_search: no rbp frame to find the row limit in")
+    slot = f"[rbp + {hex(0x50 + 8 * pushes + sub - k)}]"
+    uses = [n for n, i in enumerate(ins) if slot in i.op_str]
+    if len(uses) != 1 or ins[uses[0]].op_str != f"rdx, qword ptr {slot}" or ins[uses[0] + 1].mnemonic != "call":
+        raise Refused("emoji_search: the row limit is not only the truncate's count")
+    call = ins[uses[0] + 1]
+    tb, te = img.func_of(int(call.op_str, 16))
+    body = list(img.disasm(tb, min(te, tb + 0x80)))
+    reg = next((i.op_str.split(",")[0] for i in body[:12] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), "rdx")
+    # `test reg, reg; je past` where `past` is after the truncate's drop call: a limit of 0 skips it.
+    def skips(n):
+        j = body[n + 1]
+        if body[n].mnemonic != "test" or body[n].op_str != f"{reg}, {reg}" or j.mnemonic != "je" or not j.op_str.startswith("0x"):
+            return False
+        past = int(j.op_str, 16)
+        return past <= te and any(c.mnemonic == "call" and j.address < c.address < past for c in body)
+    if not any(skips(n) for n in range(len(body) - 1)):
+        raise Refused("emoji_search: the truncate does not skip a limit of 0")
+
+
+def sym_emoji_rows_drop(img):
+    """NoServerEmojis: drop_in_place::<[Row]>(first, count) for the autocomplete's 0x130-byte rows
+    (0xbbf536a on 2.0.101652, 0xe872622 on 2.0.101989): emoji_query's callers truncate its Vec with
+    `imul rcx, rax, 0x130; add rcx, ptr; ...; call drop` (rdx = len - new_len). Its body is the
+    loop `call drop_row; add rcx, 0x130` over rdx rows. 2.0.101321's callers do not truncate, so it
+    is not found there (the plugin stays off on that build)."""
+    import re
+    q = _symbol_any(img, "emoji_query")
+    hits = set()
+    for site in _call_sites(img, q):
+        b, e = img.func_of(site)
+        ins = list(img.disasm(b, e))
+        at = next((k for k, i in enumerate(ins) if i.address == site), None)
+        if at is None:   # the call is not on an instruction boundary this disassembly reached
+            continue
+        # Only a truncate of emoji_query's own out Vec: the caller passes `lea rcx, [rbp + X]`
+        # and later steps from that Vec's ptr, `add rcx, qword ptr [rbp + X+8]`.
+        lea = next((i for i in reversed(ins[max(0, at - 8):at]) if i.op_str.split(",")[0] == "rcx"), None)
+        m = re.fullmatch(r"rcx, \[rbp \+ (0x[0-9a-f]+)\]", lea.op_str) if lea is not None and lea.mnemonic == "lea" else None
+        if not m:
+            continue
+        ptr = f"rcx, qword ptr [rbp + {hex(int(m.group(1), 16) + 8)}]"
+        for k, i in enumerate(ins):
+            if i.mnemonic == "imul" and i.op_str.startswith("rcx, ") and i.op_str.endswith(", 0x130"):
+                if not any(j.mnemonic == "add" and j.op_str == ptr for j in ins[k + 1:k + 3]):
+                    continue
+                call = next((j for j in ins[k + 1:k + 5] if j.mnemonic == "call"), None)
+                if call is not None and call.op_str.startswith("0x"):
+                    hits.add(int(call.op_str, 16))
+    drop = _one(hits, "emoji_rows_drop: the truncate of emoji_query's own out Vec")
+    b, e = img.func_of(drop)
+    if b != drop or e - b > 0x100:
+        raise PatchError("emoji_rows_drop: not a small function start")
+    body = list(img.disasm(b, e))
+    calls = {x.op_str for x in body if x.mnemonic == "call"}
+    if not any(x.mnemonic == "test" and x.op_str == "rdx, rdx" for x in body[:8]):
+        raise PatchError("emoji_rows_drop: does not start by testing the count in rdx")
+    if not any(x.mnemonic == "add" and x.op_str == "rcx, 0x130" for x in body) or len(calls) != 1:
+        raise PatchError("emoji_rows_drop: not one drop call stepping 0x130-byte rows")
+    return drop
+
+
 def _typing_dots(img):
     """NoTypingAnimation: Phoenix's typing indicator dots (leyline typing_dots_native.rs). Their
     render (0x9335ef0 on 2.0.101321, 0x9e84d50 on 2.0.101652, 0xaac2430 on 2.0.101989) is the one
@@ -4625,6 +4764,100 @@ def _typing_dots_check_anim(img, anim):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
 
 
+def _asset_tables(img, name):
+    """The embedded asset bundles that hold `name`: [(descriptor, names)] for every sorted name
+    table with an entry {ptr, len, index} for it, and the descriptor {names, count, entries, count,
+    ...} that points at that table (all in .rdata)."""
+    import struct
+    sec = img.secs[".rdata"]
+    blob = img.__dict__.get("_rdata_blob")
+    if blob is None:
+        blob = img._rdata_blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    lo, size = sec.VirtualAddress, len(blob)
+
+    def q(rva, k=0):
+        o = rva - lo + 8 * k
+        return struct.unpack_from("<Q", blob, o)[0] if 0 <= o <= size - 8 else None
+
+    def text(p, n):   # a name the table points at, or None
+        r = p - img.base if p else -1
+        return blob[r - lo:r - lo + n] if lo <= r and r - lo + n <= size else None
+
+    def entry(rva):
+        p, n, i = q(rva), q(rva, 1), q(rva, 2)
+        if p is None or n is None or i is None or not 0 < n < 512 or i > 1 << 20:
+            return None
+        return text(p, n)
+
+    out = []
+    for at in img.strings(name):
+        pat = struct.pack("<QQ", img.base + at, len(name))
+        i = blob.find(pat)
+        while i >= 0:
+            if i % 8 == 0:
+                start = lo + i
+                while entry(start - 24) is not None:
+                    start -= 24
+                end = lo + i
+                while entry(end) is not None:
+                    end += 24
+                count = (end - start) // 24
+                names = [entry(r) for r in range(start, end, 24)]
+                if names == sorted(names):
+                    j = blob.find(struct.pack("<QQ", img.base + start, count))
+                    while j >= 0:
+                        if j % 8 == 0 and q(lo + j, 3) == count:
+                            out.append((lo + j, start))
+                        j = blob.find(struct.pack("<QQ", img.base + start, count), j + 1)
+            i = blob.find(pat, i + 1)
+    return out
+
+
+def sym_asset_embedded_get(img):
+    """Asset overrides (core/asset_overrides.cpp): the lookup of Phoenix's embedded asset bundles,
+    get(out, bundle, path, path_len) -> out (0x1268e03b on 2.0.101989, 0x11f397b3 on 2.0.101652,
+    0xfdeefea on 2.0.101321). Every bundle (lottie/, mana/, rive/, ...) is a sorted name table plus
+    zstd-compressed data; the lookup decompresses the file into a Vec<u8> {cap, ptr, len} in out, or
+    stores 0xfffffffffffffffe in out[0] when the bundle has no such path. Found from the bundle that
+    holds mana/status-online.svg: the call its descriptor is passed to in rdx."""
+    tables = _asset_tables(img, "mana/status-online.svg")
+    if not tables:
+        raise PatchError("asset_embedded_get: no bundle holds mana/status-online.svg")
+    hits = set()
+    for desc, _ in tables:
+        for r in img.refs(desc):
+            ins = img.disasm(r, r + 0x30)
+            if not ins or not ins[0].op_str.startswith("rdx, "):
+                continue
+            for i in ins[1:8]:
+                if i.mnemonic == "call":
+                    if i.op_str.startswith("0x"):
+                        hits.add(int(i.op_str, 16))
+                    break
+                if i.op_str.split(",")[0] in ("rdx", "edx"):
+                    break
+    good = []
+    for t in hits:
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue   # a leaf without unwind data (the bundle's name iterator)
+        if b != t:
+            continue
+        ins = img.disasm(b, min(e, b + 0x800))
+        head = ins[:24]
+        out = next((i.op_str.split(",")[0] for i in head if i.mnemonic == "mov" and i.op_str.endswith(", rcx")), None)
+        bundle = next((i.op_str.split(",")[0] for i in head if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+        if not out or not bundle:
+            continue
+        none = any(i.mnemonic == "mov" and i.op_str == f"qword ptr [{out}], 0xfffffffffffffffe" for i in ins)
+        stores = {i.op_str.split(",")[0] for i in ins if i.mnemonic == "mov" and i.op_str.startswith(f"qword ptr [{out}")}
+        vec = {f"qword ptr [{out}]", f"qword ptr [{out} + 8]", f"qword ptr [{out} + 0x10]"} <= stores
+        names = any(i.mnemonic == "mov" and (i.op_str.endswith(f"qword ptr [{bundle} + 0x10]") or i.op_str.endswith("qword ptr [rdx + 0x10]"))
+                    for i in head)   # the bundle's entries
+        if none and vec and names:
+            good.append(t)
+    return _one(set(good), "asset_embedded_get: the bundle lookup")
 # "[" {} "](" {} ")": rustc's format template for format!("[{}]({})"), one constant shared by every
 # such format! in the binary (the same bytes on 2.0.101321 to 2.0.101989).
 _MASKED_LINK_TEMPLATE = bytes.fromhex("015bc0025d28c0012900")
@@ -5310,6 +5543,9 @@ SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "di
 # CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
+# NoServerEmojis: the emoji autocomplete's search, and the drop for its rows
+SYMBOLS.append(("emoji_search", sym_emoji_search, "discord.exe"))
+SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
@@ -5322,6 +5558,8 @@ SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
+# Asset overrides: the lookup of Phoenix's embedded asset bundles
+SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 
