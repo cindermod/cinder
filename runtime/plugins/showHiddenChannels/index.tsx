@@ -495,6 +495,25 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
+// Debugging what Phoenix is given (once per kind of frame per session): the first hidden channel of
+// a guild as Discord sent it and as it goes on, the guild's @everyone role and your own member.
+const dumped = new Set<string>();
+function dumpOnce(kind: string, g: any, sent?: any[]) {
+    if (!g || dumped.has(kind)) return;
+    const after = (g.channels ?? []).find((c: any) => hidden.has(c.id));
+    if (!after) return;
+    dumped.add(kind);
+    const before = sent?.find((c: any) => c.id === after.id) ?? hidden.get(after.id);
+    const roles = g.roles ?? g.properties?.roles ?? [];
+    const everyone = Array.isArray(roles) ? roles.find((r: any) => r.id === g.id) : roles[g.id];
+    const me = settings.store.lastUser;
+    const member = (g.members ?? []).find((m: any) => m.user?.id === me);
+    console.info(`ShowHiddenChannels: ${kind} ${g.id}: guild keys ${Object.keys(g).join(",")}; @everyone ${JSON.stringify(everyone ?? null)}; ` +
+        `member ${JSON.stringify(member ? { roles: member.roles, flags: member.flags } : null)}`);
+    console.info(`ShowHiddenChannels: ${kind} channel as sent ${JSON.stringify(before)}`);
+    console.info(`ShowHiddenChannels: ${kind} channel as passed on ${JSON.stringify(after)}`);
+}
+
 // Guilds that came before READY: unchanged (early), or revealed as the account of the last login
 // (guessed: guild id -> that account's id).
 const early = new Set<string>();
@@ -547,11 +566,21 @@ export default definePlugin({
             pending.clear();
             scan++;
             let any = false;
+            const perGuild: [string, string, number, number][] = [];   // id, name, hidden text channels, all hidden
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
+                const before = hidden.size;
                 any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
+                const n = hidden.size - before;
+                const text = (g.channels ?? []).filter((c: any) => c?.type === 0 && hidden.has(c.id)).length;
+                if (n) perGuild.push([g.id, g.name ?? g.properties?.name ?? "?", text, n]);
             });
-            if (any) console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
+            if (any) {
+                console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
+                perGuild.sort((a, b) => b[2] - a[2]);
+                console.info(`ShowHiddenChannels: by guild (id name: text/all) ${perGuild.slice(0, 12).map(([id, name, t, n]) => `${id} ${name}: ${t}/${n}`).join(", ")}`);
+                dumpOnce("READY", perGuild.length ? (d.guilds ?? []).find((g: any) => g.id === perGuild[0][0]) : undefined);
+            }
             // A guild that came before READY (2.0.101989 sends the one being viewed as INITIAL_GUILD
             // first, and READY without its channels) went to Phoenix as it was: who you are wasn't
             // known yet. Once Phoenix has READY, its hidden channels are handed over from the stores.
@@ -620,8 +649,10 @@ export default definePlugin({
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
+        const sent = clone(d.channels ?? []);
         if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
         if (!current) guessed.set(d.id, me!);
+        dumpOnce(current ? "GUILD_CREATE" : "INITIAL_GUILD (before READY)", d, sent);
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in ${d.id}`);
         return d;
     },
