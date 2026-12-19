@@ -67,6 +67,10 @@ check("the upload is cleared afterwards", UploadAttachmentStore.getUploads("10",
 await run("/petpet image: delay:40");
 check("image: with a colon works too", [dialogs.length, sentGif()], [1, ["petpet.gif"]]);
 
+pick = { name: "photo.JFIF", bytes: [0xaa, 9] };
+await run("/petpet image");
+check("a .jfif (JPEG, as browsers save them) is an image", [bot, sentGif()], [[], ["petpet.gif"]]);
+
 pick = { name: "notes.txt", bytes: [0x41] };
 await run("/petpet image");
 check("not an image: Vencord's message, nothing sent", [bot, sentGif()], [["Upload is not an image"], undefined]);
