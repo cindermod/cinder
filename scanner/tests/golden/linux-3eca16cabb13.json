@@ -356,6 +356,46 @@
     "message_menu_collect": {
       "rva": 246643327,
       "head": "554157415641554154534881ec780400"
+    },
+    "menu_user_build": {
+      "rva": 194851501,
+      "head": "554157415641554154534881ec980800"
+    },
+    "menu_user_collect": {
+      "rva": 325550960,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_user_kind_build": {
+      "rva": 194840895,
+      "head": "554157415641554154534881eca80b00"
+    },
+    "menu_user_build_guild": {
+      "rva": 194853349,
+      "head": "554157415641554154534881ec580700"
+    },
+    "menu_user_build_members": {
+      "rva": 194710811,
+      "head": "554157415641554154534881ece80800"
+    },
+    "menu_channel_build": {
+      "rva": 229132364,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_gdm_build": {
+      "rva": 214220318,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_finish": {
+      "rva": 292498651,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_items_grow": {
+      "rva": 294236960,
+      "head": "50488b37ba01000000b90800000041b8"
+    },
+    "menu_item_new_inner": {
+      "rva": 228649922,
+      "head": "4156534881ecf80100004d89c64889fb"
     }
   },
   "fields": {
@@ -394,6 +434,7 @@
     "request_frame_force": 17,
     "text_run_size": 40,
     "rest_future_size": 7928,
-    "menu_ctx_message": 64
+    "menu_ctx_message": 64,
+    "menu_user_by_kind": 1
   }
 }

@@ -1,0 +1,340 @@
+//! The user, channel and group DM menus on Linux (runtime/ui/nav_menus.cpp): no Python finder,
+//! cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY). Checked on 2.0.101686 and
+//! 2.0.101989, which build these menus as Windows 2.0.101989 does, in the SysV ABI:
+//!   - menu_channel_build(out, channel, ...) and menu_gdm_build(out, channel, ...): the one function
+//!     of channel_menu.rs referring to "Collapse All Categories", and of group_dm.rs to "Leave Group".
+//!     Both push their items inline (`if len == cap { grow_one(&vec) }`, then `imul rdi, len, size`
+//!     and a memcpy) and hand the list to one finisher;
+//!   - menu_items_grow: that RawVec::grow_one(&vec), `push rax; mov rsi, [rdi]; mov edx, 1;
+//!     mov ecx, align; mov r8d, size; call finish_grow`, the same one (and size) in both builders;
+//!   - menu_finish(out, &Vec): what both builders call with the list moved into a temporary
+//!     (`movups xmm0, [rsp + V]; movaps [rsi], xmm0`, V the list they push to), past a `jmp` thunk;
+//!   - menu_item_new_inner(out, &label, flag, flag, capture): the channel builder's item
+//!     constructor whose click closure captures the fifth argument (`mov r, r8` ... Rc::new(u64):
+//!     an 0x18-byte RcBox, the value at +0x10), writing the item as `[out] = 2`, the closure at
+//!     +0x10/+0x18 and its template (size - 0x30 bytes) copied to +0x20. Phoenix has a
+//!     copy per closure type, identical but for the vtable (Cinder replaces the click): all must be
+//!     the same code, and the first is taken;
+//!   - the user menu, built kind by kind (field menu_user_by_kind = 1): menu_user_kind_build, the
+//!     one function of user_menu/builders.rs referring to "Mark As Read"; the item list builder it
+//!     calls and that calls it back; menu_user_build(out, user, Option<GuildId> as (tag, id), ...),
+//!     the list builder's other caller; menu_user_collect(out, &Vec), the call taking the list
+//!     right after it is built (`lea rsi, [rsp + D]; call collect`), which the two other loops
+//!     below call too (2.0.101989's per-kind builder also collects its submenus with it).
+//!     2.0.101686 inlines the list builder into menu_user_build, which then is the third function
+//!     looping over the kinds;
+//!   - menu_user_build_members and menu_user_build_guild(out, user, guild, ...): the per-kind
+//!     builder's two other callers, which loop over the kinds and collect themselves: the members
+//!     page's (its caller refers to "guild settings members"), and the server one, which builds
+//!     Some(guild) from its third argument (`mov R, rdx` ... `mov [rsp + X], 1;
+//!     mov [rsp + X + 8], R`).
+//! Every step must give exactly one answer, or the finder misses.
+use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
+use crate::dis::Ins;
+use crate::miss;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// The channel/group DM part and the user part, each found (or missed) on its own.
+pub struct NavMenus {
+    chan: R<Chan>,
+    user: R<User>,
+}
+
+#[derive(Clone)]
+pub struct Chan {
+    channel_build: u64,
+    gdm_build: u64,
+    items_grow: u64,
+    finish: u64,
+    item_new_inner: u64,
+}
+
+#[derive(Clone)]
+pub struct User {
+    kind: u64,
+    build: u64,
+    collect: u64,
+    members: R<u64>,
+    guild: R<u64>,
+}
+
+pub fn symbol(s: &Scan, name: &str) -> R<u64> {
+    let m = find(s)?;
+    let (chan, user) = (|| m.chan.clone(), || m.user.clone());
+    Ok(match name {
+        "menu_channel_build" => chan()?.channel_build,
+        "menu_gdm_build" => chan()?.gdm_build,
+        "menu_items_grow" => chan()?.items_grow,
+        "menu_finish" => chan()?.finish,
+        "menu_item_new_inner" => chan()?.item_new_inner,
+        "menu_user_kind_build" => user()?.kind,
+        "menu_user_build" => user()?.build,
+        "menu_user_collect" => user()?.collect,
+        "menu_user_build_members" => user()?.members?,
+        "menu_user_build_guild" => user()?.guild?,
+        _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
+    })
+}
+
+/// menu_user_by_kind: 1, the user menu built kind by kind (the runtime then needs
+/// menu_user_kind_build), where the user menu was found so.
+pub fn fields(s: &Scan) -> R<Fields> {
+    let m = find(s)?;
+    m.user.clone()?;
+    Ok(vec![("menu_user_by_kind".to_string(), 1)])
+}
+
+fn find(s: &Scan) -> R<Arc<NavMenus>> { s.memo("_lx_nav_menus", || search(s)) }
+
+fn body(s: &Scan, f: u64) -> R<Arc<Vec<Ins>>> {
+    s.memo(&format!("_lx_nav_body/{f}"), || { let (b, e) = s.func_of(f)?; s.disasm(b, e) })
+}
+
+/// The one function of `path` (a desktop crate's source file) referring to `text`.
+fn builder(s: &Scan, krate_path: &str, text: &str, what: &str) -> R<u64> {
+    let here = s.location_funcs_any(&format!("{DESKTOP}{krate_path}"));
+    one(s.string_funcs(text).into_iter().filter(|f| here.contains(f)), what)
+}
+
+fn call_target(x: &Ins) -> Option<u64> {
+    (x.mnemonic == "call" && x.op_str.starts_with("0x")).then(|| parse_int(&x.op_str).map(|v| v as u64)).flatten()
+}
+
+/// Direct call targets in f.
+fn callees(s: &Scan, f: u64) -> R<BTreeSet<u64>> { Ok(body(s, f)?.iter().filter_map(call_target).collect()) }
+
+/// The element size of a RawVec::grow_one at `g`, if it is one: `push rax; mov rsi, qword ptr
+/// [rdi]; mov edx, 1; mov ecx, <align>; mov r8d, <size>; call ...`.
+fn grow_size(s: &Scan, g: u64) -> Option<u64> {
+    let (b, e) = s.lx_fn(g)?;
+    if b != g || e - b > 0x60 { return None; }
+    let ins = s.disasm(b, (b + 0x20).min(e)).ok()?;
+    let ops: Vec<(&str, &str)> = ins.iter().take(6).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
+    if ops.len() < 6 || ops[0] != ("push", "rax") || ops[1] != ("mov", "rsi, qword ptr [rdi]") || ops[2] != ("mov", "edx, 1")
+        || ops[3].0 != "mov" || !ops[3].1.starts_with("ecx, ") || ops[4].0 != "mov" || !ops[4].1.starts_with("r8d, ")
+        || ops[5].0 != "call" {
+        return None;
+    }
+    parse_int(&ops[4].1[5..]).map(|v| v as u64)
+}
+
+/// The inline pushes in f: (grow_one, element size, the rsp slot of the Vec) for each `lea rdi,
+/// [rsp + V]; call grow_one` followed (before another call) by `imul rdi, r, size` of its size.
+fn pushes(s: &Scan, f: u64) -> R<Vec<(u64, u64, Option<i64>)>> {
+    let ins = body(s, f)?;
+    let mut out = Vec::new();
+    for (i, x) in ins.iter().enumerate() {
+        let Some(g) = call_target(x) else { continue };
+        for y in ins[i + 1..(i + 6).min(ins.len())].iter() {
+            if y.mnemonic == "call" { break; }
+            let Some(m) = rmatch(r"rdi, r\w+, (0x[0-9a-f]+)$", &y.op_str) else { continue };
+            if y.mnemonic != "imul" { continue; }
+            let size = parse_int(&m[1]).unwrap() as u64;
+            if (0x100..=0x800).contains(&size) && grow_size(s, g) == Some(size) {
+                let v = (i > 0).then(|| rmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", &ins[i - 1].op_str)
+                    .filter(|_| ins[i - 1].mnemonic == "lea").map(|m| parse_int(&m[1]).unwrap())).flatten();
+                out.push((g, size, v));
+            }
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// f, or where a `jmp` thunk at f goes.
+fn thunk_target(s: &Scan, f: u64) -> u64 {
+    match s.disasm(f, f + 8).ok().and_then(|v| v.into_iter().next()) {
+        Some(x) if x.mnemonic == "jmp" && x.op_str.starts_with("0x") => parse_int(&x.op_str).unwrap() as u64,
+        _ => f,
+    }
+}
+
+/// What f hands one of `vecs` (rsp slots) to, moved into a temporary as the second argument:
+/// `movups xmm0, xmmword ptr [rsp + V]; movaps xmmword ptr [rsi], xmm0` with `mov qword ptr [rsi +
+/// 0x10], r` just before, then the next call (thunks followed).
+fn vec_moves(s: &Scan, f: u64, vecs: &BTreeSet<i64>) -> R<BTreeSet<u64>> {
+    let ins = body(s, f)?;
+    let mut out = BTreeSet::new();
+    for i in 2..ins.len() {
+        if ins[i].mnemonic != "movaps" || ins[i].op_str != "xmmword ptr [rsi], xmm0" || ins[i - 1].mnemonic != "movups" { continue; }
+        let Some(m) = rmatch(r"xmm0, xmmword ptr \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", &ins[i - 1].op_str) else { continue };
+        if !vecs.contains(&parse_int(&m[1]).unwrap()) { continue; }
+        if !ins[i.saturating_sub(4)..i - 1].iter().any(|y| y.mnemonic == "mov" && rmatch(r"qword ptr \[rsi \+ 0x10\], r\w+$", &y.op_str).is_some()) { continue; }
+        for y in &ins[i + 1..(i + 9).min(ins.len())] {
+            if y.mnemonic == "call" {
+                if let Some(t) = call_target(y) { out.insert(thunk_target(s, t)); }
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether g is Rc::new(u64): an 0x18-byte allocation storing its argument at +0x10.
+fn rc_u64_new(s: &Scan, g: u64) -> bool {
+    let Some((b, e)) = s.lx_fn(g) else { return false };
+    if b != g || e - b > 0x60 { return false; }
+    let Ok(ins) = s.disasm(b, e) else { return false };
+    let arg = ins.iter().take(3).find_map(|x| (x.mnemonic == "mov").then(|| rmatch(r"(r\w+), rdi$", &x.op_str).map(|m| m[1].to_string())).flatten());
+    let Some(arg) = arg else { return false };
+    ins.iter().any(|x| x.mnemonic == "mov" && x.op_str == "edi, 0x18")
+        && ins.iter().any(|x| x.mnemonic == "mov" && x.op_str == format!("qword ptr [rax + 0x10], {arg}"))
+        && ins.iter().any(|x| x.mnemonic == "mov" && rmatch(r"qword ptr \[rax \+ 8\], r\w+$", &x.op_str).is_some())
+}
+
+/// The item constructor shape at t for `size`-byte items, capturing its fifth argument (r8) with
+/// Rc::new(u64): returns its instructions with addresses and targets dropped, to compare copies.
+fn u64_ctor(s: &Scan, t: u64, size: u64) -> Option<Vec<(String, String)>> {
+    let (b, e) = s.lx_fn(t)?;
+    if b != t || e - b > 0x100 { return None; }
+    let ins = s.disasm(b, e).ok()?;
+    let has = |mn: &str, pat: &str| ins.iter().any(|x| x.mnemonic == mn && rmatch(pat, &x.op_str).is_some());
+    let body = format!("edx, {:#x}$", size - 0x30);
+    if !(has("mov", &body) && has("lea", r"rdi, \[r\w+ \+ 0x20\]$") && has("mov", r"qword ptr \[r\w+ \+ 0x10\], r\w+$")
+        && has("mov", r"qword ptr \[r\w+\], 2$")) { return None; }
+    let vt = ins.windows(2).any(|w| w[0].mnemonic == "lea" && w[0].op_str.starts_with("rax, [rip")
+        && w[1].mnemonic == "mov" && rmatch(r"qword ptr \[r\w+ \+ 0x18\], rax$", &w[1].op_str).is_some());
+    if !vt { return None; }
+    // the capture: `mov R, r8` before anything writes r8, then `mov rdi, R; call Rc::new(u64)`
+    let r = ins.iter().take(8).find_map(|x| (x.mnemonic == "mov").then(|| rmatch(r"(r\w+), r8$", &x.op_str).map(|m| m[1].to_string())).flatten())?;
+    let rc = ins.windows(2).any(|w| w[0].mnemonic == "mov" && w[0].op_str == format!("rdi, {r}")
+        && call_target(&w[1]).is_some_and(|g| rc_u64_new(s, g)));
+    if !rc { return None; }
+    Some(ins.iter().map(|x| {
+        let op = if (x.mnemonic == "call" || x.mnemonic.starts_with('j')) && x.op_str.starts_with("0x") {
+            "<target>".to_string()
+        } else { super::util::tre(r"\[rip [+-] 0x[0-9a-f]+\]").replace_all(&x.op_str, "[rip]").into_owned() };
+        (x.mnemonic.clone(), op)
+    }).collect())
+}
+
+fn search(s: &Scan) -> R<NavMenus> {
+    Ok(NavMenus { chan: chan_menus(s), user: user_menu(s) })
+}
+
+fn chan_menus(s: &Scan) -> R<Chan> {
+    let chan = builder(s, "discord-desktop-channel-list/src\\channel_menu.rs", "Collapse All Categories", "menu_channel_build")?;
+    let gdm = builder(s, "discord-desktop-friends/src\\nav\\menus\\group_dm.rs", "Leave Group", "menu_gdm_build")?;
+    // The list both push to.
+    let mut grows = BTreeMap::new();
+    let mut vecs = BTreeMap::new();
+    for f in [chan, gdm] {
+        let p = pushes(s, f)?;
+        if p.is_empty() { miss!("{f:#x}: no inline item pushes"); }
+        for (g, size, v) in p {
+            *grows.entry((g, size)).or_insert(0) += 1;
+            if let Some(v) = v { vecs.entry(f).or_insert_with(BTreeSet::new).insert(v); }
+        }
+    }
+    let (grow, size) = one(grows.keys().copied(), "menu_items_grow (the grow_one both builders push with)")?;
+    // The finisher both hand that list to.
+    let mut fin: Option<BTreeSet<u64>> = None;
+    for f in [chan, gdm] {
+        let got = vec_moves(s, f, vecs.get(&f).unwrap_or(&BTreeSet::new()))?;
+        fin = Some(match fin { None => got, Some(p) => &p & &got });
+    }
+    let finish = one(fin.unwrap_or_default(), "menu_finish (what both builders hand their item list to)")?;
+    // The u64 item constructor the channel builder calls.
+    let mut ctors = BTreeMap::new();
+    for t in callees(s, chan)? {
+        if let Some(code) = u64_ctor(s, t, size) { ctors.insert(t, code); }
+    }
+    let Some((&first, code)) = ctors.iter().next() else { miss!("menu_item_new_inner: no u64 item constructor in the channel menu") };
+    if ctors.values().any(|c| c != code) {
+        miss!("menu_item_new_inner: the channel menu's u64 item constructors differ: {:x?}", ctors.keys().collect::<Vec<_>>());
+    }
+    Ok(Chan { channel_build: chan, gdm_build: gdm, items_grow: grow, finish, item_new_inner: first })
+}
+
+/// D of the `lea <reg>, [rsp + D]` that sets reg for ins[k], searched back to the previous call.
+fn reg_slot(ins: &[Ins], k: usize, reg: &str) -> Option<i64> {
+    for x in ins[k.saturating_sub(16)..k].iter().rev() {
+        if x.mnemonic == "call" { return None; }
+        if x.op_str.starts_with(&format!("{reg}, ")) {
+            return (x.mnemonic == "lea").then(|| rmatch(&format!(r"{reg}, \[rsp \+ (0x[0-9a-f]+|[0-9])\]$"), &x.op_str)
+                .map(|m| parse_int(&m[1]).unwrap())).flatten();
+        }
+    }
+    None
+}
+
+fn user_menu(s: &Scan) -> R<User> {
+    let kind = builder(s, "discord-desktop-profile/src\\nav\\user_menu\\builders.rs", "Mark As Read", "menu_user_kind_build")?;
+    let kc = callees(s, kind)?;
+    let callers_of = |f: u64| -> BTreeSet<u64> { s.call_sites(f).into_iter().filter_map(|c| s.lx_fn(c)).map(|x| x.0).collect() };
+    // The item list builder, where it is a function of its own (2.0.101989; 2.0.101686 inlines it
+    // into menu_user_build).
+    let mut items = BTreeSet::new();
+    for &t in &kc {
+        if s.lx_fn(t).is_some_and(|f| f.0 == t) && callees(s, t)?.contains(&kind) { items.insert(t); }
+    }
+    if items.len() > 1 { miss!("user menu: {} functions the per-kind builder calls call it back", items.len()); }
+    let items = items.into_iter().next();
+    let mut loops = callers_of(kind);   // the functions looping over the kinds
+    if let Some(i) = items { loops.remove(&i); }
+    // The members page's (its caller refers to "guild settings members") and the server one
+    // (Some(guild) from its third argument).
+    let named = s.string_funcs("guild settings members");
+    let members = one(loops.iter().copied().filter(|&f| callers_of(f).iter().any(|c| named.contains(c))),
+                      "menu_user_build_members (named by the members page)");
+    let mut guild = BTreeSet::new();
+    for &f in &loops {
+        if Ok(f) != members && some_from_rdx(&body(s, f)?) { guild.insert(f); }
+    }
+    let guild = one(guild, "menu_user_build_guild (Some(guild) from its third argument)");
+    let build = match items {
+        Some(i) => {
+            if loops.len() != 2 { miss!("user menu: {} callers of the per-kind builder besides the list builder, not 2", loops.len()); }
+            one(callers_of(i).into_iter().filter(|&f| f != kind), "menu_user_build (the item list builder's other caller)")?
+        }
+        None => {
+            let (Ok(m), Ok(g)) = (&members, &guild) else { miss!("menu_user_build: the list builder is inlined and the other two loops are not both known") };
+            if loops.len() != 3 { miss!("user menu: {} callers of the per-kind builder, not 3", loops.len()); }
+            one(loops.iter().copied().filter(|f| f != m && f != g), "menu_user_build (the third loop over the kinds)")?
+        }
+    };
+    // The collector: what the user menu builder hands the list to (`lea rsi, [rsp + D]; call C`),
+    // as the two other loops do (2.0.101989's per-kind builder collects its submenus with it too;
+    // 2.0.101686's does not).
+    let (Ok(m), Ok(g)) = (&members, &guild) else { miss!("menu_user_collect: the members page's and the server loop are not both known") };
+    let common = &callees(s, *m)? & &callees(s, *g)?;
+    let ins = body(s, build)?;
+    let collect: BTreeSet<u64> = ins.iter().enumerate()
+        .filter_map(|(j, x)| call_target(x).filter(|c| common.contains(c) && reg_slot(&ins, j, "rsi").is_some()))
+        .collect();
+    let collect = one(collect, "menu_user_collect (the list handed on by the user menu builder, collected as the other loops do)")?;
+    let check = |f: R<u64>, what: &str| -> R<u64> {
+        let f = f?;
+        if !callees(s, f)?.contains(&collect) { miss!("{what} {f:#x} does not collect with menu_user_collect"); }
+        Ok(f)
+    };
+    let (members, guild) = (check(members, "menu_user_build_members"), check(guild, "menu_user_build_guild"));
+    Ok(User { kind, build, collect, members, guild })
+}
+
+/// f copies its third argument (rdx) into a register R before rdx is written or anything is
+/// called, then stores {1, R} as two adjacent stack qwords: Option{Some, guild}.
+fn some_from_rdx(ins: &[Ins]) -> bool {
+    let mut copy = None;
+    for x in ins.iter().take(24) {
+        if x.mnemonic == "call" { break; }
+        if x.mnemonic == "mov" {
+            if let Some(m) = rmatch(r"(r(?:bx|bp|1[2-5])), rdx$", &x.op_str) { copy = Some(m[1].to_string()); break; }
+        }
+        if x.op_str.starts_with("rdx,") || x.op_str.starts_with("edx,") { break; }
+    }
+    let Some(r) = copy else { return false };
+    let store = |x: &Ins| (x.mnemonic == "mov").then(|| rmatch(r"qword ptr \[rsp \+ (0x[0-9a-f]+|[0-9])\], (\w+)$", &x.op_str)
+        .map(|m| (parse_int(&m[1]).unwrap(), m[2].to_string()))).flatten();
+    for i in 1..ins.len().saturating_sub(1) {
+        let (Some((a, src)), Some((b, val))) = (store(&ins[i]), store(&ins[i + 1])) else { continue };
+        if b != a + 8 || val != r { continue; }
+        let one_tag = src == "1" || {
+            let p = &ins[i - 1];
+            p.mnemonic == "mov" && p.op_str.ends_with(", 1") && p.op_str.starts_with(&format!("e{}", &src[1..]))
+        };
+        if one_tag { return true; }
+    }
+    false
+}

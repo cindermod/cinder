@@ -227,19 +227,19 @@ GROUPS = [
         ("autocomplete_enter", "w", ""),
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
-        ("menu_user_build", "wm", ""),
-        ("menu_user_collect", "w", ""),
-        ("menu_user_kind_build", "w", ""),             # 2.0.101989: the user menu's per-kind builder
-        ("menu_user_build_guild", "w", ""),
-        ("menu_user_build_members", "w", ""),
-        ("menu_channel_build", "wm", ""),
-        ("menu_gdm_build", "wm", ""),
-        ("menu_finish", "w", ""),
+        ("menu_user_build", "wlm", ""),
+        ("menu_user_collect", "wl", ""),
+        ("menu_user_kind_build", "wl", ""),            # 2.0.101989: the user menu's per-kind builder
+        ("menu_user_build_guild", "wl", ""),
+        ("menu_user_build_members", "wl", ""),
+        ("menu_channel_build", "wlm", ""),
+        ("menu_gdm_build", "wlm", ""),
+        ("menu_finish", "wl", ""),
         ("rc_alloc", "w", ""),
         ("menu_item_new_u64", "w", ""),
         ("menu_items_push", "w", ""),
-        ("menu_items_grow", "w", ""),                  # where the builders push inline (2.0.101652)
-        ("menu_item_new_inner", "w", ""),
+        ("menu_items_grow", "wl", ""),                 # where the builders push inline (2.0.101652)
+        ("menu_item_new_inner", "wl", ""),
         ("menu_guild_build", "wm", ""),
         ("menu_guild_finish", "w", ""),
         ("menu_guild_click", "wm", ""),
@@ -316,9 +316,20 @@ GROUPS = [
 LINUX_RUST_ONLY = (
     "message_menu_entry_item",
     "message_menu_collect",
+    "menu_user_build",
+    "menu_user_collect",
+    "menu_user_kind_build",
+    "menu_user_build_guild",
+    "menu_user_build_members",
+    "menu_channel_build",
+    "menu_gdm_build",
+    "menu_finish",
+    "menu_items_grow",
+    "menu_item_new_inner",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
+    "menu_user_by_kind",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

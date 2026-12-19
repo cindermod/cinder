@@ -174,7 +174,7 @@ def runtime_sources():
 LOOKUP = re.compile(r'cinder_(?:symbol|symbol_opt|symbol_unchecked|symbol_head|hook)\s*\(\s*"([^"]+)"')
 LITERAL = re.compile(r'"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"')   # snake_case, at least one underscore
 WORD = re.compile(r'"([a-z][a-z0-9_]*)"')                     # also the short table entries ("div", "gift")
-FIELD = re.compile(r'cinder_field\s*\(\s*"([^"]+)"')
+FIELD = re.compile(r'cinder_field(?:_opt)?\s*\(\s*"([^"]+)"')
 
 
 def _expand(s):

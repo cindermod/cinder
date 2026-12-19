@@ -56,7 +56,15 @@ using u64 = uint64_t;
 #define ARGS20 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, \
                u64 a11, u64 a12, u64 a13, u64 a14, u64 a15, u64 a16, u64 a17, u64 a18, u64 a19, u64 a20
 #define PASS20 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20
-using fn20 = u64(__fastcall*)(ARGS20);
+// What a hooked function returns, handed back as is. Win64 returns in rax only. SysV x86-64 (Linux)
+// may return a pair of words in rax:rdx, so there the hooks return both: code run after the original
+// (the plugins' items) would otherwise clobber an rdx its caller reads.
+#if defined(__linux__)
+struct R20 { u64 rax, rdx; };
+#else
+using R20 = u64;
+#endif
+using fn20 = R20(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
@@ -391,7 +399,7 @@ namespace {
 bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
 
 template <int I>
-u64 __fastcall build_hook(ARGS20) {
+R20 __fastcall build_hook(ARGS20) {
     // t_ctx is put back however the builder returns (as kind_build_hook's depth): a menu built
     // inside this one (a submenu) must not leave its context behind.
     struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
@@ -406,14 +414,14 @@ u64 __fastcall build_hook(ARGS20) {
     case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
     }
     bool menu = t_ctx.nav != nullptr;
-    u64 r = g_orig[I](PASS20);
+    R20 r = g_orig[I](PASS20);
     if (menu) tooltip_note_menu();   // a menu is open: no hover tooltips over it
     return r;
 }
 
 // (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
-u64 __fastcall profile_actions_hook(ARGS20) {
-    u64 r = g_orig[PROFILE_ACTIONS](PASS20);
+R20 __fastcall profile_actions_hook(ARGS20) {
+    R20 r = g_orig[PROFILE_ACTIONS](PASS20);
     if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }
@@ -421,13 +429,13 @@ u64 __fastcall profile_actions_hook(ARGS20) {
 // Depth of the user menu's per-kind builder (2.0.101989): its submenus are collected inside it.
 thread_local int t_kind_depth = 0;
 
-u64 __fastcall kind_build_hook(ARGS20) {
+R20 __fastcall kind_build_hook(ARGS20) {
     struct Depth { Depth() { t_kind_depth++; } ~Depth() { t_kind_depth--; } } depth;
     return g_orig[KIND_BUILD](PASS20);
 }
 
 // (out, Vec<item>*): the user menu's item list, inside the user builder (not a submenu's).
-u64 __fastcall user_collect_hook(ARGS20) {
+R20 __fastcall user_collect_hook(ARGS20) {
     if (t_ctx.nav && !t_ctx.done && t_kind_depth == 0 && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
         t_ctx.done = true;
         append_a((void*)a2, t_ctx);
@@ -454,8 +462,8 @@ void append_message_items(void* vec, u64 message) {
     }
 }
 
-u64 __fastcall search_build_hook(ARGS20) {
-    u64 r = g_orig[SEARCH_BUILD](PASS20);
+R20 __fastcall search_build_hook(ARGS20) {
+    R20 r = g_orig[SEARCH_BUILD](PASS20);
     if (!g_failed_a && a1 && a2 && cinder_plugin_enabled("FullSearchContext", false)) {
         // The result's message: its id at +0x1e8, then its channel's (checked as a second snowflake).
         u64 message = read_u64_guarded(a2 + 0x1e8), channel = read_u64_guarded(a2 + 0x1f0);
@@ -467,7 +475,7 @@ u64 __fastcall search_build_hook(ARGS20) {
 }
 
 // (out, Vec<item>*): channel and group DM menus are finished inside their builders.
-u64 __fastcall finish_a_hook(ARGS20) {
+R20 __fastcall finish_a_hook(ARGS20) {
     // The user menu is finished after its builder returns (items go in via user_collect_hook);
     // finishes inside it are submenus (DM list: the mute submenu).
     if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") != 0 &&
@@ -522,7 +530,7 @@ void append_b(void* vec, const Ctx& c) {
     }
 }
 
-u64 __fastcall guild_finish_hook(ARGS20) {
+R20 __fastcall guild_finish_hook(ARGS20) {
     if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") == 0 && !g_failed_b && a2) {
         t_ctx.done = true;   // the "Move to" submenu is finished after the menu itself
         append_b((void*)a2, t_ctx);
@@ -532,7 +540,7 @@ u64 __fastcall guild_finish_hook(ARGS20) {
 
 // The dispatcher gets the clicked item's id as (ptr, len) in arguments 5 and 6 and returns what
 // Phoenix should do; an unknown id falls through to "nothing".
-u64 __fastcall guild_click_hook(ARGS20) {
+R20 __fastcall guild_click_hook(ARGS20) {
     char id[256];
     size_t len = (size_t)a6;
     if (a5 && len > sizeof kGuildPrefix - 1 && len < sizeof id && read_bytes((const void*)a5, id, len) &&
@@ -660,8 +668,8 @@ bool emoji_from_url(u64 s, u64& id, bool& animated) {
     return id != 0;
 }
 
-u64 __fastcall emoji_build_hook(ARGS20) {
-    u64 r = g_orig[EMOJI_BUILD](PASS20);
+R20 __fastcall emoji_build_hook(ARGS20) {
+    R20 r = g_orig[EMOJI_BUILD](PASS20);
     if (!g_failed_chain && a1) {
         u64 id = 0;
         bool animated = false;
@@ -678,7 +686,7 @@ u64 __fastcall emoji_build_hook(ARGS20) {
 // whose third and fourth arguments are floats (xmm2, xmm3): the hook keeps them as floats.
 thread_local u64 t_role = 0;
 
-u64 __fastcall role_item_hook(ARGS20) {
+R20 __fastcall role_item_hook(ARGS20) {
     t_role = a2;
     return g_orig[ROLE_ITEM](PASS20);
 }
@@ -724,9 +732,15 @@ bool learn_stride(const uint8_t* fn, size_t& size, const char* what) {
 }
 
 // The element size of a RawVec::grow_one: `sub rsp, 0x28; mov rdx, [rcx]; mov qword ptr
-// [rsp + 0x20], size`; 0 if fn does not start so.
+// [rsp + 0x20], size` (Win64), `push rax; mov rsi, [rdi]; mov edx, 1; mov ecx, 8; mov r8d, size`
+// (Linux: 2.0.101686, 2.0.101989); 0 if fn does not start so.
 size_t grow_stride(const uint8_t* fn) {
+#if defined(__linux__)
+    static const uint8_t head[] = {0x50, 0x48, 0x8b, 0x37, 0xba, 0x01, 0x00, 0x00, 0x00, 0xb9, 0x08, 0x00, 0x00, 0x00,
+                                   0x41, 0xb8};
+#else
     static const uint8_t head[] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x11, 0x48, 0xc7, 0x44, 0x24, 0x20};
+#endif
     uint8_t code[sizeof head + 4];
     if (!fn || !read_bytes(fn, code, sizeof code) || memcmp(code, head, sizeof head) != 0) return 0;
     uint32_t v = *(const uint32_t*)(code + sizeof head);

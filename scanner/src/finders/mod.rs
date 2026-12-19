@@ -8,6 +8,7 @@ pub mod menus;
 pub mod misc;
 pub mod modal;
 pub mod native;
+pub mod navmenus;
 pub mod net;
 pub mod settings;
 pub mod sites;
@@ -119,6 +120,16 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     // after the symbols the Python scan also looks for.
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
+    ("menu_user_build", "navmenus", navmenus::symbol),
+    ("menu_user_collect", "navmenus", navmenus::symbol),
+    ("menu_user_kind_build", "navmenus", navmenus::symbol),
+    ("menu_user_build_guild", "navmenus", navmenus::symbol),
+    ("menu_user_build_members", "navmenus", navmenus::symbol),
+    ("menu_channel_build", "navmenus", navmenus::symbol),
+    ("menu_gdm_build", "navmenus", navmenus::symbol),
+    ("menu_finish", "navmenus", navmenus::symbol),
+    ("menu_items_grow", "navmenus", navmenus::symbol),
+    ("menu_item_new_inner", "navmenus", navmenus::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -138,6 +149,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
     // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
     (menus::fields, Some("menus")),           // menu_ctx_message
+    (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
 ];
 
 pub struct Found {
@@ -219,6 +231,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("modal") => 130,
         Some("themes") => 100,
         Some("menus") => 100,
+        Some("navmenus") => 200,
         Some(_) => 20,
         // a UI site, or fields of their own: viewport and listener_fields take ~200 ms
         None => match jobs {
@@ -388,11 +401,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_91() {
+    fn symbols_are_unique_and_101() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 91);
+        assert_eq!(n.len(), 101);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 91);
+        assert_eq!(n.len(), 101);
     }
 }

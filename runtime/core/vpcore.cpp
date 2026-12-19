@@ -590,16 +590,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
-    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
+    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
+    // is never the baseline, so there every item is read back before it is used.
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
     // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
     // part by part on any build; below wait the plugins' native sides that are not portable yet
     // (cinder_install_native_patches(true) names them) and the debug probes.
     if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__linux__)
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
     for (const PluginDef& p : cinder_plugins())
