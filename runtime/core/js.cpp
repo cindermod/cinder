@@ -1467,8 +1467,9 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms: the JS thread
 // holds it for a whole batch of jobs (up to its 5 s budget), and the gateway must not stall behind
 // it. False: JS is busy and the frame goes to Phoenix unchanged. CINDER_DIAG reports the waits.
-static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
-static bool gateway_lock(uint32_t wait_ms) {
+// READY's waits are kept apart: their bound is 2 s, the others' 5 ms.
+static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
+static bool gateway_lock(uint32_t wait_ms, bool ready) {
     if (g_mu.try_lock()) return true;
     auto t0 = std::chrono::steady_clock::now(), until = t0 + std::chrono::milliseconds(wait_ms);
     bool got = false;
@@ -1478,7 +1479,8 @@ static bool gateway_lock(uint32_t wait_ms) {
     }
     uint32_t us = (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     g_gw_waits.fetch_add(1, std::memory_order_relaxed);
-    for (uint32_t m = g_gw_wait_max_us.load(std::memory_order_relaxed); us > m && !g_gw_wait_max_us.compare_exchange_weak(m, us);) {}
+    std::atomic<uint32_t>& max = ready ? g_gw_ready_wait_max_us : g_gw_wait_max_us;
+    for (uint32_t m = max.load(std::memory_order_relaxed); us > m && !max.compare_exchange_weak(m, us);) {}
     if (!got) {
         uint32_t n = g_gw_skipped.fetch_add(1, std::memory_order_relaxed) + 1;
         if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
@@ -1488,10 +1490,11 @@ static bool gateway_lock(uint32_t wait_ms) {
 }
 
 // CINDER_DIAG (core/gateway_events.cpp): gateway rewrites that had to wait for the JS lock, the
-// longest wait, and how many gave up waiting; the first two reset after each report.
-void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, unsigned* skipped) {
+// longest wait (other events, READY), and how many gave up waiting; all but that reset after each report.
+void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped) {
     *waits = g_gw_waits.exchange(0, std::memory_order_relaxed);
     *max_ms = g_gw_wait_max_us.exchange(0, std::memory_order_relaxed) / 1000.0;
+    *ready_max_ms = g_gw_ready_wait_max_us.exchange(0, std::memory_order_relaxed) / 1000.0;
     *skipped = g_gw_skipped.load(std::memory_order_relaxed);
 }
 
@@ -1506,7 +1509,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     // READY comes once per connection and carries what fakeNitro, Experiments and
     // ShowHiddenChannels change for the whole session: it may wait as long as it may run.
     bool ready = type == "READY";
-    if (!gateway_lock(ready ? 2000 : 5)) return {};
+    if (!gateway_lock(ready ? 2000 : 5, ready)) return {};
     std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
     std::string text((const char*)frame, len), res;
     {
