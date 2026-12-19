@@ -10,6 +10,8 @@ touches Discord's access gate. install/install.sh (the one-line installer) can d
 from Discord into a folder of its own first, then runs this script with --phoenix and --runtime.
 What install.sh adds besides (a `discord` command, a Cinder menu entry) is listed in
 <data>/installer-undo, which --uninstall works through, so `cinder --uninstall` puts it back too.
+For such an install (<data>/install.sh saved, no checkout in linux.json) `cinder --uninstall` and
+`cinder --update` hand off to that install.sh, which also knows the Phoenix it downloaded.
 
 Install (from a checkout, after runtime/build.sh; ../install-linux.sh does both):
   python3 linux.py --install [--phoenix PATH] [--dev]
@@ -729,6 +731,14 @@ def uninstall(root, purge, force):
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
+    # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
+    # (install.conf, the only record of that, would go below with nothing left to find it by).
+    # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
+    one_line = os.path.join(root, "install.sh")
+    if not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
+        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
+                   dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+    owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
     # files the installer moved aside), also with --purge.
     keep = {"installer-undo", "backup"} if undo_installer_extras(root) else set()
@@ -761,7 +771,22 @@ def uninstall(root, purge, force):
                 pass
         log(f"kept your settings, themes and user plugins in {root} (--purge removes them)")
     log("uninstalled; Phoenix itself was never modified")
+    if owned:
+        log(f"the copy of Discord's app the one-line installer downloaded stays in {owned} "
+            "(delete that folder to remove it)")
     return 0
+
+
+def owned_phoenix(root):
+    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None."""
+    try:
+        for line in open(os.path.join(root, "install.conf")):
+            if line.startswith("phoenix_owned="):
+                d = line.rstrip("\n").partition("=")[2]
+                return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
+    except OSError:
+        pass
+    return None
 
 
 def update(root):

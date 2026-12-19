@@ -1810,14 +1810,16 @@ do_uninstall() {
       "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
 }
 
+# CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
+# `cinder --uninstall` does), back to this.
 linux_uninstall() {
    undo_extras
    if [ -f "$state_dir/app/patcher/linux.py" ]; then
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
-      act env CINDER_DATA_DIR="$state_dir" python3 "$state_dir/app/patcher/linux.py" "$@" || { fail_step; return 1; }
+      act env CINDER_INSTALLER=1 CINDER_DATA_DIR="$state_dir" python3 "$state_dir/app/patcher/linux.py" "$@" || { fail_step; return 1; }
    elif [ -x "$bindir/cinder" ]; then
-      act "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
+      act env CINDER_INSTALLER=1 "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
    fi
 }
 
