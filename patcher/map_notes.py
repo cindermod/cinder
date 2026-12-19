@@ -118,6 +118,8 @@ def edit_note(e, why=None):
 
 FILES = {
     "Discord.exe": "the app: crash reports off and the Cinder loader",
+    "DiscordPTB.exe": "the app (PTB): crash reports off and the Cinder loader",
+    "DiscordCanary.exe": "the app (canary): crash reports off and the Cinder loader",
     "discord_media_core.dll": "the media engine: the Krisp host check",
     "discord_clips.exe": "the clips helper: it has its own crash reporter",
 }
