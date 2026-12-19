@@ -33,7 +33,8 @@ The `cinder` launcher:
 
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 execs Discord right away when nothing changed. After a Discord update it scans the new binary once
-(phxpatch; a couple of minutes, with a notification) and caches the result per binary hash.
+(cinder-scan, the Rust scanner in ../scanner; a few seconds, with a notification) and caches the
+result per binary hash.
 
 PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or any executable in
 it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the folder install.sh
@@ -41,20 +42,14 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 from buildinfo import sha256_file  # noqa: E402
-# The scanner's packages: requirements-scan.txt, next to this file (copy_app and the release bundle
-# copy it along). Its names, without version specifiers, are also the modules checked for.
-SCAN_REQUIREMENTS = os.path.join(HERE, "requirements-scan.txt")
-with open(SCAN_REQUIREMENTS) as _f:
-    SCAN_PACKAGES = [re.split(r"[<>=!~;\[ ]", line.strip(), maxsplit=1)[0] for line in _f
-                     if line.strip() and not line.lstrip().startswith(("#", "-"))]
-SCAN_IMPORTS = "import " + ", ".join(SCAN_PACKAGES)
+SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
@@ -300,21 +295,22 @@ def install_hint(features):
     return f"{INSTALL_CMD[pm]} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
 
 
-def ensure_scan_python(root):
-    """A Python that can import the scanner's packages: this one, or a venv in the data dir."""
-    if subprocess.call([sys.executable, "-c", SCAN_IMPORTS], stderr=subprocess.DEVNULL) == 0:
-        return sys.executable
-    venv = os.path.join(root, "venv")
-    py = os.path.join(venv, "bin", "python")
-    if not os.path.isfile(py):
-        log(f"setting up the scanner's Python packages in {venv} (once)")
-        if subprocess.call([sys.executable, "-m", "venv", venv]) != 0:
-            hint = install_hint(["venv"])
-            sys.exit("cinder: could not create a Python venv" + (f"; install it with: {hint}" if hint else ""))
-    if subprocess.call([py, "-c", SCAN_IMPORTS], stderr=subprocess.DEVNULL) != 0:
-        if subprocess.call([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", SCAN_REQUIREMENTS]) != 0:
-            sys.exit(f"cinder: installing {' '.join(SCAN_PACKAGES)} into {venv} failed (needs internet once)")
-    return py
+def scanner_binary():
+    """The cinder-scan binary: $CINDER_SCAN, else the one next to patcher/ (an installed app or a
+    release bundle), else a build in the checkout (scanner/out from build_release.sh, then cargo's
+    target/release). None when there is none."""
+    cands = [os.environ.get("CINDER_SCAN"), os.path.join(REPO, SCANNER),
+             os.path.join(REPO, "scanner", "out", SCANNER),
+             os.path.join(REPO, "scanner", "target", "release", SCANNER)]
+    return next((c for c in cands if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
+
+
+def require_scanner():
+    path = scanner_binary()
+    if not path:
+        sys.exit(f"cinder: {SCANNER} (the scanner) is missing: build it with "
+                 "`cargo build --release --manifest-path scanner/Cargo.toml` (./install-linux.sh does)")
+    return path
 
 
 # ------------------------------------------------------------------ the symbol map
@@ -352,12 +348,48 @@ def phoenix_sha256(path, root):
 
 
 def patcher_hash():
-    """Every patcher module: a finder change anywhere rescans."""
+    """Every patcher module and the scanner binary: a finder change anywhere rescans."""
     # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
     # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
     # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
-    # install once for nothing.
-    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
+    # install once for nothing. The scanner's hash joins it: a new cinder-scan rescans.
+    h = buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
+    scanner = scanner_binary()
+    return hashlib.sha256(f"{h}\0{sha256_file(scanner)}".encode()).hexdigest() if scanner else h
+
+
+def run_scanner(scanner, phoenix, exe_sha, report):
+    """Runs cinder-scan on phoenix: (map, errors, names). The map is what vp-symbols.json holds
+    ({"version": "linux-<sha12>", "symbols", "fields"}); errors are [name, why] in scan order, the
+    fields' as "fields". Progress lines go to report as they come; the scanner's own log line goes to
+    stderr (the launcher's log)."""
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="cinder-scan-") as tmp:
+        out, errs = os.path.join(tmp, "map.json"), os.path.join(tmp, "errors.json")
+        names, started = [], False
+        p = subprocess.Popen([scanner, "scan", phoenix, "--out", out, "--errors", errs, "--progress",
+                              "--sha256", exe_sha], stdout=subprocess.PIPE, text=True)
+        for line in p.stdout:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if "names" in ev:
+                names = ev["names"]
+                report.start(names)
+                started = True
+            elif "look" in ev and started:
+                report.look(*ev["look"])
+            elif "hit" in ev and started:
+                report.hit(ev["hit"][0], int(ev["hit"][1]))
+        rc = p.wait()
+        if rc != 0 or not os.path.isfile(out):
+            sys.exit(f"cinder: the scan failed ({SCANNER} exited with {rc}); Discord starts without Cinder")
+        with open(out) as f:
+            m = json.load(f)
+        with open(errs) as f:
+            errors = [list(e) for e in json.load(f)]
+    return m, errors, names
 
 
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
@@ -439,31 +471,26 @@ def symbol_map(phoenix, cache_path, rescan=False):
         os.replace(cache_path + ".new", cache_path)
         return m, []
 
-    import phxpatch   # requirements-scan.txt's packages: only needed for a scan
+    scanner = require_scanner()
+    import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
     notify("Cinder is getting ready", "Discord was updated: Cinder is adapting to the new version. "
-           "This takes a couple of minutes, once per update.")
+           "This takes a few seconds, once per update.")
     t0 = time.time()
-    img = phxpatch.open_image(phoenix)
-    names = phxpatch.symbol_names(img)
-    report.start(names)
-    syms, errors = phxpatch.symbols(img, report.look, found=report.hit)
+    m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
+    optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
+    syms = m["symbols"]
     for name, why in errors:
-        report.miss(name, why, optional=name in phxpatch.LINUX_OPTIONAL_SYMBOLS)
+        if name != "fields":
+            report.miss(name, why, optional=name in optional)
     for name in names:
         if name not in syms:
-            report.miss(name, "not in this Discord build", optional=name in phxpatch.LINUX_OPTIONAL_SYMBOLS)
+            report.miss(name, "not in this Discord build", optional=name in optional)
     report.done()
-    # No version string ships with the Linux build: the binary's hash names it. It is never the
-    # Windows baseline, so the runtime keeps its fixed-offset parts off.
-    fields, ferrors = phxpatch.linux_fields(img)
-    m = {"version": f"linux-{exe_sha[:12]}", "symbols": syms, "fields": fields}
-    errors = [list(e) for e in errors + ferrors]
     cache = {k: v for k, v in cache.items() if k != exe_sha}
     cache = dict(list(cache.items())[-2:])
     cache[exe_sha] = {"patcher": patcher_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
-                      "seconds": round(time.time() - t0), "names": list(names),
-                      "optional": sorted(set(names) & set(phxpatch.LINUX_OPTIONAL_SYMBOLS))}
+                      "seconds": round(time.time() - t0), "names": list(names), "optional": sorted(optional)}
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
     tmp = cache_path + ".new"
     json.dump(cache, open(tmp, "w"))
@@ -657,15 +684,16 @@ def git_version(src):
         return "unknown"
 
 
-def copy_app(root, runtime):
-    """libcinder.so and every patcher module into <root>/app, replaced as a whole."""
+def copy_app(root, runtime, scanner):
+    """libcinder.so, cinder-scan and every patcher module into <root>/app, replaced as a whole."""
     app = app_dir(root)
     new = app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(os.path.join(new, "patcher"))
-    for path in glob.glob(os.path.join(HERE, "*.py")) + [SCAN_REQUIREMENTS]:
+    for path in glob.glob(os.path.join(HERE, "*.py")):
         shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
+    shutil.copy2(scanner, os.path.join(new, SCANNER))
     with open(os.path.join(new, "VERSION"), "w") as f:
         f.write(git_version(REPO) + "\n")
     old = app + ".old"
@@ -765,7 +793,8 @@ def install(a, root):
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
     phoenix, how = choose_phoenix(a.phoenix, root)
-    python = ensure_scan_python(root)
+    scanner = require_scanner()
+    python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
     conf = load_conf(root)
     old_desktop = desktop_files(conf)
     conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "installed": int(time.time())})
@@ -786,7 +815,7 @@ def install(a, root):
     if a.dev:
         conf.update({"runtime": runtime, "cli": os.path.abspath(__file__), "version": git_version(REPO) + " (dev)"})
     else:
-        app = copy_app(root, runtime)
+        app = copy_app(root, runtime, scanner)
         conf.update({"runtime": os.path.join(app, "libcinder.so"), "cli": os.path.join(app, "patcher", "linux.py"),
                      "version": open(os.path.join(app, "VERSION")).read().strip()})
     save_conf(root, conf)
@@ -805,7 +834,7 @@ def install(a, root):
            " (menu entries left alone: --desktop-id none)"))
     if os.path.dirname(launcher) not in os.environ.get("PATH", "").split(":"):
         log(f"note: {os.path.dirname(launcher)} is not on PATH (the menu entry works regardless)")
-    # Scan now, so the first start is instant (with the Python that has the packages).
+    # Scan now, so the first start is instant.
     rc = subprocess.call([python, conf["cli"], "--scan-only"], env=dict(os.environ, CINDER_DATA_DIR=root))
     if rc == 0:
         log("ready: start Discord from the menu, or run `cinder`. `cinder --doctor` checks optional helpers.")
@@ -1071,9 +1100,8 @@ def doctor(root):
     print(f"  {'ok  ' if curl else 'MISS'}  web requests from plugins (fetch): {curl or 'libcurl'}")
     if not curl:
         missing.append("curl")
-    py = load_conf(root).get("python") or sys.executable
-    scan_ok = subprocess.call([py, "-c", SCAN_IMPORTS], stderr=subprocess.DEVNULL) == 0
-    print(f"  {'ok  ' if scan_ok else 'MISS'}  scanner packages ({' '.join(SCAN_PACKAGES)}) in {py}")
+    scanner = scanner_binary()
+    print(f"  {'ok  ' if scanner else 'MISS'}  the scanner: {scanner or SCANNER + ' (reinstall Cinder)'}")
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
     if not os.path.isfile(ph):
@@ -1153,8 +1181,6 @@ def main():
         save_conf(root, conf)
         write_launcher(conf, root)
         relocated = True
-    if a.rescan:
-        ensure_scan_python(root)
     so = prepare(phoenix, runtime, root, a.rescan)
     if a.scan_only or a.rescan:
         return EXIT_RELOCATED if relocated else 0
