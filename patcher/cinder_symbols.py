@@ -279,8 +279,7 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
-        ("idle_threshold", "w", ""),                   # customIdle
-        ("idle_threshold_ret", "w", ""),               # a return address, not a function
+        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

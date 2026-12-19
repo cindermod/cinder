@@ -4466,26 +4466,38 @@ def _typing_dots_check_anim(img, anim):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
 
 
-def _idle_threshold(img):
-    """CustomIdle: Phoenix's auto-idle threshold (libdiscord client ops/presence.rs). threshold(..)
-    returns the milliseconds of inactivity after which the presence goes idle: the AFK timeout
-    setting (seconds, `imul rcx, rax, 1000`) capped at 10 minutes (600000; 10000 under a debug flag
-    on 2.0.101989), `cmovb rax, rcx` last. 0xb5ef990 on 2.0.101321, 0xc6ec6d0 on 2.0.101652,
-    0xc7b4c50 on 2.0.101989. Its other callers (the AFK side: push notifications go to mobile after
-    it) are left alone; the presence update itself is the one presence.rs function that calls it
-    and also holds the 10-minute cap as an immediate (0xb5f06d0 / 0xc6ed410 / 0xc7b3290), and it
-    calls it once. Returns {"fn", "ret"}: the threshold and the return address of that call."""
-    cache = img.__dict__.setdefault("_idle_threshold", {})
+def _idle_timer(img):
+    """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
+    spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
+    10000 under a debug flag on 2.0.101989). Each time it is polled it reads that field, compares the
+    time since the last input with it (idle or not, the state behind status "idle") and sleeps until
+    the earlier of the idle and AFK deadlines. threshold() (min(AFK timeout * 1000, 10 min), the
+    one presence.rs function with `imul rcx, .., 1000`, the 600000 cap and `cmovb rax, rcx`) is
+    the AFK side and is left alone; the timer's poll calls it, which ties the poll to presence.rs.
+
+    The spawn: the 600000 goes into the future's field on the stack (inline, `mov qword ptr
+    [rbp - X], 0x927c0`, on 2.0.101321 and 2.0.101652; in a spawn helper called with it in rdx,
+    `mov qword ptr [rbp - X], rdx`, on 2.0.101989), the future is copied (`lea rdx, [rbp - Y];
+    mov r8d, N`) into a box and spawned with its dyn vtable (`lea r9, [rip + V]`: {drop, N, 8,
+    poll}). The field's offset is Y - X (0 on 321 and 652, 0x20 on 989). Every reference to the
+    vtable must be such a spawn, all with the same field, and the poll must call threshold() and
+    read the field. Returns {"poll", "off"}: the poll (0xb37be20 / 0xc484720 / 0xc4f03e0 on
+    2.0.101321 / 101652 / 101989) and the field's offset."""
+    import re
+    cache = img.__dict__.setdefault("_idle_timer", {})
     if "v" in cache:
         return cache["v"]
     path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/client/src\\ops\\presence.rs"
     funcs = sorted({img.func_of(f)[0] for f in _location_funcs_any(img, path)})
     if not funcs:
-        raise PatchError("idle_threshold: no presence.rs functions")
+        raise PatchError("idle_timer: no presence.rs functions")
     code = {}
-    for f in funcs:
-        beg, end = img.func_of(f)
-        code[f] = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+
+    def ops_of(f):
+        if f not in code:
+            beg, end = img.func_of(f)
+            code[f] = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+        return code[f]
 
     def cap(ops):
         return any(m in ("mov", "cmp") and o.endswith(", 0x927c0") for _, _, m, o in ops)
@@ -4497,21 +4509,75 @@ def _idle_threshold(img):
         rets = [k for k, (_, _, m, _) in enumerate(ops) if m == "ret" and k > imuls[0]]
         if not rets:
             return False
-        tail = ops[imuls[0]:rets[0]]
-        return any((m, o) == ("cmovb", "rax, rcx") for _, _, m, o in tail)
+        return any((m, o) == ("cmovb", "rax, rcx") for _, _, m, o in ops[imuls[0]:rets[0]])
 
-    thr = _one([f for f in funcs if is_threshold(code[f])], "idle_threshold: the threshold (afk * 1000, capped at 10 min)")
-    sites = []
+    thr = _one([f for f in funcs if is_threshold(ops_of(f))], "idle_timer: threshold() (afk * 1000, capped at 10 min)")
+
+    def rbp_slot(o):
+        m = re.fullmatch(r"qword ptr \[rbp - (0x[0-9a-f]+)\], (\S+)", o)
+        return (-int(m.group(1), 16), m.group(2)) if m else None
+
+    def spawns(ops, value):
+        """(site, vtable, poll, size, field offset) of each boxed spawn in ops whose future holds
+        `value` (the 0x927c0 immediate, or rdx) in a stack slot stored before its copy."""
+        out = []
+        for k, (a, sz, m, o) in enumerate(ops):
+            mv = re.fullmatch(r"r9, \[rip \+ (0x[0-9a-f]+)\]", o)
+            if m != "lea" or not mv:
+                continue
+            vt = a + sz + int(mv.group(1), 16)
+            try:
+                drop, n, align, poll = struct.unpack_from("<4Q", img.data, img.rva_to_off(vt))
+            except Exception:
+                continue
+            if align != 8 or not 0x20 <= n <= 0x1000:
+                continue
+            copy = None
+            for j in range(max(0, k - 16), k):
+                ml = re.fullmatch(r"rdx, \[rbp - (0x[0-9a-f]+)\]", ops[j][3])
+                if ops[j][2] == "lea" and ml and any(x[3] == f"r8d, {n:#x}" for x in ops[j + 1:j + 3]):
+                    copy = (j, -int(ml.group(1), 16))
+            if copy is None:
+                continue
+            slots = {rbp_slot(x[3])[0] for x in ops[:copy[0]] if x[2] == "mov" and rbp_slot(x[3]) and rbp_slot(x[3])[1] == value}
+            offs = {sl - copy[1] for sl in slots if 0 <= sl - copy[1] < n and (sl - copy[1]) % 8 == 0}
+            if not offs:
+                continue   # another future: nothing of `value` in it
+            if len(offs) > 1:
+                raise PatchError(f"idle_timer: the spawn at {a:#x} holds {value} at {sorted(offs)}")
+            out.append((a, vt, poll - img.base, n, offs.pop()))
+        return out
+
+    found = []
     for f in funcs:
-        if f == thr or not cap(code[f]):
+        if f == thr or not cap(ops_of(f)):
             continue
-        calls = [a + s for a, s, m, o in code[f] if m == "call" and o == hex(thr)]
-        if calls:
-            sites.append((f, calls))
-    if len(sites) != 1 or len(sites[0][1]) != 1:
-        raise PatchError(f"idle_threshold: expected 1 call from the presence update, found "
-                         f"{[(hex(f), len(c)) for f, c in sites]}")
-    cache["v"] = {"fn": thr, "ret": sites[0][1][0]}
+        found += spawns(ops_of(f), "0x927c0")
+        for a, sz, m, o in ops_of(f):
+            if m == "call" and o.startswith("0x") and int(o, 16) != thr:
+                try:
+                    g = img.func_of(int(o, 16))[0]
+                except PatchError:
+                    continue
+                if g == int(o, 16) and len(ops_of(g)) < 400:
+                    found += spawns(ops_of(g), "rdx")
+    kinds = {(vt, poll, n, off) for _, vt, poll, n, off in found}
+    if len(kinds) != 1:
+        raise PatchError(f"idle_timer: expected one timer future, found {[(hex(v), hex(p), off) for v, p, _, off in kinds]}")
+    vt, poll, n, off = kinds.pop()
+    sites = {a for a, *_ in found}
+    refs = set(img.refs(vt))
+    spawn_refs = {img.func_of(r)[0] for r in refs}
+    if len(refs) != len(sites) or spawn_refs != {img.func_of(a)[0] for a in sites}:
+        raise PatchError(f"idle_timer: the timer's vtable {vt:#x} is used at {[hex(r) for r in sorted(refs)]}, "
+                         f"the spawns found are at {[hex(a) for a in sorted(sites)]}")
+    pops = ops_of(poll)
+    if not any(m == "call" and o == hex(thr) for _, _, m, o in pops):
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} does not call threshold() {thr:#x}")
+    field = r"r\w+, qword ptr \[r\w+\]" if off == 0 else rf"r\w+, qword ptr \[r\w+ \+ {off:#x}\]"
+    if not any(m == "mov" and re.fullmatch(field, o) for _, _, m, o in pops):
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} never reads the field at {off:#x}")
+    cache["v"] = {"poll": poll, "off": off}
     return cache["v"]
 
 
@@ -4925,6 +4991,7 @@ DERIVED_FIELDS.update({
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
+    "idle_timer_ms": lambda img: _idle_timer(img)["off"],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
 })
@@ -5104,9 +5171,8 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
-# CustomIdle: the auto-idle threshold, and the return address of the presence update's call to it
-SYMBOLS.append(("idle_threshold", lambda img: _idle_threshold(img)["fn"], "discord.exe"))
-SYMBOLS.append(("idle_threshold_ret", lambda img: _idle_threshold(img)["ret"], "discord.exe"))
+# CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
+SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
 
 
 def _workspace_hooks(img):

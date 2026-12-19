@@ -200,8 +200,7 @@ DESCRIPTIONS = {
     "autocomplete_enter": "Enter in the autocomplete list",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
-    "idle_threshold": "the time before going idle",
-    "idle_threshold_ret": "the status update's idle check",
+    "idle_timer_poll": "the idle timer",
     "loading_tip_text": "the connecting screen's tip",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
