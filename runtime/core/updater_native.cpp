@@ -32,10 +32,29 @@ std::string str_arg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
     return out;
 }
 
+// launcher.json and update.json can be edited by hand: read every field by its type, never throw.
+std::string str_of(const json& j, const char* key, const std::string& def = {}) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : def;
+}
+bool bool_of(const json& j, const char* key) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_boolean() && it->get<bool>();
+}
+bool exists(const fs::path& p) {
+    std::error_code ec;
+    return !p.empty() && fs::exists(p, ec);
+}
+std::string mode_of(const json& cfg) {
+    std::string m = str_of(cfg, "updates", "auto");
+    return m == "notify" || m == "off" ? m : "auto";   // as launcher/updater.py's mode_of
+}
+bool g_watcher_started = false;   // updateRequest started (or confirmed) a watcher this session
+
 json read_json(const fs::path& p) {
     std::string s;
     if (p.empty() || !plat::read_file(p, s)) return json::object();
-    json j = json::parse(s, nullptr, false);
+    json j = json::parse(s, nullptr, false, true);
     return j.is_object() ? j : json::object();
 }
 
@@ -67,6 +86,7 @@ void ensure_watcher() {
                        nullptr, dir.c_str(), &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        g_watcher_started = true;
     } else {
         vp_log("updater ui: could not start the watcher (%lu)", GetLastError());
     }
@@ -88,27 +108,31 @@ std::string utc_now() {
 }  // namespace
 
 JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    static bool told = false;
-    if (!told && !native_page_ready()) {
-        told = true;   // the Updater plugin then uses notices and toasts instead of its page
-        vp_log("updater ui: settings pages off on this build");
+    try {
+        static bool told = false;
+        if (!told && !native_page_ready()) {
+            told = true;   // the Updater plugin then uses notices and toasts instead of its page
+            vp_log("updater ui: settings pages off on this build");
+        }
+        fs::path h = home();
+        json cfg = read_json(h.empty() ? h : h / "launcher.json");
+        json j = {
+            {"supported", kSupported},
+            {"installed", installed()},
+            {"build", cinder_build()},
+            {"pagesReady", native_page_ready()},
+            {"mode", mode_of(cfg)},
+            {"state", read_json(h.empty() ? h : h / "update.json")},
+            {"requested", exists(h.empty() ? h : h / "update-request.json")},
+        };
+        std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
+        return JS_NewStringLen(ctx, s.data(), s.size());
+    } catch (const std::exception& e) {
+        return JS_ThrowInternalError(ctx, "updateInfo: %s", e.what());
     }
-    fs::path h = home();
-    json cfg = read_json(h.empty() ? h : h / "launcher.json");
-    json j = {
-        {"supported", kSupported},
-        {"installed", installed()},
-        {"build", cinder_build()},
-        {"pagesReady", native_page_ready()},
-        {"mode", cfg.value("updates", std::string("auto"))},
-        {"state", read_json(h.empty() ? h : h / "update.json")},
-        {"requested", !h.empty() && fs::exists(h / "update-request.json")},
-    };
-    std::string s = j.dump();
-    return JS_NewStringLen(ctx, s.data(), s.size());
 }
 
-JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) try {
     std::string action = str_arg(ctx, argc, argv, 0);
     if (action != "check" && action != "install" && action != "restart") return JS_FALSE;
     if (!installed()) {
@@ -123,9 +147,11 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     vp_log("updater ui: asked the launcher to %s", action.c_str());
     ensure_watcher();
     return JS_TRUE;
+} catch (const std::exception& e) {
+    return JS_ThrowInternalError(ctx, "updateRequest: %s", e.what());
 }
 
-JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) try {
     std::string mode = str_arg(ctx, argc, argv, 0);
     if (mode != "auto" && mode != "notify" && mode != "off") return JS_FALSE;
     if (!installed()) return JS_FALSE;
@@ -133,7 +159,7 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     std::string text;
     json cfg = json::object();
     if (plat::read_file(p, text)) {
-        cfg = json::parse(text, nullptr, false);
+        cfg = json::parse(text, nullptr, false, true);
         if (!cfg.is_object()) {   // never overwrite a file we cannot read with only our key
             vp_log("updater ui: launcher.json is not readable JSON; updates setting not changed");
             return JS_FALSE;
@@ -143,22 +169,28 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     if (!plat::write_file_atomic(p, cfg.dump(2))) return JS_FALSE;
     vp_log("updater ui: updates set to %s", mode.c_str());
     return JS_TRUE;
+} catch (const std::exception& e) {
+    return JS_ThrowInternalError(ctx, "updateSetMode: %s", e.what());
 }
 
-JSValue cinder_n_update_quit(JSContext*, JSValueConst, int, JSValueConst*) {
+JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
 #ifdef _WIN32
     fs::path h = home();
     json st = read_json(h.empty() ? h : h / "update.json");
-    bool asked = !h.empty() && (fs::exists(h / "update-request.json") || st.value("restart", false));
-    if (!installed() || st.value("state", std::string()) != "staged" || !asked) {
-        vp_log("updater ui: restart refused (state %s, request %s)", st.value("state", std::string("?")).c_str(),
-               asked ? "in" : "missing");
+    bool asked = exists(h.empty() ? h : h / "update-request.json") || bool_of(st, "restart");
+    std::string state = str_of(st, "state", "?");
+    // Only with a watcher on its way: without one, Discord would close and nothing would start it.
+    if (!installed() || state != "staged" || !asked || !g_watcher_started) {
+        vp_log("updater ui: restart refused (state %s, request %s, watcher %s)", state.c_str(),
+               asked ? "in" : "missing", g_watcher_started ? "started" : "not started");
         return JS_FALSE;
     }
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
-           st.value("latest", std::string("?")).c_str());
+           str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #endif
     return JS_FALSE;
+} catch (const std::exception& e) {
+    return JS_ThrowInternalError(ctx, "updateQuit: %s", e.what());
 }
