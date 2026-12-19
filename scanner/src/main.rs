@@ -84,7 +84,7 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
     Ok(hex(h.finalize()))
 }
 
-/// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
+/// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--id HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
 /// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
@@ -108,8 +108,10 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "--only" => only = Some(v.split(',').map(str::to_string).collect::<Vec<_>>()),
             "--out" => out = Some(v),
             "--errors" => errs = Some(v),
-            // the binary's sha256 when the caller already has it (linux.py keeps it cached)
-            "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
+            // what names the build in the map's version, when the caller already has it: linux.py
+            // passes the binary's GNU build-id (or its sha256 when it has none). --sha256 is the
+            // older name.
+            "--id" | "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
             // how many threads the scan uses (default: the CPUs this process may use, at most 16)
             "--threads" => threads = v.parse().map_err(|_| "--threads needs a number")?,
             a => return Err(format!("unknown option {a}").into()),
@@ -118,9 +120,9 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     if progress && out.is_none() { return Err("--progress needs --out".into()); }
     let t = Instant::now();
-    // The file's own hash (the mapping has the relocations applied), as linux.py names the build:
-    // given, or read on a thread of its own while the finders run.
-    let given_sha = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
+    // The build's id: given (a build-id is 40 hex digits, a sha256 64), or the file's own sha256
+    // (the mapping has the relocations applied), read on a thread of its own while the finders run.
+    let given_sha = given_sha.filter(|h| (16..=128).contains(&h.len()) && h.bytes().all(|c| c.is_ascii_hexdigit()));
     let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
     let img = Elf::open(path, threads)?;
     let t_open = t.elapsed().as_secs_f64();
@@ -178,7 +180,7 @@ fn main() {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--id HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]");
             std::process::exit(2)
         }
     };
