@@ -5,7 +5,7 @@
 #include "core/seh.h"
 #include <cstdint>
 #include <cstdio>
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 volatile long g_count = 0;

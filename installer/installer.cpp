@@ -59,6 +59,15 @@ constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or
 
 enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kBtnCount };
 
+// Said before anything is installed: Discord opens its new desktop app to some accounts only, and
+// on most versions of Discord Cinder cannot change that (this installer does not look the version
+// up, so it does not promise either way). It leaves Discord's own shortcuts and links alone.
+constexpr wchar_t kGateNote[] =
+    L"Good to know: Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only. "
+    L"If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder may not change "
+    L"that; a regular Discord, if you have one, keeps working.";
+
+
 struct State {
     HWND wnd = nullptr;
     UINT dpi = 96;
@@ -313,9 +322,11 @@ bool close_cinder_discord() {
 }
 
 // The background watcher ("Cinder.exe --watch", started at sign-in) keeps Cinder\app\Cinder.exe
-// open: stop it (it holds no state) before the app folder is replaced or removed.
+// open: stop it (it holds no state) before the app folder is replaced or removed. Also a
+// self-update's applier (launcher/updater.py), which runs from Cinder\updates\<version>\app.
 void stop_cinder_watcher() {
     std::wstring exe = app_dir() + L"\\Cinder.exe";
+    std::wstring updates = cinder_home() + L"\\updates\\";
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W pe{sizeof pe};
@@ -325,7 +336,8 @@ void stop_cinder_watcher() {
         if (!p) continue;
         wchar_t path[MAX_PATH];
         DWORD n = MAX_PATH;
-        if (QueryFullProcessImageNameW(p, 0, path, &n) && _wcsicmp(path, exe.c_str()) == 0) {
+        if (QueryFullProcessImageNameW(p, 0, path, &n) &&
+            (_wcsicmp(path, exe.c_str()) == 0 || _wcsnicmp(path, updates.c_str(), updates.size()) == 0)) {
             TerminateProcess(p, 0);
             WaitForSingleObject(p, 5000);
         }
@@ -380,6 +392,40 @@ bool read_progress(int& pct, std::wstring& text) {
     return true;
 }
 
+// The scan's result in one plain line, from the done record the patcher writes to
+// progress-detail.txt ("done\t<found>\t<total>\t<optional ids>\t<required ids>", "-" when empty).
+// Empty when there is none (a build reused from before writes no new record).
+std::wstring scan_result() {
+    HANDLE f = CreateFileW((cinder_home() + L"\\progress-detail.txt").c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    std::string s;
+    char buf[65536];
+    DWORD n = 0;
+    while (s.size() < (8u << 20) && ReadFile(f, buf, sizeof buf, &n, nullptr) && n > 0) s.append(buf, n);
+    CloseHandle(f);
+    // the last "done" record: "done\t" at the start of a line
+    size_t at = s.rfind("done\t");
+    while (at != std::string::npos && at > 0 && s[at - 1] != '\n') at = s.rfind("done\t", at - 1);
+    if (at == std::string::npos) return {};
+
+    std::string line = s.substr(at, s.find('\n', at) == std::string::npos ? std::string::npos : s.find('\n', at) - at);
+    std::vector<std::string> field;
+    for (size_t i = 0, j; i <= line.size(); i = j + 1) {
+        j = line.find('\t', i);
+        if (j == std::string::npos) j = line.size();
+        field.push_back(line.substr(i, j - i));
+    }
+    while (!field.empty() && !field.back().empty() && field.back().back() == '\r') field.back().pop_back();
+    if (field.size() < 3) return {};
+    std::wstring counts = L"(found " + widen(field[1]) + L" of " + widen(field[2]) + L" functions)";
+    bool req_missing = field.size() > 4 && !field[4].empty() && field[4] != "-";
+    if (req_missing)
+        return L"Some of Cinder's features are off on this version of Discord " + counts + L". Details: " +
+               cinder_home() + L"\\launcher.log";
+    return L"Cinder works with this version of Discord " + counts + L".";
+}
+
 // Result text: prefix "!" marks an error, "+" a success.
 std::wstring do_install(bool desktop) {
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
@@ -408,8 +454,12 @@ std::wstring do_install(bool desktop) {
         return L"!Could not move the new files into place";
     }
     if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
+    // applier stopped above) belong to the old one; the next watcher must not roll this one back.
+    for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    DeleteFileW((cinder_home() + L"\\update.json").c_str());
 
-    post_status(L"Creating shortcuts...");
+    post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::wstring exe = app + L"\\Cinder.exe";
     make_shortcut(start_menu_lnk(), exe, app, L"Discord with Cinder");
@@ -418,13 +468,14 @@ std::wstring do_install(bool desktop) {
     CoUninitialize();
     register_uninstall(app + L"\\CinderInstaller.exe", version);
 
-    post_status(L"Patching Discord (first start): starting...");
+    post_status(L"Getting Cinder ready for your Discord (about 2 minutes)...");
     DeleteFileW((cinder_home() + L"\\progress.txt").c_str());
+    DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
-        return L"+Cinder is installed. Start it from the Start Menu (it patches Discord on its first start).";
+        return L"+Cinder is installed. Open \"Cinder\" from the Start Menu; the first time, it takes about 2 minutes to get ready.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
     int last_pct = -2;
     std::wstring last_text;
@@ -436,7 +487,7 @@ std::wstring do_install(bool desktop) {
             last_pct = pct;
             last_text = t;
             post_percent(pct);
-            post_status(L"Patching Discord (first start): " + t + L" (" + std::to_wstring(pct) + L"%)");
+            post_status(L"Getting Cinder ready for your Discord (about 2 minutes): " + t + L" (" + std::to_wstring(pct) + L"%)");
         }
     }
     post_percent(-1);
@@ -447,8 +498,9 @@ std::wstring do_install(bool desktop) {
     set_watcher_autostart(exe);
     start_watcher(exe, app);
     if (code != 0)
-        return L"!Cinder is installed, but patching this Discord version failed. Details: " + cinder_home() + L"\\launcher.log";
-    return L"+Cinder is installed. Start \"Cinder\" from the Start Menu.";
+        return L"!Cinder is installed, but it could not get ready for this version of Discord. Details: " + cinder_home() + L"\\launcher.log";
+    std::wstring scan = scan_result();
+    return L"+Cinder is ready. Open \"Cinder\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
 std::wstring do_uninstall(bool purge) {
@@ -459,6 +511,10 @@ std::wstring do_uninstall(bool purge) {
     DeleteFileW(desktop_lnk().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
     remove_tree(builds_dir());
+    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files.
+    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock"})
+        DeleteFileW((cinder_home() + L"\\" + f).c_str());
     std::wstring app = app_dir();
     bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
     if (!running_from_app) remove_tree(app);
@@ -512,7 +568,7 @@ void refresh() {
 void start(bool install) {
     if (S.busy) return;
     if (install && S.phoenix.empty()) {
-        S.status = L"Discord Phoenix is not installed for this user. Install it first, then run this again.";
+        S.status = L"Discord's new desktop app isn't installed for this Windows user yet. Install it, open it once, then run this again.";
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
@@ -640,7 +696,7 @@ void paint(HWND w) {
             text(dc, S.body, vc, v, {vx, cy, card.right - px(16), cy + px(20)}, DT_SINGLELINE | DT_END_ELLIPSIS);
             cy += px(22);
         };
-        row(L"Discord Phoenix", S.phoenix.empty() ? L"not found" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
+        row(L"Discord's new app", S.phoenix.empty() ? L"not installed" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
         row(L"Installed Cinder", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
         row(L"This installer", display_version(S.version), kText);
         y = card.bottom + px(20);
@@ -663,7 +719,7 @@ void paint(HWND w) {
         std::wstring st = S.busy ? S.status + L"" : S.status;
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
-                                  : L"Cinder installs for your Windows user only. The official Discord files are never changed.";
+                                  : kGateNote;
         if (S.busy && S.pct >= 0) {   // known progress: the track fills up
             RECT track{m, y, rc.right - m, y + px(6)};
             round_rect(g, kBox, track, px(3));
@@ -807,7 +863,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(400)};
+    RECT r{0, 0, px(600), px(420)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);

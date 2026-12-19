@@ -1,7 +1,7 @@
 #include "core/plugins.h"
 #include <string>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 using json = nlohmann::json;
 

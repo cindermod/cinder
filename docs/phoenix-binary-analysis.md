@@ -39,7 +39,7 @@ D. Hybrid: C for unlocks + A for logic plugins first, then B incrementally with 
 Launch the copy with Inimi's OK: find the Windows data dir, test the proxy + CA path, see what the DevTools gate is, list the experiments.
 
 ## Detection deep dive (static, 2026-12-14)
-Tooling: `tools/xref.py` (RIP-relative + pointer + direct-call xref index, .pdata function bounds, capstone disasm), queries `tools/q*.py`.
+Tooling: `tools/xref.py` (RIP-relative + pointer + direct-call xref index, .pdata function bounds, capstone disasm), plus one-off query scripts against 2.0.101321 (`tools/q*.py`, since removed; in git history).
 - Signature table: rdata 0x1661f088, 0x60-byte entries (name, module globs/prefixes, install-path hints for sunbird/discribe). Users: 0xee76ccd/0xee76e8e/0xee7722b.
 - Module scanner 0xee45ce3 (EnumProcessModules + GetModuleFileNameEx, system-dir check 0xee76a30, "dll-proxy" fallback), siblings 0xee45bcf/0xee45c59 (closure vtable 0x1661d190).
 - Every caller chain ends in crash reporting: panic report 0xf7a5530 -> 0xf7ab91b ("injected" thread tag), WER crash fold 0x1023fdfb, crash-reporter process 0x10251750 (kinds: crash/native/injected/test_crash/devtools). No pointer/lea refs outside these. => the scan runs only when a crash/panic is reported, to tag the report.

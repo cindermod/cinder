@@ -1,26 +1,15 @@
 // Node test: cinder.js's fetch with the native side faked: redirect "manual" reaches N.fetch (and
 // only that value), a 3xx comes back with its Location, a native error (macOS refuses "manual")
 // rejects, and open() hands app links to N.openUrl. Run: node runtime/test/fetch_js_test.mjs
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import { bootCinder, check, done } from "./harness.mjs";
 
 const calls = [], opened = [];
-globalThis.__native = new Proxy({
-    now: () => 1000, log: () => { },
+bootCinder({
+    now: () => 1000, 
     fetch: (...a) => { calls.push(a); return true; },
     openUrl: url => { opened.push(url); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
+});
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const answer = (status, error, headers, body) => globalThis.__cinderFetchDone(calls.at(-1)[0], String(status), error, headers, body);
 
 let p = fetch("https://a.example/");
@@ -44,5 +33,4 @@ check("native error: rejects with it", await p.then(() => "resolved", e => e.mes
 for (const u of ["https://x.com/a", "spotify://track/1", "steam://openurl/https://x"]) open(u);
 check("open: links and app links go to N.openUrl", opened, ["https://x.com/a", "spotify://track/1", "steam://openurl/https://x"]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-process.exit(bad ? 1 : 0);
+done();

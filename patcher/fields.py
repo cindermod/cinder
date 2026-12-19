@@ -83,6 +83,10 @@ ALT_WINDOWS = {
     # line's string set up after it (`mov qword ptr [rcx + 8], 0x3e`), as on 2.0.101321
     "char_counter_flair": [{"pattern": ["mov r, r", "mov qword ptr m, r", "cmp byte ptr m, i", "je i", "lea r, m",
                                         "lea r, m", "mov qword ptr m, r", "mov qword ptr m, i"], "at": 2, "what": "disp"}],
+    # 2.0.101989: the render reads the kind and the remaining count up front (`mov ecx, [rcx];
+    # mov rbx, [rsi + 8]`) and only then tests the kind
+    "char_counter_remaining": [{"pattern": ["lea r, m", "mov r, dword ptr m", "mov r, qword ptr m",
+                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"}],
     # 2.0.101652: counter_state inlined, the props stored field by field
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
                                          "mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r"],
@@ -183,6 +187,12 @@ def find(img, P, func, spec):
     return v
 
 
+# A function a field is read from, and the one that replaced it on a later build (same code around
+# the field): 2.0.101989's message menu builder takes its entry by reference but reads the
+# context as 2.0.101652's does.
+FUNC_ALIASES = {"message_menu_item": "message_menu_entry_item"}
+
+
 def fields(img, syms):
     """{name: value} for every field whose window is found; errors as (name, why)."""
     import phxpatch as P
@@ -192,7 +202,7 @@ def fields(img, syms):
         return {}, []
     out, errors = {}, []
     for name, spec in FIELDS.items():
-        s = syms.get(spec["func"])
+        s = syms.get(spec["func"]) or syms.get(FUNC_ALIASES.get(spec["func"], ""))
         if not s:
             errors.append((name, f"function {spec['func']} not found"))
             continue
@@ -209,6 +219,8 @@ def fields(img, syms):
     for name, fn in getattr(P, "DERIVED_FIELDS", {}).items():
         try:
             out[name] = fn(img)
+        except P.FieldDefault:
+            pass   # the runtime's default is right on this build
         except P.PatchError as e:
             errors.append((name, str(e)))
     return out, errors

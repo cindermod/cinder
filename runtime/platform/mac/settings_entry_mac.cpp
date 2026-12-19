@@ -22,7 +22,7 @@
 #include <time.h>
 #include <vector>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // platform/mac/minhook_arm64.cpp
 void ui_inject_mac_install();                                                  // platform/mac/ui_inject_mac.cpp
 using PreFn = void (*)(uint64_t* regs, uint64_t* stack);
