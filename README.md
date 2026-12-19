@@ -72,7 +72,7 @@ It builds the runtime and runs `python3 patcher/linux.py --install`, which:
 - writes the `~/.local/bin/cinder` launcher (`--bindir` for elsewhere) and the Discord menu entry and `discord://` handler under Phoenix's desktop id (`com.discord.libdiscord`; `--desktop-id ID` for another, `--desktop-id none` to leave the menu alone); entries it replaces are kept and put back on uninstall,
 - finds Phoenix: `--phoenix`, `$CINDER_PHOENIX`, or a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt` and `~` for a folder with `discord-packaging.json` (a folder or any executable in it is accepted). If Phoenix later moves, the launcher finds it again.
 
-Building and testing the runtime (incremental builds, the tests): [docs/building.md](docs/building.md).
+Building and testing the runtime (incremental builds, `CINDER_SANITIZE=address` builds, the tests): [docs/building.md](docs/building.md).
 
 The launcher:
 ```

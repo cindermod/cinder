@@ -5,6 +5,9 @@
 #   ./build.sh clean      remove out/ first
 # CINDER_SKIP_JS=1 uses the JS bundle already in out/gen (no node needed): the release build
 # (tools/build_linux_release.sh) bundles JS on the host and compiles in an old-glibc container.
+# CINDER_SANITIZE=address, undefined or address,undefined builds a libcinder.so with GCC's
+# AddressSanitizer / UndefinedBehaviorSanitizer (docs/building.md): the launcher puts libasan
+# first in LD_PRELOAD for it. The next build without it rebuilds everything plain again.
 #
 # Incremental: every object has a dependency file (-MMD -MP) and is recompiled when its source or a
 # header it includes is newer than the object, or one of them is gone. A change of compiler or flags
@@ -57,6 +60,19 @@ CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/li
   -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
 CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
 LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"
+SANITIZE=${CINDER_SANITIZE:-}
+case ",$SANITIZE," in
+  ,,) ;;
+  *,address,*|*,undefined,*)
+    for s in $(echo "$SANITIZE" | tr , ' '); do
+      case $s in address|undefined) ;; *) echo "CINDER_SANITIZE: $s is not address or undefined" >&2; exit 1 ;; esac
+    done
+    san="-fsanitize=$SANITIZE -fno-omit-frame-pointer"
+    CXXFLAGS="$CXXFLAGS $san"
+    CFLAGS="$CFLAGS $san"
+    LDFLAGS="$LDFLAGS -fsanitize=$SANITIZE" ;;
+  *) echo "CINDER_SANITIZE: $SANITIZE is not address, undefined or address,undefined" >&2; exit 1 ;;
+esac
 export CXX CC CXXFLAGS CFLAGS
 
 [ -f "$QJ/quickjs.c" ] || { echo "run: git submodule update --init" >&2; exit 1; }
@@ -70,6 +86,7 @@ if [ "$flags" != "$(cat out/obj/flags 2>/dev/null)" ]; then
 fi
 mkdir -p out/obj out/qjs
 printf '%s\n' "$flags" >out/obj/flags
+printf '%s\n' "$SANITIZE" >out/sanitize   # read by test/sanitize.inc (qjs_smoke links out/qjs)
 
 if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
   [ -f out/gen/js_bundle.cpp ] || { echo "CINDER_SKIP_JS=1 but out/gen/js_bundle.cpp is missing" >&2; exit 1; }
@@ -124,7 +141,7 @@ if [ -n "$relink" ]; then
   $CXX -shared -o out/libcinder.so.tmp$link $LDFLAGS
   mv out/libcinder.so.tmp out/libcinder.so
   printf '%s\n' "$cmd" >out/obj/link
-  echo "built out/libcinder.so"
+  echo "built out/libcinder.so${SANITIZE:+ (sanitize: $SANITIZE)}"
 else
   echo "out/libcinder.so is up to date"
 fi

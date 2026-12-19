@@ -1,5 +1,6 @@
 # The suites that need no Discord: JS plugin tests, Python tests, installer dry runs, commit titles,
-# and the Linux runtime build with its C++ tests. Phoenix itself is never downloaded here.
+# and the Linux runtime build with its C++ tests, plain and with ASan + UBSan (CINDER_SANITIZE).
+# Phoenix itself is never downloaded here.
 name: ci
 
 on:
@@ -47,7 +48,10 @@ jobs:
       - name: JS plugin tests
         run: node runtime/test/run_all.mjs
       - name: Python tests
-        run: python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py
+        # test_sanitize_preload starts programs under ASan: see linux-runtime-sanitize for the sysctl
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py
       - name: Installer dry runs
         run: |
           python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
@@ -72,6 +76,41 @@ jobs:
       - name: C++ tests
         # fetch_test and linux_image_test load libcurl and libwebp at run time, as Cinder does
         run: |
+          if ! ldconfig -p | grep -q 'libcurl\.so\.4 ' || ! ldconfig -p | grep -q 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          fi
+          rc=0
+          for t in runtime/test/*.sh; do
+            echo "== $t"
+            sh "$t" || rc=1
+          done
+          exit $rc
+
+  # The same build and C++ tests with AddressSanitizer and UndefinedBehaviorSanitizer (docs/building.md).
+  linux-runtime-sanitize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CINDER_SANITIZE: address,undefined
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: runtime/tools/package-lock.json
+      - name: Build libcinder.so with the sanitizers
+        run: |
+          npm ci --prefix runtime/tools
+          sh runtime/build.sh
+          ldd runtime/out/libcinder.so | grep -q 'libasan\.so' || { echo "libcinder.so does not link libasan" >&2; exit 1; }
+      - name: C++ tests under the sanitizers
+        run: |
+          # ASan's shadow memory does not fit the runner's 32-bit mmap randomisation (random
+          # "AddressSanitizer:DEADLYSIGNAL" at start): use the usual 28 bits.
+          sudo sysctl -w vm.mmap_rnd_bits=28
           if ! ldconfig -p | grep -q 'libcurl\.so\.4 ' || ! ldconfig -p | grep -q 'libwebp\.so\.7 '; then
             sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
           fi
