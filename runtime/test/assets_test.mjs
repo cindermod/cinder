@@ -39,6 +39,17 @@ api.removeAssetOverride("never/added.svg");
 check("removing one never added sends nothing", sent.length, n);
 check("bad arguments throw", [threw(() => api.addAssetOverride("", "x")), threw(() => api.addAssetOverride("a", {})),
     threw(() => api.addAssetOverride("a", "a")), threw(() => api.addAssetOverride("a", { data: "" }))], [true, true, true, true]);
+check("size limits checked in JS", [threw(() => api.addAssetOverride("p".repeat(513), "x")), threw(() => api.addAssetOverride("a", "é".repeat(257))),
+    threw(() => api.addAssetOverride("a", { data: "x".repeat((8 << 20) + 1) }))], [true, true, true]);
+// Overrides are their plugin's: another plugin's remove leaves them; the later add of a path wins.
+const as = (owner, fn) => C.runAs(owner, fn);
+as("PluginA", () => api.addAssetOverride("mana/status-offline.svg", "mana/status-online.svg"));
+as("PluginB", () => api.addAssetOverride("mana/status-offline.svg", "mana/status-dnd.svg"));
+check("two plugins on one path: the later add wins", last()["mana/status-offline.svg"], { path: "mana/status-dnd.svg" });
+check("another plugin's remove of a path it never added: nothing", as("PluginC", () => api.removeAssetOverride("mana/status-offline.svg")), false);
+as("PluginB", () => api.removeAssetOverride("mana/status-offline.svg"));
+check("B removed its own: A's is back", last()["mana/status-offline.svg"], { path: "mana/status-online.svg" });
+as("PluginA", () => api.removeAssetOverride("mana/status-offline.svg"));
 api.removeAssetOverride("mana/status-idle.svg");
 check("all removed: an empty set", last(), {});
 supported = false; windows = false;
@@ -53,8 +64,10 @@ check("ColorSighted: Vencord's four masks (idle, dnd, streaming, offline) read a
 check("ColorSighted: its native side registered under the plugin's name", /static NativePatch reg\{"ColorSighted", start, true\}/.test(native), true);
 const core = fs.readFileSync(path.join(R, "core/asset_overrides.cpp"), "utf8");
 check("native overrides only for plugins on at start; the lookup itself takes no lock",
-    [/if \(cinder_plugin_enabled\(s\.plugin, false\)\) g_native\.push_back/.test(core), /hook_get[\s\S]*?\n}\n/.exec(core)[0].includes("cinder_plugin_enabled"), /hook_get[\s\S]*?\n}\n/.exec(core)[0].includes("lock")], [true, false, false]);
-check("a replacement missing from the bundle loads the asset as it is", /if \(out\[0\] != kNotFound\) return out;\s+return g_orig\(out, bundle, path, len\);/.test(core), true);
+    [/if \(cinder_plugin_enabled\(s\.plugin, false\)\) g_native\.push_back/.test(core), /hook_get[\s\S]*?\r?\n}\r?\n/.exec(core)[0].includes("cinder_plugin_enabled"), /hook_get[\s\S]*?\r?\n}\r?\n/.exec(core)[0].includes("lock")], [true, false, false]);
+const guarded = /struct Reader \{[\s\S]*?\r?\n    \}\r?\n/.exec(core)?.[0] ?? "";
+check("the reader guard covers the table only, not Phoenix's own lookup", [guarded.length > 0, guarded.includes("g_orig")], [true, false]);
+check("a replacement missing from the bundle loads the asset as it is", /if \(out\[0\] != kNotFound\) return out;[^\n]*\r?\n    \}\r?\n    return g_orig\(out, bundle, path, len\);/.test(core), true);
 const vp = fs.readFileSync(path.join(R, "core/vpcore.cpp"), "utf8");
 check("the hook goes in with the early hooks, before the first frame", /loading_quotes_install\(\);\s+asset_overrides_install\(\);/.test(vp), true);
 
