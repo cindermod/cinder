@@ -6,16 +6,20 @@
 //   - first poll of a future: read method and path from it (still in place before the first poll),
 //   - encode_body (same thread, inside the poll): the request body, replaceable,
 //   - poll returns Ready(Ok): the complete response body, before Phoenix parses it, replaceable.
+// The URL can be replaced only on the first poll, before the request starts ("url:" handlers, see
+// rewrite_url; Windows only).
 // Routes are matched as "METHOD /path" with every all-digit segment written as ":id" (and an
 // invite code, the segment after /invites/, as ":code").
 #include <windows.h>
 #include "core/seh.h"
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include "core/js.h"
+#include "core/rest.h"
 #include "core/symbols.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
@@ -173,8 +177,17 @@ std::string url_encode(const std::string& s) {
     return out;
 }
 
-// "?k=v&..." for the request at `self` ("" when it has no query or it cannot be found).
-std::string read_query(const uint8_t* self, const std::string& route) {
+// "?k=v&..." for n pairs ("" for none).
+std::string query_text(const RawStr* keys, const RawStr* vals, size_t n) {
+    std::string out;
+    for (size_t i = 0; i < n; i++)
+        out += (i ? "&" : "?") + url_encode(std::string(keys[i].p, keys[i].n)) + "=" + url_encode(std::string(vals[i].p, vals[i].n));
+    return out;
+}
+
+// "?k=v&..." for the request at `self` ("" when it has no query or it cannot be found). *at gets
+// the offset of its query Vec when it has one.
+std::string read_query(const uint8_t* self, const std::string& route, size_t* at = nullptr) {
     RawStr keys[32], vals[32];
     size_t n = 0, off = 0;
     {
@@ -194,16 +207,15 @@ std::string read_query(const uint8_t* self, const std::string& route) {
                     if (g_query_off.size() < 256) g_query_off[route] = o;
                 }
                 vp_log("http: %s query at future+%#zx", route.c_str(), o);
+                off = o;
                 found = true;
                 break;
             }
         }
     }
     if (!found || !n) return std::string();
-    std::string out;
-    for (size_t i = 0; i < n; i++)
-        out += (i ? "&" : "?") + url_encode(std::string(keys[i].p, keys[i].n)) + "=" + url_encode(std::string(vals[i].p, vals[i].n));
-    return out;
+    if (at) *at = off;
+    return query_text(keys, vals, n);
 }
 
 bool copy_bytes(const uint64_t* b, std::string* s) {
@@ -212,6 +224,81 @@ bool copy_bytes(const uint64_t* b, std::string* s) {
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+
+#ifndef __linux__
+// ---- A new URL for a request ("url:METHOD /route" handlers), on its first poll: the request has
+// not started, so Phoenix builds its URL from what is in the future then. The future holds the path
+// as a borrowed &str (ptr at +0x20, len at +0x28; RestAPI hands rest_request its own buffer the same
+// way, core/rest.cpp), so it is pointed at Cinder's copy of the new "path?query", and the query Vec
+// is emptied so the old parameters are not added again. The same method and the account's API host:
+// the path is appended to Phoenix's API base, and url_ok allows only an API path.
+// Phoenix's memory is never allocated or freed here. Leaked on purpose: the new URL's buffer (the
+// future may read the path on every attempt, and nothing says when it is done with it) and the old
+// parameters' Strings (a Vec of length 0 does not drop them); a few dozen bytes per rewritten request.
+// Linux inlines rest_request into every route, so these offsets are not checked there: no rewrites.
+
+// A rewritten URL: an API path (as RestAPI's, path_ok in core/rest.cpp, and no "%2e", which URL
+// parsers read as "." in a path) and an optional query of URL characters, at most 4 KiB.
+bool url_ok(const std::string& url) {
+    if (url.size() > 4096) return false;
+    size_t q = url.find('?');
+    std::string path = url.substr(0, q);
+    if (!path_ok(path)) return false;
+    for (size_t i = 0; i + 2 < path.size(); i++)
+        if (path[i] == '%' && path[i + 1] == '2' && (path[i + 2] | 0x20) == 'e') return false;
+    if (q == std::string::npos) return true;
+    static const char* extra = "-._~/@%?=&+,:;!*'()[]$";
+    for (size_t i = q + 1; i < url.size(); i++) {
+        unsigned char c = (unsigned char)url[i];
+        if (!isalnum(c) && !(c && strchr(extra, c))) return false;
+    }
+    return true;
+}
+
+// Points the future's path at buf and empties its query Vec at qoff (0: none). No C++ objects here.
+bool set_url(uint8_t* self, const char* buf, size_t len, size_t qoff) {
+    SEH_TRY {
+        *(const char**)(self + 0x20) = buf;
+        *(size_t*)(self + 0x28) = len;
+        if (qoff) ((uint64_t*)(self + qoff))[2] = 0;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Asks the "url:" handlers about r (r->url is what they are shown: the path and the query read at
+// qoff) and puts their URL in the future. Anything doubtful leaves the request as it is.
+void rewrite_url(uint8_t* self, Req* r, const std::string& key, size_t qoff) {
+    std::string url = cinder_js_http(key, r->url, 0, std::string());
+    if (url.empty() || url == r->url) return;
+    static int logged = 0;
+    if (!url_ok(url)) {
+        if (logged++ < 10) vp_log("http: %s: refused new URL (not an API path)", r->route.c_str());
+        return;
+    }
+    // The query Vec still holds what the handlers were shown, and the path is still Phoenix's.
+    Req now;
+    std::string query;
+    if (qoff) {
+        RawStr keys[32], vals[32];
+        size_t n = 0;
+        if (query_raw(self, qoff, keys, vals, &n)) query = query_text(keys, vals, n);
+    }
+    if (!read_req(self, &now) || now.path + query != r->url) {
+        if (logged++ < 10) vp_log("http: %s: URL not replaced, the request changed", r->route.c_str());
+        return;
+    }
+    char* buf = (char*)HeapAlloc(GetProcessHeap(), 0, url.size());
+    if (!buf) return;
+    memcpy(buf, url.data(), url.size());
+    if (!set_url(self, buf, url.size(), qoff)) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        return;
+    }
+    if (logged++ < 10) vp_log("http: %s: URL replaced", r->route.c_str());
+    r->url = url;
+    r->path = url.substr(0, url.find('?'));
+}
+#endif
 
 void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
     const Req* req = nullptr;
@@ -226,12 +313,23 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
             std::string bkey = "block:" + r.route;
-            bool hooked = cinder_js_wants(bkey) || cinder_js_wants("req:" + r.route) || cinder_js_wants("res:" + r.route);
-            // Only GETs carry a query here; other hooked requests (a message sent) skip the search.
-            r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route) : r.path;
+#ifndef __linux__
+            std::string ukey = "url:" + r.route;
+            bool rewrite = cinder_js_wants(ukey);
+#else
+            bool rewrite = false;
+#endif
+            bool hooked = rewrite || cinder_js_wants(bkey) || cinder_js_wants("req:" + r.route) || cinder_js_wants("res:" + r.route);
+            // Only GETs carry a query here; other hooked requests (a message sent) skip the search,
+            // unless a handler may rewrite the URL (its old parameters must not stay).
+            size_t qoff = 0;
+            r.url = hooked && (r.method == "GET" || rewrite) ? r.path + read_query(self, r.route, &qoff) : r.path;
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
             static int logged = 0;
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
+#ifndef __linux__
+            if (rewrite && !r.blocked) rewrite_url(self, &r, ukey, qoff);
+#endif
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_reqs.size() < 4096)   // (unordered_map nodes stay put, so `req` survives other inserts)
                 req = &(g_reqs[self] = std::move(r));

@@ -12,6 +12,9 @@ void rest_install();
 // for JSON, else what rest_content_type_ok allows. `done` runs on Cinder's REST thread.
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
                  const std::string& content_type = "");
+// Whether a path may be appended to Phoenix's API base (one leading '/', no "..", URL characters):
+// RestAPI's paths, and the path part of a URL a "url:" HTTP handler gives (core/http.cpp).
+bool path_ok(const std::string& p);
 
 // Request bodies Cinder sends besides JSON: a multipart form (Discord takes stickers only that way,
 // and message sends with files that way too). The boundary is RFC 2046's bchars without the space,

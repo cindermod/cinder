@@ -377,7 +377,7 @@ bool path_ok(const std::string& p) {
     if (p.find("..") != std::string::npos) return false;
     static const char* extra = "-._~/@%?=&+,:;!*'()[]";
     for (unsigned char c : p)
-        if (!isalnum(c) && !strchr(extra, c)) return false;
+        if (!isalnum(c) && !(c && strchr(extra, c))) return false;   // (strchr finds the NUL too)
     return true;
 }
 
