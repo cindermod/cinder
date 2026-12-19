@@ -174,6 +174,8 @@ DESCRIPTIONS = {
     "member_row_b": "the member list row, part 2",
     "member_row_c": "the member list row, part 3",
     "dm_row_render": "the direct message list row",
+    "dm_list_keys": "the DM list's row keys",
+    "dm_list_heights": "the DM list's row heights",
     "paint_svg": "the icon painter",
     "paint_line": "the code that draws a text line",
     "text_align_x": "the text alignment",

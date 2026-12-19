@@ -16,6 +16,16 @@
 // out; 2.0.101989: 0x15adb31, out copied on as 0x20 bytes by the row wrapper 0x15bd7bc). Plugin
 // elements for above a row (PinDMs' category headers) wrap it there: the slot "dm-top:<channel>"
 // (ui/ui_inject.cpp), drawn only while some plugin fills one.
+//
+// The DM list does not measure its rows: it declares each one's height (checked live on
+// 2.0.101989: a row with a header drawn in its slot overlapped the next one, and scrolling,
+// resizing or collapsing did not change that). Its builder (dms.rs) makes a key per DM channel,
+// dm_list_keys(&mut Vec<u64>, begin, end), then the list's entries from the keys,
+// dm_list_heights(&mut {cap, ptr, len}, iter): 0x18 bytes each, {u64 key, u64, u32 height in
+// quarter units at +0x10, ..}. Cinder notes the keys of channels whose slot has a fixed height
+// (ui_inject_dm_height) and adds that height to their entries. So a slot is drawn only where both
+// were found (2.0.101989 on), and only when its height is fixed; the row's own box keeps Phoenix's
+// height and the row is drawn under the slot, in the room added below it.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -24,6 +34,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
@@ -44,6 +55,81 @@ using fn_t = u64(__fastcall*)(ARGS8);
 constexpr size_t kViewChannel = 0x18, kViewUser = 0x28, kRowName = 0x48;
 
 fn_t g_row_orig = nullptr;
+
+// ---- the list's declared heights: extra room for the rows that have a slot above them
+using keys_fn = void(__fastcall*)(u64* vec, const u64* begin, const u64* end);
+using heights_fn = void(__fastcall*)(u64* acc, void* iter);
+keys_fn g_keys_orig = nullptr;
+heights_fn g_heights_orig = nullptr;
+std::atomic<bool> g_heights_on{false};
+std::mutex g_key_mu;
+std::unordered_map<u64, uint32_t> g_key_extra;   // list key -> extra height, quarter units
+
+// SEH helpers (no C++ objects in them): ~0 / false when the memory cannot be read.
+u64 read_len(const u64* vec) {
+    SEH_TRY { return vec[2]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return ~0ull; }
+}
+bool read_keys(const u64* vec, u64 old, const u64* begin, size_t n, u64* keys, u64* channels) {
+    SEH_TRY {
+        if (vec[2] != old + n) return false;
+        const u64* k = (const u64*)vec[1];
+        for (size_t i = 0; i < n; i++) { keys[i] = k[old + i]; channels[i] = begin[i]; }
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The entries old..len: their keys read out (add == nullptr), or add[i] quarter units put onto
+// the height of each entry with a non-zero add[i].
+bool entries_io(const u64* acc, u64 old, u64* keys, size_t cap, const uint32_t* add, size_t* n) {
+    SEH_TRY {
+        uint8_t* entries = (uint8_t*)acc[1];
+        u64 len = acc[2];
+        if (len < old || len - old > cap) return false;
+        *n = (size_t)(len - old);
+        for (size_t i = 0; i < *n; i++) {
+            uint8_t* e = entries + (old + i) * 0x18;
+            if (!add) { keys[i] = *(const u64*)e; continue; }
+            if (!add[i]) continue;
+            uint32_t* h = (uint32_t*)(e + 0x10);
+            *h = *h > 0xffffffffu - add[i] ? 0xffffffffu : *h + add[i];
+        }
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void __fastcall keys_hook(u64* vec, const u64* begin, const u64* end) {
+    u64 old = read_len(vec);
+    g_keys_orig(vec, begin, end);
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    g_key_extra.clear();
+    if (old == ~0ull || end <= begin || end - begin > 20000) return;
+    size_t n = (size_t)(end - begin);
+    std::vector<u64> keys(n), channels(n);
+    if (!read_keys(vec, old, begin, n, keys.data(), channels.data())) return;
+    for (size_t i = 0; i < n; i++) {
+        float h = ui_inject_dm_height(channels[i]);
+        if (h > 0 && h < 400) g_key_extra[keys[i]] = (uint32_t)(h * 4 + 0.5f);
+    }
+}
+
+void __fastcall heights_hook(u64* acc, void* iter) {
+    u64 old = read_len(acc);
+    g_heights_orig(acc, iter);
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    if (old == ~0ull || g_key_extra.empty()) return;
+    constexpr size_t kMax = 20000;
+    std::vector<u64> keys(kMax);
+    size_t n = 0;
+    if (!entries_io(acc, old, keys.data(), kMax, nullptr, &n)) return;
+    std::vector<uint32_t> add(n, 0);
+    int grown = 0;
+    for (size_t i = 0; i < n; i++) {
+        auto it = g_key_extra.find(keys[i]);
+        if (it != g_key_extra.end()) { add[i] = it->second; grown++; }
+    }
+    if (!grown || !entries_io(acc, old, keys.data(), kMax, add.data(), &n)) return;
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("dm row: %d DM list row(s) made taller for the slots above them", grown);
+}
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
@@ -136,7 +222,15 @@ u64 __fastcall row_hook(ARGS8) {
     bool ids = a2 >= 0x10000 && read_ids((const uint8_t*)a2, &channel, &user) && channel >= (1ull << 32);
     if (ids && !g_failed && a3 >= 0x10000) decorate_name(a3, channel, user);
     u64 r = g_row_orig(PASS8);
-    if (ids && a1 >= 0x10000) ui_inject_dm((void*)a1, channel);   // the slot "dm-top:<channel>" above it
+    // The slot "dm-top:<channel>" above it: only where the list has made room for it.
+    if (ids && a1 >= 0x10000 && g_heights_on.load(std::memory_order_relaxed)) {
+        float h = ui_inject_dm_height(channel);
+        if (h > 0) ui_inject_dm((void*)a1, channel);
+        else if (h < 0) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 2) vp_log("dm row: a dm-top slot without a fixed height is not drawn (give it a height)");
+        }
+    }
     return r;
 }
 
@@ -151,5 +245,18 @@ bool dm_row_install() {
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
     if (st == MH_OK) st = MH_EnableHook(row);
     vp_log("dm row: hook @ +%#llx: %s", (unsigned long long)(row - exe), MH_StatusToString(st));
+    uint8_t* keys = cinder_symbol_opt("dm_list_keys");
+    uint8_t* heights = cinder_symbol_opt("dm_list_heights");
+    if (st == MH_OK && keys && heights) {
+        MH_STATUS a = MH_CreateHook(keys, (void*)&keys_hook, (void**)&g_keys_orig);
+        MH_STATUS b = MH_CreateHook(heights, (void*)&heights_hook, (void**)&g_heights_orig);
+        if (a == MH_OK) a = MH_EnableHook(keys);
+        if (b == MH_OK) b = MH_EnableHook(heights);
+        g_heights_on = a == MH_OK && b == MH_OK;
+        vp_log("dm row: list heights @ +%#llx / +%#llx: %s, %s", (unsigned long long)(keys - exe),
+               (unsigned long long)(heights - exe), MH_StatusToString(a), MH_StatusToString(b));
+    } else {
+        vp_log("dm row: the list's row heights not found on this build, no elements above DM rows");
+    }
     return st == MH_OK;
 }

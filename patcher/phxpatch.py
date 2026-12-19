@@ -2586,6 +2586,97 @@ def sym_dm_row_render(img):
     return hits[0]
 
 
+# The DM list's rows have heights it declares, not measures (2.0.101989, checked live: a taller row
+# overlaps the next). Its builder (dms.rs) makes each item's key, then each item's entry
+# {u64 key, u64 0, u32 height in quarter units, ..} (0x18 bytes) from the key list and the item's
+# height (DM rows: density + 2, times 4, rounded). A DM row's key is a hash of (a 2-byte name, the
+# channel id). ui/dm_row.cpp adds the height of a "dm-top:<channel>" slot to that row's entry.
+# 2.0.101321 and 2.0.101652 have the height builder but no separate key maker: no headers there.
+_DMS_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
+           "discord-desktop-private-channels/src\\ui\\sidebar\\dms.rs")
+
+
+def _rip_f32(img, x):
+    import re
+    m = re.search(r"\[rip \+ (0x[0-9a-f]+)\]", x.op_str)
+    if not m:
+        return None
+    try:
+        o = img.rva_to_off(x.address + x.size + int(m.group(1), 16))
+    except Exception:
+        return None
+    return struct.unpack("<f", bytes(img.data[o:o + 4]))[0]
+
+
+def _dm_list_parts(img):
+    """{"keys": set, "heights": set} among the dms.rs functions' callees: keys(vec, begin, end) maps
+    each channel id to a key (a loop that hashes {&str, 2, id} and stores rax at [vec + i*8]);
+    heights(acc, iter) (one call deeper) writes 0x18-byte entries with height = max(h, 0) * 4.0
+    rounded (maxss, a 4.0 constant, cvttss2si)."""
+    import re
+    cache = img.__dict__.setdefault("_dm_list_cache", {})
+    if "v" in cache:
+        return cache["v"]
+
+    def body_of(f, limit):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return img.disasm(b, e) if b == f and e - b <= limit else None
+
+    def is_keys(f):
+        body = body_of(f, 0x140)
+        if not body:
+            return False
+        two = any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rsp \+ 0x[0-9a-f]+\], 2", x.op_str) for x in body)
+        store = any(x.mnemonic == "mov" and re.search(r"\[r\w+ \+ r\w+\*8\], rax$", x.op_str) for x in body)
+        return two and store and sum(x.mnemonic == "call" for x in body) == 2
+
+    def is_heights(f):
+        body = body_of(f, 0x300)
+        if not body:
+            return False
+        return (any(x.mnemonic == "movss" and _rip_f32(img, x) == 4.0 for x in body)
+                and any(x.mnemonic == "cvttss2si" for x in body)
+                and any(x.mnemonic == "maxss" for x in body)
+                and any(x.mnemonic == "add" and x.op_str.endswith(", 0x18") for x in body))
+
+    keys, heights = set(), set()
+    for p in _location_funcs_any(img, _DMS_RS):
+        for c1 in set(_calls_in(img, *img.func_of(p))):
+            if is_keys(c1):
+                keys.add(c1)
+            try:
+                b, e = img.func_of(c1)
+            except PatchError:
+                continue
+            if e - b > 0x200:
+                continue
+            for c2 in set(_calls_in(img, b, e)):
+                if is_heights(c2):
+                    heights.add(c2)
+    cache["v"] = {"keys": keys, "heights": heights}
+    return cache["v"]
+
+
+def sym_dm_list_keys(img):
+    """keys(&mut Vec<u64>, *const u64 begin, *const u64 end): the DM list's key per DM channel."""
+    hits = sorted(_dm_list_parts(img)["keys"])
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 DM list key maker, found {len(hits)}")
+    return hits[0]
+
+
+def sym_dm_list_heights(img):
+    """heights(&mut {cap, ptr, len}, iter): appends the DM list's 0x18-byte entries, the height
+    (quarter units) at +0x10."""
+    hits = sorted(_dm_list_parts(img)["heights"])
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 DM list height builder, found {len(hits)}")
+    return hits[0]
+
+
 # Styled display names (runtime/ui/display_name.cpp). DisplayName (discord-desktop-base
 # features_ui/display_name.rs) paints a name whose style effect animates (a hovered DM row) in a
 # canvas, glyph by glyph: the canvas's paint closure calls its effect painter three times (once per
@@ -5534,6 +5625,9 @@ SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["rep
 SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
 # Opening a channel or message through Phoenix's discord:// handler (NavigationRouter, ui/navigate.cpp).
 SYMBOLS.append(("deep_link_open", sym_deep_link_open, "discord.exe"))
+# The DM list's declared row heights (ui/dm_row.cpp)
+SYMBOLS.append(("dm_list_keys", sym_dm_list_keys, "discord.exe"))
+SYMBOLS.append(("dm_list_heights", sym_dm_list_heights, "discord.exe"))
 # Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
 # under the message (MessageAccessories).
 SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))

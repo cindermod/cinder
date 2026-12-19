@@ -45,6 +45,8 @@ await settle();
 check("by last message: grouped by category, newest first within each, closed DMs after them, as a custom order", last(), { ids: ["11", "10", "12", "99"], custom: true });
 check("a header above each category's first DM; none for an empty category", headers(), { "dm-top:11": "Friends[v]", "dm-top:12": "Work[v]" });
 const friends = nodes(JSON.parse(uiSlots.get("dm-top:11")))[0];
+// The DM list declares row heights: the header's must be fixed for the native side to make room.
+check("the header has a fixed height", JSON.parse(uiSlots.get("dm-top:11")).st?.h, 36);
 const colours = nodes(friends).map(n => n.st?.color).filter(Boolean);
 check("the header: clickable, the name in the category's colour", [!!friends.click, colours.length > 0], [true, true]);
 
@@ -113,8 +115,10 @@ check("stopped: no pins, no headers", [last(), headers()], [{ ids: [], custom: f
 // Native: the slot is drawn above the row, after Phoenix's render, and only while one is set.
 const row = fs.readFileSync(path.join(R, "ui/dm_row.cpp"), "utf8");
 const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
-check("dm_row: the render first, then the slot on its AnyElement",
-    /u64 r = g_row_orig\(PASS8\);\s+if \(ids && a1 >= 0x10000\) ui_inject_dm\(\(void\*\)a1, channel\);/.test(row), true);
+check("dm_row: the render first, then the slot on its AnyElement, only where the list made room",
+    /u64 r = g_row_orig\(PASS8\);[\s\S]{0,200}g_heights_on\.load[\s\S]{0,120}if \(h > 0\) ui_inject_dm\(\(void\*\)a1, channel\);/.test(row), true);
+check("dm_row: a slot's fixed height added to its row's declared height",
+    [/g_key_extra\[keys\[i\]\] = \(uint32_t\)\(h \* 4 \+ 0\.5f\)/.test(row), /uint32_t\* h = \(uint32_t\*\)\(e \+ 0x10\);/.test(row)], [true, true]);
 check("ui_inject: dm-top slots counted, drawn before the row",
     [/name\.rfind\("dm-top:", 0\) == 0 && had != \(node != nullptr\)\) g_dm_slots \+= node \? 1 : -1;/.test(inject),
      /if \(g_dm_slots\.load\(\) <= 0 \|\| !channel\) return;[\s\S]{0,200}decorate\(sret, name, nullptr\);/.test(inject)], [true, true]);
