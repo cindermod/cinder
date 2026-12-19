@@ -245,6 +245,7 @@ DESCRIPTIONS = {
     "hover_bar_render": "the message hover buttons",
     "gif_picker_new": "the GIF picker",
     "gif_picker_view_store": "the GIF picker's Favorites view",
+    "gif_picker_chat_pick": "picking a GIF in the chat box's GIF picker",
     "relative_time_bucket": "the timestamp rounding",
     "profile_roles_count": "the profile role count",
     "profile_roles_section": "the profile roles section",
