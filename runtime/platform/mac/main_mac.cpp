@@ -24,7 +24,7 @@
 #include <string>
 #include <thread>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
 void http_mac_install();                                             // platform/mac/http_mac.cpp

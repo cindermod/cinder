@@ -2,50 +2,21 @@
 // embeds, stickers and components; new, edited and fetched copies come without them while it is
 // hidden; Show Media (or turning the plugin off) gives them back; the hidden ids are kept in the
 // DataStore under Vencord's key. Run: node runtime/test/hidemedia_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-hidemedia-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/hideMedia/index.tsx"))};`,
-    `export { get } from "@api/DataStore";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const injected = [];
 let data = JSON.stringify({});
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => data, dataSave: v => { data = v; },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, get } = await import(pathToFileURL(bundle).href);
+});
+const [{ default: Plugin }, { get }] = await bundle(["plugins/hideMedia/index.tsx", "@api/DataStore"]);
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; C.tick?.(); };
 await settle();
 
@@ -145,6 +116,4 @@ await click(msg("7", { ...NONE }));
 check("on again: Show Media gives the media back", mediaFields(injected.at(-1).d), media);
 check("on again: then Hide Media", label(msg("7", { ...NONE })), ["Hide Media"]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
