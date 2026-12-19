@@ -30,6 +30,7 @@ _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_co
 EXPECTED = {
     "101321": {
         "symbols": {
+            "ui_deferred_into_any": 0x9e47dc0,
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
             "masked_link_download_attachment_ret": 0xf1262d8,
@@ -60,6 +61,7 @@ EXPECTED = {
     },
     "101652": {
         "symbols": {
+            "ui_deferred_into_any": 0xaa7bc40,
             "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
             "masked_link_download_attachment_ret": 0x109acec2,
@@ -92,6 +94,8 @@ EXPECTED = {
     },
     "101989": {
         "symbols": {
+            # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
+            "ui_deferred_into_any": 0xb10ed10,
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
             "masked_link_domain_trusted_ret2": 0x10c2c413,
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
