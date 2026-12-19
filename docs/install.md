@@ -125,11 +125,67 @@ is gone) take the first of these that holds one:
 4. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, else
    `~/.local/opt/cinder-phoenix`);
 5. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
-   and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
-   on a tie the one whose real path sorts first bytewise.
+   and `~`, two folders deep, and of the official Discord app (below) while it is set to Phoenix. It
+   takes the newest binary by modification time in whole seconds, and on a tie the one whose real
+   path sorts first bytewise.
+
+Any of these that names a build of the official app is followed to the build its `phoenix.toml`
+names for the next start.
 
 The tests run both sides on the same layouts: `make_fixtures.py several_phoenix`, used by `run_sh.sh`
-and `test_linux_install.py`.
+and `test_linux_install.py`. `test_linux_official.py` covers the official app on its own
+(`make_fixtures.py official_discord`).
+
+### The official Discord app (Linux)
+
+Discord's own Linux app (Arch's `discord` package 1:1.0.174 and later, seen December 2026) can run
+Phoenix. Cinder only reads its files and never edits Discord's config. This is the layout it
+expects:
+
+- `/usr/bin/discord` starts `/usr/share/discord/discord`, an ELF launcher (`launcher.conf`:
+  `channel = "stable"`, `executable = "Discord"`). The launcher starts Phoenix only when
+  `~/.config/discord/launcher_settings.toml` says `distribution = "phoenix"`. Otherwise it starts
+  the Electron app (`app-<ver>/Discord`).
+- Each Phoenix build gets its own folder, `~/.config/discord/phoenix-<ver>/`. It holds
+  `bin/discord-phoenix` (the binary Cinder starts and scans), `lib/discord-phoenix/`, `share/doc/`,
+  `discord-packaging.json` (`runtime_executable` names `Discord`) and `Discord`, a sh wrapper that
+  runs `bin/discord-phoenix`.
+- `~/.config/discord/install-state/phoenix.toml` has `next = "<ver>"`, the build the next start
+  runs. `~/.config/discord/phoenix/` is the data folder that every build shares.
+- An update unpacks `phoenix-<new>/` next to the old folder, which stays, and then rewrites `next`.
+
+What Cinder does with it:
+
+- **Finding the build.** It takes the build `next` names when that folder holds the binary.
+  Otherwise it takes the newest complete `phoenix-<ver>` by version (2.0.101989 comes after
+  2.0.99999). A missing `phoenix.toml`, one that is not UTF-8, or one that names a folder outside
+  `~/.config/discord` falls back the same way.
+- **Electron selected.** When `launcher_settings.toml` does not select Phoenix (or is missing), the
+  search skips the official builds. An install on one of them stops with: "the official Discord app
+  is set to the Electron client; Cinder needs Phoenix", naming the file to change. With no other
+  Phoenix, the search gives the same message instead of "no Phoenix install found".
+- **Noticing an update.** The launcher's stamp includes `phoenix.toml` (the launcher script's
+  `state=` line). When that file changes, the next start leaves the fast path. `linux.py` then
+  follows `next` to the new build, rewrites the launcher for it, scans it once, and starts it.
+  `install.sh` follows the same rule, so `--check-update` and a pause concern the new build.
+- **The update-pending window.** An update applies only when Discord fully restarts. Until then the
+  old `phoenix-<old>/bin/discord-phoenix` keeps running, with the Cinder it started with. Starts in
+  between go to the new build and hand off to the running one through the single-instance lock.
+  During that window:
+  - Cinder never touches the old folder.
+  - The runtime copy and the symbol map Cinder writes for the new build do not affect the running
+    process. The map is read at start, and the runtime is replaced by a rename, so the loaded file
+    stays.
+  - `cinder --status` shows the new build "(from the next start)" and the running one as "running
+    yes, the older build <ver>". Before the next start it also says "update installed: <ver>".
+  - `cinder --doctor` names the running older build.
+  - `cinder --uninstall` asks you to quit Discord while any official build runs.
+  - A restart from inside Discord (Ctrl+R) goes through Cinder's launcher, so it starts the new
+    build.
+- **Desktop entries.** These stay under Phoenix's own id, `com.discord.libdiscord`. That is the
+  `<id>.url-handler.desktop` the runtime puts back whenever Phoenix rewrites it. Nobody has yet
+  checked on a real install that the official build writes its handler under the same id. The
+  official package's own `discord.desktop` menu entry still starts Discord without Cinder.
 
 On Linux without a prebuilt bundle the script points at the source build (`install-linux.sh` in a
 clone). The architecture comes from the Phoenix binary when there is one (ELF `e_machine`, Mach-O via
