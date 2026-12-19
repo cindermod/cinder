@@ -20,7 +20,7 @@
 #include <vector>
 
 extern "C" char** environ;
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 // ---------------------------------------------------------------- processes
 // The environment for programs Cinder starts: Phoenix's, without the preload (the runtime's

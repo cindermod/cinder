@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include "core/log.h"
 
 void vp_log(const char* fmt, ...) {
     va_list ap;

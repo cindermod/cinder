@@ -22,7 +22,7 @@
 #include <string>
 #include <unordered_map>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void rest_capture(const uint8_t* future);   // platform/mac/rest_mac.cpp
 
 extern "C" {

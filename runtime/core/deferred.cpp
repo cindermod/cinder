@@ -5,7 +5,7 @@
 #include <mutex>
 #include <thread>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 // Never freed: a detached thread still waits on the condition variable when the process exits,

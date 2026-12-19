@@ -2,50 +2,22 @@
 // cinder.js and stores. A format wraps the whole message (spaces kept outside), the same format
 // takes it off again, and the box is only written while it still holds what the menu read.
 // Run: node runtime/test/betterformatting_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-betterformatting-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export * from ${JSON.stringify(path.join(R, "plugins/betterFormatting/index.tsx"))};\n` +
-    `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/betterFormatting/index.tsx"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let draft = "", canWrite = true;
 const replaced = [], copied = [], toasts = [], opened = [];
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     draftText: () => draft,
     replaceDraftText: (expected, text) => { if (!canWrite) return false; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
     copy: t => { copied.push(t); return true; },
     toast: t => { toasts.push(t); return true; },
     contextMenuOpen: id => { opened.push(id); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const M = await import(pathToFileURL(bundle).href);
+});
+const M = await bundle("plugins/betterFormatting/index.tsx");
 C.sync();
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 
 const { toggleWrap, activeFormats, applyFormat, FormatMenu, format } = M;
 check("wrap", toggleWrap("hello", "^^"), "^^hello^^");
@@ -92,6 +64,4 @@ C.settingsChanged?.();
 C.openContextMenu(undefined, () => FormatMenu());
 check("no active formats: one disabled note", items().map(i => [i.label, i.disabled]), [["No formats are active", true]]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
