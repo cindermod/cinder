@@ -49,7 +49,7 @@ jobs:
         # test_sanitize_preload starts programs under ASan: see linux-runtime-sanitize for the sysctl
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
-          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py
+          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py tools/test_patchmap.py tools/test_discord_manifests.py
       - name: Installer dry runs
         run: |
           python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
