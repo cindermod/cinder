@@ -825,6 +825,7 @@ def test_url_handler_taken_back_from_stock_discord_cinder_started():
 def _lnks(tmp_path, n=2):
     """A Replace install's record with n taken-over shortcuts; each .lnk is a small fake file whose
     content stands for its target (read back by a fake reader)."""
+    cinder._LNK_RETRY.clear()
     rec = {"mode": "Replace", "takeover": [{"kind": "protocol"}]}
     exe = str(tmp_path / "Cinder" / "app" / "Cinder.exe")
     for i in range(n):
@@ -865,6 +866,8 @@ def test_shortcut_discord_rewrote_is_taken_back(tmp_path):
     assert open(path).read() == exe and fake.writes[0][3].startswith(STOCK)    # Discord's icon kept
     assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # uninstall puts it back
     fake.reads.clear()
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]      # Cinder's file read once, recorded
+    fake.reads.clear()
     assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == []          # unchanged files: not read
 
 
@@ -902,7 +905,66 @@ def test_shortcut_that_cannot_be_read_is_looked_at_again(tmp_path):
     fake.read = lambda p: None                                    # locked / PowerShell failed
     assert _retake(tmp_path, rec, exe, fake) == []
     fake.read = real
-    assert _retake(tmp_path, rec, exe, fake) == [path]            # not remembered as seen
+    assert cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write, now=time.time() + 300,
+                                   state_path=str(tmp_path / "launcher-state.json")) == [path]   # not remembered as seen
+
+
+def test_shortcut_without_a_target_is_not_seen_and_backs_off(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, "")                                               # half-written / broken: no target
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]
+    fake.reads.clear()
+    with mock.patch.object(cinder.time, "time", lambda: 10 ** 9):
+        cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
+                                state_path=str(tmp_path / "launcher-state.json"))
+    assert fake.reads == []                                       # the same file waits
+    write(path, STOCK + r"\Update.exe")                          # the file changed: tried at once
+    assert _retake(tmp_path, rec, exe, fake) == [path]
+
+
+def test_shortcut_that_cannot_be_written_backs_off(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")
+    reads = []
+
+    def read(p):
+        reads.append(p)
+        return {"target": open(p).read(), "args": "", "icon": ""}
+
+    def fail(*a):
+        raise OSError("read-only")
+    st = str(tmp_path / "launcher-state.json")
+    for t in (1000, 1060, 1100, 1300, 1400):
+        cinder.retake_shortcuts(rec, exe, [STOCK], read=read, write=fail, state_path=st, now=t)
+    assert len(reads) == 2                                       # at 1000 and 1300 (after 120 s), then not before 1540
+    assert "shortcuts" not in cinder.load_state(st) or path not in cinder.load_state(st)["shortcuts"]
+
+
+def test_read_lnk_takes_failures_as_unreadable(tmp_path):
+    def run(stdout, rc=0):
+        def fake(cmd, **kw):
+            assert kw["encoding"] == "utf-8" and cmd[-1].startswith("[Console]::OutputEncoding")
+            return cinder.subprocess.CompletedProcess(cmd, rc, stdout, "")
+        with mock.patch.object(cinder.subprocess, "run", fake):
+            return cinder._read_lnk(str(tmp_path / "x.lnk"))
+    ok = json.dumps({"target": "C:\\Users\\Jöran\\x.exe", "args": "", "icon": ""})
+    assert run(ok)["target"] == "C:\\Users\\Jöran\\x.exe"
+    assert run(ok, rc=1) is None
+    assert run('{"target":"","args":"","icon":""}') is None
+    assert run("") is None and run("garbage") is None
+
+
+def test_read_lnk_keeps_a_non_ascii_target(tmp_path):
+    if os.name != "nt":
+        return
+    target = str(tmp_path / "Jöran Åström" / "Discord.exe")
+    lnk = str(tmp_path / "Discord.lnk")
+    cinder._write_lnk(lnk, target, os.path.dirname(target), "")
+    info = cinder._read_lnk(lnk)
+    assert info and info["target"] == target, info
 
 
 def test_shortcut_state_is_written_only_when_it_changed(tmp_path):
