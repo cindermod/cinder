@@ -296,20 +296,39 @@ def install_hint(features):
 
 
 def scanner_binary():
-    """The cinder-scan binary: $CINDER_SCAN, else the one next to patcher/ (an installed app or a
+    """The cinder-scan file: $CINDER_SCAN, else the one next to patcher/ (an installed app or a
     release bundle), else a build in the checkout (cargo's target/release, as install-linux.sh
-    builds it, then scanner/out from build_release.sh). None when there is none."""
-    cands = [os.environ.get("CINDER_SCAN"), os.path.join(REPO, SCANNER),
+    builds it, then scanner/out from build_release.sh). None when there is none. Only that the file
+    is there: a bundle unpacked on a noexec /tmp has it but cannot run it, and install copies it
+    into <data>/app, where it runs (require_scanner checks that)."""
+    env = os.environ.get("CINDER_SCAN")
+    cands = [os.path.abspath(env) if env else None, os.path.join(REPO, SCANNER),
              os.path.join(REPO, "scanner", "target", "release", SCANNER),
              os.path.join(REPO, "scanner", "out", SCANNER)]
-    return next((c for c in cands if c and os.path.isfile(c) and os.access(c, os.X_OK)), None)
+    return next((c for c in cands if c and os.path.isfile(c)), None)
+
+
+def is_elf(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def cannot_run(path):
+    return (f"cinder: {path} cannot be run: it is not executable, or its folder is on a filesystem "
+            "mounted noexec")
 
 
 def require_scanner():
+    """The scanner to run: there and executable."""
     path = scanner_binary()
     if not path:
         sys.exit(f"cinder: {SCANNER} (the scanner) is missing: build it with "
                  "`cargo build --release --manifest-path scanner/Cargo.toml` (./install-linux.sh does)")
+    if not os.access(path, os.X_OK):
+        sys.exit(cannot_run(path))
     return path
 
 
@@ -696,7 +715,13 @@ def copy_app(root, runtime, scanner):
     for path in glob.glob(os.path.join(HERE, "*.py")):
         shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
+    # The source may have no x bit (a bundle unpacked on a noexec /tmp, or by a tar that drops it):
+    # the copy gets one, and must run where it is, or the app is not swapped in.
     shutil.copy2(scanner, os.path.join(new, SCANNER))
+    os.chmod(os.path.join(new, SCANNER), 0o755)
+    if not os.access(os.path.join(new, SCANNER), os.X_OK):
+        shutil.rmtree(new, ignore_errors=True)
+        sys.exit(cannot_run(os.path.join(app, SCANNER)) + f" ({root} has to allow running programs)")
     with open(os.path.join(new, "VERSION"), "w") as f:
         f.write(git_version(REPO) + "\n")
     old = app + ".old"
@@ -796,7 +821,13 @@ def install(a, root):
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
     phoenix, how = choose_phoenix(a.phoenix, root)
-    scanner = require_scanner()
+    # The bundle's or the checkout's scanner, checked by its ELF header: copy_app makes the copy in
+    # <data>/app executable and checks it runs. With --dev the checkout's build runs where it is.
+    scanner = scanner_binary()
+    if a.dev or not scanner:
+        scanner = require_scanner()
+    if not is_elf(scanner):
+        sys.exit(f"cinder: {scanner} is not a Linux program (an incomplete download or build?)")
     python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
     conf = load_conf(root)
     old_desktop = desktop_files(conf)
@@ -824,7 +855,7 @@ def install(a, root):
     save_conf(root, conf)
     launcher = write_launcher(conf, root)
     # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
-    # (the scanner is cinder-scan; install.sh keeps its brotli venv in its temp folder).
+    # (the scanner is cinder-scan; install.sh's brotli venv is <data>/.brotli-venv, deleted after use).
     venv = os.path.join(root, "venv")
     if os.path.isdir(venv) and not os.path.islink(venv):
         shutil.rmtree(venv, ignore_errors=True)
@@ -1110,7 +1141,9 @@ def doctor(root):
     if not curl:
         missing.append("curl")
     scanner = scanner_binary()
-    print(f"  {'ok  ' if scanner else 'MISS'}  the scanner: {scanner or SCANNER + ' (reinstall Cinder)'}")
+    runs = bool(scanner) and os.access(scanner, os.X_OK)
+    print(f"  {'ok  ' if runs else 'MISS'}  the scanner: {scanner or SCANNER}"
+          + ("" if runs else " (cannot be run: on a noexec mount?)" if scanner else " (reinstall Cinder)"))
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
     if not os.path.isfile(ph):

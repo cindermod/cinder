@@ -120,16 +120,19 @@ def test_venv_only_when_a_download_has_no_other_brotli_decoder():
             assert preflight_miss(t, want, **tools) == miss, (want, tools)
 
 
-def test_the_brotli_venv_lives_in_the_temp_folder():
-    """brotli_python's venv is in $work (removed with it), never <data>/venv: that path is only ever
-    the old scanner's, which linux.py --install removes."""
+def test_the_brotli_venv_is_not_in_the_temp_folder():
+    """brotli_python's venv is <data>/.brotli-venv, not in $work: on a /tmp mounted noexec its brotli
+    module (a C extension) cannot load. Never <data>/venv either: that path is only ever the old
+    scanner's, which linux.py --install removes. A dry run keeps it in $work."""
     with tempfile.TemporaryDirectory() as t:
         path = fake_tools(t, py_brotli=False, py_venv=True)
         work, state = os.path.join(t, "work"), os.path.join(t, "state")
         os.makedirs(work)
-        got = install_sh(path, f"work={work}; state_dir={state}; brotli_python")
-        assert got == os.path.join(work, "brotli-venv", "bin", "python"), got
-        assert not os.path.exists(os.path.join(state, "venv"))
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=; brotli_python")
+        assert got == os.path.join(state, ".brotli-venv", "bin", "python"), got
+        assert not os.path.exists(os.path.join(state, "venv")) and not os.path.exists(os.path.join(work, "brotli-venv"))
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_venv")
+        assert got == os.path.join(work, "brotli-venv"), got
     with tempfile.TemporaryDirectory() as t:
         assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
 

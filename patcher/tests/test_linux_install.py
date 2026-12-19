@@ -52,9 +52,55 @@ def fake_install(h, checkout):
     phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
     write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
-    os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), "#!/bin/sh\n", 0o755)
+    os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
     a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
     assert linux.install(a, h.root) == 0
+
+
+def test_a_scanner_without_its_x_bit_is_installed_runnable():
+    """A bundle unpacked on a noexec /tmp (or by a tar that drops the x bit): its cinder-scan cannot
+    run there, so install checks it by its ELF header, and the copy in <data>/app gets the x bit."""
+    with temp_home() as h:
+        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o644)
+        linux.REPO = os.path.join(h.home, "bundle")
+        write(os.path.join(linux.REPO, "VERSION"), "0.9.0+test\n")
+        phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
+        write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
+        a = types.SimpleNamespace(runtime=write(os.path.join(h.home, "libcinder.so"), ELF), phoenix=phx, dev=False,
+                                  desktop_id="none", bindir=None)
+        assert linux.install(a, h.root) == 0
+        assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
+        # not an ELF (a damaged bundle): stopped before anything is replaced
+        write(os.environ["CINDER_SCAN"], "<html>", 0o644)
+        try:
+            linux.install(a, h.root)
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            assert "is not a Linux program" in str(e.code), e.code
+        assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
+
+
+def test_an_app_folder_that_cannot_run_the_scanner_is_not_swapped_in():
+    """<data> itself on a noexec mount: the new app is dropped with a message that says so, and the
+    old one stays."""
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        app = linux.app_dir(h.root)
+        before = open(os.path.join(app, "VERSION")).read()
+        saved = linux.os.access
+        linux.os.access = lambda p, m, **k: False if p.endswith(os.path.join("app.new", linux.SCANNER)) else saved(p, m, **k)
+        try:
+            write(os.path.join(linux.REPO, "VERSION"), "0.9.1+test\n")
+            linux.install(types.SimpleNamespace(runtime=os.path.join(h.home, "libcinder.so"),
+                          phoenix=os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), dev=False,
+                          desktop_id="none", bindir=None), h.root)
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            assert "noexec" in str(e.code), e.code
+        finally:
+            linux.os.access = saved
+        assert open(os.path.join(app, "VERSION")).read() == before
+        assert not os.path.exists(app + ".new")
 
 
 def test_checkout_install_takes_over_from_the_one_line_installer():
