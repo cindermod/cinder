@@ -17,7 +17,7 @@ top of each script (also read from the environment). Everything comes from there
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
-| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
+| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
 | linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, patcher/*.py, VERSION) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ with venv on the machine (the scanner) |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
@@ -260,21 +260,33 @@ the draft and the `/dl` upload are published by hand.
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
    `--dl-out`, a copy of the `/dl` tree in `dl/`, ready for rsync. It never rsyncs anything.
 4. **Check** before the draft:
-   - no MISSING line and no Warnings (a Linux bundle or macOS app that says it is another version);
+   - no MISSING line and no Warnings. Every asset that records its build must say
+     `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
+     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
+     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
+     uncommitted changes has to be built again;
    - the notes read well (edit them on the draft if needed);
    - the `/dl` tree installs: `CINDER_BASE_URL=$PWD/dl sh dl/install.sh --dry-run` (and
      `dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
      it with `CINDER_ALLOW_LOCAL=1` (see below).
-5. **Draft**, from a clean tree with the commit pushed, into a new out folder:
+5. **Draft**, from a clean tree whose commit is on main (pushed), into a new out folder:
 
    ```
    GITHUB_TOKEN=... python tools/release.py --dist dist/ --out rel2/ --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment
-   and never printed. release.py stops before anything is created when the tree has uncommitted
-   changes, the commit is not on GitHub, a release or draft for the tag already exists, an asset is
-   missing (`--allow-missing` goes ahead without it) or there are warnings. Then it creates a DRAFT
+   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   never printed and only sent to api.github.com and uploads.github.com. First it runs
+   `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
+   before anything is created when:
+   - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
+     comes from the commit titles), or the version is 0.0.0;
+   - `git status` shows changes or untracked files (the out folders excepted) or cannot run;
+   - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
+   - the tag exists here or on GitHub, or any release or draft (every page) has it;
+   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
+
+   Then it creates a DRAFT
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
    one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
    GitHub and run it again.
@@ -282,6 +294,10 @@ the draft and the `/dl` upload are published by hand.
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
      The website's download buttons use `releases/latest/download/<asset>` and follow it.
+   - The one-line installers and Cinder's updater read only the `/dl` tree
+     (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
+     GitHub's `releases/latest/download` links is not supported, so a release is not out for
+     existing installs until the `/dl` tree is uploaded.
    - Upload the `/dl` tree: `rsync -av dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
