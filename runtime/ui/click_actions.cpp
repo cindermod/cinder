@@ -47,7 +47,7 @@ constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
-constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
+constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
 // constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
@@ -543,13 +543,15 @@ bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 }
 
 // A mouse-move listener for hover tooltips (ui/tooltip.cpp): it sees every move in the window and
-// passes on the event, its Div's hitbox and whether that hitbox is hovered. The closure holds no
+// passes on the event, its Div's hitbox and whether that hitbox is hovered. It takes the capture
+// phase: gpui calls every listener then, before any element can stop the move (an element that
+// blocks the mouse stops it in the bubble phase, and the host is drawn before the lists it serves). The closure holds no
 // Cinder state (its data is a constant, its code is in this DLL, never unloaded); the handler is a
 // function of tooltip.cpp's, which checks what it reads.
 namespace {
 void (*g_tip_move)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app) = nullptr;
 void __fastcall tip_move(void*, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
-    if (!g_tip_move || phase != kPhaseBubble || !ev || !hitbox) return;
+    if (!g_tip_move || phase != kPhaseCapture || !ev || !hitbox) return;
     int h = hovered_guarded(hitbox, window);
     if (h < 0) return;
     g_tip_move(ev, (const uint8_t*)hitbox, h, window, app);
