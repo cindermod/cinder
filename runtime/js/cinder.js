@@ -495,23 +495,46 @@
     }
 
     // Plugin `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` and
-    // addHttpInterceptor("url", ...): a request's new path and query ("/path?k=v"), for the same
+    // addHttpInterceptor("url", ...): a GET request's new path and query ("/path?k=v"), for the same
     // method and host, before it is sent. Each handler gets the URL the one before it left; undefined
-    // (or null) keeps it. Returns the new URL, or "" when it is unchanged. core/http.cpp checks it
-    // again (an API path, URL characters only) and keeps the request as it was when it is not.
+    // (or null) keeps it. A URL that core/http.cpp would refuse (urlOk, its url_ok) is reported and
+    // skips only that handler. Returns the new URL, or "" when it is unchanged.
+    const URL_PATH = /^\/(?!\/)[A-Za-z0-9\-._~/@%=&+,:;!*'()[\]]*$/, URL_QUERY = /^[A-Za-z0-9\-._~/@%?=&+,:;!*'()[\]$]*$/;
+    // The query must also fit Phoenix's query list (core/http.cpp parse_query): at most 32 pairs,
+    // keys of [a-z0-9_.-] up to 64 bytes, values that decode ("+" is a space) to UTF-8 text without
+    // control characters, up to 2 KiB.
+    const utf8Length = t => { let n = 0; for (const ch of t) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
+    function urlOk(u) {
+        if (typeof u !== "string" || u.length > 4096) return false;
+        const q = u.indexOf("?"), path = q === -1 ? u : u.slice(0, q);
+        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%2e/i.test(path))) return false;
+        if (q === -1) return true;
+        const query = u.slice(q + 1);
+        if (!URL_QUERY.test(query)) return false;
+        let pairs = 0;
+        for (const part of query.split("&")) {
+            if (!part) continue;
+            const eq = part.indexOf("="), dec = t => { try { return decodeURIComponent(t.replace(/\+/g, " ")); } catch { return null; } };
+            const k = dec(eq === -1 ? part : part.slice(0, eq)), v = dec(eq === -1 ? "" : part.slice(eq + 1));
+            if (k === null || v === null || ++pairs > 32 || !/^[a-z0-9_.-]{1,64}$/.test(k) || /[\x00-\x1f\x7f]/.test(v)
+                || utf8Length(v) > 2048) return false;
+        }
+        return true;
+    }
     function rewriteUrl(key, path) {
-        const route = key.slice(4);
+        const route = key.slice(4), method = route.slice(0, route.indexOf(" "));
+        if (method !== "GET") return "";
         const fns = [];
         for (const p of plugins) { const fn = p.started && p.httpUrl?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
         let url = path;
         for (const [who, fn, self, o] of fns) {
-            const info = { method: route.slice(0, route.indexOf(" ")), path: url, route: route.slice(route.indexOf(" ") + 1) };
+            const info = { method, path: url, route: route.slice(route.indexOf(" ") + 1) };
             let r;
             try { r = runAs(o, fn, self, url, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
             if (r === undefined || r === null) continue;
-            if (typeof r === "string" && r.startsWith("/") && !r.startsWith("//")) url = r;
-            else report(`${who} http ${key}`, new Error(`a URL handler must return a path starting with "/" (got ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r})`));
+            if (urlOk(r)) url = r;
+            else report(`${who} http ${key}`, new Error(`not an API path with URL characters only, ignored: ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r}`));
         }
         return url === path ? "" : url;
     }

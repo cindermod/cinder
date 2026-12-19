@@ -394,13 +394,14 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
 - `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` (Cinder only,
-  Windows only): a request's URL before it is sent, `"/path?k=v"` relative to the API root, with
-  the query Phoenix built. Return a new `"/path?query"` to send instead, or nothing to leave it.
-  The method and host stay: only an API path (one leading `/`, no `..`) and URL characters are
-  accepted (build the query with `URLSearchParams`), anything else is refused and the request goes
-  out as it was. Handlers run one after another, each getting the URL the one before left. `req`
-  is `{ method, path, route }`. `httpRequest` / `httpResponse` handlers are still matched by the
-  original route and get the new URL as `path`. Phoenix waits for the handler, so no I/O in it.
+  Windows only, GET requests only): a request's URL before it is sent, `"/path?k=v"` relative to
+  the API root, with the query Phoenix built. Return a new `"/path?query"` to send instead, or
+  nothing to leave it. The new query replaces Phoenix's own parameters. The method and host stay:
+  only an API path (one leading `/`, no `..`) and URL characters are accepted (build the query with
+  `URLSearchParams`); a refused URL is reported and that handler is skipped. Handlers run one after
+  another, each getting the URL the one before left. `req` is `{ method, path, route }`.
+  `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
+  URL as `path`. Phoenix waits for the handler, so no I/O in it.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
