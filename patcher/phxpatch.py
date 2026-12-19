@@ -4343,6 +4343,56 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def sym_emoji_search(img):
+    """NoServerEmojis: the emoji autocomplete's search, search(out: &mut Vec<Row>, ..). emoji_query
+    (FavoriteEmojiFirst's hook) keeps its out pointer from rcx and hands it to this one call
+    (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
+    the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
+    plugins can be on."""
+    q = _symbol_any(img, "emoji_query")
+    beg, end = img.func_of(q)
+    ins = list(img.disasm(beg, end))
+    out = next((i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and i.op_str.endswith(", rcx")), None)
+    if out is None:
+        raise PatchError("emoji_search: emoji_query does not keep rcx (its out Vec)")
+    hits = {int(i.op_str, 16) for k, i in enumerate(ins)
+            if i.mnemonic == "call" and i.op_str.startswith("0x")
+            and any(j.mnemonic == "mov" and j.op_str == f"rcx, {out}" for j in ins[max(0, k - 4):k])}
+    search = _one(hits, "emoji_search: emoji_query's call with its out Vec")
+    if len(_call_sites(img, search)) != 1:
+        raise PatchError("emoji_search: called from more than emoji_query")
+    return search
+
+
+def sym_emoji_rows_drop(img):
+    """NoServerEmojis: drop_in_place::<[Row]>(first, count) for the autocomplete's 0x130-byte rows
+    (0xbbf536a on 2.0.101652, 0xe872622 on 2.0.101989): emoji_query's callers truncate its Vec with
+    `imul rcx, rax, 0x130; add rcx, ptr; ...; call drop` (rdx = len - new_len). Its body is the
+    loop `call drop_row; add rcx, 0x130` over rdx rows. 2.0.101321's callers do not truncate, so it
+    is not found there (the plugin stays off on that build)."""
+    q = _symbol_any(img, "emoji_query")
+    hits = set()
+    for site in _call_sites(img, q):
+        b, e = img.func_of(site)
+        ins = list(img.disasm(b, e))
+        for k, i in enumerate(ins):
+            if i.mnemonic == "imul" and i.op_str.startswith("rcx, ") and i.op_str.endswith(", 0x130"):
+                call = next((j for j in ins[k + 1:k + 5] if j.mnemonic == "call"), None)
+                if call is not None and call.op_str.startswith("0x"):
+                    hits.add(int(call.op_str, 16))
+    drop = _one(hits, "emoji_rows_drop: emoji_query's callers' truncate")
+    b, e = img.func_of(drop)
+    if b != drop or e - b > 0x100:
+        raise PatchError("emoji_rows_drop: not a small function start")
+    body = list(img.disasm(b, e))
+    calls = {x.op_str for x in body if x.mnemonic == "call"}
+    if not any(x.mnemonic == "test" and x.op_str == "rdx, rdx" for x in body[:8]):
+        raise PatchError("emoji_rows_drop: does not start by testing the count in rdx")
+    if not any(x.mnemonic == "add" and x.op_str == "rcx, 0x130" for x in body) or len(calls) != 1:
+        raise PatchError("emoji_rows_drop: not one drop call stepping 0x130-byte rows")
+    return drop
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -4827,6 +4877,9 @@ SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "di
 # CharacterCounter on builds where counter_state is inlined into it (2.0.101652): the counter's
 # props builder, hooked instead.
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
+# NoServerEmojis: the emoji autocomplete's search, and the drop for its rows
+SYMBOLS.append(("emoji_search", sym_emoji_search, "discord.exe"))
+SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
