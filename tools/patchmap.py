@@ -31,7 +31,10 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
-from mapapply import FORMAT, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, signing_bytes  # noqa: E402,F401
+from mapapply import FORMAT, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, map_name, signing_bytes  # noqa: E402,F401
+import map_notes  # noqa: E402
+
+RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
 STATUSES = ("supported", "experimental")
 
@@ -270,6 +273,150 @@ def verify(m, install, exe=None):
     return problems, states
 
 
+def debug_path(map_path):
+    """<name>.debug.jsonc next to <name>.json."""
+    base = map_path[:-5] if map_path.endswith(".json") else map_path
+    return base + ".debug.jsonc"
+
+
+def _j(v):
+    return json.dumps(v, separators=(", ", ": "))
+
+
+def pe_header_spans(path):
+    """[(offset, size, what)] for the PE header fields the entry loader changes, from a patched file."""
+    with open(path, "rb") as f:
+        h = f.read(0x1000)
+    lf = struct.unpack_from("<I", h, 0x3c)[0]
+    nsec, optsz = struct.unpack_from("<H", h, lf + 6)[0], struct.unpack_from("<H", h, lf + 20)[0]
+    opt = lf + 24
+    dirs = opt + (112 if struct.unpack_from("<H", h, opt)[0] == 0x20b else 96)
+    spans = [(lf + 6, 2, "NumberOfSections"), (opt + 56, 4, "SizeOfImage"), (opt + 60, 4, "SizeOfHeaders"),
+             (opt + 64, 4, "CheckSum"), (dirs + 4 * 8, 8, "the certificate directory")]
+    table = opt + optsz
+    for i in range(nsec):
+        at = table + 40 * i
+        if at + 40 > len(h):
+            break
+        sec = h[at:at + 8].rstrip(b"\0").decode("ascii", "replace")
+        spans += [(at, 36, f"the {sec} section header"), (at + 36, 4, f"{sec} Characteristics")]
+    return spans
+
+
+def _header_what(spans, off, old, new):
+    """The header fields whose bytes the edit (at `off`, hex old -> new) changes."""
+    a, b = bytes.fromhex(old), bytes.fromhex(new)
+    hit = []
+    for o, n, w in spans:
+        lo, hi = max(o, off), min(o + n, off + len(b))
+        if lo < hi and a[lo - off:hi - off] != b[lo - off:hi - off]:
+            hit.append(w)
+    return ", ".join(dict.fromkeys(hit))
+
+
+def debug_jsonc(m, name, info=None, runtime_dir=RUNTIME_DIR, folder=None):
+    """The commented debug copy of map `m` (file name `name`): the same data, one entry per line,
+    each with a // comment. `info` is the build.json the map came from (its edit notes and the
+    scan's missing list) and `folder` the patcher output with the patched files (to name the PE
+    header fields an edit changes), if there are. Never signed, never read by the installer."""
+    info = info or {}
+    spans = {}
+    whys = {}
+    for e in info.get("edits", []):
+        rel = e.get("file", "").replace("\\", "/")
+        key = (rel, e["kind"]) if "kind" in e else (rel, _int(e["rva"]))
+        whys.setdefault(key, e.get("why"))
+    whats = {w.get("id"): w.get("what") for w in (info.get("scan") or {}).get("missing", [])}
+    names = list(m.get("symbols") or {}) + list(m.get("fields") or {})
+    uses = map_notes.runtime_uses(runtime_dir, names)
+
+    def note(section, k, v):
+        if section == "files":
+            return map_notes.file_note(k)
+        if section == "symbols":
+            return map_notes.symbol_note(k, uses.get(k, ()))
+        if section == "fields":
+            return map_notes.field_note(k, uses.get(k, ()))
+        if section == "checks":
+            return {"verified_by": "who checked the map, and how"}.get(k, "check")
+        if section == "edits":
+            key = (v.get("file"), v["kind"]) if "kind" in v else (v.get("file"), _int(v["rva"]))
+            why = whys.get(key)
+            if "kind" not in v and folder and v.get("offset") and _int(v["offset"]) < 0x1000:
+                path = os.path.join(folder, v["file"])
+                if v["file"] not in spans:
+                    try:
+                        spans[v["file"]] = pe_header_spans(path)
+                    except (OSError, struct.error):
+                        spans[v["file"]] = []
+                what = _header_what(spans[v["file"]], _int(v["offset"]), v["old"], v["new"])
+                if what:
+                    why = f"PE header: {what}"
+            return map_notes.edit_note(v, why)
+        if section == "missing":
+            return whats.get(v) or map_notes.describe(v)
+        return ""
+
+    def comment(text):
+        return "  // " + " ".join(str(text).split()) if text else ""
+
+    out = [f"// Debug copy, not signed: Cinder only uses {name}", "{"]
+    keys = list(m)
+    for i, k in enumerate(keys):
+        v, comma = m[k], ("," if i < len(keys) - 1 else "")
+        top = map_notes.TOP.get(k, "")
+        if isinstance(v, dict) and v and k in ("files", "symbols", "fields", "checks"):
+            items = list(v.items())
+            out.append(f"  {_j(k)}: {{{comment(top)}")
+            for n, (ik, iv) in enumerate(items):
+                c = "," if n < len(items) - 1 else ""
+                out.append(f"    {_j(ik)}: {_j(iv)}{c}{comment(note(k, ik, iv))}")
+            out.append("  }" + comma)
+        elif isinstance(v, list) and v and k in ("edits", "missing"):
+            out.append(f"  {_j(k)}: [{comment(top)}")
+            for n, iv in enumerate(v):
+                c = "," if n < len(v) - 1 else ""
+                out.append(f"    {_j(iv)}{c}{comment(note(k, None, iv))}")
+            out.append("  ]" + comma)
+        else:
+            out.append(f"  {_j(k)}: {_j(v)}{comma}{comment(top)}")
+    out.append("}")
+    return "\n".join(out) + "\n"
+
+
+def strip_comments(text):
+    """JSON from JSONC: drops // comments outside strings."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def write_debug(m, map_path, info=None, folder=None):
+    """Writes <name>.debug.jsonc next to map_path; returns its path."""
+    path = debug_path(map_path)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(debug_jsonc(m, os.path.basename(map_path), info, folder=folder))
+    return path
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -291,6 +438,10 @@ def main(argv=None):
     sg.add_argument("map")
     sg.add_argument("--key", help=f"file with the base64 private key (default: ${KEY_ENV})")
     sg.add_argument("-o", "--out", help="write here instead of over the map")
+    d = sub.add_parser("debug", help="write the commented debug copy (<name>.debug.jsonc) of a map")
+    d.add_argument("map")
+    d.add_argument("--folder", help="the patcher output folder it came from (adds build.json's edit notes)")
+    d.add_argument("-o", "--out", help="write here instead of next to the map")
     vs = sub.add_parser("verify-signature", help="check a map's signature")
     vs.add_argument("map")
     vs.add_argument("--pubkey", help="base64 public key (default: patcher/map_pubkey.py)")
@@ -312,6 +463,20 @@ def main(argv=None):
             ok = check_signature(json.load(f), pub)
         print("signature ok" if ok else "BAD signature")
         return 0 if ok else 1
+    if a.cmd == "debug":
+        with open(a.map, encoding="utf-8") as f:
+            m = json.load(f)
+        info = None
+        if a.folder:
+            with open(os.path.join(a.folder, "build.json"), encoding="utf-8") as f:
+                info = json.load(f)
+        name = map_name(m["discord"])
+        text = debug_jsonc(m, name, info, folder=a.folder)
+        out = a.out or os.path.join(os.path.dirname(os.path.abspath(a.map)), debug_path(name))
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print(out)
+        return 0
     if a.cmd == "build":
         m = build_map(a.folder, a.platform, a.arch, a.channel, a.cinder_min, a.status,
                       json.loads(a.checks) if a.checks else None)
@@ -319,6 +484,9 @@ def main(argv=None):
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write(text)
+            with open(os.path.join(a.folder, "build.json"), encoding="utf-8") as f:
+                info = json.load(f)
+            print(f"debug copy (not signed): {write_debug(m, a.out, info, a.folder)}", file=sys.stderr)
         else:
             sys.stdout.write(text)
         return 0

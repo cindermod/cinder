@@ -69,6 +69,7 @@ python tools/patchmap.py build <patched folder> --platform win --arch x64 --chan
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
 python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
 python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
+python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.debug.jsonc]
 ```
 
 - **`build`** reads a patcher output folder: its `build.json`, `vp-symbols.json` and the patched files.
@@ -86,9 +87,22 @@ python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
   - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password and the seed are never written anywhere else, in the repo or out of it.
   - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
+- **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
 - **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
 
 `build` and `verify` are pure stdlib, with small PE and ELF section readers of their own. Only signing needs PyNaCl (`tools/requirements-maps.txt`, also pulled in by `patcher/requirements-test.txt`). Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
+
+### The debug copy (`<name>.debug.jsonc`)
+
+`build -o <name>.json` also writes `<name>.debug.jsonc` next to the map, for people reading it.
+- It is never signed, and Cinder never reads it: the installer only uses `<name>.json`. Its first line says so.
+- It holds the same data as the map (strip the `//` comments and it parses to the map as built, `"signature": null`), one entry per line, each with a comment:
+  - each edit: what its patch does and, from `build.json`, what that edit changes (for the PE header edits, which header fields);
+  - each symbol: what the Discord function is (`patcher/progress_text.py`) and which runtime files name it;
+  - each field: which struct and member it is;
+  - `files`, `missing` and `checks`: a short note each.
+- The hand-written notes are in `patcher/map_notes.py`. A symbol or field with no note falls back to `used by: <runtime files>`, found by looking for its name as a string in `runtime/`.
+- `debug` writes the copy for an existing map, named after its Discord build; `--folder` adds the notes from that build's `build.json` and patched files.
 
 ## Installing from a map
 
