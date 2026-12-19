@@ -64,6 +64,8 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 /// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} before and {"hit": [name, rva]} after each
 /// symbol found, for linux.py's progress_text.ScanReport.
+/// --threads N: finder threads (default $CINDER_SCAN_THREADS, else every usable CPU; the output
+/// is the same for any N, 1 uses least memory). --profile: index, finder and regex times on stderr.
 fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = &args[0];
     let (mut only, mut out, mut errs, mut progress, mut given_sha) = (None, None, None, false, None::<String>);

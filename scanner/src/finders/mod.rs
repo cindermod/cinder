@@ -171,7 +171,7 @@ enum Done { Sym(R<u64>), Fields(R<Fields>) }
 /// The jobs in chains, each chain run in order on one thread: a group's symbols together (they
 /// share its search, so splitting them would only make threads wait on each other), then the
 /// fields that come from that group. UI sites are each their own search, so each is a chain.
-/// Chains are in the order of their first symbol, which is roughly longest first.
+/// Chains are started longest first (`cost`).
 fn chains(todo: &[(&str, &str, Finder)], fields: bool) -> Vec<Vec<Job>> {
     let mut out: Vec<(Option<&str>, Vec<Job>)> = Vec::new();   // (group, jobs)
     for (i, &(_, group, _)) in todo.iter().enumerate() {
@@ -189,7 +189,31 @@ fn chains(todo: &[(&str, &str, Finder)], fields: bool) -> Vec<Vec<Job>> {
             }
         }
     }
+    // Longest first, so the long chains start at once and the short ones fill in around them
+    // (stable: equal costs keep their order). Only the speed depends on this.
+    out.sort_by_key(|c| std::cmp::Reverse(cost(c.0, &c.1)));
     out.into_iter().map(|c| c.1).collect()
+}
+
+/// About how long a chain takes, in ms on one thread (--profile on 2.0.101989, 4 vCPU): the
+/// order chains start in. A wrong guess only costs time.
+fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
+    match group {
+        Some("native") => 1250,
+        Some("text") => 700,
+        Some("gateway") => 300,
+        Some("net") => 250,
+        Some("settings") => 230,
+        Some("misc") => 200,
+        Some("modal") => 130,
+        Some("themes") => 100,
+        Some(_) => 20,
+        // a UI site, or fields of their own: viewport and listener_fields take ~200 ms
+        None => match jobs {
+            [Job::Fields(3)] | [Job::Fields(7)] => 200,
+            _ => 50,
+        },
+    }
 }
 
 /// How many threads a scan uses by default: $CINDER_SCAN_THREADS, else the CPUs this process may
