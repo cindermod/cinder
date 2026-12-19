@@ -4879,7 +4879,8 @@ def _download_call_ret(img, fn, dl):
 def _masked_link_click_classify_ret(img):
     """AlwaysTrust: the return address of the chat link click's call of getOnClick's one caller,
     the link classifier (0x11218850 on 2.0.101989). The classifier has two callers: the chat link
-    click (chat/links.rs; 0x610ccc0 on 2.0.101989) and the link warning modal (deep_links.rs, the
+    click (chat/links.rs, the one referencing "a link's warning has no host to open on"; 0x610ccc0
+    on 2.0.101989) and the link warning modal (deep_links.rs, the
     one referencing "MALFORMED_LINK_BODY"; 0x8d2bae3), which asks getOnClick what to show for a
     link another path hands it (the workspace's open-URL handler, and maybe Activities' requests).
     The download hook answers getOnClick's call only when this address is two frames up, so a
@@ -4893,54 +4894,69 @@ def _masked_link_click_classify_ret(img):
     callers = set(_callers(img, classify))
     if len(callers) != 2:
         raise PatchError(f"the link classifier has {len(callers)} callers, expected 2")
-    modal = {f for f, _ in funcs_referencing(img, "MALFORMED_LINK_BODY")} & callers
-    click = _one(callers - {_one(modal, "link warning modal")}, "chat link click")
+    modal = _one({f for f, _ in funcs_referencing(img, "MALFORMED_LINK_BODY")} & callers, "link warning modal")
+    click = _one({f for f, _ in funcs_referencing(img, "a link's warning has no host to open on")} & (callers - {modal}),
+                 "chat link click")
     cb, ce = img.func_of(click)
     sites = [i for i in img.disasm(cb, ce) if i.mnemonic == "call" and i.op_str == f"{classify:#x}"]
     return _one({i.address + i.size for i in sites}, "chat link click's classify call")
 
 
+def _attachment_click(img):
+    """(the attachment link classifier, the attachment link's click): the click is the function
+    referencing "attachment link: URL refresh failed" (0x62332d0 on 2.0.101989) that calls the
+    classifier, and the classifier (0x10c2b76d) the one small function it calls that itself calls
+    the suspicious download check. The click acts on the classifier's answer itself (it opens, or
+    shows the warning); markup's attachment link rule (text.rs layout) calls the classifier too."""
+    dl = sym_masked_link_download_warning(img)
+    pairs = set()
+    for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
+        for x in img.disasm(b, e):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                continue
+            t = int(x.op_str, 16)
+            try:
+                tb, te = img.func_of(t)
+            except PatchError:
+                continue
+            if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
+                pairs.add((t, b))
+    classifier = _one({c for c, _ in pairs}, "attachment link classifier")
+    click = _one({k for c, k in pairs if c == classifier}, "attachment link click")
+    return classifier, click
+
+
 def _masked_link_download_ret_of(img, which):
     """AlwaysTrust: the two calls of the suspicious download check (sym_masked_link_download_warning)
-    that a user's click makes, whose warning `file` skips. Its other callers (Activities' RPC link
-    requests, the video player's tile action, the workspace's link opening) get Phoenix's own
-    answer: an embedded app opening an .exe link without a warning is a risk that Vencord parity is
-    not worth.
+    whose warning `file` skips, each only when a user's click is the expected number of frames up
+    (the hook walks the stack; see FRAME_RULES in patcher/tests/test_build_scans.py). Its other
+    callers (Activities' RPC link requests, the video player's tile action, the workspace's
+    open-URL handler) get Phoenix's own answer: an embedded app opening an .exe link without a
+    warning is a risk that Vencord parity is not worth.
     - "click": getOnClick's own call (0xf1258eb on 2.0.101321, 0x109ac24a on 2.0.101652,
-      0x10c2bd1a on 2.0.101989): chat links, embeds, link buttons and menus. getOnClick is also
-      asked by the link warning modal, so the hook answers it only on the chat link click's stack
-      (_masked_link_click_classify_ret).
+      0x10c2bd1a on 2.0.101989): chat links, embeds, link buttons and menus, answered when the chat
+      link click is two frames up (_masked_link_click_classify_ret). getOnClick is also asked by the
+      link warning modal, for links other paths hand it; those keep the warning.
     - "attachment": the attachment link classifier's call (0xf1262d8 / 0x109acec2 / 0x10c2b79b),
-      used by the attachment link's click and by markup's attachment link rule. The classifier is
-      the one function that a function referencing "attachment link: URL refresh failed" calls
-      and that itself calls the download check.
-    Each is a return address, tested by the hook, and found on its own: a build where one is not
-    found keeps the warning on that path only."""
+      answered when the attachment link's click is one frame up (_masked_link_attachment_click_ret);
+      markup's attachment link rule, which calls the classifier at layout, keeps Phoenix's answer.
+    Each is a return address, found on its own: a build where one is not found keeps the warning
+    on that path only."""
     dl = sym_masked_link_download_warning(img)
-    if which == "click":
-        fn = _get_on_click(img)
-    else:
-        classifiers = set()
-        for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
-            for x in img.disasm(b, e):
-                if x.mnemonic != "call" or not x.op_str.startswith("0x"):
-                    continue
-                t = int(x.op_str, 16)
-                try:
-                    tb, te = img.func_of(t)
-                except PatchError:
-                    continue
-                if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
-                    classifiers.add(t)
-        fn = _one(classifiers, "attachment link classifier")
-        # Pinned to chat content: its callers are the attachment link's click and markup's
-        # attachment link rule (text.rs layout), nothing a link from elsewhere goes through.
-        if len(set(_callers(img, fn))) != 2:
-            raise PatchError("the attachment link classifier does not have exactly 2 callers")
+    fn = _get_on_click(img) if which == "click" else _attachment_click(img)[0]
     ret = _download_call_ret(img, fn, dl)
     if ret is None:
         raise PatchError(f"the {which} call of the suspicious download check is not in its expected shape")
     return ret
+
+
+def _masked_link_attachment_click_ret(img):
+    """AlwaysTrust: the return address of the attachment link click's one call of the attachment
+    link classifier (0x6233596 on 2.0.101989); see _attachment_click."""
+    classifier, click = _attachment_click(img)
+    b, e = img.func_of(click)
+    sites = [i for i in img.disasm(b, e) if i.mnemonic == "call" and i.op_str == f"{classifier:#x}"]
+    return _one({i.address + i.size for i in sites}, "attachment link click's classifier call")
 
 
 def _masked_link_trusted(img):
@@ -5654,6 +5670,7 @@ SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning
 SYMBOLS.append(("masked_link_download_ret", lambda img: _masked_link_download_ret_of(img, "click"), "discord.exe"))
 SYMBOLS.append(("masked_link_download_attachment_ret", lambda img: _masked_link_download_ret_of(img, "attachment"), "discord.exe"))
 SYMBOLS.append(("masked_link_click_classify_ret", _masked_link_click_classify_ret, "discord.exe"))
+SYMBOLS.append(("masked_link_attachment_click_ret", _masked_link_attachment_click_ret, "discord.exe"))
 
 
 def _workspace_hooks(img):

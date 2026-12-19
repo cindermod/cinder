@@ -23,7 +23,7 @@ check("native side registered and gated under the plugin's name and its settings
     [/static NativePatch reg\{"AlwaysTrust", start, true\}/.test(native),
         /unsigned g = cinder_settings_generation\(\);/.test(native),
         /if \(cinder_plugin_enabled\("AlwaysTrust", false\)\) \{\s*if \(cinder_setting_bool\("AlwaysTrust", "domain", true\)\) v \|= kDomain;\s*if \(cinder_setting_bool\("AlwaysTrust", "file", true\)\) v \|= kFile;/.test(native),
-        /if \(\(uint8_t\*\)_ReturnAddress\(\) == g_trusted_ret && \(settings\(\) & kDomain\)\) return true;/.test(native)],
+        /if \(from == g_trusted_ret\) \{\s*if \(settings\(\) & kDomain\) \{\s*log_once\(g_logged_domain, [\s\S]*?\);\s*return true;/.test(native)],
     [true, true, true, true]);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 for (const sym of ["masked_link_trusted", "masked_link_download_warning"])
@@ -36,15 +36,17 @@ check("domain: only getOnClick's call is answered",
         decls.includes(`("masked_link_trusted_ret", "w", "")`)], [true, true, true]);
 // file: only links a user clicked in chat skip the warning, unlike Vencord's. getOnClick's call is
 // answered only with the chat link click two frames up (the link warning modal asks getOnClick too,
-// for links other paths hand it); the attachment classifier's by its return address. Each is
-// optional, and with neither the hook is not installed.
-check("file: only a chat click's getOnClick call and the attachment classifier's call are answered",
-    [["masked_link_download_ret", "masked_link_click_classify_ret", "masked_link_download_attachment_ret"]
+// for links other paths hand it); the attachment classifier's only with the attachment link click
+// one frame up. The stack is walked only on those calls, 8 frames deep. Each is optional, and with
+// neither the hook is not installed.
+check("file: only a chat click's getOnClick call and an attachment click's classifier call are answered",
+    [["masked_link_download_ret", "masked_link_click_classify_ret", "masked_link_download_attachment_ret",
+        "masked_link_attachment_click_ret"]
         .every(sym => native.includes(`cinder_symbol_opt("${sym}")`) && decls.includes(`("${sym}", "w", "")`)),
-        /bool clicked = \(from == g_download_attachment_ret\) \|\|\s*\(from == g_download_ret && g_click_classify_ret && from_chat_click\(from\)\);/.test(native),
-        /if \(\(uint8_t\*\)frames\[i\] == goc_ret\) return \(uint8_t\*\)frames\[i \+ 2\] == g_click_classify_ret;/.test(native),
-        /if \(clicked && \(settings\(\) & kFile\)\) \{\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;/.test(native),
-        /if \(\(g_download_ret && g_click_classify_ret\) \|\| g_download_attachment_ret\)\s*cinder_hook\("masked_link_download_warning"/.test(native)],
+        /bool chat = from == g_download_ret && g_click_classify_ret;\s*bool attachment = from == g_download_attachment_ret && g_attachment_click_ret;\s*if \(\(chat \|\| attachment\) && \(settings\(\) & kFile\)\) \{\s*bool clicked = chat \? frame_above\(from, 2, g_click_classify_ret\) : frame_above\(from, 1, g_attachment_click_ret\);/.test(native),
+        /void\* frames\[8\];\s*USHORT n = RtlCaptureStackBackTrace\(0, 8, frames, nullptr\);\s*for \(USHORT i = 0; i \+ up < n; i\+\+\)\s*if \(\(uint8_t\*\)frames\[i\] == ret\) return \(uint8_t\*\)frames\[i \+ up\] == want;\s*return false;/.test(native),
+        /if \(clicked\) \{\s*log_once\(g_logged_file, [\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;/.test(native),
+        /if \(\(g_download_ret && g_click_classify_ret\) \|\| \(g_download_attachment_ret && g_attachment_click_ret\)\)\s*cinder_hook\("masked_link_download_warning"/.test(native)],
     [true, true, true, true, true]);
 check("off: Phoenix's own answers",
     [/return g_orig_trusted\(ctx, url, url_len\);/.test(native), /return g_orig_download\(out, url, url_len\);/.test(native)],

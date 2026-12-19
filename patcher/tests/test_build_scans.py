@@ -32,7 +32,8 @@ EXPECTED = {
         "symbols": {
             "masked_link_trusted": 0xf132af3, "masked_link_trusted_ret": 0xf125587,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
-            "masked_link_download_attachment_ret": 0xf1262d8, "masked_link_click_classify_ret": 0x6da6fe7,
+            "masked_link_download_attachment_ret": 0xf1262d8,
+            "masked_link_click_classify_ret": 0x6da6fe7, "masked_link_attachment_click_ret": 0x6efc6fc,
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
@@ -55,7 +56,8 @@ EXPECTED = {
         "symbols": {
             "masked_link_trusted": 0x109ba8f2, "masked_link_trusted_ret": 0x109abf2d,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
-            "masked_link_download_attachment_ret": 0x109acec2, "masked_link_click_classify_ret": 0x71e9344,
+            "masked_link_download_attachment_ret": 0x109acec2,
+            "masked_link_click_classify_ret": 0x71e9344, "masked_link_attachment_click_ret": 0x73248d6,
             "char_counter_render": 0x6bb2d3b, "dm_order_update": 0xb98b4e0, "profile_roles_section": 0x13e9601,
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
@@ -81,7 +83,8 @@ EXPECTED = {
         "symbols": {
             "masked_link_trusted": 0x1121867c, "masked_link_trusted_ret": 0x10c2b9bf,
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
-            "masked_link_download_attachment_ret": 0x10c2b79b, "masked_link_click_classify_ret": 0x610ce4b,
+            "masked_link_download_attachment_ret": 0x10c2b79b,
+            "masked_link_click_classify_ret": 0x610ce4b, "masked_link_attachment_click_ret": 0x6233596,
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
@@ -106,6 +109,40 @@ EXPECTED = {
         "fields": dict(_PLUGINS_SAME, menu_ctx_message=0x40),
     },
 }
+
+
+# Frame rules: (inner, up, outer). AlwaysTrust's download hook answers the call that returns to
+# `inner` only when the stack walk finds `outer` exactly `up` frames above it. So on each build:
+# `inner` follows a direct call, in a function F0; F0..F(up-1) each have one direct caller with one
+# `call` site (no other caller, no tail jump in), and `outer` follows that last function's call.
+FRAME_RULES = [("masked_link_download_ret", 2, "masked_link_click_classify_ret"),
+               ("masked_link_download_attachment_ret", 1, "masked_link_attachment_click_ret")]
+
+
+def check_frames(P, img, build, syms):
+    bad = []
+    for inner, up, outer in FRAME_RULES:
+        if inner not in syms or outer not in syms:
+            continue
+        a, b = syms[inner]["rva"], syms[outer]["rva"]
+        fn = img.func_of(a - 1)[0]
+        prev = [i for i in img.disasm(*img.func_of(a - 1)) if i.address + i.size == a]
+        if not prev or prev[0].mnemonic != "call":
+            bad.append(f"{build} frames {inner}: not after a call")
+            continue
+        for _ in range(up - 1):
+            callers = set(P._callers(img, fn))
+            sites = [i for c in callers for i in img.disasm(*img.func_of(c))
+                     if i.mnemonic in ("call", "jmp") and i.op_str == f"{fn:#x}"]
+            if len(callers) != 1 or len(sites) != 1 or sites[0].mnemonic != "call":
+                bad.append(f"{build} frames {inner}: {fn:#x} has {len(callers)} callers, {len(sites)} sites")
+                break
+            fn = callers.pop()
+        else:
+            prev = [i for i in img.disasm(*img.func_of(b - 1)) if i.address + i.size == b]
+            if not prev or (prev[0].mnemonic, prev[0].op_str) != ("call", f"{fn:#x}"):
+                bad.append(f"{build} frames {inner}: {outer} does not follow a call of {fn:#x}")
+    return bad
 
 
 def _exes():
@@ -171,6 +208,7 @@ def check_build(build, path):
                     why = why or str(e)
             if got != value:
                 bad.append(f"{build} field {name}: {why if got is None else hex(got)}, want {value:#x}")
+        bad += check_frames(P, img, build, syms)
         return bad
     finally:
         del img
@@ -190,7 +228,8 @@ def test_build_scans():
     bad = []
     for build in sorted(known):
         got = check_build(build, known[build])
-        print(f"{build}: {sum(len(EXPECTED[build][k]) for k in ('symbols', 'absent', 'derived', 'fields'))} checks, "
+        n = sum(len(EXPECTED[build][k]) for k in ('symbols', 'absent', 'derived', 'fields')) + len(FRAME_RULES)
+        print(f"{build}: {n} checks, "
               f"{len(got)} failed")
         bad += got
     assert not bad, "\n".join(bad)
