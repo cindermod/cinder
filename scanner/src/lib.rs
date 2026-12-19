@@ -1,0 +1,4 @@
+//! Rust port of the Linux scan in patcher/phxpatch.py. The Python scan is the oracle: for every
+//! Phoenix build both must write the same symbol map.
+pub mod dis;
+pub mod image;

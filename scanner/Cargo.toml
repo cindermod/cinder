@@ -1,0 +1,18 @@
+[package]
+name = "cinder-scan"
+version = "0.1.0"
+edition = "2021"
+description = "Finds Cinder's functions in a Linux Phoenix build (Rust port of patcher/phxpatch.py's Linux scan)"
+publish = false
+
+[dependencies]
+capstone = "0.14"
+memchr = "2"
+memmap2 = "0.9"
+regex = "1"
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
