@@ -230,6 +230,12 @@ API when it should be offered as the pin), set `unlisted` to `try` to let unknow
 5. Upload `out/` to the base URL as is (the scripts at the root, files under `<version>/`).
    HTTPS only; files are unsigned and checked by SHA-256 only.
 
+For a GitHub release, add `--flat` (every file at the top of `out/`, each `url` its bare name) and
+upload everything in `out/` as the release's assets; the base URL is then
+`https://github.com/<owner>/<repo>/releases/latest/download` (anonymous downloads need a public
+repository). `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
+`manifest.json` for the update notice (`docs/updater.md`).
+
 ## Tests (no system changes)
 
 ```
