@@ -63,7 +63,8 @@ export function checkTitle(title, known = null) {
         else {
             const names = scope.split(",").map(s => s.trim());
             for (const n of names) {
-                if (!/^[A-Z][A-Za-z0-9]*$/.test(n)) problems.push(`"${n}": use the plugin's name as it is declared, e.g. ShowAllMessageButtons`);
+                // PascalCase, or a name a plugin declares as it is (petpet, iLoveSpam).
+                if (!/^[A-Z][A-Za-z0-9]*$/.test(n) && !(known?.has(n) && /^[A-Za-z][A-Za-z0-9]*$/.test(n))) problems.push(`"${n}": use the plugin's name as it is declared, e.g. ShowAllMessageButtons`);
                 else if (known && known.size && !known.has(n)) warnings.push(`"${n}" is not a plugin in runtime/plugins (fine if the commit removes or renames it)`);
             }
         }
