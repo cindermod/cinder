@@ -11,6 +11,11 @@
 // the call and releases Phoenix's reference itself: the render drops ours with the struct. Checked
 // live on a styled-name DM, a bot and Discord's system DM. (Putting Phoenix's back after the call is
 // wrong: the render has dropped the field by then.)
+//
+// The render returns an AnyElement through `out` (its last call is an Element's into_any into
+// out; 2.0.101989: 0x15adb31, out copied on as 0x20 bytes by the row wrapper 0x15bd7bc). Plugin
+// elements for above a row (PinDMs' category headers) wrap it there: the slot "dm-top:<channel>"
+// (ui/ui_inject.cpp), drawn only while some plugin fills one.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -22,6 +27,7 @@
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/ui_inject.h"
 
 #include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
@@ -95,27 +101,22 @@ void release_arc(u64 arc, u64 len) {
         g_dealloc((void*)arc, (16 + len + 7) & ~7ull, 8);
 }
 
-u64 __fastcall row_hook(ARGS8) {
-    // a4: the Window, a5: the Context (App* first). DM rows draw on the home screen, where the
-    // chat bar (the other capture point) may not have been drawn yet this session.
-    if (a4 >= 0x10000 && a5 >= 0x10000) modal_capture((void*)a4, *(void**)a5);
-    u64 channel = 0, user = 0;
-    if (g_failed || a2 < 0x10000 || a3 < 0x10000 || !read_ids((const uint8_t*)a2, &channel, &user) || channel < (1ull << 32))
-        return g_row_orig(PASS8);
+// The name decoration, put into the row before the render (nothing when there is none).
+void decorate_name(u64 a3, u64 channel, u64 user) {
     std::string deco = decoration_for(channel, user < (1ull << 32) ? 0 : user);
-    if (deco.empty()) return g_row_orig(PASS8);
+    if (deco.empty()) return;
     uint8_t* row = (uint8_t*)a3;
     u64 old = 0, len = 0;
     std::string name;
     if (!read_name(row, &old, &len, &name)) {
         g_failed = true;
         vp_log("dm row: unexpected row layout, DM decorators off");
-        return g_row_orig(PASS8);
+        return;
     }
     std::string ours = name + "  " + deco;
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
     uint8_t* arc = (uint8_t*)native_alloc(8, size);
-    if (!arc) return g_row_orig(PASS8);
+    if (!arc) return;
     ((u64*)arc)[0] = 1;
     ((u64*)arc)[1] = 1;
     memcpy(arc + 16, ours.data(), ours.size());
@@ -125,7 +126,18 @@ u64 __fastcall row_hook(ARGS8) {
     release_arc(old, len);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 2) vp_log("dm row: decorators on a DM name (%zu bytes)", ours.size());
-    return g_row_orig(PASS8);
+}
+
+u64 __fastcall row_hook(ARGS8) {
+    // a4: the Window, a5: the Context (App* first). DM rows draw on the home screen, where the
+    // chat bar (the other capture point) may not have been drawn yet this session.
+    if (a4 >= 0x10000 && a5 >= 0x10000) modal_capture((void*)a4, *(void**)a5);
+    u64 channel = 0, user = 0;
+    bool ids = a2 >= 0x10000 && read_ids((const uint8_t*)a2, &channel, &user) && channel >= (1ull << 32);
+    if (ids && !g_failed && a3 >= 0x10000) decorate_name(a3, channel, user);
+    u64 r = g_row_orig(PASS8);
+    if (ids && a1 >= 0x10000) ui_inject_dm((void*)a1, channel);   // the slot "dm-top:<channel>" above it
+    return r;
 }
 
 }  // namespace
