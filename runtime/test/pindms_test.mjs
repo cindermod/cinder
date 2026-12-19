@@ -42,7 +42,7 @@ data.createCategory({ id: "y", name: "Work", color: 0x00ff00, channels: ["12", "
 data.createCategory({ id: "z", name: "Empty", color: 0x0000ff, channels: [] });
 syncPins();
 await settle();
-check("by last message: grouped by category, newest first within each, as a custom order", last(), { ids: ["11", "10", "12"], custom: true });
+check("by last message: grouped by category, newest first within each, closed DMs after them, as a custom order", last(), { ids: ["11", "10", "12", "99"], custom: true });
 check("a header above each category's first DM; none for an empty category", headers(), { "dm-top:11": "Friends[v]", "dm-top:12": "Work[v]" });
 const friends = nodes(JSON.parse(uiSlots.get("dm-top:11")))[0];
 const colours = nodes(friends).map(n => n.st?.color).filter(Boolean);
@@ -52,17 +52,21 @@ const before = sent.length;
 flux("MESSAGE_CREATE", { id: "500", channel_id: "10", type: 0, content: "hi", author: { id: "810", username: "u" } });
 await settle();
 check("a new message in a pinned DM moves it up in its category", [last(), headers()],
-    [{ ids: ["10", "11", "12"], custom: true }, { "dm-top:10": "Friends[v]", "dm-top:12": "Work[v]" }]);
+    [{ ids: ["10", "11", "12", "99"], custom: true }, { "dm-top:10": "Friends[v]", "dm-top:12": "Work[v]" }]);
 const after = sent.length;
 flux("MESSAGE_CREATE", { id: "501", channel_id: "13", type: 0, content: "hi", author: { id: "813", username: "u" } });
 flux("MESSAGE_CREATE", { id: "502", channel_id: "10", type: 0, content: "hi", author: { id: "810", username: "u" } });
 await settle();
 check("no re-send for an unpinned DM, nor when the order stays", [after - before, sent.length - after], [1, 0]);
 
+const beforeClick = sent.length;
 C.uiClick(nodes(JSON.parse(uiSlots.get("dm-top:10")))[0].click, 0);   // the header moved to 10
 await settle();
-check("clicking a header collapses it: the chevron turns, its DMs stay (for now)", [data.getCategory("x").collapsed, headers()["dm-top:10"], last().ids],
-    [true, "Friends[>]", ["10", "11", "12"]]);
+check("clicking a header collapses it: the chevron turns, its DMs stay (for now), nothing re-sent",
+    [data.getCategory("x").collapsed, headers()["dm-top:10"], sent.length - beforeClick], [true, "Friends[>]", 0]);
+flux("MESSAGE_CREATE", { id: "600", channel_id: "11", type: 0, flags: 64, content: "only you", author: { id: "811", username: "u" } });
+await settle();
+check("an ephemeral message does not move a pinned DM", [sent.length - beforeClick, headers()["dm-top:10"]], [0, "Friends[>]"]);
 C.uiClick(nodes(JSON.parse(uiSlots.get("dm-top:10")))[0].click, 2);
 const items = JSON.stringify(menus.length ? JSON.parse(C.navMenu(menus.at(-1), "", "")) : null);
 check("right-click: Vencord's category menu", ["Edit Category", "Move Down", "Delete Category"].map(l => items.includes(l)), [true, true, true]);
@@ -70,11 +74,36 @@ check("right-click: Vencord's category menu", ["Edit Category", "Move Down", "De
 Plugin.settings.store.pinOrder = 1;   // Custom
 syncPins();
 await settle();
-check("custom order: the user's order within each category", last(), { ids: ["10", "11", "12"], custom: true });
+check("custom order: the user's order within each category, closed DMs too", last(), { ids: ["10", "11", "12", "99"], custom: true });
 data.moveCategory("y", -1);
 syncPins();
 await settle();
-check("moving a category moves its DMs and header", [last().ids, headers()], [["12", "10", "11"], { "dm-top:10": "Friends[>]", "dm-top:12": "Work[v]" }]);
+check("moving a category moves its DMs and header", [last().ids, headers()], [["12", "99", "10", "11"], { "dm-top:10": "Friends[>]", "dm-top:12": "Work[v]" }]);
+
+// A pinned DM closed and opened again (review M1): it stays pinned (closed DMs are sent too) and the
+// header follows the open DMs at once, in both orders.
+data.addChannelToCategory("14", "x");
+data.moveChannel("14", -1); data.moveChannel("14", -1);   // Friends: 14, 10, 11; 14 is closed
+syncPins();
+await settle();
+check("custom: a closed pinned DM is sent; the header is on the first open one",
+    [last().ids, headers()["dm-top:10"], headers()["dm-top:14"]], [["12", "99", "14", "10", "11"], "Friends[>]", undefined]);
+const reopenBefore = sent.length;
+flux("CHANNEL_CREATE", dm("14", "50"));
+await settle();
+check("custom: reopened, it is already pinned (nothing re-sent) and the header moves onto it",
+    [sent.length - reopenBefore, headers()["dm-top:14"], headers()["dm-top:10"]], [0, "Friends[>]", undefined]);
+flux("CHANNEL_DELETE", { id: "14", type: 1 });
+await settle();
+check("custom: closed again, the header goes back", [headers()["dm-top:10"], headers()["dm-top:14"]], ["Friends[>]", undefined]);
+Plugin.settings.store.pinOrder = 0;   // by last message
+syncPins();
+await settle();
+check("by last message: the closed DM after its category's open ones", last().ids, ["12", "99", "10", "11", "14"]);
+flux("CHANNEL_CREATE", dm("14", "900"));   // reopened from a profile, newest in Friends, no message
+await settle();
+check("by last message: reopened, it moves to the top of its category with the header",
+    [last().ids, headers()["dm-top:14"], headers()["dm-top:10"]], [["12", "99", "14", "10", "11"], "Friends[>]", undefined]);
 
 enabled = false;
 C.sync();
