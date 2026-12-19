@@ -72,7 +72,7 @@ def test_platform_and_signed_maps_are_refused():
     with tempfile.TemporaryDirectory() as d:
         stock, out = stock_folder(d), os.path.join(d, "out")
         with pytest.raises(mp.NotScannable):
-            mp.make_map(stock, "stable", "0.36.0", out, platform="linux", scan=fake_scan())
+            mp.make_map(stock, "stable", "0.36.0", out, platform="osx", arch="x64", scan=fake_scan())
         path, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
         write(path, json.dumps({**m, "signature": "ed25519:AAAA"}).encode())
         with pytest.raises(FileExistsError):
@@ -137,9 +137,10 @@ def test_adapter_registry():
     win = mpl.adapter("win", "x64")
     assert win.name == "win" and win.exe("x") == "Discord.exe"
     assert mpl.PLATFORMS["osx"].exe("x") == "Discord.app/Contents/MacOS/Discord"
-    for platform, arch, why in (("win", "arm64", "no ARM64 finders/runtime yet"), ("linux", "x64", "cinder-scan"),
+    assert mpl.adapter("linux", "x64", need_scan=False).exe("x") == "bin/discord-phoenix"   # tools/test_maplinux.py
+    for platform, arch, why in (("win", "arm64", "no ARM64 finders/runtime yet"),
                                 ("osx", "arm64", "macOS scan"), ("osx", "x64", "arm64-only"),
-                                ("linux", "arm64", "no scan for this arch"), ("beos", "x64", "no adapter")):
+                                ("linux", "arm64", "no arm64 finders or runtime"), ("beos", "x64", "no adapter")):
         with pytest.raises(mpl.NotScannable) as e:
             mpl.adapter(platform, arch)
         assert why in str(e.value), (platform, arch, str(e.value))
@@ -214,18 +215,19 @@ def test_fetch_skips_unscannable_and_survives_failures():
 
     with tempfile.TemporaryDirectory() as d:
         import mapplatforms as mpl
-        orig, avail = mpl.Win.unpack, mpl.Win.available
+        orig, avail, lavail = mpl.Win.unpack, mpl.Win.available, mpl.Linux.available
         mpl.Win.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
         mpl.Win.available = lambda self: (True, "")
+        mpl.Linux.available = lambda self: (False, "linux: needs cinder-scan (no cinder-scan here)")   # a host without it
         try:
             done = dict(mp.fetch(os.path.join(d, "out"), os.path.join(d, "work"), ("stable", "ptb"), "0.36.0",
                                  poll, download))
         finally:
-            mpl.Win.unpack, mpl.Win.available = orig, avail
+            mpl.Win.unpack, mpl.Win.available, mpl.Linux.available = orig, avail, lavail
     assert seen["asked"][1:] == (("win", "linux", "osx"), ("x64", "arm64"))
     assert downloads == [("stable", "win", "x64"), ("ptb", "win", "x64")]     # only scannable targets
     assert done["stable-win-arm64-2.0.101989.json"].startswith("not scannable: win arm64")
-    assert done["stable-linux-x64-2.0.101989.json"].startswith("not scannable: linux x64")
+    assert done["stable-linux-x64-2.0.101989.json"] == "not scannable: linux: needs cinder-scan (no cinder-scan here)"
     assert done["stable-osx-x64-2.0.101989.json"].startswith("not scannable: osx x64")
     assert done["stable-osx-arm64-2.0.101989.json"].startswith("not scannable: osx arm64")
     assert done["stable-win-x64-2.0.101989.json"] == "failed: Unpacked: stop here"
