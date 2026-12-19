@@ -395,7 +395,9 @@ u64 __fastcall build_hook(ARGS20) {
     switch (I) {
     case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
     case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
-    case USER_BUILD_MEMBERS: t_ctx = Ctx{"user-context", a2, snowflake(a3) ? a3 : 0}; break;
+    case USER_BUILD_MEMBERS:   // found by shape on 2.0.101989 only: no menu unless a2 is a user id
+        t_ctx = snowflake(a2) ? Ctx{"user-context", a2, snowflake(a3) ? a3 : 0} : Ctx{};
+        break;
     case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
     case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
@@ -793,9 +795,12 @@ bool nav_menus_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     int found = 0;
-    // 2.0.101321 and 2.0.101652 build the user menu in one function, its collector its own; later
-    // builds need the per-kind builder found too (KIND_BUILD), or plugin items could land in a submenu.
-    const bool kinds_optional = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
+    // The patcher reads off the code how the user menu is built (field menu_user_by_kind): 0 in one
+    // function with its own collector (2.0.101321, 2.0.101652), 1 kind by kind (2.0.101989), where
+    // the per-kind builder (KIND_BUILD) must be found too or plugin items could land in a submenu.
+    // Without the field (an older map) it is required everywhere but on the baseline.
+    const int64_t by_kind = cinder_field_opt("menu_user_by_kind", cinder_is_baseline() ? 0 : -1);
+    const bool kinds_optional = by_kind == 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
         // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
@@ -825,7 +830,9 @@ bool nav_menus_install() {
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         bool user = g_fn[USER_BUILD] && g_fn[USER_COLLECT];
         if (user && !g_fn[KIND_BUILD] && !kinds_optional) {
-            vp_log("menus: the user menu's per-kind builder not found on this build, user menu items off");
+            vp_log(by_kind < 0 ? "menus: the map does not say how the user menu is built and its per-kind builder "
+                                 "is not found, user menu items off"
+                               : "menus: the user menu's per-kind builder not found on this build, user menu items off");
             user = false;
         }
         if (user && g_fn[KIND_BUILD] && !hook(KIND_BUILD, (void*)&kind_build_hook)) user = false;
