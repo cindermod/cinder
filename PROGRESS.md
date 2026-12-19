@@ -60,7 +60,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ChatInputButtonAPI | ✅ | ⭐ | API to add buttons to the chat input | `@api/ChatButtons`: buttons left of the gift button, Windows and macOS |
 | ClearURLs | ✅ | ⭐ | Automatically removes tracking elements from URLs you send | Ported |
 | ClientTheme | ✅ |  | Recreation of the old client theme experiment. Add a color to your Discord client theme | Tints every theme's grey tokens through Cinder's themes, as Vencord's neutral variables (light from Phoenix's built-in light table); hex field and presets instead of a colour picker; contrast warning without the switch-theme button. Not checked live yet |
-| ColorSighted | ❌ |  | Removes the colorblind-friendly icons from statuses, just like 2015-2017 Discord | Triage: render-only status icon shapes |
+| ColorSighted | ❌ |  | Removes the colorblind-friendly icons from statuses, just like 2015-2017 Discord | Tried with asset overrides (`@api/Assets`): checked live on 2.0.101989, Phoenix never loads `mana/status-*.svg` through its embedded asset lookup (the override hook sees other icons and lottie files, but no `mana/` path), so the idle, dnd and offline badges have to be found where they are drawn |
 | CommandsAPI | 🧩 | ⭐ | Api required by anything that uses commands | `@api/Commands`: /commands run on send; not listed in Phoenix's picker |
 | ConcatenatedComponentExtractor | 🚫 | ⭐ | Extract components that have been concatenated by the bundler | Webpack internals |
 | ConsoleJanitor | 🚫 |  | Disables annoying console messages/errors | JS devtools only |
