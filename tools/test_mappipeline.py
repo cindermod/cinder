@@ -147,6 +147,19 @@ def test_adapter_registry():
         mpl.Platform().scan("stock", "work")
 
 
+def test_android_missing_library(tmp_path):
+    import mapplatforms as mpl
+    android = mpl.PLATFORMS["android"]
+    path = tmp_path / "lib/arm64-v8a/libapp.so"
+    path.parent.mkdir(parents=True)
+    path.with_name("renamed.so").touch()
+    for directory in (False, True):
+        if directory:
+            path.mkdir()
+        with pytest.raises(FileNotFoundError, match=r"lib/arm64-v8a/libapp[.]so"):
+            android.exe(tmp_path)
+
+
 def test_android_sections(tmp_path):
     import mapplatforms as mpl
     android = mpl.PLATFORMS["android"]
@@ -154,13 +167,14 @@ def test_android_sections(tmp_path):
         mpl.adapter("android", "arm64")
     with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
         android.scan("stock", "work")
-    path = tmp_path / android.exe(tmp_path)
+    path = tmp_path / "lib/arm64-v8a/libapp.so"
     path.parent.mkdir(parents=True)
     data = bytearray(make_elf(HEAD))
     data[5:7] = b"\x01\x01"
     struct.pack_into("<HHI", data, 16, 3, 183, 1)
     struct.pack_into("<H", data, 52, 64)
     path.write_bytes(data)
+    assert tmp_path / android.exe(tmp_path) == path
     assert android.read_sections(path) == [(0x401000, len(HEAD), 0x1000, len(HEAD))]
     for offset, value in [(0, 0), (4, 1), (5, 2), (16, 2), (18, 62), (54, 0), (64, 0)]:
         bad = data.copy()
