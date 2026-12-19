@@ -108,6 +108,16 @@ def test_refusals():
     assert "uses the state" in _refused({LOAD: loader(LOAD, pre=bytes.fromhex("4889d3")), OTHER: b"\xc3"}, [LOAD])   # mov rbx, rdx
     assert "still in rdx" in _refused({LOAD: loader(LOAD, post=b""), OTHER: b"\xc3"}, [LOAD])                         # call with it
     assert "uses the state" in _refused({LOAD: loader(LOAD, post=bytes.fromhex("80fa01")), OTHER: b"\xc3"}, [LOAD])  # cmp dl, 1
+    # Instructions that use rdx without naming it, before the pick.
+    for code, what in (("f7f1", "div ecx"), ("48f7f9", "idiv rcx"), ("c4e2f3f6c0", "mulx rax, rcx, rax"),
+                       ("4899", "cqo"), ("48f7e1", "mul rcx"), ("0fa2", "cpuid")):
+        assert "implicitly" in _refused({LOAD: loader(LOAD, pre=bytes.fromhex(code)), OTHER: b"\xc3"}, [LOAD]), what
+    assert "reach its pick" in _refused({LOAD: loader(LOAD, pre=bytes.fromhex("5a")), OTHER: b"\xc3"}, [LOAD])   # pop rdx first
+    # Every path is walked: a branch over the kill, a branch to a use, an indirect jump, a branch out.
+    assert "still in rdx" in _refused({LOAD: loader(LOAD, post=bytes.fromhex("7403" "4c89f2")), OTHER: b"\xc3"}, [LOAD])
+    assert "uses the state" in _refused({LOAD: loader(LOAD, post=bytes.fromhex("7503" "4c89f2" "80fa01")), OTHER: b"\xc3"}, [LOAD])
+    assert "reaches jmp" in _refused({LOAD: loader(LOAD, post=bytes.fromhex("ffe0")), OTHER: b"\xc3"}, [LOAD])       # jmp rax
+    assert "branches out" in _refused({LOAD: loader(LOAD, post=bytes.fromhex("747f" "4c89f2")), OTHER: b"\xc3"}, [LOAD])
 
 
 # Read by hand on each build; the finder must agree.

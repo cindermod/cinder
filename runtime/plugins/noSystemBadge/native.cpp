@@ -1,5 +1,6 @@
 // NoSystemBadge: no unread badge on the taskbar button, and the plain tray icon instead of the
-// unread one, as Vencord's stubs out Discord's setBadge and setSystemTrayIcon.
+// unread one, as Vencord's stubs out Discord's setBadge and setSystemTrayIcon (the tray: unread only;
+// the in-call, muted and deafened icons stay).
 //
 // Taskbar: Phoenix puts its unread count on the taskbar button with ITaskbarList3::SetOverlayIcon
 // (badges/badge-N.ico: 0x9f6bed3 -> the vtable call in 0x9cada2a on 2.0.101989, the taskbar object
@@ -8,10 +9,11 @@
 // thread of its own, in a single-threaded apartment: the class is ThreadingModel=Apartment, so a
 // multithreaded apartment would get a COM proxy, whose methods are combase's generic thunks), and
 // hooked there once. A method that is not in the class's own DLL (explorerframe.dll) is refused.
+// That is done the first time the plugin is on: at startup if it is (waiting at most kHookWaitMs,
+// then carrying on without), else when it is turned on. Users who never turn it on pay nothing.
 // While the plugin is on, an overlay that has an icon is set with none; clearing (no icon) passes
-// as it is. Phoenix sets the
-// badge again on its next unread change, so turning the plugin off shows it again then.
-// When the plugin starts, the overlay of the last window Phoenix set one on is cleared once
+// as it is. Phoenix sets the badge again on its next unread change, so turning the plugin off shows
+// it again then. When the plugin starts, the overlays of Phoenix's windows are cleared once
 // (clearOverlay, from index.ts).
 //
 // Tray: the tray icon loader (tray_icon_load, phxpatch._tray_icon_load) picks its file by a state
@@ -30,7 +32,7 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <atomic>
-#include <thread>
+#include <mutex>
 #include <cstdint>
 #include "MinHook.h"
 #include "core/prehook.h"
@@ -42,16 +44,17 @@ namespace {
 constexpr char kPlugin[] = "NoSystemBadge";
 // CLSID_TaskbarList {56FDF344-FD6D-11d0-958A-006097C9A090}, here so uuid.lib is not needed.
 constexpr GUID kClsidTaskbarList = {0x56fdf344, 0xfd6d, 0x11d0, {0x95, 0x8a, 0x00, 0x60, 0x97, 0xc9, 0xa0, 0x90}};
-constexpr size_t kSetOverlayIconSlot = 18;   // IUnknown 3, ITaskbarList 5, ITaskbarList2 1, ITaskbarList3 9
+// 3 IUnknown + 5 ITaskbarList + 1 ITaskbarList2 + SetProgressValue..ThumbBarSetImageList (9 of
+// ITaskbarList3's 12): SetOverlayIcon is 18.
+constexpr size_t kSetOverlayIconSlot = 18;
+constexpr DWORD kHookWaitMs = 2000;
 
 using SetOverlayIconFn = HRESULT(STDMETHODCALLTYPE*)(ITaskbarList3* self, HWND hwnd, HICON icon, LPCWSTR description);
 SetOverlayIconFn g_overlay_orig = nullptr;
 void* g_overlay_fn = nullptr;
-std::atomic<HWND> g_last_hwnd{nullptr};
 std::atomic<bool> g_logged_taskbar{false}, g_logged_tray{false};
 
 HRESULT STDMETHODCALLTYPE overlay_hook(ITaskbarList3* self, HWND hwnd, HICON icon, LPCWSTR description) {
-    if (hwnd) g_last_hwnd.store(hwnd, std::memory_order_relaxed);
     if (icon && cinder_plugin_enabled(kPlugin, false)) {
         if (!g_logged_taskbar.exchange(true)) vp_log("NoSystemBadge: the taskbar badge was left out (logged once)");
         return g_overlay_orig(self, hwnd, nullptr, nullptr);
@@ -59,53 +62,70 @@ HRESULT STDMETHODCALLTYPE overlay_hook(ITaskbarList3* self, HWND hwnd, HICON ico
     return g_overlay_orig(self, hwnd, icon, description);
 }
 
-// Runs fn(taskbar) on a new thread with its own single-threaded COM apartment (the object itself,
-// not a proxy) and a TaskbarList it releases after; false when one could not be made.
-template <typename F> bool with_taskbar(F fn) {
-    struct Ctx { F* fn; bool ok; } ctx{&fn, false};
-    HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD {
-        Ctx* c = (Ctx*)p;
-        HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        ITaskbarList3* tb = nullptr;
-        if (SUCCEEDED(CoCreateInstance(kClsidTaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList3), (void**)&tb)) && tb) {
-            c->ok = (*c->fn)(tb);
-            tb->Release();
-        }
-        if (SUCCEEDED(init)) CoUninitialize();
-        return 0;
-    }, &ctx, 0, nullptr);
-    if (!t) return false;
-    WaitForSingleObject(t, INFINITE);   // ctx lives on this stack
-    CloseHandle(t);
-    return ctx.ok;
+// Hooks SetOverlayIcon from `tb`. The method's DLL is pinned (COM never unloads the code the hook
+// patches).
+void hook_from(ITaskbarList3* tb) {
+    void* m = (*(void***)tb)[kSetOverlayIconSlot];
+    HMODULE dll = nullptr;
+    if (!m || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)m, &dll)) {
+        vp_log("NoSystemBadge: SetOverlayIcon not found, the taskbar badge stays");
+        return;
+    }
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(dll, path, MAX_PATH);
+    const wchar_t* base = wcsrchr(path, L'\\');
+    base = base ? base + 1 : path;
+    if (_wcsicmp(base, L"explorerframe.dll") != 0) {   // a proxy (combase) or something else: not hooked
+        vp_log("NoSystemBadge: SetOverlayIcon is in %ls, not explorerframe.dll; the taskbar badge stays", base);
+        return;
+    }
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)m, &dll)) return;
+    MH_STATUS st = MH_CreateHook(m, (void*)&overlay_hook, (void**)&g_overlay_orig);
+    if (st == MH_OK) st = MH_EnableHook(m);
+    if (st == MH_OK) g_overlay_fn = m;
+    vp_log("NoSystemBadge: SetOverlayIcon hook: %s", MH_StatusToString(st));
 }
 
-void hook_taskbar() {
-    void* fn = nullptr;
-    // The method's DLL is pinned while the object still holds it, so COM never unloads the code the
-    // hook patches (Phoenix makes its own TaskbarList only later, at its first badge or progress).
-    with_taskbar([&](ITaskbarList3* tb) {
-        void* m = (*(void***)tb)[kSetOverlayIconSlot];
-        HMODULE dll = nullptr;
-        if (!m || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)m, &dll))
-            return false;
-        wchar_t path[MAX_PATH] = {};
-        GetModuleFileNameW(dll, path, MAX_PATH);
-        const wchar_t* base = wcsrchr(path, L'\\');
-        base = base ? base + 1 : path;
-        if (_wcsicmp(base, L"explorerframe.dll") != 0) {   // a proxy (combase) or something else: not hooked
-            vp_log("NoSystemBadge: SetOverlayIcon is in %ls, not explorerframe.dll; the taskbar badge stays", base);
-            return false;
+// Phoenix's top-level windows (gpui's "Zed::Window" class): their overlays set to none.
+BOOL CALLBACK clear_window(HWND h, LPARAM tb) {
+    DWORD pid = 0;
+    wchar_t cls[32];
+    if (GetWindowThreadProcessId(h, &pid) && pid == GetCurrentProcessId() && GetClassNameW(h, cls, 32) && wcscmp(cls, L"Zed::Window") == 0)
+        ((ITaskbarList3*)tb)->SetOverlayIcon(h, nullptr, nullptr);
+    return TRUE;
+}
+
+// The taskbar work, on a thread of its own with a single-threaded COM apartment (the object itself,
+// not a proxy) and a TaskbarList it releases after: hooks SetOverlayIcon the first time, then
+// (p != null) clears the overlays already shown.
+std::mutex g_work_mu;
+bool g_hook_tried = false;
+DWORD WINAPI taskbar_work(void* p) {
+    std::lock_guard<std::mutex> lk(g_work_mu);
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ITaskbarList3* tb = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kClsidTaskbarList, nullptr, CLSCTX_INPROC_SERVER, __uuidof(ITaskbarList3), (void**)&tb)) && tb) {
+        if (!g_hook_tried) {
+            g_hook_tried = true;
+            hook_from(tb);
         }
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)m, &dll)) return false;
-        fn = m;
-        return true;
-    });
-    if (!fn) { vp_log("NoSystemBadge: SetOverlayIcon not found, the taskbar badge stays"); return; }
-    MH_STATUS st = MH_CreateHook(fn, (void*)&overlay_hook, (void**)&g_overlay_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
-    if (st == MH_OK) g_overlay_fn = fn;
-    vp_log("NoSystemBadge: SetOverlayIcon hook: %s", MH_StatusToString(st));
+        if (p && g_overlay_fn && SUCCEEDED(tb->HrInit())) EnumWindows(&clear_window, (LPARAM)tb);
+        tb->Release();
+    } else if (!g_hook_tried) {
+        g_hook_tried = true;
+        vp_log("NoSystemBadge: no TaskbarList, the taskbar badge stays");
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    return 0;
+}
+
+// Starts the taskbar work; waits at most wait_ms (0: not at all) for it.
+void run_taskbar(bool clear, DWORD wait_ms) {
+    HANDLE t = CreateThread(nullptr, 0, &taskbar_work, clear ? (void*)1 : nullptr, 0, nullptr);
+    if (!t) return;
+    if (wait_ms && WaitForSingleObject(t, wait_ms) == WAIT_TIMEOUT)
+        vp_log("NoSystemBadge: the taskbar is slow to answer; carrying on, the badge hook comes when it does");
+    CloseHandle(t);
 }
 
 // Tray: state 1 (unread) -> 0 (plain) for the loader's call. The stub saved rdx at entry_rsp - 0x10
@@ -130,20 +150,16 @@ void hook_tray() {
 }
 
 void install() {
-    hook_taskbar();
     hook_tray();
+    if (cinder_plugin_enabled(kPlugin, false)) run_taskbar(false, kHookWaitMs);   // else when turned on
 }
 
-// index.ts start(): clears the badge Phoenix last set, if any, once. Afterwards the hook keeps it off.
-// The shell call runs on a thread of its own, so the JS thread never waits on explorer.
+// index.ts start(): hooks SetOverlayIcon if that was not done yet, and clears the badges already
+// shown, once; afterwards the hook keeps them off. On a thread of its own: the JS thread never waits
+// on explorer.
 nlohmann::json clear_overlay(const nlohmann::json&) {
-    HWND hwnd = g_last_hwnd.load(std::memory_order_relaxed);
-    if (!g_overlay_fn || !hwnd || !IsWindow(hwnd)) return false;
-    std::thread([hwnd] {
-        bool ok = with_taskbar([hwnd](ITaskbarList3* tb) { return SUCCEEDED(tb->HrInit()) && SUCCEEDED(tb->SetOverlayIcon(hwnd, nullptr, nullptr)); });
-        if (!ok) vp_log("NoSystemBadge: clearing the taskbar badge failed");
-    }).detach();
-    return true;
+    run_taskbar(true, 0);
+    return nullptr;
 }
 
 }  // namespace
