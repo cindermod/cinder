@@ -119,6 +119,16 @@ static uint64_t now_ms() {
 }
 static int interrupt_handler(JSContext*, void*) { return g_deadline_ms && now_ms() > g_deadline_ms; }
 
+// core/js.cpp's js_on_stack, verbatim: whether a JS function is running below a native one.
+static bool js_on_stack(JSContext* g_ctx) {
+    for (int level = 0; level < 16; level++) {
+        JSAtom a = JS_GetScriptOrModuleName(g_ctx, level);
+        if (a != JS_ATOM_NULL) { JS_FreeAtom(g_ctx, a); return true; }
+    }
+    return false;
+}
+static JSValue on_stack_fn(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, js_on_stack(ctx)); }
+
 int main(int argc, char** argv) {
     g_root = argc > 1 ? argv[1] : ".";
     if (!g_root.empty() && g_root.back() != '/' && g_root.back() != '\\') g_root += "/";
@@ -220,6 +230,18 @@ int main(int argc, char** argv) {
     js("__cinder.runAs(\"SmokeLooper\", () => setTimeout(() => { globalThis.fired++; }, 0))");
     js("__cinder.tick()");
     expect("after the reset, its timer never fires", js("String(fired)"), "1");
+    // js_on_stack: the reset waits while JS is on the stack (a JsScope opened by a native function
+    // that JS called) and runs once the cut has unwound to native code.
+    {
+        JSValue g = JS_GetGlobalObject(ctx);
+        JS_SetPropertyStr(ctx, g, "__onStack", JS_NewCFunction(ctx, on_stack_fn, "__onStack", 0));
+        JS_FreeValue(ctx, g);
+    }
+    expect("js_on_stack from native code", js_on_stack(ctx) ? "true" : "false", "false");
+    expect("js_on_stack from a native function JS called", js("String(__onStack())"), "true");
+    expect("js_on_stack through native frames (Array.map, Reflect.apply)", js("String([1].map(() => Reflect.apply(__onStack, null, []))[0])"), "true");
+    expect("js_on_stack in a module", eval_module(ctx, "plugins/smokeOnStack/index.js", "if (!__onStack()) throw new Error(\"not on the stack\");\n"), "");
+    expect("js_on_stack after the calls returned", js_on_stack(ctx) ? "true" : "false", "false");
     printf("time budget interrupt: %s\n", interrupt_failed ? "FAILED" : "owner and busy plugins reset");
     failed += interrupt_failed;
     fflush(stdout);   // no JS_FreeRuntime: its leak assert would abort, and the process ends anyway
