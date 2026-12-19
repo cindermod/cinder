@@ -396,15 +396,18 @@ def main(argv):
         return EXIT_ERROR
     t = time.time()
     try:
-        base = None
+        base = None   # (a baseline file that holds JSON null is still checked, and refused by diff)
         if "--baseline" in opts:
             try:
                 with open(opts["--baseline"], encoding="utf-8") as f:
                     base = json.load(f)
             except (OSError, ValueError) as e:
                 raise CheckError(f"{opts['--baseline']}: {e}") from None
+            # a bad one fails before the scan (minutes on Windows), not after it, as cinder-scan does
+            if not isinstance(base, dict) or not isinstance(base.get("symbols"), dict):
+                raise CheckError(f"{opts['--baseline']}: no \"symbols\" object: not a symbol map")
         rep, m = gather(args[0])
-        if base is not None:
+        if "--baseline" in opts:
             diff(rep, opts["--baseline"], base)
         if "--out" in opts:
             with open(opts["--out"], "w", encoding="utf-8") as f:

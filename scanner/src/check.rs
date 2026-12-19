@@ -435,6 +435,8 @@ Field errors (1)
         let mut r = report(&["a"], &[], &[], &["a"]);
         assert!(r.diff("x.json", &json!({"symbols": [1, 2]})).unwrap_err().contains("not a symbol map"));
         assert!(r.diff("x.json", &json!({"symbols": {"a": {"head": "55"}}})).unwrap_err().contains("has no rva"));
+        assert!(r.diff("x.json", &serde_json::Value::Null).unwrap_err().contains("not a symbol map"));
+        assert!(r.diff("x.json", &json!([])).unwrap_err().contains("not a symbol map"));
     }
 
     #[test]

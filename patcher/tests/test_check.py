@@ -122,6 +122,26 @@ def test_a_bad_baseline_is_an_error():
         raise AssertionError(f"accepted {bad}")
 
 
+def test_a_null_baseline_file_is_not_checked():
+    # a baseline file holding JSON null is refused (exit 2), not skipped as if none was given
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "null.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("null")
+        real = check.gather
+        def gather(binary):
+            raise AssertionError("scanned before refusing the baseline")
+        check.gather = gather
+        try:
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = check.main(["discord-phoenix", "--baseline", path])
+        finally:
+            check.gather = real
+        assert rc == check.EXIT_ERROR, rc
+        assert "not a symbol map" in err.getvalue()
+
+
 def test_kind_of_reads_the_magic():
     with tempfile.TemporaryDirectory() as d:
         def put(rel, data):
