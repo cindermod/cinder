@@ -46,7 +46,9 @@ def linux_map(phoenix, **over):
 def world():
     """A temp folder; the env, linux.REPO, the map key and the machine put back after."""
     saved, repo, key, machine = dict(os.environ), linux.REPO, map_pubkey.PUBLIC_KEY, platform.machine
+    running = linux.discord_running
     try:
+        linux.discord_running = lambda phoenix: False   # it reads /proc, which macOS and Windows lack
         with tempfile.TemporaryDirectory() as t:
             os.environ.pop("CINDER_MAP_URL", None)
             linux.REPO = t             # no checkout or bundle scanner beside the tests
@@ -56,6 +58,7 @@ def world():
             yield t
     finally:
         linux.REPO, map_pubkey.PUBLIC_KEY, platform.machine = repo, key, machine
+        linux.discord_running = running
         os.environ.clear()
         os.environ.update(saved)
 
@@ -129,6 +132,38 @@ def test_a_signed_map_starts_cinder_with_no_scanner():
             st = status(root, phoenix)
             assert f"source     {second}" in st, st
             assert "2 symbols, 1 fields, from the signed patch map" in st and "rescans" not in st, st
+
+
+def test_a_map_never_reads_the_scanner():
+    """A scanner that is there but cannot be read (its hash read raises PermissionError, as a mode-000
+    file does): a valid map is still taken, cached and reused, and --status shows it, without ever
+    reading the scanner."""
+    with world() as t:
+        phoenix, cache = setup(t)
+        scanner = os.path.realpath(os.environ["CINDER_SCAN"])
+        real = linux.sha256_file
+
+        def sha256_file(path, *a, **k):
+            if os.path.realpath(path) == scanner:
+                raise PermissionError(13, "Permission denied", path)
+            return real(path, *a, **k)
+        linux.sha256_file = sha256_file
+        try:
+            root = os.path.dirname(cache)
+            put_map(root, linux_map(phoenix))
+            root, err = start(t, phoenix, cache)
+            assert "using the signed patch map" in err and "Traceback" not in err, err
+            entry = json.load(open(cache))[real(phoenix)]
+            assert entry["patch_map"] is True and "patcher" not in entry, entry
+            assert source(root) == MAP_SOURCE + " (supported)"
+            os.remove(os.path.join(root, "maps", "stable-linux-x64-2.0.101989.json"))
+            os.remove(os.path.join(root, "runtime", "stamp"))
+            root, err = start(t, phoenix, cache)
+            assert runs(t) == 0 and source(root) == MAP_SOURCE + " (saved earlier)", err
+            st = status(root, phoenix)
+            assert "from the signed patch map" in st and "rescans" not in st, st
+        finally:
+            linux.sha256_file = real
 
 
 def test_a_cached_map_outlives_a_new_scanner():
