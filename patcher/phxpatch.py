@@ -4931,6 +4931,264 @@ def _masked_link_paste(img):
 
 
 
+def _get_on_click(img):
+    """chat::links' getOnClick (web `getOnClick`): sorts a clicked link into what Phoenix does with
+    it (a route of its own, open, ask first through the "Leaving Discord" dialog, warn of a
+    suspicious download, ..). 0xf125452 on 2.0.101321, 0x109abd82 on 2.0.101652, 0x10c2b809 on
+    2.0.101989: the one function that references the "getOnClick" string."""
+    return _one({b for b, _ in funcs_referencing(img, "getOnClick")}, "getOnClick")
+
+
+def _download_abi(img, fn):
+    """Whether fn is check(out, url, url_len) -> out, with None as -1 in out's first qword: it keeps
+    rcx in a register R early (`mov R, rcx`), writes `mov qword ptr [R], -1` on its None exits and
+    returns `mov rax, R`. True of the check on 2.0.101321, 2.0.101652 and 2.0.101989."""
+    import re
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and re.fullmatch(r"r\w+, rcx", i.op_str)]
+    if len(keep) != 1:
+        return False
+    r = keep[0]
+    ops = [(i.mnemonic, i.op_str) for i in ins]
+    return ("mov", f"qword ptr [{r}], 0xffffffffffffffff") in ops and ("mov", f"rax, {r}") in ops
+
+
+def sym_masked_link_download_warning(img):
+    """AlwaysTrust: markup's suspicious_download check (web's, the one Vencord's AlwaysTrust makes
+    return null), check(out, url, url_len) -> out: writes Some(the warning, 24 bytes) to *out for a
+    link to a file type that can run code (or a known file host's download), None (-1 in the first
+    qword) otherwise. Its callers test that first qword for None, most with `cmp qword ptr [out], -1`
+    (2.0.101321's attachment classifier loads it, drops the Option, then compares the register).
+    0xaec3480 on 2.0.101321, 0xe2d5b80 on 2.0.101652, 0xe8325d0 on 2.0.101989. Found as the one
+    function with a panic Location in markup/src/suspicious_download.rs, that getOnClick calls, and
+    with that ABI (_download_abi)."""
+    goc = _get_on_click(img)
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/markup/src\\suspicious_download.rs"
+    hits = {f for f in _location_funcs_any(img, path) if goc in _callers(img, f) and _download_abi(img, f)}
+    return _one(hits, "suspicious download check")
+
+
+def _download_call_ret(img, fn, dl):
+    """The return address of fn's one `call dl`, when its out pointer is set just before the call
+    (`lea rcx, [M]` or `mov rcx, R`) and that same out is tested for None within the next 8
+    instructions: `cmp qword ptr [out], -1`, or (2.0.101321's attachment classifier, whose compare is
+    the 7th) its first qword loaded through a pointer to out, the Option dropped, then `cmp reg, -1`.
+    Else None."""
+    import re
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    sites = [k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == f"{dl:#x}"]
+    if len(sites) != 1:
+        return None
+    k = sites[0]
+    out = None
+    for i in reversed(ins[max(0, k - 6):k]):
+        if i.mnemonic == "lea" and i.op_str.startswith("rcx, ["):
+            out = i.op_str[5:]
+            break
+        if i.mnemonic == "mov" and re.fullmatch(r"rcx, r\w+", i.op_str):
+            out = f"[{i.op_str[5:]}]"
+            break
+        if i.op_str.startswith("rcx") or i.mnemonic == "call":
+            return None
+    if out is None:
+        return None
+    mems, loaded = {out}, set()
+    for i in ins[k + 1:k + 9]:
+        m, o = i.mnemonic, i.op_str
+        if m == "cmp" and (o == f"qword ptr {out}, -1" or o.split(",")[0] in loaded) and o.endswith(", -1"):
+            return ins[k].address + ins[k].size
+        if m == "lea" and o.split(", ", 1)[1] == out:
+            mems.add(f"[{o.split(',')[0]}]")
+        elif m == "mov" and ", qword ptr [" in o and o.split(", qword ptr ", 1)[1] in mems:
+            loaded.add(o.split(",")[0])
+    return None
+
+
+def _masked_link_download_ret(img):
+    """AlwaysTrust: the return address of getOnClick's call of the suspicious download check
+    (sym_masked_link_download_warning), the call `file` answers with no warning: 0xf1258eb on
+    2.0.101321, 0x109ac24a on 2.0.101652, 0x10c2bd1a on 2.0.101989. getOnClick runs when a link is
+    opened: on 2.0.101989 a chat link click reaches it once through the link classifier (0x11218850)
+    from the click itself, and then, for the open, through deferred closures, the open-URL handler
+    and 0x8d2bae3 (the function holding "MALFORMED_LINK_BODY"), which asks the classifier again;
+    that second call is the one that checks downloads. As in Vencord, every getOnClick call is
+    answered, with no check of how the link was reached. The attachment link classifier's own call
+    is answered too (_masked_link_download_attachment_ret); the check's other callers (the
+    workspace's open-URL predicate, the video player's tile action, Activities' RPC link requests)
+    keep Phoenix's answer."""
+    ret = _download_call_ret(img, _get_on_click(img), sym_masked_link_download_warning(img))
+    if ret is None:
+        raise PatchError("getOnClick's call of the suspicious download check is not in its expected shape")
+    return ret
+
+
+def _attachment_classifier(img):
+    """AlwaysTrust: the attachment link classifier (0x10c2b76d on 2.0.101989), which calls the
+    suspicious download check itself (not through getOnClick). Found from the attachment link's
+    click, the function referencing "attachment link: URL refresh failed" (0x62332d0 on
+    2.0.101989): the one small function (<= 0x100 bytes) it calls that calls the download check.
+    Markup's attachment link rule (text.rs layout) calls the classifier too."""
+    dl = sym_masked_link_download_warning(img)
+    hits = set()
+    for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
+        for x in img.disasm(b, e):
+            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
+                continue
+            t = int(x.op_str, 16)
+            try:
+                tb, te = img.func_of(t)
+            except PatchError:
+                continue
+            if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
+                hits.add(t)
+    return _one(hits, "attachment link classifier")
+
+
+def _masked_link_download_attachment_ret(img):
+    """AlwaysTrust: the return address of the attachment link classifier's call of the suspicious
+    download check, which `file` answers with no warning, as Vencord drops the warning for
+    attachments too: 0xf1262d8 on 2.0.101321, 0x109acec2 on 2.0.101652, 0x10c2b79b on 2.0.101989.
+    Its out is tested for None right after the call (2.0.101321's loads it, drops the Option, then
+    compares the register); see _download_call_ret."""
+    ret = _download_call_ret(img, _attachment_classifier(img), sym_masked_link_download_warning(img))
+    if ret is None:
+        raise PatchError("the attachment classifier's call of the suspicious download check is not in its expected shape")
+    return ret
+
+
+def _masked_link_trusted(img):
+    """AlwaysTrust's anchor: the masked link store's trusted-PROTOCOL check, trusted(ctx, url,
+    url_len) -> bool in al. 0xf132af3 on 2.0.101321, 0x109ba8f2 on 2.0.101652, 0x1121867c on
+    2.0.101989. It is not hooked: getOnClick asks it only for a link whose scheme isn't http(s)
+    (`external`, 0xe81d510 on 2.0.101989, is "the scheme is not http: or https:"), which is what
+    Vencord's AlwaysTrust leaves alone (a live click of an https masked link on 2.0.101989 never
+    reached it). _masked_link_domain finds the domain check from its other caller. Two callers:
+    - getOnClick, which asks it right after that scheme test, and keeps both results;
+    - the protocol dialog's save (989 0x1121840b, from the confirm handler when its tick is set):
+      `call trusted; test al, al; jne done`, else it adds the protocol to the trusted set.
+    Found as the first call after that `external` test in getOnClick, checked for its shape: a small
+    function of three calls before `mov bl, al` and `mov eax, ebx`, with exactly those two callers.
+    Returns {"fn", "ret"}."""
+    goc = _get_on_click(img)
+    b, e = img.func_of(goc)
+    ins = list(img.disasm(b, e))
+    ops = [(i.mnemonic, i.op_str) for i in ins]
+
+    def result(k):          # the call at k, then (nop) `mov r, eax`: the index after, else None
+        k += 1
+        if k < len(ops) and ops[k][0] == "nop":
+            k += 1
+        return k + 1 if k < len(ops) and ops[k][0] == "mov" and ops[k][1].endswith(", eax") else None
+
+    hits = {}
+    for k, (m, o) in enumerate(ops):
+        if m != "call" or not o.startswith("0x"):
+            continue
+        j = result(k)
+        if j is None or j + 1 >= len(ops) or ops[j] != ("test", "al, al") or ops[j + 1][0] != "je":
+            continue
+        t = next((n for n in range(j + 2, min(j + 8, len(ops))) if ops[n][0] == "call"), None)
+        if t is None or not ops[t][1].startswith("0x") or result(t) is None:
+            continue
+        fn = int(ops[t][1], 16)
+        if _masked_link_trusted_shape(img, fn, goc):
+            hits[fn] = {"fn": fn, "ret": ins[t].address + ins[t].size}
+    return hits[_one(set(hits), "trusted link protocol check")]
+
+
+def _masked_link_domain(img):
+    """AlwaysTrust: the trusted-domain check, what Vencord's AlwaysTrust makes answer true, and
+    getOnClick's calls of it. Returns {"fn", "rets"}.
+    getOnClick asks it for an http(s) link: no means the "Leaving Discord" dialog for the domain.
+    It is not _masked_link_trusted's check, which getOnClick asks only for a link whose scheme is
+    not http(s) (0xe81d510 on 2.0.101989 is "not http: or https:"): that one is the trusted-protocol
+    check, which Vencord leaves alone. The two dialogs save their choice through two sibling
+    functions with the same callers (the dialogs' confirm handlers): the protocol one asks
+    _masked_link_trusted's check first, the domain one this check (`call it; test al, al; jne`).
+    So this check is the one function both the domain save and getOnClick call.
+    - 0xf132833 on 2.0.101321, 0x109ba5a8 on 2.0.101652, check(ctx, url, url_len) -> al; getOnClick
+      calls it once (`call; nop; test al, al; jne`).
+    - 0x10c2b619 on 2.0.101989, check(ctx, url, url_len, key) -> al, a lookup taking the function
+      that makes the key; getOnClick calls it twice, with two key functions (the second through
+      `nop; jmp` to a shared `test al, al; jne`).
+    Each getOnClick call's return address is one the hook answers; the save keeps Phoenix's answer,
+    so a domain trusted from the dialog is still saved."""
+    goc = _get_on_click(img)
+    prot = _masked_link_trusted(img)["fn"]
+    psave = _one(set(_callers(img, prot)) - {goc}, "trusted protocol save")
+    confirm = set(_callers(img, psave))
+    if not confirm:
+        raise PatchError("the trusted protocol save has no callers")
+    gb, ge = img.func_of(goc)
+    gins = list(img.disasm(gb, ge))
+    gcalls = {int(i.op_str, 16) for i in gins if i.mnemonic == "call" and i.op_str.startswith("0x")}
+    by_addr = {i.address: k for k, i in enumerate(gins)}
+
+    def tested(ins, k):     # after the call at k: (nop) (jmp to) `test al, al; jne` (yes skips the dialog/save)
+        k += 1
+        if k < len(ins) and ins[k].mnemonic == "nop":
+            k += 1
+        if k < len(ins) and ins[k].mnemonic == "jmp" and ins is gins and ins[k].op_str.startswith("0x"):
+            k = by_addr.get(int(ins[k].op_str, 16), len(ins))
+        return k + 1 < len(ins) and (ins[k].mnemonic, ins[k].op_str) == ("test", "al, al") and ins[k + 1].mnemonic == "jne"
+
+    found = set()
+    for f in set.intersection(*[set(_calls_in(img, *img.func_of(c))) for c in confirm]) - {psave}:
+        try:
+            fb, fe = img.func_of(f)
+        except PatchError:
+            continue
+        if fb != f or fe - fb > 0x80 or set(_callers(img, f)) != confirm:
+            continue
+        fins = list(img.disasm(fb, fe))
+        for k, i in enumerate(fins):
+            if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in gcalls and tested(fins, k):
+                found.add(int(i.op_str, 16))
+    fn = _one(found, "trusted domain check")
+    sites = [k for k, i in enumerate(gins) if i.mnemonic == "call" and i.op_str == f"{fn:#x}"]
+    if not 1 <= len(sites) <= 2 or not all(tested(gins, k) for k in sites):
+        raise PatchError(f"getOnClick's calls of the trusted domain check are not in their expected shape ({len(sites)})")
+    return {"fn": fn, "rets": [gins[k].address + gins[k].size for k in sites]}
+
+
+def _masked_link_domain_ret2(img):
+    rets = _masked_link_domain(img)["rets"]
+    if len(rets) < 2:
+        raise Absent("getOnClick calls the trusted domain check once on this build")
+    return rets[1]
+
+
+def _masked_link_trusted_shape(img, fn, goc):
+    try:
+        beg, end = img.func_of(fn)
+    except PatchError:
+        return False
+    if beg != fn or end - beg > 0x100:
+        return False
+    ops = [(i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+    calls = [k for k, (m, o) in enumerate(ops) if m == "call"]
+    if len(calls) < 3 or ("mov", "eax, ebx") not in ops or ops[-1][0] != "ret":
+        return False
+    k = calls[2] + 1
+    if k < len(ops) and ops[k][0] == "nop":
+        k += 1
+    if k >= len(ops) or ops[k] != ("mov", "bl, al"):
+        return False
+    callers = _callers(img, fn)
+    if len(callers) != 2 or goc not in callers:
+        return False
+    other = next(iter(callers - {goc}))
+    try:
+        ob, oe = img.func_of(other)
+    except PatchError:
+        return False
+    oops = [(i.mnemonic, i.op_str) for i in img.disasm(ob, oe)]
+    at = next((n for n, (m, o) in enumerate(oops) if m == "call" and o == f"{fn:#x}"), None)
+    return (at is not None and oe - ob <= 0x100 and at + 2 < len(oops) and oops[at + 1] == ("test", "al, al")
+            and oops[at + 2][0] == "jne")
+
 # NoSystemBadge: the tray icon's file names, in the order of its state (0 plain, 1 unread, ...).
 _TRAY_NAMES = (b"tray.png", b"tray-unread.png", b"tray-connected.png", b"tray-speaking.png",
                b"tray-muted.png", b"tray-deafened.png")
@@ -5686,6 +5944,12 @@ SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe")
 SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted", lambda img: _masked_link_domain(img)["fn"], "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted_ret", lambda img: _masked_link_domain(img)["rets"][0], "discord.exe"))
+SYMBOLS.append(("masked_link_domain_trusted_ret2", _masked_link_domain_ret2, "discord.exe"))
+SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
+SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.exe"))
+SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)
 SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
 
