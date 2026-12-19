@@ -114,6 +114,13 @@ has linux-checkout-check "not installed by this script"
 run linux-bad-phoenix     linux x86_64  home-linux-phoenix    1 --yes --phoenix "$out/no-such-phoenix"
 has linux-bad-phoenix "no Phoenix executable in $out/no-such-phoenix (--phoenix)"
 
+# Paused, and a release now supports the build: the pause goes with the new release's install, not
+# before it (a failed download would leave the old Cinder running unpaused on that build).
+lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
+has linux-paused-check "is supported by Cinder 0.9.0"
+before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
+before linux-paused-check "would save" "install.conf: paused "
+
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
 has macos-gui "0.8.0 (not installed by this script)"

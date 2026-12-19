@@ -28,6 +28,7 @@ import make_manifest  # noqa: E402
 
 PINNED = "2.0.101652"
 LATEST = "2.0.101700"   # newer than anything the fake release supports
+PAUSED_BUILD = "2.0.20261218000000"   # a Phoenix of the user's own, paused for, that this release supports
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
@@ -115,6 +116,8 @@ def main(out):
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
+        if osarch == "linux-x86_64":   # the Phoenix of home-linux-paused (its release id)
+            compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):
             lurl, lsha, _ = pins[LATEST]
             v = [int(x) for x in LATEST.split(".")]
@@ -236,6 +239,19 @@ def installed_homes(out):
     write(os.path.join(data, "installer-undo"), f"remove\t{h}/.local/bin/discord\tcinder-install\n")
     write(os.path.join(h, ".local", "bin", "cinder"), "#!/bin/sh\n", 0o755)
     write(os.path.join(h, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
+    # Linux: Cinder 0.8.1 paused for the user's own Phoenix, whose build this release supports: the
+    # update check installs the release, and the pause goes only with that install
+    h = os.path.join(out, "home-linux-paused").replace("\\", "/")
+    px = h + "/Applications/discord-phoenix"
+    for name, (data_, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
+        if name == "bin/discord-phoenix":
+            data_ = ELF_X64 + f"\0discord-desktop-phoenix@{PAUSED_BUILD}+gabcdef0\0".encode()
+        write(os.path.join(px, name), data_, mode)
+    data = os.path.join(h, ".local", "share", "cinder")
+    write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+        ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", px + "/bin/discord-phoenix"),
+        ("paused", PAUSED_BUILD), ("discord_build", PAUSED_BUILD))))
+    write(os.path.join(data, "paused"), f"{PAUSED_BUILD}\n1 2 3\n")
     # Linux: this release installed by the script, then a checkout installed over it (install-linux.sh;
     # linux.json names the checkout): install.conf is still there, but it is not what is installed
     h = os.path.join(out, "home-linux-checkout").replace("\\", "/")
