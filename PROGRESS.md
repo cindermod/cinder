@@ -162,7 +162,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; no profile badges |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
 | QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
-| QuickReply | ✅ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live. Jumps to a message more than 10 back (Phoenix doesn't tell plugins what is on screen), not checked live yet |
+| QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live on 2.0.101652. Jumps to a message more than 10 from where the view is (Phoenix doesn't tell plugins what is on screen), and back down; the reply starts once the jump has moved the view. Jump not checked live yet. On 2.0.101989 message clicks are off, so the keys are left to Phoenix until that port lands |
 | ReactErrorDecoder | 🚫 | ⭐ | Replaces "Minified React Error" with the actual error. | React only |
 | ReadAllNotificationsButton | ✅ | ⭐ | Read all server notifications with a single button click! | Ported |
 | RelationshipNotifier | ✅ | ⭐ | Notifies you when a friend, group chat, or server removes you. | Ported |

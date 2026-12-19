@@ -24,20 +24,22 @@ await build({
 });
 
 const stored = new Map(), wants = new Map();
-const navigated = [];
+const navigated = [], logs = [];
+let enabled = true, clicksOn = true;
 globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+    now: () => 1000, pluginEnabled: () => enabled, log: (lvl, m) => logs.push(String(m)), messageClicksOn: () => clicksOn,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
     navigate: p => { navigated.push(p); return true; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, isOffScreen } = await import(pathToFileURL(bundle).href);
+const { Plugin, isOffScreen, viewAnchor } = await import(pathToFileURL(bundle).href);
 C.sync();
 // What Phoenix would be asked to run. Core only takes these during a message click so far; the
 // keydown side is native work still to come, so the test takes them at any time.
 let cmds = [];
+const realQueue = C.queueUiCommand;
 C.queueUiCommand = c => { cmds.push(c); return true; };
 
 let n = 0, bad = 0;
@@ -110,17 +112,48 @@ navigated.length = 0;
 const r = walk(Array(12).fill(UP));
 check("Ctrl+Up through c3: 517 down to 506", [r[0], r[11]], ["reply 517", "reply 506"]);
 check("the first 11 are on screen; the 12th (11 newer) is the one jump, in its server", navigated, ["/channels/g1/c3/506"]);
-check("isOffScreen: 10 newer is on screen, 11 newer is not", [isOffScreen("c3", "507"), isOffScreen("c3", "506")], [false, true]);
+check("the view is now at 506: within 10 of it is on screen, the newest is not", [isOffScreen("c3", "501"), isOffScreen("c3", "516"), isOffScreen("c3", "517")], [false, false, true]);
 check("a message not loaded: no jump", isOffScreen("c3", "999"), false);
+navigated.length = 0;
+walk([UP, UP, UP, UP, UP]);
+check("further up from 506 (to 501): within 10 of the view, no new jump", navigated, []);
+navigated.length = 0;
+check("Ctrl+Down back toward the newest: no jump within 10 of the view (to 516), one jump back at 517",
+    [walk(Array(15).fill(DOWN)).at(-1), navigated.length, walk([DOWN])[0], navigated], ["reply 516", 0, "reply 517", ["/channels/g1/c3/517"]]);
+check("and it was the newest end: the view is at the newest again", viewAnchor(), null);
 navigated.length = 0;
 press(UP, true); press(UP, true);
 check("edits near the bottom: no jump", navigated, []);
 
+// Holding Ctrl+Up from the newest through 30 messages: one jump per 10 or so, not one per press.
+for (let i = 18; i <= 47; i++) msg("c3", String(500 + i), "2");
+Plugin.flux.CHANNEL_SELECT({ type: "CHANNEL_SELECT", channelId: "c3", guildId: "g1" });
+navigated.length = 0;
+walk(Array(34).fill(UP));
+check("held key: 34 presses from the newest, a jump at the 12th, 23rd and 34th (not one per press)", navigated, ["/channels/g1/c3/536", "/channels/g1/c3/525", "/channels/g1/c3/514"]);
+
 // CHANNEL_SELECT forgets the place, as Vencord.
 press(UP);
 Plugin.flux.CHANNEL_SELECT({ type: "CHANNEL_SELECT", channelId: "c3", guildId: "g1" });
-check("CHANNEL_SELECT: the next Ctrl+Up starts at the newest", press(UP), "reply 517");
+check("CHANNEL_SELECT: the next Ctrl+Up starts at the newest", press(UP), "reply 547");
 
+// Through cinder.js' own queue: a keypress that jumped hands native its reply with "settle", so the
+// reply starts after the view moved; one that didn't jump, without.
+C.queueUiCommand = realQueue;
+Plugin.flux.CHANNEL_SELECT({ type: "CHANNEL_SELECT", channelId: "c3", guildId: "g1" });
+const key = () => JSON.parse(C.keyDown(38, 1, "0") || "{}");
+const first = key();
+for (let i = 0; i < 10; i++) key();
+const jumped = key();
+check("keyDown: no jump, no settle; a jump: settle 400", [first.cmds?.[0]?.cmd, first.settle, jumped.cmds?.[0]?.cmd, jumped.settle], ["reply", undefined, "reply", 400]);
+
+// Builds where a keybind's reply/edit can't run (2.0.101989 for now): the keys are left to Phoenix.
+const taken = () => [...wants].filter(([, c]) => c > 0).length;
+enabled = false; C.sync();
+check("stopped: no keys taken", taken(), 0);
+clicksOn = false; enabled = true; C.sync();
+check("message clicks off: started, but Ctrl(+Shift)+Up/Down left to Phoenix, and that is logged",
+    [taken(), logs.filter(l => l.includes("keybinds left to Phoenix")).length], [0, 1]);
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
