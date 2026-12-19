@@ -319,6 +319,9 @@ starting at all. Instead the scan fails, the launcher shows "Cinder could not st
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
 
+How Cinder survives Discord's updates and its own (crash fallback, self-update, rollback) is in
+`docs/updater.md`.
+
 ## The manifest
 
 `install/make_manifest.py`:

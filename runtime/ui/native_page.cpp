@@ -2674,11 +2674,6 @@ bool lx_dims() {
         }
         *d.v = (size_t)v;
     }
-    if (missing) {
-        vp_log("native page: %s not found for %s, settings pages and plugin modals off", missing,
-               *cinder_build() ? cinder_build() : "this build");
-        g_widgets = false;
-    }
     if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
         kSelectSlot + 16 > kSelect) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
