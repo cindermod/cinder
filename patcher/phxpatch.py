@@ -5498,6 +5498,7 @@ DERIVED_FIELDS.update({
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
+    "render_image_shift": lambda img: _render_image_shift(img),   # defined with paint_image's check
 })
 
 
@@ -7548,23 +7549,88 @@ def symbols(img, progress=None, found=None):
     return out, errors
 
 
+def _render_image_shift(img):
+    """How far RenderImage's fields sit past where core/inline_icons.cpp first built them (0 or 8),
+    read from gpui's RenderImage::new, which Phoenix inlines in a few places:
+        +0xf0 + S   the id                      +0x138 + S  1.0
+        +0xf8 + S   the frames, up to +0x138 + S (SmallVec<[Frame; 1]>, 0x40 bytes)
+        +0          0 (S = 0) or a pointer (S = 8)
+        +0x50 + S   2 (a byte)                  +0xe4 + S   0xffffffff
+    2.0.101321 (0x9cbe789) and 2.0.101652 (0xa5e7f19): 0. 2.0.101989 (0xb813df7, 0xea4de96): 8, a
+    new first field, an Arc of nothing (`mov ecx, 0x10; mov edx, 8; call alloc`, counts 1 and 1),
+    that every constructor sets. Every constructor found must agree."""
+    import re
+    cache = img.__dict__.setdefault("_render_image_shift", [])
+    if cache:
+        return cache[0]
+    sec = next(s for s in img.pe.sections if s.Name.startswith(b".text"))
+    d = bytes(img.data)
+    lo = sec.PointerToRawData
+    shifts, arc_alloc = set(), False
+    for scale in (0x138, 0x140):
+        sh = scale - 0x138
+        pat = re.compile(rb"[\x40-\x4f]?\xc7[\x80-\x87]" + scale.to_bytes(4, "little") + rb"\x00\x00\x80\x3f")
+        for m in pat.finditer(d, lo, lo + sec.SizeOfRawData):
+            at = m.start() - lo + sec.VirtualAddress
+            ins = [x for x in _raw_disasm(img, at - 0x48, 0xe8)]
+            k = next((i for i, x in enumerate(ins) if x.address == at), None)
+            mm = k is not None and re.match(r"dword ptr \[(r\w+) \+ ", ins[k].op_str)
+            if not mm:
+                continue
+            reg = mm.group(1)
+            after = [x.op_str for x in ins[max(0, k - 2):k + 20]]
+            need = [f"qword ptr [{reg} + {0xf0 + sh:#x}], ", f"byte ptr [{reg} + {0x50 + sh:#x}], 2",
+                    f"dword ptr [{reg} + {0xe4 + sh:#x}], 0xffffffff"]
+            need += [f"xmmword ptr [{reg} + {off + sh:#x}], " for off in (0xf8, 0x108, 0x118, 0x128)]
+            if not all(any(op.startswith(n) for op in after) for n in need):
+                continue
+            head = {op for op in after if op.startswith(f"qword ptr [{reg}], ")}
+            if head != ({f"qword ptr [{reg}], 0"} if sh == 0 else {f"qword ptr [{reg}], rax"}):
+                raise PatchError(f"render image: the constructor at {at:#x} starts the image with {sorted(head)}")
+            if sh:
+                ops = [(x.mnemonic, x.op_str) for x in ins[:k]]
+                for i in range(len(ops) - 3):
+                    if ops[i:i + 3] == [("mov", "ecx, 0x10"), ("mov", "edx, 8"), (ops[i + 2][0], ops[i + 2][1])] \
+                            and ops[i + 2][0] == "call" and ("mov", "qword ptr [rax], 1") in ops[i + 3:] \
+                            and ("mov", "qword ptr [rax + 8], 1") in ops[i + 3:]:
+                        arc_alloc = True
+            shifts.add(sh)
+    if len(shifts) != 1:
+        raise PatchError(f"render image: constructors with shifts {sorted(shifts)}")
+    sh = shifts.pop()
+    if sh and not arc_alloc:
+        raise PatchError("render image: no constructor shows the first field to be an Arc of nothing")
+    cache.append(sh)
+    return sh
+
+
+def _raw_disasm(img, rva, size):
+    """Decodes `size` bytes from `rva` whether or not a function table entry covers them (gpui's
+    small constructors are leaf functions without one)."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    o = img.rva_to_off(rva)
+    return list(Cs(CS_ARCH_X86, CS_MODE_64).disasm(bytes(img.data[o:o + size]), rva))
+
+
 def _check_paint_image(img, rva):
     """core/inline_icons.cpp builds the Arc<RenderImage> it hands to paint_image itself: RenderImage
-    (at ArcInner+0x10) with its ImageId at +0xf0, frame count at +0xf8 and Frame at +0x100.
-    paint_image reads RenderImage at +0xf0/+0xf4/+0xf8/+0x100 on 2.0.101321 and 2.0.101652; on
-    2.0.101989 every field it reads sits 8 bytes later (+0xf8/+0xfc/+0x100/+0x108), so Cinder's
-    image would be misread: refuse the function there."""
+    (at ArcInner+0x10) with its ImageId at +0xf0, frame count at +0xf8 and Frame at +0x100, each
+    S bytes later (render_image_shift: 8 on 2.0.101989, where a new first field is an Arc).
+    paint_image must read RenderImage at +0xf4/+0xf8/+0x100 plus S, or Cinder's image would be
+    misread: refuse the function then (images off)."""
     import re
+    sh = _render_image_shift(img)
     begin, end = img.func_of(rva)
     seen = {}
     for ins in img.disasm(begin, end):
         m = re.search(r"(dword|byte|qword) ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", ins.op_str)
         if m and ins.mnemonic in ("mov", "movzx", "movss") and not ins.op_str.startswith(m.group(1)):
             seen.setdefault(m.group(2), set()).add((m.group(1), int(m.group(3), 16)))
-    want = {("dword", 0xf4), ("byte", 0xf8), ("qword", 0x100)}
+    want = {("dword", 0xf4 + sh), ("byte", 0xf8 + sh), ("qword", 0x100 + sh)}
     if not any(want <= fields for fields in seen.values()):
-        raise PatchError("paint_image: RenderImage is not read at the offsets Cinder builds it with "
-                         "(ImageId +0xf0, frames +0xf8, Frame +0x100), images in text off")
+        raise PatchError(f"paint_image: RenderImage is not read at the offsets Cinder builds it with "
+                         f"(shift {sh:#x}: ImageId +{0xf0 + sh:#x}, frames +{0xf8 + sh:#x}, Frame +{0x100 + sh:#x}), "
+                         f"images in text off")
 
 
 LAYOUT_CHECKS = {"paint_image": _check_paint_image}
