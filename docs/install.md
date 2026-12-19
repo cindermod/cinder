@@ -219,16 +219,74 @@ API when it should be offered as the pin), set `unlisted` to `try` to let unknow
 
 ### Publishing a release
 
-1. Build the payloads (Windows: `runtime\build.cmd` then `python installer\build.py`, which needs
-   `pip install pyinstaller pillow numpy pefile capstone brotli` and stops when brotli is missing or
-   not frozen into Cinder.exe; macOS: `installer/mac/build.sh`; Linux:
-   `runtime/build.sh`).
-2. `python install/make_manifest.py --collect dist/` on each build machine; copy the files into one
-   `dist/`.
-3. Update `install/compat.json` with the Discord builds tested against this release.
-4. `python install/make_manifest.py --dist dist/ --out out/ --compat install/compat.json`.
-5. Upload `out/` to the base URL as is (the scripts at the root, files under `<version>/`).
-   HTTPS only; files are unsigned and checked by SHA-256 only.
+See [Releasing](#releasing): `tools/release.py` runs make_manifest.py and makes the GitHub release
+assets from the same files.
+
+## Releasing
+
+`tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
+https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
+the draft and the `/dl` upload are published by hand.
+
+1. **Build** every payload from the same commit on main (the version comes from the commit
+   titles, so builds of different commits carry different versions). On each machine,
+   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
+   - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
+     `pip install pyinstaller pillow numpy pefile capstone brotli`; it stops when brotli is missing or
+     not frozen into Cinder.exe). Gives `cinder-windows-x86_64.zip`, `vpcore-windows-x86_64.dll` and
+     `CinderInstaller-windows-x86_64.exe`.
+   - macOS (on a Mac): `bash runtime/platform/mac/build.sh`, then `installer/mac/build.sh`. Gives
+     `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
+     `.dmg` is not a release asset).
+   - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
+     floor; `--collect` refuses a `libcinder.so` that needs more). Gives `cinder-linux-x86_64.tar.gz`.
+
+   Copy the files into one `dist/` on the Windows machine. A file can also be added as it is with
+   `--asset PATH`, or renamed on the way with `--asset PATH=NAME`
+   (`--asset CinderInstaller.zip=CinderInstaller-macos-arm64.zip`). Only the names in the table under
+   [What each system gets today](#what-each-system-gets-today) are taken; release.py reads them from
+   there.
+2. **Compat**: add the Discord builds tested against this release to `install/compat.json`.
+3. **Dry run** (the default, no network):
+
+   ```
+   python tools/release.py --dist dist/ --out rel/ --dl-out dl/
+   ```
+
+   It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
+   and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
+   `rel/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `rel/dl/` (make_manifest.py's release folder), `rel/notes.md` (commit titles since the previous
+   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
+   `--dl-out`, a copy of the `/dl` tree in `dl/`, ready for rsync. It never rsyncs anything.
+4. **Check** before the draft:
+   - no MISSING line and no Warnings (a Linux bundle or macOS app that says it is another version);
+   - the notes read well (edit them on the draft if needed);
+   - the `/dl` tree installs: `CINDER_BASE_URL=$PWD/dl sh dl/install.sh --dry-run` (and
+     `dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
+     it with `CINDER_ALLOW_LOCAL=1` (see below).
+5. **Draft**, from a clean tree with the commit pushed, into a new out folder:
+
+   ```
+   GITHUB_TOKEN=... python tools/release.py --dist dist/ --out rel2/ --draft
+   ```
+
+   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment
+   and never printed. release.py stops before anything is created when the tree has uncommitted
+   changes, the commit is not on GitHub, a release or draft for the tag already exists, an asset is
+   missing (`--allow-missing` goes ahead without it) or there are warnings. Then it creates a DRAFT
+   release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
+   one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
+   GitHub and run it again.
+6. **Publish, by hand**:
+   - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
+     tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
+     The website's download buttons use `releases/latest/download/<asset>` and follow it.
+   - Upload the `/dl` tree: `rsync -av dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
+     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+   - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
+     version, and a one-line install on a test machine goes through.
 
 ## Tests (no system changes)
 
