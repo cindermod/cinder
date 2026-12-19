@@ -159,7 +159,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PictureInPicture | ⌛ | ⭐ | Adds picture in picture to videos (next to the Download button) | Needs video player UI hooks |
 | PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories; categories have no headers yet |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
-| PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; no profile badges |
+| PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips only in messages |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
 | QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
 | QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live. No jump to an off-screen message |

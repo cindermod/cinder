@@ -111,6 +111,7 @@ function injectDirectory(body) {
     const guildId = SelectedGuildStore.getGuildId() ?? "";
     let added = 0;
     for (const b of _getBadges({ userId, guildId })) {
+        if (b.directory === false) continue;   // Cinder: shown on profiles only (PlatformIndicators)
         let src = b.largeIconSrc ?? b.iconSrc ?? b.image;
         if (typeof src === "string" && /^[0-9a-f]{32}$/.test(src)) src = `https://cdn.discordapp.com/badge-icons/${src}.png`;
         if (!badgeIcon(src)) continue;

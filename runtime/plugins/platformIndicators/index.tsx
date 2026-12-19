@@ -17,10 +17,13 @@
 */
 
 // Cinder: Vencord's plugin with its own icons, coloured by status, after the name in the server
-// member list and after the time in message headers (Cinder draws <svg> elements inside text). Not
-// on Phoenix yet: tooltips outside message headers (there they go in the time's tooltip), profile badges (Phoenix only draws badges with a CDN image), and the
-// mobile avatar mask patch.
+// member list and after the time in message headers (Cinder draws <svg> elements inside text).
+// Profile badges: Phoenix draws a profile's badges itself and loads their images only from Discord's
+// CDN, so each icon in each status colour is a custom emoji on a Cinder server (BADGE_EMOJI), with
+// the platform's name as the badge's tooltip. Not on Phoenix yet: tooltips outside message headers
+// (there they go in the time's tooltip) and the mobile avatar mask patch.
 
+import { addProfileBadge, BadgePosition, BadgeUserArgs, ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";
 import { addMessageDecoration, removeMessageDecoration } from "@api/MessageDecorations";
 import { definePluginSettings } from "@api/Settings";
@@ -28,7 +31,7 @@ import { Devs } from "@utils/constants";
 import { areStatesTheSame } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { filters, findStoreLazy, mapMangledModuleLazy } from "@webpack";
-import { AuthenticationStore, PresenceStore, Tooltip, useStateFromStores } from "@webpack/common";
+import { AuthenticationStore, PresenceStore, Tooltip, UserStore, useStateFromStores } from "@webpack/common";
 
 type ClientStatusMap = Record<string, string>;
 type DiscordPlatform = string;
@@ -57,6 +60,22 @@ const platformMap = {
     vr: "VR"
 };
 
+// The badge images: custom emoji ids on a Cinder server, `${platform}_${status}` (Vencord's icons as
+// PNGs in the status colours). A platform or status without one gets no badge.
+export const BADGE_EMOJI: Record<string, string> = {
+    desktop_online: "", desktop_idle: "", desktop_dnd: "", desktop_offline: "",
+    web_online: "", web_idle: "", web_dnd: "", web_offline: "",
+    mobile_online: "", mobile_idle: "", mobile_dnd: "", mobile_offline: "",
+    embedded_online: "", embedded_idle: "", embedded_dnd: "", embedded_offline: "",
+    vr_online: "", vr_idle: "", vr_dnd: "", vr_offline: "",
+};
+
+const badge: ProfileBadge = {
+    id: "vc_platform_indicator_wrapper",
+    getBadges,
+    position: BadgePosition.START,
+};
+
 const indicatorLocations = {
     list: {
         description: "In the member list",
@@ -65,8 +84,8 @@ const indicatorLocations = {
     },
     badges: {
         description: "In user profiles, as badges",
-        onEnable: () => { },
-        onDisable: () => { }
+        onEnable: () => addProfileBadge(badge),
+        onDisable: () => removeProfileBadge(badge)
     },
     messages: {
         description: "Inside messages",
@@ -88,7 +107,7 @@ const settings = definePluginSettings({
         Object.entries(indicatorLocations).map(([key, value]) => {
             return [key, {
                 type: OptionType.BOOLEAN,
-                description: `Show indicators ${value.description.toLowerCase()}` + (key === "badges" ? " (not on Phoenix yet)" : ""),
+                description: `Show indicators ${value.description.toLowerCase()}`,
                 // onChange doesn't give any way to know which setting was changed, so restart required
                 restartNeeded: true,
                 default: true
@@ -153,6 +172,32 @@ function getOwnStatus(): ClientStatusMap {
             acc[curr.clientInfo.client] = curr.status;
         return acc;
     }, {} as ClientStatusMap);
+}
+
+// Vencord's getBadges, with an emoji image instead of the icon component; they show the next time
+// Phoenix fetches the profile. Not listed in "Your badges" (they aren't badges you have).
+function getBadges({ userId }: BadgeUserArgs): ProfileBadge[] {
+    const user = UserStore.getUser(userId);
+
+    if (!user || user.bot) return [];
+
+    const status = user.id === AuthenticationStore.getId()
+        ? getOwnStatus()
+        : PresenceStore.getClientStatus(user.id);
+
+    if (!status) return [];
+
+    return Object.entries(status).flatMap(([platform, status]) => {
+        const emoji = BADGE_EMOJI[`${platform}_${status}`];
+        if (!emoji) return [];
+        return [{
+            key: `vc-platform-indicator-${platform}`,
+            id: `vc-platform-indicator-${platform}`,
+            description: getPlatformTooltip(platform),
+            image: `https://cdn.discordapp.com/emojis/${emoji}.png`,
+            directory: false,
+        }];
+    });
 }
 
 function PlatformIndicators({ statusMap, small }: { statusMap: ClientStatusMap; small: boolean; }) {
