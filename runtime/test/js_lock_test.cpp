@@ -114,6 +114,103 @@ int main() {
         starting.join();
     }
 
+    // One long job (READY handed over in slices, core/flux_slices.h): about 500 ms of work in slices
+    // of 4 ms, yield_held between two (M1). Rewrites arriving all the while each get the lock within
+    // about one slice, and none gives up and passes on unrewritten.
+    {
+        JsLock lock;
+        JsQueue q;
+        const int slices = 125, slice_ms = 4;
+        std::atomic<bool> running{false}, finished{false};
+        std::atomic<int> yielded{0}, suspended_seen{0};
+        post(q, [&] {
+            running = true;
+            for (int i = 0; i < slices; i++) {
+                auto t0 = Clock::now();
+                while (ms_since(t0) < slice_ms) {}   // JS running: busy, not sleeping
+                yielded += lock.yield_held();
+            }
+            finished = true;
+        });
+        std::thread js([&] { js_run_queued(lock, q, [&](const auto& job) { std::lock_guard<JsLock> lk(lock); job(); }); });
+        while (!running) std::this_thread::yield();
+        int tries = 0, got = 0;
+        double worst = 0, total = 0;
+        auto t_job = Clock::now();
+        while (!finished) {
+            uint32_t waited = 0;
+            auto t0 = Clock::now();
+            bool ok = lock.lock_for(js_gateway_wait_ms(false, true), &waited);
+            double ms = ms_since(t0);
+            tries++;
+            if (ok) {
+                got++;
+                suspended_seen += lock.suspended();
+                std::this_thread::sleep_for(std::chrono::microseconds(300));   // the rewrite itself
+                lock.unlock();
+            }
+            worst = ms > worst ? ms : worst;
+            total += ms;
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        double job_ms = ms_since(t_job);
+        js.join();
+        printf("M1: a %d ms job in %d ms slices ran %.0f ms; %d/%d rewrites took the lock, longest wait %.1f ms "
+               "(average %.2f), the job let go %d times\n", slices * slice_ms, slice_ms, job_ms, got, tries, worst,
+               total / tries, yielded.load());
+        CHECK(tries >= 50);
+        CHECK(got == tries);                 // none passed on unrewritten
+        CHECK(worst < slice_ms + 15.0);      // about one slice, plus scheduling
+        CHECK(suspended_seen == got);        // each found the job half done (no catch-up then: L3)
+        CHECK(yielded > 0);
+    }
+    // yield_held lets go only when held once: a caller further up still counts on the lock.
+    {
+        JsLock lock;
+        std::atomic<bool> got{false};
+        lock.lock();
+        lock.lock();   // nested
+        std::thread waiter([&] { lock.lock(); got = true; lock.unlock(); });
+        while (lock.waiting() == 0) std::this_thread::yield();
+        bool nested = lock.yield_held(20);
+        CHECK(!nested);
+        CHECK(!got);
+        lock.unlock();   // back to once
+        bool once = lock.yield_held(1000);
+        CHECK(once);
+        CHECK(got);      // the waiter ran while it was let go
+        lock.unlock();
+        waiter.join();
+        CHECK(!lock.yield_held());   // no waiter: nothing to do (and not held: refused too)
+        printf("yield_held: refused while nested, let the waiter in once held once\n");
+    }
+    // __native.waitIO takes the completions it waits for, never a gateway event: those stay queued in
+    // their order for the JS thread (a big one may be half handed over).
+    {
+        JsQueue q;
+        std::vector<int> ran;
+        js_post(q, [&] { ran.push_back(1); }, true);
+        js_post(q, [&] { ran.push_back(2); });
+        js_post(q, [&] { ran.push_back(3); }, true);
+        js_post(q, [&] { ran.push_back(4); });
+        bool has;
+        std::deque<JsJob> io;
+        {
+            std::lock_guard<std::mutex> lk(q.mu);
+            has = js_has_io(q);
+            io = js_take_io(q);
+        }
+        for (auto& j : io) j.fn();
+        CHECK(has);
+        CHECK((ran == std::vector<int>{2, 4}));
+        CHECK(queued(q) == 2);
+        { std::lock_guard<std::mutex> lk(q.mu); CHECK(!js_has_io(q)); }
+        JsLock lock;
+        js_run_queued(lock, q, [&](const auto& job) { std::lock_guard<JsLock> lk(lock); job(); });
+        CHECK((ran == std::vector<int>{2, 4, 1, 3}));
+        printf("waitIO: took the 2 completions, left the 2 gateway events queued in order\n");
+    }
+
     // The startup sync takes the lock per plugin (L2): a click or a rewrite that waits for the lock gets
     // in between two plugins, not after all of them, while READY still sees every plugin started.
     {
