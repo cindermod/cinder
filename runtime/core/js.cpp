@@ -179,11 +179,24 @@ void run_jobs(bool report = true) {
 
 // A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
 // in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
-// run. The next outermost JsScope has cinder.js reset that state (__cinder.afterInterrupt) before
-// anything else runs. Both under g_mu.
+// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
+// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
+// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
 bool g_interrupted = false;
-int g_scope_depth = 0;   // JsScopes open (nested on one thread under the recursive g_mu)
 void after_interrupt();
+// Whether a JS function is running below this point (a JsScope opened by a native function JS
+// called). JS_GetScriptOrModuleName names the function at a stack level, and nothing for a native
+// one or past the last frame; the native frames between JS ones are few.
+bool js_on_stack() {
+    for (int level = 0; level < 16; level++) {
+        JSAtom a = JS_GetScriptOrModuleName(g_ctx, level);
+        if (a != JS_ATOM_NULL) { JS_FreeAtom(g_ctx, a); return true; }
+    }
+    return false;
+}
+void reset_if_interrupted() {
+    if (g_interrupted && g_ctx && !js_on_stack()) after_interrupt();
+}
 
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
@@ -193,9 +206,18 @@ struct JsScope {
         JS_UpdateStackTop(g_rt);
         saved = g_deadline;
         g_deadline = plat::now_ms() + budget_ms;
-        if (g_scope_depth++ == 0 && g_interrupted) after_interrupt();
+        reset_if_interrupted();
     }
-    ~JsScope() { run_jobs(); g_deadline = saved; --g_scope_depth; }
+    ~JsScope() {
+        if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
+            uint64_t d = g_deadline;
+            g_deadline = plat::now_ms() + 50;
+            reset_if_interrupted();
+            g_deadline = d;
+        }
+        run_jobs();
+        g_deadline = saved;
+    }
 };
 
 int interrupt_handler(JSRuntime*, void*) {
