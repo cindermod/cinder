@@ -279,6 +279,7 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("msg_image_link_hide", "w", ""),              # imageLink
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),

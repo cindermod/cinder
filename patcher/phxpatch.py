@@ -4396,6 +4396,54 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def sym_msg_image_link_hide(img):
+    """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
+    made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
+    isEmbedInline(embed)`, which Vencord's ImageLink turns off). 0xf2cf090 on 2.0.101321, 0xbf9d150
+    on 2.0.101652, 0xe83e700 on 2.0.101989; three callers, each storing None (-2) as the content to
+    draw when it answers true. hide(content, content_len, embeds, embeds_len, ..) -> bool in al:
+        cmp r9, 1; jne FALSE                         (exactly one embed)
+        ... the embed's type (a &str, "rich" when absent) is "gifv" or "image":
+            cmp dword ptr [..], 0x76666967  /  mov r, 0x67616d69; xor r, [..]; .. xor eax, 0x65
+        call inline(embed, ..)                       (the embed is drawn inline)
+        test rdi, rdi; ..; movzx ecx, byte ptr [rsi]; cmp ecx, N; ja; mov r, MASK; bt r, ecx
+        cmp rdi, 1; sete al                          (the text is one node, of a link kind)
+    Found as the one small function holding both type compares, a `bt` and a single call, that
+    starts by testing r9 against 1."""
+    import re
+    text = _text_bytes(img)
+    gifv = (0x76666967).to_bytes(4, "little")
+    seen, hits = set(), []
+    for k in (m.start() for m in re.finditer(re.escape(gifv), text)):
+        try:
+            beg, end = img.func_of(img.text_rva + k)
+        except PatchError:
+            continue
+        if beg in seen or end - beg > 0x100:
+            continue
+        seen.add(beg)
+        ins = list(img.disasm(beg, end))
+        ops = [(i.mnemonic, i.op_str) for i in ins]
+        head = next((t for t, x in enumerate(ops[:6]) if x == ("cmp", "r9, 1")), None)
+        if head is None or ops[head + 1][0] != "jne":
+            continue
+        if not any(m == "cmp" and o.endswith(", 0x76666967") for m, o in ops):
+            continue
+        if not any(m == "mov" and o.endswith(", 0x67616d69") for m, o in ops) or ("xor", "eax, 0x65") not in ops:
+            continue
+        calls = [o for m, o in ops if m == "call"]
+        bts = [t for t, (m, o) in enumerate(ops) if m == "bt"]
+        if len(calls) != 1 or len(bts) != 1:
+            continue
+        mask_reg = ops[bts[0]][1].split(",")[0]
+        if not (bts[0] > 0 and ops[bts[0] - 1][0] == "mov" and ops[bts[0] - 1][1].startswith(mask_reg + ", 0x")):
+            continue
+        if not any(m == "sete" and o == "al" for m, o in ops[bts[0]:]):
+            continue
+        hits.append(beg)
+    return _one(set(hits), "image link hide check")
+
+
 def _typing_dots(img):
     """NoTypingAnimation: Phoenix's typing indicator dots (leyline typing_dots_native.rs). Their
     render (0x9335ef0 on 2.0.101321, 0x9e84d50 on 2.0.101652, 0xaac2430 on 2.0.101989) is the one
@@ -5062,6 +5110,8 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# ImageLink: the check that hides a message's text when it is only a link to an image or gif
+SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 
 
 def _workspace_hooks(img):
