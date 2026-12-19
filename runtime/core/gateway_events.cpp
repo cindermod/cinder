@@ -16,7 +16,7 @@
 #include "core/log.h"
 
 namespace {
-std::unordered_map<std::string, unsigned> g_event_counts;
+std::unordered_map<std::string, unsigned> g_event_counts, g_rewrite_counts;
 std::mutex g_events_mu;
 std::deque<std::string> g_kept;   // replacement frames, newest at the back
 std::mutex g_kept_mu;
@@ -82,7 +82,10 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     }
     if (repl.empty()) repl = std::move(js);
     if (repl.empty()) return nullptr;
-    vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
+    // Logged like the events (first few, then powers of two): vp_log writes and flushes the log
+    // file, and MessageLogger rewrites every edit and delete it sees.
+    { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_rewrite_counts[name]; }
+    if (n <= 3 || (n & (n - 1)) == 0) vp_log("rewrite: %s -> %zu bytes (#%u)", name.c_str(), repl.size(), n);
     return cinder_gateway_keep(std::move(repl));
 }
 
