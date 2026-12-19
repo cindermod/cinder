@@ -155,7 +155,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PauseInvitesForever | ✅ | ⭐ | Brings back the option to pause invites indefinitely that stupit Discord removed. | Ported |
 | PermissionFreeWill | ⌛ |  | Disables the client-side restrictions for channel permission management. | Needs hooks on the server settings lockout guards |
 | PermissionsViewer | ✅ | ⭐ | View the permissions a user or channel has, and the roles of a server | Modal from user, channel and server menus; no View As Role |
-| petpet | ✅ | ⭐ | Adds a /petpet slash command to create headpet gifs from any image | /petpet sends the GIF; no image attachment option |
+| petpet | ✅ | ⭐ | Adds a /petpet slash command to create headpet gifs from any image | /petpet sends the GIF; image option picks the file with the Open dialog |
 | PictureInPicture | ⌛ | ⭐ | Adds picture in picture to videos (next to the Download button) | Needs video player UI hooks |
 | PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories; categories have no headers yet |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
