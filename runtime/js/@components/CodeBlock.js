@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/components/CodeBlock.tsx (no highlighting: the code is shown as it is).
 const C = globalThis.__cinder;
 export function CodeBlock({ content = "", lang, style }) {

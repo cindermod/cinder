@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's FakeNitro (Devs.Arjix, Devs.D3SOX, Devs.Ven, Devs.fawn, Devs.captain,
  * Devs.Nuckyz, Devs.AutumnVN, Devs.sadan).
  *

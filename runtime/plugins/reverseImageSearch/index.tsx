@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ReverseImageSearch (Devs.Ven, Devs.Nuckyz).
  * Phoenix's message menu does not say which image was right-clicked, so the items search the
  * message's first image (attachment or embed).

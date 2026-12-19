@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's UserMessagesPronouns (Devs.Tyman, TheKodeToad, Ven, Elvyra).
  * A message's author's pronouns after the time in its header, as Vencord shows them, from the
  * profiles Discord has fetched (see profiles.ts): the server profile's for the server you are in,

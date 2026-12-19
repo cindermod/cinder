@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's SilentTyping (Devs.Ven, Devs.Rini, Devs.ImBanana).
  * Vencord replaces Discord's startTyping; on Phoenix the typing request itself is blocked
  * (POST /channels/:id/typing), so nobody sees you typing. The chat bar icon ("showIcon") and
