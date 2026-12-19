@@ -494,6 +494,28 @@
         return false;
     }
 
+    // Plugin `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` and
+    // addHttpInterceptor("url", ...): a request's new path and query ("/path?k=v"), for the same
+    // method and host, before it is sent. Each handler gets the URL the one before it left; undefined
+    // (or null) keeps it. Returns the new URL, or "" when it is unchanged. core/http.cpp checks it
+    // again (an API path, URL characters only) and keeps the request as it was when it is not.
+    function rewriteUrl(key, path) {
+        const route = key.slice(4);
+        const fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpUrl?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        let url = path;
+        for (const [who, fn, self, o] of fns) {
+            const info = { method: route.slice(0, route.indexOf(" ")), path: url, route: route.slice(route.indexOf(" ") + 1) };
+            let r;
+            try { r = runAs(o, fn, self, url, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+            if (r === undefined || r === null) continue;
+            if (typeof r === "string" && r.startsWith("/") && !r.startsWith("//")) url = r;
+            else report(`${who} http ${key}`, new Error(`a URL handler must return a path starting with "/" (got ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r})`));
+        }
+        return url === path ? "" : url;
+    }
+
     function runFlux(type, makeAction) {
         const handlers = [];
         for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
@@ -1146,7 +1168,7 @@
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
                     ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
-                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k)]
+                    ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpUrl ?? {}).map(k => "url:" + k)]
                     .filter(k => k !== "send:undefined"),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
@@ -1216,12 +1238,14 @@
             return changed ? JSON.stringify(frame) : "";
         },
 
-        // REST bodies. key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
+        // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
+        // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
         // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
         http(key, path, status, text) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
+            if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
             const route = key.slice(4);
             const fns = [];

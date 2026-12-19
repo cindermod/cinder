@@ -5,11 +5,19 @@
 // kind "block": the handler gets only { method, path, route } and returns true to stop the
 // request before it is sent. A blocked request never completes (as if the network hung), so
 // block only requests nothing waits on: typing indicators, telemetry, read receipts.
-// Plugins can also use the `httpRequest` / `httpResponse` / `httpBlock` fields of definePlugin.
+// kind "url" (Windows only): the handler gets the request's URL, "/path?k=v" relative to the API
+// root (the query as Phoenix built it), and { method, path, route }, before the request is sent. It
+// returns a new "/path?query" to send instead (same method, same host), or nothing to leave it. Only
+// an API path and URL characters are accepted (encode values with URLSearchParams or
+// encodeURIComponent); anything else leaves the request as it was. Later "request" and "response"
+// handlers are still found by the original route, and see the new URL as their path.
+// Plugins can also use the `httpRequest` / `httpResponse` / `httpBlock` / `httpUrl` fields of definePlugin.
 const C = globalThis.__cinder;
 
+const PREFIX = { response: "res:", block: "block:", url: "url:" };
+
 export function addHttpInterceptor(kind, route, fn) {
-    const key = (kind === "response" ? "res:" : kind === "block" ? "block:" : "req:") + route;
+    const key = (PREFIX[kind] ?? "req:") + route;
     if (!C.httpInterceptors.has(key)) C.httpInterceptors.set(key, new Set());
     const set = C.httpInterceptors.get(key);
     // Counted natively, as gateway interceptors are (@api/Gateway): wanted while one is left.
