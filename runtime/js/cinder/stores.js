@@ -366,8 +366,8 @@ function typingEarlyOn(on) {
     if (on && !typingEarly) {
         // The store's own interceptors, even when a plugin's addChangeListener adds them.
         typingEarly = [
-            addGatewayInterceptor("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
-            addGatewayInterceptor("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
+            watchGatewayDispatch("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
+            watchGatewayDispatch("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
         ];
     } else if (!on && typingEarly) {
         for (const off of typingEarly) off();
@@ -1066,7 +1066,7 @@ C.findMessage = id => {
 // (guilds without channels or roles, no private channels, only the read states that changed).
 // Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
 // would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
-import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewaySendInterceptor, watchGatewayDispatch } from "@api/Gateway";
 import { RestAPI } from "cinder/rest";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;
