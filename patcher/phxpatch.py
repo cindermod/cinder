@@ -4779,8 +4779,8 @@ def _win_redraw(img):
     2.0.101989 hands the window (RcBox + 0x10) to a function that compares it first
     (`cmp r9, [rcx + T]`) and has the jump table; the window is handed over with `add rcx, imm` or
     `lea rcx, [rcx + imm]`. The message is the one validated case that only draws: before its first
-    branch, `mov r8b, 1` (force) and a direct call to the draw function, the one the same function
-    also calls unforced (`xor r8d, r8d`, the paint path). {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
+    branch, `mov r8b, 1` (force) and a direct call to the draw function, the one function the same
+    code calls both forced and unforced (`xor r8d, r8d`, the paint path). {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
     "ui_redraw_token": T from the RcBox (0x1ac8 on 2.0.101652, 0x1b20 on 2.0.101989)}."""
     cache = img.__dict__.setdefault("_win_redraw", {})
     if "v" not in cache:
@@ -4854,14 +4854,26 @@ def _win_redraw_find(img):
             break
     if token is None or not cases:
         raise PatchError("redraw: no window token check before the message cases")
-    # The draw function: the one the cases' function also calls unforced (`xor r8d, r8d`, the
-    # WM_PAINT path); the force-draw case must call that one, not just any function.
-    plain = set()
+    # The draw function: the one function the cases' function calls both forced (`mov r8b, 1`) and
+    # unforced (`xor r8d, r8d`, the paint path), r8 set within the 4 instructions before the call
+    # and after any earlier call or branch; the force-draw case must call that one.
+    def r8_at(i):
+        for y in reversed(owner[max(0, i - 4):i]):
+            if y.mnemonic == "call" or y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                return None
+            if re.match(r"^r8[bdw]?, ", y.op_str):
+                return (y.mnemonic, y.op_str)
+        return None
+
+    plain, forced_calls = set(), set()
     for i, x in enumerate(owner):
         if x.mnemonic == "call" and x.op_str.startswith("0x"):
-            r8 = [y for y in owner[max(0, i - 4):i] if re.match(r"^r8[bdw]?, ", y.op_str)]
-            if r8 and r8[-1].mnemonic == "xor" and r8[-1].op_str == "r8d, r8d":
+            r8 = r8_at(i)
+            if r8 == ("xor", "r8d, r8d"):
                 plain.add(int(x.op_str, 16))
+            elif r8 == ("mov", "r8b, 1"):
+                forced_calls.add(int(x.op_str, 16))
+    draw = _one(plain & forced_calls, "redraw: draw function (called forced and unforced)")
     draws = []
     for msg, at in cases.items():
         if not mask >> (msg - 0x401) & 1:
@@ -4876,7 +4888,7 @@ def _win_redraw_find(img):
             if y.mnemonic == "mov" and y.op_str == "r8b, 1":
                 forced = True
             elif y.mnemonic == "call":
-                if forced and y.op_str.startswith("0x") and int(y.op_str, 16) in plain:
+                if forced and y.op_str.startswith("0x") and int(y.op_str, 16) == draw:
                     draws.append(msg)
                 break
     msg = _one(set(draws), "ui_redraw_msg (force-draw case)")
