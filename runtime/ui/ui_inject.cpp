@@ -674,7 +674,10 @@ void* user_panels_child(void* out, void* host, void* card) {
 bool user_panels_install(uint8_t* exe) {
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
     uint8_t* child = cinder_symbol_opt("ui_child_any");
-    if (!at || !child) return false;
+    if (!at || !child) {
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
+        return false;
+    }
     if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
         vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
                (unsigned long long)(at - exe));
@@ -685,13 +688,19 @@ bool user_panels_install(uint8_t* exe) {
 #else
     uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
 #endif
-    if (!thunk) return false;
+    if (!thunk) {
+        vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
+        return false;
+    }
     void* to = (void*)&user_panels_child;
     uint8_t code[12] = {0x48, 0xb8};   // movabs rax, user_panels_child; jmp rax
     memcpy(code + 2, &to, 8);
     code[10] = 0xff; code[11] = 0xe0;
     int64_t rel = (int64_t)(thunk - (at + 5));
-    if (rel != (int32_t)rel) return false;
+    if (rel != (int32_t)rel) {
+        vp_log("ui: the account panel's thunk is out of call range, accountpanel-above off");
+        return false;
+    }
     int32_t rel32 = (int32_t)rel;
     g_cards_child = (CardChildFn)child;
 #ifdef __linux__
@@ -699,13 +708,22 @@ bool user_panels_install(uint8_t* exe) {
     __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
     uint8_t call[5] = {0xe8};
     memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, 5)) return false;
+    if (!cinder_write_code(at, call, 5)) {
+        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
+        return false;
+    }
 #else
     DWORD old;
-    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) return false;
+    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
     memcpy(thunk, code, sizeof code);
     FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
-    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) return false;
+    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's card call can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
     *(volatile int32_t*)(at + 1) = rel32;
     VirtualProtect(at + 1, 4, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, 5);
@@ -808,7 +826,10 @@ bool ui_inject_install(uint8_t* exe) {
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
-        if (st == MH_OK && strcmp(s.name, "account_panel") == 0) g_account_hooked = true;
+        if (st == MH_OK && strcmp(s.name, "account_panel") == 0) {
+            g_account_hooked = true;
+            vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
+        }
         if (st == MH_OK) on++;
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
@@ -861,7 +882,12 @@ bool ui_inject_install(uint8_t* exe) {
     if (native_page_ready()) g_footer_inline = footer_inline_install(exe);
 #endif
     // Where the account panel is no site (2.0.101989), its cards take the slot instead.
-    if (!g_account_hooked && native_page_ready()) user_panels_install(exe);
+    if (g_account_hooked)
+        vp_log("ui: the account panel is a site on this build, accountpanel-above wraps it (its cards are left alone)");
+    else if (!native_page_ready())
+        vp_log("ui: no native page, accountpanel-above off");
+    else
+        user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

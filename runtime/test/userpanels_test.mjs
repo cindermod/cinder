@@ -15,14 +15,15 @@ const fn = name => inject.replace(/\r\n/g, "\n").match(new RegExp(`\\n[^\\n]*\\b
 
 check("declared for the patcher, Windows only and optional", decls.includes(`("user_panels_child_call", "w", "")`), true);
 check("installed only where the account_panel site is not hooked",
-    [/if \(!g_account_hooked && native_page_ready\(\)\) user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK && strcmp\(s\.name, "account_panel"\) == 0\) g_account_hooked = true;/.test(inject)].every(Boolean), true);
+    [/if \(g_account_hooked\)\s+vp_log\([^;]*\);\s+else if \(!native_page_ready\(\)\)\s+vp_log\([^;]*\);\s+else\s+user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK && strcmp\(s\.name, "account_panel"\) == 0\) \{\s+g_account_hooked = true;/.test(inject)].every(Boolean), true);
 const install = fn("user_panels_install");
 check("the call is checked to be `call rel32` to ui_child_any before it is changed",
     /if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ \*\(const int32_t\*\)\(at \+ 1\) != child\) \{/.test(install), true);
 check("the original is set before the call is redirected",
     install.indexOf("g_cards_child = (CardChildFn)child;") > 0 &&
     install.indexOf("g_cards_child = (CardChildFn)child;") < install.indexOf("*(volatile int32_t*)(at + 1) = rel32;"), true);
-check("the thunk must be within rel32 reach", /if \(rel != \(int32_t\)rel\) return false;/.test(install), true);
+check("the thunk must be within rel32 reach", /if \(rel != \(int32_t\)rel\) \{/.test(install), true);
+check("every way out says why in the log", (install.match(/vp_log\(/g) ?? []).length >= 7, true);
 
 const child = fn("user_panels_child");
 check("Discord's own call always runs, after ours", /\n    return g_cards_child\(out, host, card\);\n\}$/.test(child), true);
