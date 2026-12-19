@@ -4424,13 +4424,34 @@ def _typing_dots(img):
         call = next((j for j in range(k - 3, max(0, k - 8), -1) if ins[j].mnemonic == "call"), None)
         if call is None or not ins[call].op_str.startswith("0x"):
             continue
-        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size))
+        hits.append((int(ins[call].op_str, 16), ins[call].address + ins[call].size, call))
     if len(hits) != 1:
         raise PatchError(f"typing_dots: expected 1 `anim(); test eax, eax; sete al; and al, [props]`, found {len(hits)}")
-    anim, ret = hits[0]
+    anim, ret, call = hits[0]
+    _typing_dots_check_spec(ins, call)
     _typing_dots_check_anim(img, anim)
     cache["v"] = {"anim": anim, "anim_ret": ret}
     return cache["v"]
+
+
+def _typing_dots_check_spec(ins, call):
+    """The spec the render hands the driver is 0x50 bytes (the plugin copies that much): right
+    before the call, `lea rdx, [R + X]` and five 16-byte stores filling [R + X, R + X + 0x50)
+    (`movaps xmmword ptr [R + X + 0x10 * i], xmm`), the same on 2.0.101321 to 2.0.101989."""
+    import re
+    before = ins[max(0, call - 24):call]
+    lea = next((m for i in reversed(before) if i.mnemonic == "lea"
+                for m in [re.match(r"^rdx, \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\]$", i.op_str)] if m), None)
+    if lea is None:
+        raise PatchError("typing_dots: the spec is not `lea rdx, [r + X]` before the driver call")
+    base, at = lea.group(1), int(lea.group(2), 16)
+    stored = set()
+    for i in before:
+        m = re.match(r"^xmmword ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], xmm\d+$", i.op_str)
+        if i.mnemonic in ("movaps", "movups", "movdqa", "movdqu") and m and m.group(1) == base:
+            stored.add(int(m.group(2), 16) - at)
+    if not {0, 0x10, 0x20, 0x30, 0x40} <= stored or 0x50 in stored:
+        raise PatchError(f"typing_dots: the spec is not 0x50 bytes (stores at {sorted(hex(o) for o in stored)})")
 
 
 def _typing_dots_check_anim(img, anim):

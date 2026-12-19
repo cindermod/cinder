@@ -31,7 +31,8 @@ namespace {
 
 // Phoenix's animation spec, 0x50 bytes: the dots' render copies its own ({ 1.2 s, 2.4 s at +0x10,
 // easing fn at +0x20, .. }) from .rdata in five 16-byte stores right before `lea rdx, [spec]; call
-// anim` (2.0.101321, 2.0.101652, 2.0.101989). Two fields decide the driver's no-animation exit:
+// anim` (2.0.101321, 2.0.101652, 2.0.101989; the patcher checks it, phxpatch._typing_dots_check_spec).
+// Two fields decide the driver's no-animation exit:
 //   +0x00  Duration { secs u64, nanos u32 at +8 }: zero exits
 //   +0x10  a three-state value: a Duration, or one of two states without data kept in the
 //          Duration's nanos at +0x18 as 1_000_000_000 and 1_000_000_001 (the driver computes
