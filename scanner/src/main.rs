@@ -85,8 +85,10 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 /// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} before and {"hit": [name, rva]} after each
 /// symbol found, for linux.py's progress_text.ScanReport.
-/// --threads N: finder threads (default $CINDER_SCAN_THREADS, else every usable CPU; the output
-/// is the same for any N, 1 uses least memory). --profile: index, finder and regex times on stderr.
+/// --threads N: how many threads the scan uses, all told (default $CINDER_SCAN_THREADS, else the
+/// usable CPUs, at most 16; a number given is used as is). The finder chains and the sweeps and
+/// par_maps inside them share that budget rather than each starting N. The output is the same
+/// for any N; 1 uses least memory. --profile: index, finder and regex times on stderr.
 fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = &args[0];
     let (mut only, mut out, mut errs, mut progress, mut given_sha) = (None, None, None, false, None::<String>);
@@ -102,7 +104,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "--errors" => errs = Some(v),
             // the binary's sha256 when the caller already has it (linux.py keeps it cached)
             "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
-            // how many threads run the finders (default: the CPUs this process may use; 1: one)
+            // how many threads the scan uses (default: the CPUs this process may use, at most 16)
             "--threads" => threads = v.parse().map_err(|_| "--threads needs a number")?,
             a => return Err(format!("unknown option {a}").into()),
         }

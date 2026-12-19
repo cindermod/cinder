@@ -8,15 +8,105 @@
 use memmap2::{MmapMut, MmapOptions};
 use std::collections::HashMap;
 use std::fs::File;
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// The threads one scan may use: every sweep, parallel sort and par_map takes its thread count
-/// from the Pool it is given (an image's is `Elf::pool`), never from a global.
-pub struct Pool { threads: usize }
+/// The threads one scan may use, as one budget: every sweep, parallel sort and par_map takes its
+/// threads from the Pool it is given (an image's is `Elf::pool`), never from a global. A thread
+/// that works counts as one of `threads`; one that splits its work borrows the spare ones it
+/// finds, so work started inside other parallel work (a par_map in a finder chain, an index
+/// sweep in a par_map) never multiplies threads.
+///
+/// A thread that waits (for its workers, or for an index another thread is building: `once`)
+/// lends its place meanwhile, so the thread building the index can split it. When the wait ends
+/// it takes the place back at once, even if a lease holds it: `spare` is then below 0 until that
+/// lease ends, and no lease is granted meanwhile. Since spare = threads - 1 + lent - leased, and
+/// at most `threads` places are lent at a time, at most 2 * threads - 1 threads run on leases:
+/// with the one that started the work, at most 2 * threads are alive (the waiting ones among
+/// them), and at most `threads` work outside those short overlaps.
+pub struct Pool { threads: usize, spare: AtomicIsize, lent: AtomicUsize }
+
+/// Spare threads borrowed from a Pool, given back when it drops.
+pub struct Lease<'p> { pool: &'p Pool, n: usize }
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) { if self.n > 0 { self.pool.spare.fetch_add(self.n as isize, Ordering::AcqRel); } }
+}
+
+/// A waiting thread's place, lent to the pool until this drops or `take_back` (if it was lent:
+/// `threads` places are lent at most).
+pub struct Lent<'p> { pool: &'p Pool, on: bool }
+
+impl Lent<'_> {
+    /// The place back: the thread has work after all.
+    pub fn take_back(&mut self) {
+        if std::mem::take(&mut self.on) {
+            self.pool.spare.fetch_sub(1, Ordering::AcqRel);
+            self.pool.lent.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+impl Drop for Lent<'_> { fn drop(&mut self) { self.take_back(); } }
 
 impl Pool {
-    pub fn new(threads: usize) -> Pool { Pool { threads: threads.max(1) } }
+    /// A budget of `threads` threads (at least 1), the calling thread counted as one.
+    pub fn new(threads: usize) -> Pool {
+        let t = threads.max(1);
+        Pool { threads: t, spare: AtomicIsize::new(t as isize - 1), lent: AtomicUsize::new(0) }
+    }
     pub fn threads(&self) -> usize { self.threads }
+
+    /// Up to `want` threads besides the caller's own, of those no one holds now (perhaps none).
+    pub fn lease(&self, want: usize) -> Lease<'_> {
+        let mut cur = self.spare.load(Ordering::Acquire);
+        loop {
+            let n = (cur.max(0) as usize).min(want);
+            if n == 0 { return Lease { pool: self, n: 0 }; }
+            match self.spare.compare_exchange_weak(cur, cur - n as isize, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Lease { pool: self, n },
+                Err(c) => cur = c,
+            }
+        }
+    }
+
+    /// The calling thread is about to wait (for threads it started, or for another thread): its
+    /// place is spare until the Lent drops.
+    pub fn lend(&self) -> Lent<'_> {
+        if self.lent.fetch_add(1, Ordering::AcqRel) < self.threads {
+            self.spare.fetch_add(1, Ordering::AcqRel);
+            Lent { pool: self, on: true }
+        } else {
+            self.lent.fetch_sub(1, Ordering::AcqRel);
+            Lent { pool: self, on: false }
+        }
+    }
+
+    /// `cell`'s value, `init` computing it if no thread has: a thread that waits for another to
+    /// compute it lends its place meanwhile, so that thread can split the work.
+    pub fn once<'c, T>(&self, cell: &'c OnceLock<T>, init: impl FnOnce() -> T) -> &'c T {
+        if let Some(v) = cell.get() { return v; }
+        let mut lent = self.lend();
+        cell.get_or_init(|| { lent.take_back(); init() })
+    }
+}
+
+impl Lease<'_> {
+    /// How many threads this lease holds.
+    pub fn len(&self) -> usize { self.n }
+    pub fn is_empty(&self) -> bool { self.n == 0 }
+}
+
+/// Each job's result, in order: the first on the calling thread, the others on threads of their own.
+fn run_all<U: Send, J: FnOnce() -> U + Send>(jobs: Vec<J>) -> Vec<U> {
+    let mut jobs = jobs.into_iter();
+    let Some(first) = jobs.next() else { return Vec::new() };
+    std::thread::scope(|sc| {
+        let hs: Vec<_> = jobs.map(|j| sc.spawn(j)).collect();
+        let mut out = vec![first()];
+        out.extend(hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))));
+        out
+    })
 }
 
 /// Runs `f` over 0..n split into one contiguous range per thread and joins the results in range
@@ -25,14 +115,15 @@ pub fn sweep<T: Send>(pool: &Pool, n: usize, f: impl Fn(std::ops::Range<usize>) 
     sweep_by(pool, n, 1 << 20, f)
 }
 
-/// `sweep`, with at least `min` items per thread (fewer items, fewer threads).
+/// `sweep`, with at least `min` items per thread (fewer items, fewer threads). The calling thread
+/// takes the first range; the others go to the pool's spare threads, if any.
 pub fn sweep_by<T: Send>(pool: &Pool, n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let ps = pieces(n, min, pool.threads());
+    let lease = pool.lease(piece_count(n, min, pool.threads()) - 1);
+    let ps = pieces(n, min, 1 + lease.len());
     if ps.len() == 1 { return f(0..n); }
-    let parts: Vec<Vec<T>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = ps.into_iter().map(|r| { let f = &f; sc.spawn(move || f(r)) }).collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
-    });
+    let f = &f;
+    let parts: Vec<Vec<T>> = run_all(ps.into_iter().map(|r| move || f(r)).collect());
+    drop(lease);
     let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
     for p in parts { out.extend(p); }
     out
@@ -44,9 +135,11 @@ pub fn sweep_by<T: Send>(pool: &Pool, n: usize, min: usize, f: impl Fn(std::ops:
 /// (Ranges of a fixed `ceil(n / k)` step went past n for the last ones when k(k-1) > n:
 /// n = 305 over 19 threads gave 306..305.)
 pub fn pieces(n: usize, min: usize, threads: usize) -> Vec<std::ops::Range<usize>> {
-    let k = threads.clamp(1, 64).min((n / min.max(1)).max(1));
+    let k = piece_count(n, min, threads);
     (0..k).map(|j| j * n / k..(j + 1) * n / k).collect()
 }
+
+fn piece_count(n: usize, min: usize, threads: usize) -> usize { threads.clamp(1, 64).min((n / min.max(1)).max(1)) }
 
 /// `v` cut at the ends of `ps` (pieces of 0..v.len()), one slice per piece.
 fn split_at_pieces<'v, T>(mut v: &'v mut [T], ps: &[std::ops::Range<usize>]) -> Vec<&'v mut [T]> {
@@ -262,7 +355,7 @@ impl Elf {
     /// Targets stay i64: bytes that only look like such an instruction can point below 0 or past
     /// 4 GiB, and they must sort where phxpatch sorts them.
     pub fn rip_index(&self) -> &(Vec<i64>, Vec<u32>) {
-        self.rip.get_or_init(|| {
+        self.pool.once(&self.rip, || {
             let b = self.text_bytes();
             let t0 = self.text.0 as i64;
             let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
@@ -292,7 +385,7 @@ impl Elf {
     }
 
     pub fn got_calls(&self) -> &GotCalls {
-        self.got_calls.get_or_init(|| {
+        self.pool.once(&self.got_calls, || {
             let b = self.text_bytes();
             let (t0, tn) = (self.text.0 as i64, self.text.1 as i64);
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
@@ -332,14 +425,19 @@ fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
     loads.iter().find(|l| va >= l.vaddr && va + len <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
 }
 
-/// A stable sort of `v` by `key` on the sweep threads: chunks sorted at once, then merged pairwise
-/// with ties taken from the earlier chunk, so the order is exactly `v.sort_by_key(key)`'s.
+/// A stable sort of `v` by `key` on the pool's threads: pieces sorted at once, then merged pairwise
+/// with ties taken from the earlier piece, so the order is exactly `v.sort_by_key(key)`'s.
 pub fn par_sort_by_key<T: Send + Copy, K: Ord>(pool: &Pool, v: &mut Vec<T>, key: impl Fn(&T) -> K + Sync) {
-    let ps = pieces(v.len(), 1 << 16, pool.threads());
-    if ps.len() == 1 { v.sort_by_key(|x| key(x)); return; }
-    std::thread::scope(|sc| {
-        for c in split_at_pieces(v, &ps) { let key = &key; sc.spawn(move || c.sort_by_key(|x| key(x))); }
-    });
+    par_sort_with(pool, v, &key, |c| c.sort_by_key(&key));
+}
+
+/// Sorts each piece of `v` with `sort` (by `key`), then merges them, on the pool's threads.
+fn par_sort_with<T: Send + Copy, K: Ord>(pool: &Pool, v: &mut Vec<T>, key: &(impl Fn(&T) -> K + Sync), sort: impl Fn(&mut [T]) + Sync) {
+    let lease = pool.lease(piece_count(v.len(), 1 << 16, pool.threads()) - 1);
+    let ps = pieces(v.len(), 1 << 16, 1 + lease.len());
+    if ps.len() == 1 { sort(v); return; }
+    let sort = &sort;
+    run_all(split_at_pieces(v, &ps).into_iter().map(|c| move || sort(c)).collect());
     let mut runs: Vec<Vec<T>> = ps.iter().map(|r| v[r.clone()].to_vec()).collect();
     let merge = |a: Vec<T>, b: Vec<T>| -> Vec<T> {
         let mut out = Vec::with_capacity(a.len() + b.len());
@@ -355,15 +453,12 @@ pub fn par_sort_by_key<T: Send + Copy, K: Ord>(pool: &Pool, v: &mut Vec<T>, key:
         let mut it = runs.into_iter();
         let mut pairs = Vec::new();
         while let Some(a) = it.next() { pairs.push((a, it.next())); }
-        runs = std::thread::scope(|sc| {
-            let hs: Vec<_> = pairs.into_iter().map(|(a, b)| { let merge = &merge; sc.spawn(move || match b {
-                Some(b) => merge(a, b),
-                None => a,
-            }) }).collect();
-            hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
-        });
+        // at most half as many merges as pieces: the lease covers them
+        let merge = &merge;
+        runs = run_all(pairs.into_iter().map(|(a, b)| move || match b { Some(b) => merge(a, b), None => a }).collect());
     }
     *v = runs.pop().unwrap_or_default();
+    drop(lease);
 }
 
 /// (target, site) pairs sorted by target, exactly as a stable sort would: `v` holds runs of sites
@@ -395,12 +490,9 @@ pub fn sort_by_target(pool: &Pool, mut v: Vec<(i64, u32)>, text: Span, split: us
     k.iter().map(|&x| (((x >> (sbits + 1)) as i64) + base, ((x & mask) as i64 + t0) as u32)).unzip()
 }
 
-/// Sorts `v`, whose items are all different (so any sort gives the one order), on the sweep threads.
+/// Sorts `v`, whose items are all different (so any sort gives the one order), on the pool's threads.
 pub fn par_sort_unique<T: Send + Copy + Ord>(pool: &Pool, v: &mut Vec<T>) {
-    let ps = pieces(v.len(), 1 << 16, pool.threads());
-    if ps.len() == 1 { v.sort_unstable(); return; }
-    std::thread::scope(|sc| { for c in split_at_pieces(v, &ps) { sc.spawn(move || c.sort_unstable()); } });
-    par_sort_by_key(pool, v, |x| *x);   // the same pieces are sorted: only the merges are left
+    par_sort_with(pool, v, &|x: &T| *x, |c| c.sort_unstable());
 }
 
 #[cfg(test)]
@@ -438,6 +530,42 @@ mod tests {
                 assert!(ps.len() == 1 || ps.iter().all(|r| r.len() >= min), "n={n} k={k}: {ps:?}");
             }
         }
+    }
+
+    /// Sweeps inside sweeps (a par_map in a finder, an index sweep in a par_map) share one
+    /// budget: never more than `threads` run at once, and every place comes back.
+    #[test]
+    fn nested_sweeps_stay_within_the_pool() {
+        for k in [1, 2, 3, 4, 8] {
+            let pool = Pool::new(k);
+            let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let leaf = |r: std::ops::Range<usize>| {
+                let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(n, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                now.fetch_sub(1, Ordering::SeqCst);
+                r.collect::<Vec<_>>()
+            };
+            let got = sweep_by(&pool, 64, 1, |r| r.flat_map(|i| sweep_by(&pool, 64, 1, |q| leaf(q).into_iter().map(|j| i * 64 + j).collect())).collect());
+            assert_eq!(got, (0..64 * 64).collect::<Vec<_>>(), "{k} threads");
+            assert!(most.load(Ordering::SeqCst) <= k, "{k} threads: {} at once", most.load(Ordering::SeqCst));
+            assert_eq!(pool.spare.load(Ordering::SeqCst), k as isize - 1, "{k} threads: places not given back");
+        }
+    }
+
+    /// A thread waiting for a cell lends its place (to `threads` at most) and takes it back.
+    #[test]
+    fn lent_places_come_back() {
+        let pool = Pool::new(3);
+        let held: Vec<_> = (0..5).map(|_| pool.lend()).collect();
+        assert_eq!(pool.spare.load(Ordering::SeqCst), 2 + 3, "only `threads` places lent");
+        assert_eq!(pool.lease(10).len(), 5);
+        drop(held);
+        assert_eq!(pool.spare.load(Ordering::SeqCst), 2);
+        let cell = OnceLock::new();
+        assert_eq!(*pool.once(&cell, || 7), 7);
+        assert_eq!(*pool.once(&cell, || 8), 7);
+        assert_eq!(pool.spare.load(Ordering::SeqCst), 2);
     }
 
     #[test]
