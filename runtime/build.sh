@@ -16,7 +16,7 @@ JOBS=${JOBS:-$(nproc)}
 # Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
 SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
 CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
-  -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
+  -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
 
 [ -f "$QJ/quickjs.c" ] || { echo "run: git submodule update --init" >&2; exit 1; }
 rm -rf out/obj; mkdir -p out/obj out/qjs
@@ -54,8 +54,8 @@ if [ -f out/obj/fail ]; then
   exit 1
 fi
 # MinHook's trampoline builder and instruction decoder, compiled as C++ with the Win32 stand-in.
-$CXX $CXXFLAGS -x c++ -c $MH/src/trampoline.c -o out/obj/mh_trampoline.o
-$CXX $CXXFLAGS -x c++ -c $MH/src/hde/hde64.c -o out/obj/mh_hde64.o
+$CXX $CXXFLAGS -w -x c++ -c $MH/src/trampoline.c -o out/obj/mh_trampoline.o
+$CXX $CXXFLAGS -w -x c++ -c $MH/src/hde/hde64.c -o out/obj/mh_hde64.o
 
 $CXX -shared -o out/libcinder.so out/obj/*.o out/qjs/*.o -pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now
 echo "built out/libcinder.so"
