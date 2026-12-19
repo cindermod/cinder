@@ -808,7 +808,8 @@ bool ui_inject_install(uint8_t* exe) {
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
-        if (st == MH_OK) { on++; if (strcmp(s.name, "account_panel") == 0) g_account_hooked = true; }
+        if (st == MH_OK && strcmp(s.name, "account_panel") == 0) g_account_hooked = true;
+        if (st == MH_OK) on++;
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
     int chat = 0;

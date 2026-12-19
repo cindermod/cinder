@@ -15,7 +15,7 @@ const fn = name => inject.replace(/\r\n/g, "\n").match(new RegExp(`\\n[^\\n]*\\b
 
 check("declared for the patcher, Windows only and optional", decls.includes(`("user_panels_child_call", "w", "")`), true);
 check("installed only where the account_panel site is not hooked",
-    [/if \(!g_account_hooked && native_page_ready\(\)\) user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK\) \{ on\+\+; if \(strcmp\(s\.name, "account_panel"\) == 0\) g_account_hooked = true; \}/.test(inject)].every(Boolean), true);
+    [/if \(!g_account_hooked && native_page_ready\(\)\) user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK && strcmp\(s\.name, "account_panel"\) == 0\) g_account_hooked = true;/.test(inject)].every(Boolean), true);
 const install = fn("user_panels_install");
 check("the call is checked to be `call rel32` to ui_child_any before it is changed",
     /if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ \*\(const int32_t\*\)\(at \+ 1\) != child\) \{/.test(install), true);
