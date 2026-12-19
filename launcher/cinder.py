@@ -422,7 +422,7 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
             try:
                 import update
             except ImportError as e:
-                return False, f"patcher dependencies missing ({e}); run: pip install numpy pefile capstone"
+                return False, f"patcher dependencies missing ({e}); run: pip install -r patcher/requirements-scan.txt"
             rc = update.build(source=source, out=out, version=name, force=True, no_runtime=no_runtime,
                               app_access=app_access, runtime=runtime, progress=report_progress,
                               detail=DETAIL_PATH)

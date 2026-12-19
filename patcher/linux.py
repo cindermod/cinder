@@ -48,8 +48,13 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 from buildinfo import sha256_file  # noqa: E402
-SCAN_PACKAGES = ["numpy", "capstone", "pefile", "pyelftools"]
-SCAN_IMPORTS = "import numpy, capstone, pefile, elftools"
+# The scanner's packages: requirements-scan.txt, next to this file (copy_app and the release bundle
+# copy it along). Its names, without version specifiers, are also the modules checked for.
+SCAN_REQUIREMENTS = os.path.join(HERE, "requirements-scan.txt")
+with open(SCAN_REQUIREMENTS) as _f:
+    SCAN_PACKAGES = [re.split(r"[<>=!~;\[ ]", line.strip(), maxsplit=1)[0] for line in _f
+                     if line.strip() and not line.lstrip().startswith(("#", "-"))]
+SCAN_IMPORTS = "import " + ", ".join(SCAN_PACKAGES)
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
@@ -307,7 +312,7 @@ def ensure_scan_python(root):
             hint = install_hint(["venv"])
             sys.exit("cinder: could not create a Python venv" + (f"; install it with: {hint}" if hint else ""))
     if subprocess.call([py, "-c", SCAN_IMPORTS], stderr=subprocess.DEVNULL) != 0:
-        if subprocess.call([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"] + SCAN_PACKAGES) != 0:
+        if subprocess.call([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", SCAN_REQUIREMENTS]) != 0:
             sys.exit(f"cinder: installing {' '.join(SCAN_PACKAGES)} into {venv} failed (needs internet once)")
     return py
 
@@ -355,7 +360,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
-    import phxpatch   # numpy, capstone, pyelftools: only needed for a scan
+    import phxpatch   # requirements-scan.txt's packages: only needed for a scan
     log(f"scanning {phoenix} (once per Discord update)...")
     notify("Cinder is getting ready", "Discord was updated: Cinder is adapting to the new version. "
            "This takes a couple of minutes, once per update.")
@@ -552,7 +557,7 @@ def copy_app(root, runtime):
     new = app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(os.path.join(new, "patcher"))
-    for path in glob.glob(os.path.join(HERE, "*.py")):
+    for path in glob.glob(os.path.join(HERE, "*.py")) + [SCAN_REQUIREMENTS]:
         shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     with open(os.path.join(new, "VERSION"), "w") as f:
