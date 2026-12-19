@@ -59,7 +59,10 @@ check("idle_timer_ms: read by the plugin (off when absent) and derived by the pa
 // The idle timer's own timeout is changed before each poll; threshold() (the AFK side) is not hooked.
 check("writes the timeout field before the original poll", /\*field = v;[\s\S]*return g_poll\(self, cx\);/.test(native), true);
 check("leaves threshold() alone", /idle_threshold|_ReturnAddress/.test(native), false);
-check("off again: Phoenix's value back", /else if \(written != 0 && cur == written\)[\s\S]*if \(orig\) \*field = orig;/.test(native), true);
+check("off again: each timer gets Phoenix's value back, kept per timer",
+    [/if \(e\.self == self\) t = &e;/.test(native), /else if \(t && cur != t->written\)[\s\S]*t->orig = cur;/.test(native),
+     /if \(t->written && cur == t->written && t->orig\) \*field = t->orig;/.test(native), /g_orig|g_written/.test(native)],
+    [true, true, true, false]);
 check("reads idleTimeout in minutes, Vencord's default 10", /cinder_setting\("CustomIdle", "idleTimeout"\)[\s\S]*: 10\.0;[\s\S]*min \* 60000\.0/.test(native), true);
 check("0 never goes idle, without wrapping (2^40 ms)", [/kNever = 1ull << 40;/.test(native), /ms \? \(uint64_t\)ms : kNever/.test(native)], [true, true]);
 check("a tiny timeout is a second, not never", /if \(min > 0 && ms < 1000\) ms = 1000;/.test(native), true);
