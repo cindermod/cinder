@@ -30,6 +30,9 @@ _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_co
 EXPECTED = {
     "101321": {
         "symbols": {
+            "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
+            "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
+            "masked_link_download_attachment_ret": 0xf1262d8,
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
@@ -39,7 +42,8 @@ EXPECTED = {
         },
         # the user menu of item kinds is 2.0.101989's
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
-                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"],
+                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
+                   "masked_link_domain_trusted_ret2"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
@@ -54,6 +58,9 @@ EXPECTED = {
     },
     "101652": {
         "symbols": {
+            "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
+            "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
+            "masked_link_download_attachment_ret": 0x109acec2,
             "char_counter_render": 0x6bb2d3b, "dm_order_update": 0xb98b4e0, "profile_roles_section": 0x13e9601,
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
@@ -66,7 +73,8 @@ EXPECTED = {
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
-                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"],
+                   "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
+                   "masked_link_domain_trusted_ret2"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
@@ -81,6 +89,10 @@ EXPECTED = {
     },
     "101989": {
         "symbols": {
+            "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
+            "masked_link_domain_trusted_ret2": 0x10c2c413,
+            "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
+            "masked_link_download_attachment_ret": 0x10c2b79b,
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
@@ -109,6 +121,33 @@ EXPECTED = {
         "fields": dict(_PLUGINS_SAME, menu_ctx_message=0x40),
     },
 }
+
+
+# AlwaysTrust's hooks answer only at these return addresses: each must follow its owner's own
+# direct call of the hooked function (getOnClick's, or the attachment link classifier's). The domain hook must also not be on the trusted-protocol
+# check (getOnClick asks that one only for links that aren't http(s); integ15's live run).
+CALL_RULES = [("masked_link_domain_trusted_ret", "masked_link_domain_trusted", "getOnClick"),
+              ("masked_link_domain_trusted_ret2", "masked_link_domain_trusted", "getOnClick"),
+              ("masked_link_download_ret", "masked_link_download_warning", "getOnClick"),
+              ("masked_link_download_attachment_ret", "masked_link_download_warning", "the attachment classifier")]
+
+
+def check_calls(P, img, build, syms):
+    bad = []
+    owners = {"getOnClick": P._get_on_click, "the attachment classifier": P._attachment_classifier}
+    for ret, fn, owner in CALL_RULES:
+        if ret not in syms or fn not in syms:
+            continue
+        a, f, o = syms[ret]["rva"], syms[fn]["rva"], owners[owner](img)
+        prev = [i for i in img.disasm(*img.func_of(a - 1)) if i.address + i.size == a]
+        if img.func_of(a - 1)[0] != o:
+            bad.append(f"{build} call {ret}: not in {owner} ({o:#x})")
+        elif not prev or (prev[0].mnemonic, prev[0].op_str) != ("call", f"{f:#x}"):
+            bad.append(f"{build} call {ret}: does not follow a call of {fn} ({f:#x})")
+    if "masked_link_domain_trusted" in syms and \
+            syms["masked_link_domain_trusted"]["rva"] == P._masked_link_trusted(img)["fn"]:
+        bad.append(f"{build} call masked_link_domain_trusted: the trusted-protocol check")
+    return bad
 
 
 def _exes():
@@ -174,6 +213,7 @@ def check_build(build, path):
                     why = why or str(e)
             if got != value:
                 bad.append(f"{build} field {name}: {why if got is None else hex(got)}, want {value:#x}")
+        bad += check_calls(P, img, build, syms)
         return bad
     finally:
         del img
@@ -193,7 +233,8 @@ def test_build_scans():
     bad = []
     for build in sorted(known):
         got = check_build(build, known[build])
-        print(f"{build}: {sum(len(EXPECTED[build][k]) for k in ('symbols', 'absent', 'derived', 'fields'))} checks, "
+        n = sum(len(EXPECTED[build][k]) for k in ('symbols', 'absent', 'derived', 'fields')) + len(CALL_RULES) + 1
+        print(f"{build}: {n} checks, "
               f"{len(got)} failed")
         bad += got
     assert not bad, "\n".join(bad)
