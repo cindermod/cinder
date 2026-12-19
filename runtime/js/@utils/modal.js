@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/modal.tsx (and openModal / closeModal from @webpack/common).
 //
 // Phoenix has its own modal layer (backdrop, centring, closing on a backdrop click); Cinder opens

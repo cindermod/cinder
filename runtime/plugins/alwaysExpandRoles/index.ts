@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Equicord's AlwaysExpandRoles (Devs.surgedevs).
  *
  * What it does on Phoenix: profile role lists start expanded, with a working "Collapse Roles"

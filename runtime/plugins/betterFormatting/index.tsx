@@ -8,12 +8,16 @@
  *
  * What it does on Cinder: text between wrappers is transformed when the message is sent, e.g.
  * ^^text^^ superscript, %%text%% smallcaps, ##text## fullwidth, &&text&& upside down, ==text==
- * varied caps. The original's formatting toolbar above the chat box is not on Cinder (Phoenix's
- * composer is native); the wrappers work the same.
+ * varied caps. The original's toolbar sits inside the chat box, which Phoenix draws natively, so
+ * Cinder puts a "Format" button in the chat bar instead: its menu lists the active formats, and one
+ * wraps the whole message in that format's wrapper (or takes the wrapper off again). There is no
+ * selection to wrap: Phoenix gives plugins the message box's text, not the cursor.
  */
 
+import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
+import { Clipboard, ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore, showToast } from "@webpack/common";
 
 const FORMATS = [
     ["superscript", "Superscript", "^^", true],
@@ -132,11 +136,65 @@ export function format(text: string, s: Record<string, any> = settings.store): s
     return text;
 }
 
+// The toolbar stand-in. Wraps the message in `wrapper`, keeping the spaces and line breaks around
+// it outside; a message already wrapped in it is unwrapped instead. Empty stays empty.
+export function toggleWrap(text: string, wrapper: string): string {
+    const m = /^(\s*)([^]*?)(\s*)$/.exec(text)!;
+    const [, lead, body, trail] = m;
+    if (!body || !wrapper) return text;
+    const w = wrapper.length;
+    if (body.length >= 2 * w && body.startsWith(wrapper) && body.endsWith(wrapper)) return lead + body.slice(w, -w) + trail;
+    return lead + wrapper + body + wrapper + trail;
+}
+
+export const activeFormats = (s: Record<string, any> = settings.store) =>
+    FORMATS.filter(([id]) => s[id + "Format"] && s[id + "Wrapper"]).map(([id, name]) => ({ id, name, wrapper: String(s[id + "Wrapper"]) }));
+
+// Writes the wrapped message into the box; where this build can't write it, copies it instead.
+export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getChannelId()) {
+    const draft = DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "";
+    const next = toggleWrap(draft, wrapper);
+    if (next === draft) return;
+    if ((globalThis as any).__native.replaceDraftText?.(draft, next)) return;
+    Clipboard.copy(next);
+    showToast("Copied to clipboard (paste it into the message box)");
+}
+
+export function FormatMenu() {
+    const channelId = SelectedChannelStore.getChannelId();
+    const empty = !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
+    const formats = activeFormats();
+    return (
+        <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
+            {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
+            {formats.map(f => (
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} action={() => applyFormat(f.wrapper, channelId)} />
+            ))}
+        </Menu.Menu>
+    );
+}
+
+const FormatIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
+    <svg width={width} height={height} viewBox="0 0 24 24" color="#b5bac1">
+        <path fill="currentColor" d="M5 4h14v3h-2V6h-4v12h2v2H9v-2h2V6H7v1H5V4Z" />
+    </svg>
+);
+
+const FormatButton: ChatBarButtonFactory = ({ isMainChat }) => {
+    if (!isMainChat) return null;
+    return (
+        <ChatBarButton tooltip="Format message" onClick={(e: any) => ContextMenuApi.openContextMenu(e, () => <FormatMenu />)}>
+            <FormatIcon />
+        </ChatBarButton>
+    );
+};
+
 export default definePlugin({
     name: "BetterFormatting",
     description: "Text formats by wrappers when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&&, ==varied caps== and more",
     authors: [{ name: "Zerebos", id: 249746236008169473n }],
     settings,
+    chatBarButton: { icon: FormatIcon, render: FormatButton },
     onBeforeMessageSend(_channelId: string, msg: { content: string; }) {
         msg.content = format(msg.content);
     },

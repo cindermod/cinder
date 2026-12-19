@@ -52,7 +52,7 @@ GROUPS = [
         ("tokio_try_current", "wm", ""),
         ("tokio_enter", "wm", ""),
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
-        ("rust_alloc", "m", ""),
+        ("rust_alloc", "wm", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -63,7 +63,7 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", "w"),
+        ("message_menu_item", "wm", ""),               # 2.0.101989 passes the entry by reference: not supported yet
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wm", ""),
     ]),
@@ -163,6 +163,9 @@ GROUPS = [
         ("entity_handle_clone", "w", ""),
         ("entity_weak_drop", "w", ""),
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
+    ]),
+    ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
+        ("deep_link_open", "w", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wm", ""),

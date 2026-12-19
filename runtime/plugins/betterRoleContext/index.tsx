@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's BetterRoleContext (Devs.Ven, Devs.goodbee, Devs.Nuckyz).
  * Items go in Phoenix's role menu (right-click a role in a profile), which Cinder exposes as
  * "dev-context" with { id }, as Vencord does. Not ported: "Edit Role" (Cinder cannot open server

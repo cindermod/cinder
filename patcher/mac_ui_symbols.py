@@ -181,7 +181,7 @@ class _Ctx:
     def location_funcs(self, path, line=None):
         """Functions referencing a panic Location {file ptr, len, line, col} in `path`."""
         out = set()
-        for srva in self.img.strings(path):
+        for path, srva in [(p, s) for p in M.src_path_variants(path) for s in self.img.strings(p)]:
             for sec_rva, q in self.img.qwords():
                 for i in np.nonzero(q == np.uint64(srva))[0].tolist():
                     if i + 2 >= len(q) or int(q[i + 1]) != len(path):

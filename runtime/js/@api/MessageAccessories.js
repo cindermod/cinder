@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/MessageAccessories.tsx. Elements under a message (below its text and
 // attachments), e.g. Translate's translation or MessageLinkEmbeds' embeds.
 // On Phoenix they are drawn by Cinder's UI slots (cinder/ui.js, ui/ui_inject.cpp): every message

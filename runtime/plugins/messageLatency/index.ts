@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's MessageLatency (Devs.arHSM).
  *
  * Same settings and the same measurement (the message id's time minus its nonce's time, so only
