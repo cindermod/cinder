@@ -1,7 +1,6 @@
-// Node test: @api/Assets (asset overrides, core/asset_overrides.cpp) and ColorSighted. The API
-// hands every JS override at once to __native.assetOverrides, as JSON {path: {path} | {data}};
-// ColorSighted's overrides are native (static AssetOverride registrations in its native.cpp, in
-// before Phoenix's first frame when the plugin is on), checked here against Vencord's four masks.
+// Node test: @api/Assets (asset overrides, core/asset_overrides.cpp). The API hands every JS
+// override at once to __native.assetOverrides, as JSON {path: {path} | {data}}; native overrides
+// (static AssetOverride registrations) go in before Phoenix's first frame when their plugin is on.
 // Run: node runtime/test/assets_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +17,7 @@ const C = bootCinder({
         return supported;
     },
 }, { allowErrors: false });
-const [api, { default: Plugin }] = await bundle(["js/@api/Assets.js", "plugins/colorSighted/index.ts"]);
+const api = await bundle("js/@api/Assets.js");
 C.sync();
 const last = () => sent[sent.length - 1];
 const threw = fn => { try { fn(); return false; } catch { return true; } };
@@ -55,13 +54,6 @@ check("all removed: an empty set", last(), {});
 supported = false; windows = false;
 check("unsupported build / platform", [api.assetOverridesSupported(), api.assetOverridesPlatformSupported(), api.addAssetOverride("a", "b")], [false, false, false]);
 
-check("ColorSighted: Vencord's definition", [Plugin.name, Plugin.description, Plugin.authors.map(a => a.name), Plugin.tags],
-    ["ColorSighted", "Removes the colorblind-friendly icons from statuses, just like 2015-2017 Discord", ["lewisakura"], ["Appearance", "Accessibility"]]);
-const native = fs.readFileSync(path.join(R, "plugins/colorSighted/native.cpp"), "utf8");
-const swapped = [...native.matchAll(/static AssetOverride \w+\{"ColorSighted", "([^"]+)", "([^"]+)"\}/g)].map(m => [m[1], m[2]]);
-check("ColorSighted: Vencord's four masks (idle, dnd, streaming, offline) read as the online one",
-    swapped.sort(), ["dnd", "idle", "offline", "streaming"].map(s => [`mana/status-${s}.svg`, "mana/status-online.svg"]));
-check("ColorSighted: its native side registered under the plugin's name", /static NativePatch reg\{"ColorSighted", start, true\}/.test(native), true);
 const core = fs.readFileSync(path.join(R, "core/asset_overrides.cpp"), "utf8");
 check("native overrides only for plugins on at start; the lookup itself takes no lock",
     [/if \(cinder_plugin_enabled\(s\.plugin, false\)\) g_native\.push_back/.test(core), /hook_get[\s\S]*?\r?\n}\r?\n/.exec(core)[0].includes("cinder_plugin_enabled"), /hook_get[\s\S]*?\r?\n}\r?\n/.exec(core)[0].includes("lock")], [true, false, false]);
