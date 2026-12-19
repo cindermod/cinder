@@ -217,7 +217,7 @@ export const useAutomod = (message: any, mode = settings.store.automodEmbeds) =>
 
 // Files that aren't images: a line each, as Discord's message view lists them.
 export function fileLines(message: any): string[] {
-    const size = (n: number) => !(n >= 0) ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+    const size = (n: number) => !(n >= 0) ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`;
     return (message.attachments ?? [])
         .filter((a: any) => !a.content_type?.startsWith("image/"))
         .map((a: any) => `\u{1F4CE} ${a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
@@ -233,10 +233,13 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
         : (message.attachments?.length ?? 0) <= pics.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
     const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
+        // (Cinder's UI draws no borders and has no maxWidth: the bar is a 4 px child, stretched.)
         <div style={{
-            display: "flex", flexDirection: "column", gap: 4, padding: 8, marginTop: 4, borderRadius: 4, maxWidth: 432,
-            borderLeft: "4px solid var(--background-modifier-accent)", background: "var(--background-secondary)",
+            display: "flex", flexDirection: "row", alignItems: "stretch", marginTop: 4, borderRadius: 4, width: 400,
+            background: "var(--background-secondary)",
         }}>
+            <div className="vc-mle-automod-bar" style={{ width: 4, background: "var(--background-modifier-accent)", borderRadius: 4 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--text-muted)" }}>
                 {icon && <img src={icon} width={14} height={14} style={{ borderRadius: "50%" }} />}
                 <span>{label}</span>
@@ -248,6 +251,7 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
             </div>
             {text && <span style={{ fontSize: 13 }}>{text}</span>}
             {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            </div>
         </div>
     );
 }
@@ -256,9 +260,11 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
     const author = UserStore.getUser(message.author?.id) ?? message.author;
     const pics = images(message);
+    const files = fileLines(message);
+    // No text: the placeholder only when nothing below shows what the message has (the files are listed).
     const text = message.content
         ? plainText(message.content, channel.guild_id)
-        : (message.attachments?.length ?? 0) <= pics.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
+        : (message.attachments?.length ?? 0) <= pics.length || files.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
     const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
         <div style={{
@@ -276,7 +282,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
             </div>
             {text && <span>{text}</span>}
             {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
-            {fileLines(message).map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
+            {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
         </div>
     );
 }

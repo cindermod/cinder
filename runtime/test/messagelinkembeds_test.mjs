@@ -13,7 +13,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-messagelinkembeds-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } from ${JSON.stringify(path.join(R, "plugins/messageLinkEmbeds/index.tsx"))};\n`);
+fs.writeFileSync(entry, `export { default as Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } from ${JSON.stringify(path.join(R, "plugins/messageLinkEmbeds/index.tsx"))};\nexport { describe } from "cinder/ui";\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -38,7 +38,7 @@ globalThis.__native = new Proxy({
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } = await import(pathToFileURL(bundle).href);
+const { Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines, describe } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -103,7 +103,8 @@ await settle();
 check("fetched once, around the message", requests, ["GET /channels/100000000000000010/messages?around=400000000000000003&limit=1"]);
 v = view(fetching);
 check("fetched: image fitted into 400 x 300", v?.img.slice(2), ["https://media.discordapp.net/attachments/1/2/cat.png"]);
-check("no text, a file besides the image: Vencord's [no content] line", !!v?.text.includes("[no content, 2 attachments]"), true);
+check("no text, a file besides the image: the file is listed once, no [no content] line repeating it",
+    [v?.text.some?.(t => t.includes("[no content")) ?? String(v?.text).includes("[no content"), v?.text.filter?.(t => t.includes("notes.txt")).length], [false, 1]);
 const fitted = (() => { const el = Plugin.renderMessageAccessory({ message: fetching }); let found; (function walk(e) { if (!e || typeof e !== "object") return; if (Array.isArray(e)) return e.forEach(walk); if (typeof e.type === "function") return walk(e.type(e.props)); if (e.type === "img" && e.props.src.includes("cat.png")) found = [e.props.width, e.props.height]; walk(e.props?.children); })(el); return found; })();
 check("fitted size", fitted, [400, 200]);
 check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
@@ -118,7 +119,14 @@ check("an image embed or a non-Tenor gifv: small is fine", requiresRichEmbed({ e
 check("a Tenor gifv: rich", requiresRichEmbed({ embeds: [{ type: "gifv", url: "https://tenor.com/view/x" }] }), true);
 check("components: rich", requiresRichEmbed({ components: [{}] }), true);
 check("modes: never / always / prefer", [useAutomod(pic, "never"), useAutomod({ embeds: [{ type: "rich" }] }, "always"), useAutomod(pic, "prefer"), useAutomod({ attachments: [{}] }, "prefer")], [false, true, true, false]);
-const automodBar = el => { let bar = false; (function walk(e) { if (!e || typeof e !== "object") return; if (Array.isArray(e)) return e.forEach(walk); if (typeof e.type === "function") return walk(e.type(e.props)); if (String(e.props?.style?.borderLeft ?? "").includes("solid")) bar = true; walk(e.props?.children); })(el); return bar; };
+// What Phoenix is given (describe(), Cinder's UI layer): the automod card is a 400 px row whose first
+// child is the 4 px bar, stretched to the card's height.
+const nodes = n => n ? [n, ...(n.c ?? []).flatMap(nodes)] : [];
+const automodCard = el => nodes(describe(el)).find(n => n.dir === "row" && n.st?.w === 400 && n.c?.[0]?.st?.w === 4);
+const automodBar = el => {
+    const card = automodCard(el);
+    return !!card && card.st.align === 6 && !!card.c[0].st.bg && !nodes(describe(el)).some(n => n.st?.fullWidth);
+};
 check("default (never): the rich card", automodBar(Plugin.renderMessageAccessory({ message: linking })), false);
 Plugin.settings.store.automodEmbeds = "always";
 check("always: the small card, same text", [automodBar(Plugin.renderMessageAccessory({ message: linking })), view(linking).text.includes("hello @bob in #general :blob: @mods")], [true, true]);
@@ -162,6 +170,9 @@ messageCache.clear();
 view(gone); await settle();
 check("clearing the cache asks for a missing message again", requests.length, 1);
 
+check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
+    fileLines({ attachments: [{ filename: "a", size: 2048 }, { filename: "b", size: 5 * 1048576 }, { filename: "c", size: 2 * 1073741824 }] }).map(l => l.match(/[\d.]+ [KMG]?B/)?.[0]),
+    ["2.0 KB", "5.0 MB", "2.0 GB"]);
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
