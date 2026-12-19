@@ -31,6 +31,12 @@ function queryOf(path: string) {
     const q = path.indexOf("?");
     return new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
 }
+// Whether the request hook doubles this page: an explicit limit under Discord's largest, backwards.
+// (The native side only changes keys the request has, so a page without `limit` is never doubled.)
+const doubles = (q: URLSearchParams) => {
+    const limit = Number(q.get("limit"));
+    return q.has("limit") && limit > 0 && limit < MAX_LIMIT && backwards(q);
+};
 // The page size Phoenix asked for (Discord's default is 50).
 function limitOf(path: string) {
     const n = Number(queryOf(path).get("limit"));
@@ -99,11 +105,17 @@ export default definePlugin({
     httpResponse: {
         "GET /channels/:id/messages"(body: any, req: { path: string; }) {
             if (!Array.isArray(body)) return;
-            const limit = limitOf(req.path);   // what Phoenix asked for (req.path is its query)
+            const query = queryOf(req.path);   // what Phoenix asked for (req.path is its query)
+            const limit = limitOf(req.path);
+            // Only a page the request hook doubled comes back bigger than asked (Cinder also cuts
+            // it back natively, should this handler not run in time); others are kept whole.
+            const doubled = doubles(query);
             let kept = body.filter(m => !this.shouldIgnoreMessage(m));
-            if (backwards(queryOf(req.path)) && kept.length > limit) kept = kept.slice(0, limit);
+            if (doubled && kept.length > limit) kept = kept.slice(0, limit);
             if (kept.length === body.length) return;
-            if (body.length >= limit && kept.length < limit) logger.info(`filtered ${body.length - kept.length} from a full page`);
+            // A full page (of the size actually fetched) that still came up short once filtered.
+            const fetched = doubled ? Math.min(MAX_LIMIT, limit * 2) : limit;
+            if (body.length >= fetched && kept.length < limit) logger.info(`filtered ${body.length - kept.length} from a full page`);
             return kept;
         },
     },

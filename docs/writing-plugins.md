@@ -163,7 +163,7 @@ Imports use Vencord's paths. What exists:
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
-| `@api/Http` | `addHttpInterceptor("request" \| "response", "METHOD /route", fn)` (Cinder only, see below) |
+| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "query", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
@@ -326,6 +326,14 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
+- `httpQuery: { "GET /channels/:id/messages"(query, req) { return { limit: "100" }; } }` (Cinder
+  only): change values of a GET's query before it is sent. `query` is its query as an object of
+  strings, `req` is `{ method, path, route }`. Return the values to change; only keys the request
+  already has are written, and each value must be 1-64 printable ASCII characters without `&` or
+  `=` (others are dropped). When `limit` is raised, Cinder cuts a JSON array response back to the
+  limit Phoenix asked for (its first items), even if your `httpResponse` handler doesn't run in
+  time, so Phoenix never gets more than it asked for. The log shows
+  `http: <route> query limit=100 (1 value changed)` the first times a value is written.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local

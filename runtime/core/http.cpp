@@ -23,6 +23,8 @@ extern void vp_log(const char* fmt, ...);
 void rest_capture(const uint8_t* future);   // core/rest.cpp
 void* native_alloc(size_t align, size_t size);   // ui/native_page.cpp: Phoenix's allocator (null before it is ready)
 
+#include "core/json_head.h"
+
 namespace {
 using Poll = void* (__fastcall*)(int64_t* out, uint8_t* self, void* cx);
 using Drop = void (__fastcall*)(uint8_t* self);
@@ -36,7 +38,9 @@ Encode g_encode = nullptr;
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 
 // `path` is Phoenix's path; `url` adds its query (?k=v&...) for the plugins (see read_query).
-struct Req { std::string method, path, url, route; bool blocked = false; };
+// limit_from: the `limit` Phoenix asked for when a plugin's httpQuery raised it (0 otherwise); the
+// response is cut back to that many items here, whatever the JS response handlers did in time.
+struct Req { std::string method, path, url, route; bool blocked = false; long limit_from = 0; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -180,7 +184,9 @@ std::string url_encode(const std::string& s) {
 // (Phoenix frees it with the request; the old one is left, a few bytes). Otherwise left as it is.
 bool write_value(uint64_t* s, const char* v, size_t n) {
     SEH_TRY {
-        if ((size_t)s[0] >= n) {
+        // In place only when the String looks like a small owned one (its length within its
+        // capacity, which is under 4 KiB); anything else gets a new buffer.
+        if ((size_t)s[0] >= n && (size_t)s[0] <= 4096 && (size_t)s[2] <= (size_t)s[0]) {
             memcpy((char*)s[1], v, n);
             s[2] = n;
             return true;
@@ -195,8 +201,20 @@ bool write_value(uint64_t* s, const char* v, size_t n) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// A decimal 1..100000, or 0.
+long small_number(const char* p, size_t n) {
+    if (!n || n > 6) return 0;
+    long v = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] < '0' || p[i] > '9') return 0;
+        v = v * 10 + (p[i] - '0');
+    }
+    return v;
+}
+
 // "k=v&k2=v2" (or with a leading "?"): the request's values of those keys replaced. Returns how many.
-int query_rewrite(uint8_t* self, const std::string& route, const std::string& q) {
+// When `limit` is raised, *limit_from gets the old value.
+int query_rewrite(uint8_t* self, const std::string& route, const std::string& q, long* limit_from) {
     size_t off = 0;
     {
         std::lock_guard<std::mutex> lk(g_query_mu);
@@ -223,7 +241,11 @@ int query_rewrite(uint8_t* self, const std::string& route, const std::string& q)
         for (size_t j = 0; j < n; j++) {
             if (keys[j].n != k.size() || memcmp(keys[j].p, k.data(), k.size()) != 0) continue;
             if (vals[j].n == v.size() && memcmp(vals[j].p, v.data(), v.size()) == 0) break;
-            if (write_value(e + j * 6 + 3, v.data(), v.size())) done++;
+            long from = k == "limit" ? small_number(vals[j].p, vals[j].n) : 0;
+            if (write_value(e + j * 6 + 3, v.data(), v.size())) {
+                done++;
+                if (from && small_number(v.data(), v.size()) > from) *limit_from = from;
+            }
             break;
         }
     }
@@ -292,9 +314,9 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             if (query_hook) {
                 std::string q = cinder_js_http(qkey, r.url, 0, std::string());
                 if (!q.empty()) {
-                    int n = query_rewrite(self, r.route, q);
-                    static int logged = 0;
-                    if (logged++ < 5) vp_log("http: %s query %s (%d value%s changed)", r.route.c_str(), q.c_str(), n, n == 1 ? "" : "s");
+                    int n = query_rewrite(self, r.route, q, &r.limit_from);
+                    static int qlogged = 0;
+                    if (qlogged++ < 5) vp_log("http: %s query %s (%d value%s changed)", r.route.c_str(), q.c_str(), n, n == 1 ? "" : "s");
                 }
             }
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
@@ -323,12 +345,21 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
 
     if (out[0] != -1) {   // Ready(Ok(response))
         std::string key = "res:" + req->route;
-        if (cinder_js_wants(key)) {
+        bool js = cinder_js_wants(key);
+        if (js || req->limit_from) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = cinder_js_http(key, req->url, status, text);
+                std::string res = js ? cinder_js_http(key, req->url, status, text) : std::string();
+                // A raised limit: Phoenix gets no more than it asked for, even when the handlers
+                // timed out or their plugin stopped (the first items: the page it asked for).
+                std::string cut;
+                if (req->limit_from && json_array_head(res.empty() ? text : res, (size_t)req->limit_from, &cut)) {
+                    static int clogged = 0;
+                    if (clogged++ < 5) vp_log("http: %s page cut back to limit=%ld", req->route.c_str(), req->limit_from);
+                    res = std::move(cut);
+                }
                 if (!res.empty()) set_bytes(body, res);
             }
         }
