@@ -1,10 +1,13 @@
 // Node test: @api/Commands' option parsing. Subcommands ("/tags delete greet") come as Discord
-// sends them, and commands without subcommands parse as before. Run: node runtime/test/commands_test.mjs
-// (needs npm install in runtime/tools).
+// sends them, and commands without subcommands parse as before. ATTACHMENT options: overlapping
+// runs in one channel keep their own files, a command removed while its dialog is open does not run.
+// Run: node runtime/test/commands_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-bootCinder({ now: () => 1000, pluginEnabled: () => true });
-const { parseArgs } = await bundle("@api/Commands");
+const dialogs = [];   // open dialogs' ids, answered with answer()
+const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
+    { allowErrors: /still using its file/ });
+const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
 const cmd = { name: "x", options: [{ name: "a", type: T.SUB }, { name: "b", type: T.SUB, options: [{ name: "n", type: T.STRING, required: true }] }] };
@@ -29,5 +32,81 @@ check("attachment as image:", parseArgs(att, "n:3 image:"), [...A, { name: "n", 
 check("attachment with a value", parseArgs(att, "image:x"), A);
 check("attachment not named", parseArgs(att, 'url:"an image" n:2'), [{ name: "url", type: T.STRING, value: "an image", focused: undefined }, { name: "n", type: 4, value: 2, focused: undefined }]);
 check("a bare word only names attachment options", parseArgs(att, "url n"), []);
+
+// ---- ATTACHMENT runs ----------------------------------------------------------------------------
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+const answer = name => globalThis.__cinderFileDone(dialogs.shift(), name, "", new Uint8Array([1, 2]).buffer);
+const bot = [];
+FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags === 64) bot.push(a.message.content); });
+const files = () => UploadAttachmentStore.getUploads("10", 5).map(u => u.filename);
+const gates = [], read = [];
+registerCommand({
+    name: "slow", description: "x", options: [{ name: "file", type: 11 }],
+    // Reads its file only after an await, as an async plugin may; "clear" clears the channel's
+    // files first, as petpet does (Vencord's UploadManager.clearAll).
+    async execute(args, ctx) {
+        const up = UploadAttachmentStore.getUpload(ctx.channel.id, "file", 5);
+        if (args.some(a => a.name === "file") && gates.length === 0) UploadManager.clearAll(ctx.channel.id, 5);
+        await new Promise(r => gates.push(r));
+        read.push(up?.filename ?? null);
+    },
+});
+C.runCommand("/slow file", "10");
+await settle();
+answer("first.png");
+await settle();
+check("run 1 has its file and waits", [files(), gates.length], [[], 1]);
+C.runCommand("/slow file", "10");
+await settle();
+answer("second.png");
+await settle();
+check("run 2 picks its own file while run 1 waits", [files(), gates.length], [["second.png"], 2]);
+gates.shift()();
+await settle();
+check("run 1 done: run 2's file is kept (only a run's own files are removed)", [read, files()], [["first.png"], ["second.png"]]);
+gates.shift()();
+await settle();
+check("run 2 read its own file, then it is removed", [read, files()], [["first.png", "second.png"], []]);
+
+// Without the plugin's clearAll, a second run's file would replace the first's: refused instead.
+registerCommand({ name: "hold", description: "x", options: [{ name: "file", type: 11 }], async execute(args, ctx) {
+    await new Promise(r => gates.push(r));
+    read.push(UploadAttachmentStore.getUpload(ctx.channel.id, "file", 5)?.filename ?? null);
+} });
+read.length = 0;
+C.runCommand("/hold file", "10");
+await settle();
+answer("a.png");
+await settle();
+C.runCommand("/hold file", "10");
+await settle();
+answer("b.png");
+await settle();
+check("a second run while the first still holds its file: refused, the first keeps its file",
+    [bot.length === 1 && /still using its file file/.test(bot[0]), files()], [true, ["a.png"]]);
+gates.shift()();
+await settle();
+check("the first run read its own file", [read, files()], [["a.png"], []]);
+
+// The command is removed (its plugin turned off) while its dialog is open: execute() does not run.
+let ran = 0;
+registerCommand({ name: "gone", description: "x", options: [{ name: "file", type: 11 }], execute() { ran++; } });
+C.runCommand("/gone file", "10");
+await settle();
+unregisterCommand("gone");
+answer("x.png");
+await settle();
+check("removed during the dialog: not run, its file removed", [ran, files()], [0, []]);
+registerCommand({ name: "gone", description: "x", options: [{ name: "file", type: 11 }], execute() { ran++; } });
+C.runCommand("/gone file", "10");
+await settle();
+answer("x.png");
+await settle();
+check("still registered: runs", ran, 1);
+C.runCommand("/gone file", "10");
+await settle();
+globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
+await settle();
+check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
 
 done();

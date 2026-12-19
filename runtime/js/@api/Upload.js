@@ -34,7 +34,10 @@ const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "
     webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", txt: "text/plain", json: "application/json", pdf: "application/pdf" };
 
 /** The content type for a file name, from its extension ("" when not known). */
-export const contentTypeOf = name => TYPES[String(name).split(".").pop().toLowerCase()] ?? "";
+export const contentTypeOf = name => {
+    const ext = String(name).split(".").pop().toLowerCase();
+    return Object.hasOwn(TYPES, ext) ? TYPES[ext] : "";
+};
 
 function bytesOf(data) {
     if (data instanceof Blob) return data._bytes;

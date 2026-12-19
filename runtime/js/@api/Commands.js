@@ -17,11 +17,12 @@
 // An ATTACHMENT option is named on its own ("/petpet image", or "image:"): when the command runs,
 // the system Open dialog asks for the file, which execute() then finds as on Discord, in
 // UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand). Cancelling the
-// dialog leaves the option out. The files are cleared when execute() is done.
+// dialog cancels the command (execute() does not run); files over 25 MB are refused. The files are
+// removed when execute() is done.
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
-import { addUpload, ChannelStore, DraftType, GuildStore, UploadManager } from "cinder/stores";
+import { addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
 import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 
@@ -158,30 +159,40 @@ C.hasCommand = text => !!findCommand(text);
 
 // The ATTACHMENT options in `args` (subcommands' too): each asks for its file with the Open dialog,
 // one after the other, and keeps it in UploadAttachmentStore for execute(); value = the file's name.
-// A cancelled dialog leaves the option out (an error if it is required).
+// What it adds goes in `added` ([name, upload]). False when a dialog was cancelled: the command is
+// then cancelled (Discord can't send a command with an empty attachment option).
+const MAX_FILE = 25 * 1024 * 1024;
 let uploadSeq = 0;
 const hasFiles = args => args.some(a => a.type === ApplicationCommandOptionType.ATTACHMENT || hasFiles(a.options ?? []));
-async function askForFiles(args, defs, command, channelId) {
+async function askForFiles(args, defs, command, channelId, added) {
     const T = ApplicationCommandOptionType;
-    for (const arg of [...args]) {
+    for (const arg of args) {
         const def = defs?.find(o => o.name === arg.name);
-        if (arg.type === T.SUB_COMMAND || arg.type === T.SUB_COMMAND_GROUP) { await askForFiles(arg.options ?? [], def?.options, command, channelId); continue; }
-        if (arg.type !== T.ATTACHMENT) continue;
-        const picked = await openFile({ title: `/${command.name} ${arg.name}${def?.description ? `: ${def.description}` : ""}` });
-        if (!picked) {
-            if (def?.required) throw `${arg.name} is required`;
-            args.splice(args.indexOf(arg), 1);
+        if (arg.type === T.SUB_COMMAND || arg.type === T.SUB_COMMAND_GROUP) {
+            if (!await askForFiles(arg.options ?? [], def?.options, command, channelId, added)) return false;
             continue;
         }
+        if (arg.type !== T.ATTACHMENT) continue;
+        const picked = await openFile({ title: `/${command.name} ${arg.name}${def?.description ? `: ${def.description}` : ""}` });
+        if (!picked) return false;
+        const size = picked.data?.byteLength ?? 0;
+        if (size > MAX_FILE) throw `${picked.name} is ${(size / 1024 / 1024).toFixed(1)} MB: a file for a command can be at most 25 MB.`;
+        // Another run of a command in this channel still has its file under this name: overwriting
+        // it would hand that run this file.
+        if (UploadAttachmentStore.getUpload(channelId, arg.name, DraftType.SlashCommand))
+            throw `Another command in this channel is still using its ${arg.name} file. Try again when it is done.`;
         const mimeType = contentTypeOf(picked.name);
         const file = new File([picked.data], picked.name, { type: mimeType });
-        addUpload(channelId, arg.name, DraftType.SlashCommand, {
+        const upload = {
             id: String(uploadSeq++), filename: picked.name, mimeType, spoiler: false, description: null,
             isImage: mimeType.startsWith("image/"), isVideo: mimeType.startsWith("video/"),
             item: { file, platform: 1 },
-        });
+        };
+        addUpload(channelId, arg.name, DraftType.SlashCommand, upload);
+        added.push([arg.name, upload]);
         arg.value = picked.name;
     }
+    return true;
 }
 
 C.runCommand = (text, channelId) => {
@@ -196,10 +207,17 @@ C.runCommand = (text, channelId) => {
         const args = parseArgs(command, rest);
         // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
         // is chained with .then (callbacks run under the owner they were added under).
+        // execute() runs only if no dialog was cancelled and the command is still this one (its
+        // plugin may have been turned off while a dialog was open). Only the files this run added
+        // are removed afterwards: another run in the channel may still be using its own.
+        const added = [];
         const r = await (hasFiles(args)
-            ? askForFiles(args, command.options, command, channelId)
-                .then(() => command.execute(args, ctx))
-                .finally(() => UploadManager.clearAll(channelId, DraftType.SlashCommand))
+            ? askForFiles(args, command.options, command, channelId, added)
+                .then(ok => ok && commands.get(command.name) === entry ? command.execute(args, ctx) : undefined)
+                .finally(() => {
+                    for (const [name, upload] of added)
+                        if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
+                })
             : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
         if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
