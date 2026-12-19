@@ -190,6 +190,8 @@ def unpack_distro(distro, dest):
                 name = name[2:]
             if not name.startswith("files/") or name == "files/":
                 continue
+            if ".." in name.split("/"):                 # never write outside the unpack folder
+                continue
             mem.name = name[len("files/"):]
             members.append(mem)
         try:
