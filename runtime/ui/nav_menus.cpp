@@ -392,7 +392,9 @@ bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
 
 template <int I>
 u64 __fastcall build_hook(ARGS20) {
-    Ctx saved = t_ctx;
+    // t_ctx is put back however the builder returns (as kind_build_hook's depth): a menu built
+    // inside this one (a submenu) must not leave its context behind.
+    struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
     switch (I) {
     case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
     case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
@@ -405,7 +407,6 @@ u64 __fastcall build_hook(ARGS20) {
     }
     bool menu = t_ctx.nav != nullptr;
     u64 r = g_orig[I](PASS20);
-    t_ctx = saved;
     if (menu) tooltip_note_menu();   // a menu is open: no hover tooltips over it
     return r;
 }
