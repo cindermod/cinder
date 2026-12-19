@@ -52,12 +52,16 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 
 def elf_interp(path):
-    """The program interpreter a 64-bit ELF asks for (PT_INTERP), or "" for a static one."""
+    """The program interpreter a 64-bit little-endian x86-64 ELF asks for (PT_INTERP), or "" for a
+    static one. Anything else (another machine, a script) stops the build."""
     import struct
     with open(path, "rb") as f:
         head = f.read(64)
-        if head[:5] != b"\x7fELF\x02":
+        if len(head) < 64 or head[:6] != b"\x7fELF\x02\x01":
             raise SystemExit(f"{path} is not a 64-bit ELF")
+        machine, = struct.unpack_from("<H", head, 18)
+        if machine != 0x3E:   # EM_X86_64; the release is x86-64 only
+            raise SystemExit(f"{path} is not an x86-64 program (e_machine {machine:#x})")
         phoff, = struct.unpack_from("<Q", head, 32)
         phentsize, phnum = struct.unpack_from("<HH", head, 54)
         for i in range(phnum):
