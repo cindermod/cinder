@@ -10,6 +10,7 @@ Only "win" x64 is wired in. "linux" and "osx" are stubs for whoever ports their 
 """
 import os
 import shutil
+import struct
 import sys
 import tarfile
 
@@ -165,7 +166,35 @@ class Osx(Platform):
         return "Discord.app/Contents/MacOS/Discord"
 
 
-PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx())}
+class Android(Platform):
+    """Read an extracted arm64 shared library. Android has no desktop .distro feed."""
+    name = "android"
+    not_scannable = {"arm64": "android arm64: no arm64 finders yet"}
+
+    def exe(self, stock):
+        return "lib/arm64-v8a/libapp.so"
+
+    def read_sections(self, path):
+        with open(path, "rb") as f:
+            header = f.read(64)
+            size = os.fstat(f.fileno()).st_size
+        if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01" or
+                struct.unpack_from("<HHI", header, 16) != (3, 183, 1)):  # ET_DYN, EM_AARCH64, EV_CURRENT
+            raise ValueError(f"{path}: expected a little-endian ELF64 AArch64 shared object")
+        phoff, = struct.unpack_from("<Q", header, 32)
+        ehsize, stride, count = struct.unpack_from("<HHH", header, 52)
+        if ehsize != 64 or phoff < ehsize or stride != 56 or not count or phoff + stride * count > size:
+            raise ValueError(f"{path}: invalid ELF program header table")
+        sections = super().read_sections(path)
+        if not sections or any(fs > ms or off + fs > size for _, ms, off, fs in sections):
+            raise ValueError(f"{path}: missing or invalid PT_LOAD segments")
+        return sections
+
+    def scan(self, stock, work):
+        self.check("arm64")
+
+
+PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Android())}
 
 
 def adapter(platform, arch, need_scan=True):
