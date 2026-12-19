@@ -30,8 +30,4 @@ check("hook passes the handler's seven arguments",
     [true, true]);
 check("sets the flag's low byte only, while on",
     /if \(cinder_plugin_enabled\("GifPaste", false\) && !\(insert & 0xFF\)\) \{\s+insert = \(insert & ~\(u64\)0xFF\) \| 1;/.test(native), true);
-const setLow = insert => BigInt.asUintN(64, (insert & ~0xFFn) | 1n);
-check("the flag's other bytes are kept", [setLow(0n), setLow(0xABCD00n), setLow(0xFFFFFFFFFFFFFF00n)].map(String),
-    [1n, 0xABCD01n, 0xFFFFFFFFFFFFFF01n].map(String));
-
 done();

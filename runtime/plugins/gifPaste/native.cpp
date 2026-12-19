@@ -14,9 +14,15 @@
 // chat_send_gif_link only on its 0 branch, the insert closure on the other, and no stack argument
 // read after the 7th.
 //
-// Only this handler sees the flag set. pick_gif keeps the click's Shift bit for the picked-GIF
-// event alone (it decides nothing else on it), so the picker itself and any other listener get the
-// click as it was, and the picker does what a plain click does, closing included.
+// The flag has a third use. The handler's common code takes the picker state at self+0xa38
+// (setting it to none) before it reads `insert`; when that state holds a callback, the handler
+// calls it with (url, insert, window, cx) and returns without sending or inserting. With the
+// plugin on, that callback gets insert = 1 too, as it would for a Shift+click. The patcher
+// accepts exactly that one forward and refuses any other use of the flag before its test.
+//
+// pick_gif itself decides nothing on Shift: it only copies the bit into the picked-GIF event. So
+// whether the picker closes doesn't depend on the flag. Taking the state at self+0xa38 is
+// probably the close, but that isn't checked live yet.
 #include <windows.h>
 #include <cstdint>
 #include "MinHook.h"
@@ -37,7 +43,7 @@ u64 __fastcall pick_hook(u64 self, u64 url, u64 a3, u64 a4, u64 insert, u64 wind
     if (cinder_plugin_enabled("GifPaste", false) && !(insert & 0xFF)) {
         insert = (insert & ~(u64)0xFF) | 1;
         static bool logged = false;   // the UI thread only
-        if (!logged) { logged = true; vp_log("GifPaste: GIF link put in the message box"); }
+        if (!logged) { logged = true; vp_log("GifPaste: a GIF pick takes the insert path"); }
     }
     return g_orig(self, url, a3, a4, insert, window, cx);
 }
