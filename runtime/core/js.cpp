@@ -37,6 +37,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <cstdlib>
 #include <thread>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -1105,6 +1106,7 @@ void js_thread() {
 } // namespace
 
 // ---- public ------------------------------------------------------------------------------------------
+
 // From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
@@ -1433,6 +1435,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
+// Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
+// through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle).
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!g_icpt_any || !g_ctx) return {};
     std::string type = "send:" + std::to_string(op);
@@ -1450,6 +1454,37 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
 }
 
+// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms: the JS thread
+// holds it for a whole batch of jobs (up to its 5 s budget), and the gateway must not stall behind
+// it. False: JS is busy and the frame goes to Phoenix unchanged. CINDER_DIAG reports the waits.
+static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
+static bool gateway_lock(uint32_t wait_ms) {
+    if (g_mu.try_lock()) return true;
+    auto t0 = std::chrono::steady_clock::now(), until = t0 + std::chrono::milliseconds(wait_ms);
+    bool got = false;
+    while (!got && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        got = g_mu.try_lock();
+    }
+    uint32_t us = (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    g_gw_waits.fetch_add(1, std::memory_order_relaxed);
+    for (uint32_t m = g_gw_wait_max_us.load(std::memory_order_relaxed); us > m && !g_gw_wait_max_us.compare_exchange_weak(m, us);) {}
+    if (!got) {
+        uint32_t n = g_gw_skipped.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
+            vp_log("js: plugins busy for %u ms, a gateway event went to Phoenix without their rewrite (%u so far)", wait_ms, n);
+    }
+    return got;
+}
+
+// CINDER_DIAG (core/gateway_events.cpp): gateway rewrites that had to wait for the JS lock, the
+// longest wait, and how many gave up waiting; the first two reset after each report.
+void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, unsigned* skipped) {
+    *waits = g_gw_waits.exchange(0, std::memory_order_relaxed);
+    *max_ms = g_gw_wait_max_us.exchange(0, std::memory_order_relaxed) / 1000.0;
+    *skipped = g_gw_skipped.load(std::memory_order_relaxed);
+}
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_icpt_any || !g_ctx) return {};
     {
@@ -1458,9 +1493,14 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
     }
+    // READY comes once per connection and carries what fakeNitro, Experiments and
+    // ShowHiddenChannels change for the whole session: it may wait as long as it may run.
+    bool ready = type == "READY";
+    if (!gateway_lock(ready ? 2000 : 5)) return {};
+    std::lock_guard<std::recursive_mutex> lk(g_mu, std::adopt_lock);
     std::string text((const char*)frame, len), res;
     {
-        JsScope js(type == "READY" ? 2000 : 100);   // runs on Phoenix's gateway task: keep it short
+        JsScope js(ready ? 2000 : 100);   // runs on Phoenix's gateway task: keep it short
         res = call_cinder("intercept", {type, text});
     }
     if (res != "DROP") return res;
