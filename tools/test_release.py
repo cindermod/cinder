@@ -240,6 +240,8 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             return self._json(201, {"id": 1, "draft": s["release"]["draft"], "html_url": "https://github.example/o/r/releases/1",
                                     "upload_url": f"{base}/uploads/repos/o/r/releases/1/assets{{?name,label}}"})
         m = re.fullmatch(r"/uploads/repos/o/r/releases/1/assets\?name=([^&]+)", self.path)
+        if m and m[1] == s.get("fail_upload"):
+            return self._json(500, {"message": "Server Error"})
         if m:
             i = len(s["assets"])
             s["assets"].append((m[1], data))
@@ -293,6 +295,12 @@ def test_draft_against_fake_github(tmp_path):
     with fake_github(head=plan["head"], corrupt="vpcore-windows-x86_64.dll") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert len(bad) == 1 and bad[0].startswith("vpcore-windows-x86_64.dll: downloaded back"), bad
+
+    # an upload that fails does not stop the others; the draft exists, so every file is accounted for
+    with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
+        rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
+        assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
+        assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
 
 
 def test_draft_refuses(tmp_path):
