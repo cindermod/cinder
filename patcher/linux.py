@@ -50,6 +50,9 @@ sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 from buildinfo import sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
+# The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
+# long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
+SCAN_TIMEOUT = 120
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
@@ -382,26 +385,37 @@ def run_scanner(scanner, phoenix, exe_sha, report):
     ({"version": "linux-<sha12>", "symbols", "fields"}); errors are [name, why] in scan order, the
     fields' as "fields". Progress lines go to report as they come; the scanner's own log line goes to
     stderr (the launcher's log)."""
-    import tempfile
+    import tempfile, threading
     with tempfile.TemporaryDirectory(prefix="cinder-scan-") as tmp:
         out, errs = os.path.join(tmp, "map.json"), os.path.join(tmp, "errors.json")
         names, started = [], False
         p = subprocess.Popen([scanner, "scan", phoenix, "--out", out, "--errors", errs, "--progress",
                               "--sha256", exe_sha], stdout=subprocess.PIPE, text=True)
-        for line in p.stdout:
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            if "names" in ev:
-                names = ev["names"]
-                report.start(names)
-                started = True
-            elif "look" in ev and started:
-                report.look(*ev["look"])
-            elif "hit" in ev and started:
-                report.hit(ev["hit"][0], int(ev["hit"][1]))
-        rc = p.wait()
+        # A watchdog, not p.wait(timeout): reading the progress lines blocks until the scanner ends.
+        hung = threading.Event()
+        watchdog = threading.Timer(SCAN_TIMEOUT, lambda: (hung.set(), p.kill()))
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            for line in p.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if "names" in ev:
+                    names = ev["names"]
+                    report.start(names)
+                    started = True
+                elif "look" in ev and started:
+                    report.look(*ev["look"])
+                elif "hit" in ev and started:
+                    report.hit(ev["hit"][0], int(ev["hit"][1]))
+            rc = p.wait()
+        finally:
+            watchdog.cancel()
+        if hung.is_set() and rc != 0:   # (not a scan that ended as the watchdog fired)
+            sys.exit(f"cinder: the scan took over {SCAN_TIMEOUT} s and was stopped ({SCANNER} hung); "
+                     "Discord starts without Cinder")
         if rc != 0 or not os.path.isfile(out):
             sys.exit(f"cinder: the scan failed ({SCANNER} exited with {rc}); Discord starts without Cinder")
         with open(out) as f:
