@@ -102,6 +102,15 @@ int main(int argc, char** argv) {
     CHECK(!cinder_settings_flush());
     CHECK(!cinder_setting_set_string("Test", "name", "lost2"));
     CHECK(cinder_setting("Test", "name") == "lost2");
+    // ... and written once the folder is back, by the writer's retry alone (no other set or flush)
+    fs::create_directories(dir);
+    bool retried = false;
+    for (int i = 0; i < 40 && !retried; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        retried = fs::exists(path) && file_json(path)["plugins"]["Test"]["name"] == "lost2";
+    }
+    CHECK(retried);
+    CHECK(cinder_settings_flush());
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

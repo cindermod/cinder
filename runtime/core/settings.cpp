@@ -25,7 +25,7 @@ unsigned g_generation = 0;
 std::condition_variable* g_cv = new std::condition_variable;   // never freed: the writer outlives statics
 bool g_dirty = false;          // the cache has changes the file does not
 bool g_writing = false;        // a write is running (outside g_mu)
-bool g_write_failed = false;   // the last write failed
+bool g_write_failed = false;   // the last write failed (its changes stay dirty: tried again)
 bool g_writer = false;         // the writer thread is running
 
 // Atomic replace: readers see either the old or the new file, never a half-written one.
@@ -68,6 +68,7 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     g_writing = false;
     g_write_failed = !ok;
     if (ok) g_mtime = mtime;   // our own write is already in the cache; don't re-read it
+    else g_dirty = true;       // still not on disk: the writer tries again
     g_cv->notify_all();
 }
 
@@ -76,6 +77,9 @@ void writer() {
     for (;;) {
         g_cv->wait(lk, [] { return g_dirty && !g_writing; });
         write_pending(lk);
+        // A failed write (disk full, folder gone for a while) is tried again about once a second;
+        // a new change tries at once.
+        if (g_write_failed) g_cv->wait_for(lk, std::chrono::seconds(1));
     }
 }
 
