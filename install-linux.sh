@@ -12,9 +12,9 @@ say() { printf 'cinder: %s\n' "$*" >&2; }
 
 # Package names per package manager for: compiler, node, npm, python, cargo (the scanner), git: the
 # names of patcher/linux.py PKGS (patcher/tests/test_pkg_hints.py compares them; this script runs before
-# any Python).
+# any Python). No cargo on apt: Debian and Ubuntu LTS ship a Rust older than the scanner needs (rustup).
 pkgs_for() {
-    if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 cargo git"
+    if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 git"
     elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed gcc nodejs npm python rust git"
     elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install gcc-c++ nodejs npm python3 cargo git"
     elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install gcc-c++ nodejs npm python3 cargo git"
@@ -38,6 +38,9 @@ if [ -n "$missing" ]; then
     say "missing:$missing"
     hint=$(pkgs_for)
     [ -n "$hint" ] && say "install them with: $hint" || say "install them with your distribution's package manager"
+    case "$missing $hint" in
+        *cargo*"apt install"*) say "and Rust 1.85 or newer (apt's is older): https://rustup.rs" ;;
+    esac
     exit 1
 fi
 if command -v node >/dev/null 2>&1; then
