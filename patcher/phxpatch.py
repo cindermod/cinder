@@ -1289,6 +1289,53 @@ def sym_rest_request(img):
     return _one(hits, "rest_request")
 
 
+def sym_loading_tip_text(img):
+    """loading_tip_text(out, idx) -> out: the connecting screen's tip ("Did you know" ...) for tip
+    number idx. The one function referencing LOADING_LINE_1 (its jump table holds every
+    LOADING_LINE_* / LOADING_TIP_* case), called only from the connecting screen's render (the one
+    function referencing LOADING_DID_YOU_KNOW). Checked here, since core/loading_quotes.cpp writes
+    its result itself: the index is bounds-checked in rdx first (cmp rdx, imm8), and every case
+    stores the text as `out = {u64 tag, SmolStr text}` (tag 0 = plain text) through the register
+    that kept rcx."""
+    tip = _one(_string_funcs(img, "LOADING_LINE_1"), "loading_tip_text")
+    render = _one(_string_funcs(img, "LOADING_DID_YOU_KNOW"), "loading_tip_text: connecting screen")
+    if _callers(img, tip) != {render}:
+        raise PatchError("loading_tip_text: not called only from the connecting screen")
+    beg, end = img.func_of(tip)
+    if beg != tip:
+        raise PatchError("loading_tip_text: string is not in a function start")
+    out = cmp = None
+    for i in img.disasm(beg, beg + 0x40):
+        if i.mnemonic == "mov" and i.op_str.endswith(", rcx") and out is None:
+            out = i.op_str.split(",")[0]
+        if i.mnemonic == "cmp" and i.op_str.startswith("rdx, "):
+            cmp = int(i.op_str.split(", ")[1], 0)
+            break
+    if out is None or cmp is None or not 8 <= cmp < 0x100:
+        raise PatchError("loading_tip_text: no `mov reg, rcx` / `cmp rdx, imm8` at its start")
+    ins = img.disasm(beg, end)
+    stores = 0
+    for k, i in enumerate(ins):
+        if i.mnemonic == "movups" and i.op_str == f"xmmword ptr [{out} + 8], xmm0":
+            nxt = ins[k + 1] if k + 1 < len(ins) else None
+            # tag 0: `mov qword ptr [out], 0` (2.0.101989) or `and qword ptr [out], 0` (2.0.101321)
+            if nxt is None or nxt.mnemonic not in ("mov", "and") or nxt.op_str != f"qword ptr [{out}], 0":
+                continue
+            # The text is a whole 24-byte SmolStr, copied from a call's result: `call f` (Phoenix's
+            # intl formatter; the function never calls SmolStr::new itself), then
+            # `mov rax, [buf + 0x10]; mov [out + 0x18], rax; movups xmm0, [buf]` before the store.
+            # core/loading_quotes.cpp writes the same 24 bytes, from SmolStr::new.
+            before = ins[max(0, k - 6):k]
+            ok_hi = any(j.mnemonic == "mov" and j.op_str == f"qword ptr [{out} + 0x18], rax" for j in before)
+            ok_lo = k > 0 and ins[k - 1].mnemonic == "movups" and ins[k - 1].op_str.startswith("xmm0, xmmword ptr [")
+            ok_call = any(j.mnemonic == "call" for j in before)
+            if ok_hi and ok_lo and ok_call:
+                stores += 1
+    if stores < 2:
+        raise PatchError(f"loading_tip_text: {stores} `out = {{0, SmolStr}}` stores, expected the shared ones")
+    return tip
+
+
 def sym_rest_encode_body(img):
     """encode_body(out, Option<&Value>, &RequestOpts): the function with both "invalid Content-Type" refs."""
     return _one((f for f, _ in funcs_referencing(img, "invalid Content-Type")), "encode_body")
@@ -1636,6 +1683,7 @@ SYMBOLS = [
     ("ws_buffer_frame_b", lambda img: _ws_buffer_frames(img)[1], "discord.exe"),
     ("bytes_static_clone", sym_bytes_static_clone, "discord.exe"),
     ("rest_request", sym_rest_request, "discord.exe"),
+    ("loading_tip_text", sym_loading_tip_text, "discord.exe"),
     ("rest_encode_body", sym_rest_encode_body, "discord.exe"),
     ("rest_future_poll", lambda img: _rest_future(img)["poll"], "discord.exe"),
     ("rest_future_drop", lambda img: _rest_future(img)["drop"], "discord.exe"),
