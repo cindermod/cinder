@@ -26,8 +26,8 @@ from tools/version.py.
 
 Standard library only.
 """
-import argparse, datetime, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
-import urllib.error, urllib.parse, urllib.request, zipfile, plistlib
+import argparse, datetime, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import tempfile, urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -98,29 +98,98 @@ def gather(dist, extra, names):
 
 # ---- checks on what is inside the assets ----------------------------------------------------
 
+def pe_rcdata(path, res_id):
+    """The bytes of RT_RCDATA resource res_id (its first language) in a PE file; b"" when it has none.
+    installer/build.py puts version.txt there as RCDATA 2."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] != b"MZ":
+        return b""
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        return b""
+    nsec, = struct.unpack_from("<H", data, pe + 6)
+    opt_size, = struct.unpack_from("<H", data, pe + 20)
+    opt = pe + 24
+    magic, = struct.unpack_from("<H", data, opt)
+    rsrc_rva, _ = struct.unpack_from("<II", data, opt + (96 if magic == 0x10B else 112) + 2 * 8)
+    if not rsrc_rva:
+        return b""
+    sections = [struct.unpack_from("<IIII", data, opt + opt_size + 40 * i + 8) for i in range(nsec)]
+
+    def offset(rva):
+        for vsize, va, rawsize, rawptr in sections:
+            if va <= rva < va + max(vsize, rawsize):
+                return rva - va + rawptr
+        raise ValueError(f"RVA {rva:#x} is in no section")
+
+    base = offset(rsrc_rva)
+
+    def entries(d):
+        named, ids = struct.unpack_from("<HH", data, d + 12)
+        return [struct.unpack_from("<II", data, d + 16 + 8 * i) for i in range(named + ids)]
+
+    def subdir(d, want):
+        for name, target in entries(d):
+            if name == want and target & 0x80000000:
+                return base + (target & 0x7FFFFFFF)
+        return None
+
+    d = subdir(base, 10)   # RT_RCDATA
+    d = d and subdir(d, res_id)
+    langs = entries(d) if d else []
+    if not langs or langs[0][1] & 0x80000000:
+        return b""
+    rva, size = struct.unpack_from("<II", data, base + langs[0][1])
+    o = offset(rva)
+    return data[o:o + size]
+
+
 def embedded_version(path, name):
-    """The Cinder version an asset says it is, where it says so (None when it does not)."""
+    """The version an asset says it was built as (X.Y.Z+hash), "" when it should say but does not,
+    None for assets that carry no version (vpcore, SHA256SUMS)."""
     try:
+        if name.startswith("cinder-windows-"):
+            with zipfile.ZipFile(path) as z:
+                return z.read("VERSION").decode().strip() if "VERSION" in z.namelist() else ""
+        if name.startswith("CinderInstaller-windows-"):
+            return pe_rcdata(path, 2).decode("utf-8", "replace").strip()
         if name.startswith("cinder-linux-"):
             with tarfile.open(path, "r:gz") as t:
-                m = t.getmember("VERSION")
-                return t.extractfile(m).read().decode().strip()
+                names = t.getnames()
+                return t.extractfile("VERSION").read().decode().strip() if "VERSION" in names else ""
         if name.startswith("CinderInstaller-macos-"):
             with zipfile.ZipFile(path) as z:
                 plists = sorted((n for n in z.namelist() if n.endswith(".app/Contents/Info.plist")), key=len)
-                if plists:
-                    return str(plistlib.loads(z.read(plists[0])).get("CFBundleShortVersionString", "")) or None
-    except (KeyError, OSError, tarfile.TarError, zipfile.BadZipFile, plistlib.InvalidFileException) as e:
+                if not plists:
+                    return ""
+                return str(plistlib.loads(z.read(plists[0])).get("CFBundleShortVersionString", ""))
+    except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile, plistlib.InvalidFileException) as e:
         return f"unreadable ({e.__class__.__name__})"
     return None
 
 
-def version_warnings(found, version):
+def version_warnings(found, version, head):
+    """What is wrong with the versions the assets say they are: each must be version+<a prefix of
+    head>, built from a clean tree."""
     out = []
     for name, path in sorted(found.items()):
         v = embedded_version(path, name)
-        if v is not None and v.split("+")[0] != version:
+        if v is None:
+            continue
+        if not v:
+            out.append(f"{name} does not say which Cinder build it is (build it again; make_manifest.py --collect "
+                       "of this checkout records it)")
+            continue
+        number, _, commit = v.partition("+")
+        if number != version:
             out.append(f"{name} says it is Cinder {v}, the release is {version}")
+        elif commit.endswith("-dirty"):
+            out.append(f"{name} was built from uncommitted changes ({v})")
+        elif not commit:
+            out.append(f"{name} says {v} without the commit it was built from")
+        elif not head or not head.startswith(commit):
+            out.append(f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}")
     return out
 
 
@@ -202,9 +271,19 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
 def build(args):
     names = asset_names()
     if args.version:
-        version, build_id = args.version, args.build or args.version
+        version, source = args.version, "--version"
+    elif os.environ.get("CINDER_VERSION", "").strip():
+        version, source = cinder_version.version(), "CINDER_VERSION"
     else:
-        version = cinder_version.version()   # one history walk (tens of seconds on Windows)
+        try:
+            version, source = cinder_version.compute(), "git"   # one history walk (tens of seconds on Windows)
+        except (OSError, subprocess.CalledProcessError):
+            version, source = "0.0.0", "none"
+    if args.build:
+        build_id = args.build
+    elif args.version:
+        build_id = args.version
+    else:
         h = cinder_version.build_hash()
         build_id = f"{version}+{h}" if h else version
     tag = f"v{version}"
@@ -247,8 +326,8 @@ def build(args):
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version), "out": out, "dl": dl, "notes": notes,
-        "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"),
+        "warnings": version_warnings(found, version, head), "out": out, "dl": dl, "notes": notes,
+        "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
 
 
@@ -296,8 +375,8 @@ def print_plan(plan, args, out=sys.stdout):
         p(f"--draft: creating a DRAFT release {plan['tag']} on {args.repo}")
     else:
         p("Dry run: nothing was sent anywhere. With --draft this would:")
-        p(f"  1. check: clean tree, commit {(plan['head'] or '?')[:12]} pushed to {args.repo}, no release {plan['tag']} yet,")
-        p("     every asset present, versions inside the assets match")
+        p(f"  1. check: clean tree, version from the commit titles, commit {(plan['head'] or '?')[:12]} on {args.repo}'s")
+        p(f"     default branch, no tag or release {plan['tag']} yet, every asset present and built from this commit")
         p(f"  2. create a DRAFT release {plan['tag']} (target {(plan['head'] or '?')[:12]}, the notes above)")
         p(f"  3. upload {len(plan['assets'])} assets, then download each one back and check its size and sha256")
         p("  Publishing the draft (which creates the tag) is done by hand on GitHub.")
@@ -309,16 +388,29 @@ class GitHubError(Exception):
     pass
 
 
+NET_ERRORS = (OSError, http.client.HTTPException, ValueError)   # URLError and timeouts are OSErrors
+
+
 class GitHub:
-    """A small REST client. The token goes only into the Authorization header, which is not
-    passed on to redirects (asset downloads redirect to a signed storage URL)."""
+    """A small REST client. The token goes only into the Authorization header, only to the API
+    host (and uploads.github.com for the real API), and is not passed on to redirects (asset
+    downloads redirect to a signed storage URL)."""
 
     def __init__(self, repo, token, api=None):
         self.repo, self._token, self.api = repo, token, (api or API).rstrip("/")
 
+    def token_ok_for(self, url):
+        if url.startswith(self.api + "/"):
+            return True
+        return self.api == API and url.startswith("https://uploads.github.com/")
+
     def request(self, method, url, body=None, headers=None, accept="application/vnd.github+json", raw=False):
         if not url.startswith("http"):
             url = self.api + url
+        where = f"{method} {urllib.parse.urlsplit(url).path}"
+        if not self.token_ok_for(url):
+            parts = urllib.parse.urlsplit(url)
+            raise GitHubError(f"{where}: not sending the token to {parts.scheme}://{parts.netloc}")
         data, hdrs = None, {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cinder-release"}
         if isinstance(body, (dict, list)):
             data = json.dumps(body).encode()
@@ -333,54 +425,148 @@ class GitHub:
         except urllib.error.HTTPError as e:
             try:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
-            except (ValueError, OSError):
+            except NET_ERRORS + (AttributeError,):
                 msg = ""
-            raise GitHubError(f"{method} {urllib.parse.urlsplit(url).path}: HTTP {e.code} {msg}".strip()) from None
+            raise GitHubError(f"{where}: HTTP {e.code} {msg}".strip()) from None
         except urllib.error.URLError as e:
-            raise GitHubError(f"{method} {urllib.parse.urlsplit(url).path}: {e.reason}") from None
+            raise GitHubError(f"{where}: {e.reason}") from None
+        except NET_ERRORS as e:
+            raise GitHubError(f"{where}: {e.__class__.__name__}: {e}") from None
         if raw:
             return resp
-        with resp:
-            text = resp.read().decode()
-        return json.loads(text) if text else None
+        try:
+            with resp:
+                text = resp.read().decode()
+            return json.loads(text) if text else None
+        except NET_ERRORS as e:
+            raise GitHubError(f"{where}: reading the answer: {e.__class__.__name__}: {e}") from None
 
     def status(self, url):
+        """The HTTP status of a GET (200 when it worked)."""
         try:
             self.request("GET", url)
             return 200
         except GitHubError as e:
-            m = re.search(r"HTTP (\d+)", str(e))
+            m = re.search(r": HTTP (\d+)", str(e))
             if m:
                 return int(m.group(1))
             raise
 
 
-def draft_problems(plan, args, gh):
-    """Reasons not to make the draft (empty: go ahead)."""
+def _run_git(*args):
+    """(returncode, stdout) of a git command in REPO; (None, error) when git cannot run."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+        return r.returncode, r.stdout
+    except OSError as e:
+        return None, str(e)
+
+
+def tree_changes(exclude=()):
+    """Paths git status reports as changed or untracked, skipping the given folders when they are
+    inside the repo (--out, --dl-out). None when git status cannot run."""
+    rc, out = _run_git("status", "--porcelain")
+    if rc != 0:
+        return None
+    skip = []
+    for e in exclude:
+        if not e:
+            continue
+        try:
+            rel = os.path.relpath(os.path.abspath(e), REPO)
+        except ValueError:   # another drive
+            continue
+        if rel != os.curdir and not rel.startswith(os.pardir) and not os.path.isabs(rel):
+            skip.append(rel.replace(os.sep, "/").rstrip("/") + "/")
+    changed = []
+    for line in out.splitlines():
+        path = line[3:].split(" -> ")[-1].strip().strip('"')
+        if not any((path.rstrip("/") + "/").startswith(s) for s in skip):
+            changed.append(path)
+    return changed
+
+
+def override_problems(args):
+    """Version overrides are for dry runs: a draft's version and tag come from the commit."""
     problems = []
-    if plan["dirty"] or _tracked_changes():
-        problems.append("the tree has uncommitted changes (the version and tag would not match a commit)")
+    if args.version or args.build:
+        problems.append("--version / --build are for dry runs; a draft takes its version from the commit titles")
+    for k in ("CINDER_VERSION", "CINDER_BUILD_HASH"):
+        if os.environ.get(k, "").strip():
+            problems.append(f"{k} is set; unset it, a draft takes its version from the commit titles")
+    return problems
+
+
+def local_problems(plan, args):
+    """Reasons not to make the draft that need no network (empty: go ahead)."""
+    problems = override_problems(args)
+    if plan["version_source"] != "git":
+        problems.append(f"the version {plan['version']} comes from {plan['version_source']}, not from "
+                        "tools/version.py's history walk")
+    if plan["version"] == "0.0.0":
+        problems.append("the version is 0.0.0 (tools/version.py could not read the history)")
+    changes = tree_changes([plan["out"], args.dl_out])
+    if changes is None:
+        problems.append("could not run git status, so the tree may not be clean")
+    elif changes or plan["dirty"]:
+        shown = ", ".join(changes[:5]) + (f" and {len(changes) - 5} more" if len(changes) > 5 else "")
+        problems.append(f"the tree has uncommitted changes ({shown or 'build id says -dirty'}); "
+                        "the version and tag would not match a commit")
+    rc, _ = _run_git("rev-parse", "-q", "--verify", f"refs/tags/{plan['tag']}")
+    if rc is None or rc > 1:
+        problems.append(f"could not check for a local tag {plan['tag']}")
+    elif rc == 0:
+        problems.append(f"the tag {plan['tag']} already exists here")
     if plan["missing"] and not args.allow_missing:
         problems.append(f"missing assets: {', '.join(plan['missing'])} (or --allow-missing)")
     problems += plan["warnings"]
     if not plan["head"]:
         problems.append("no git commit to tag")
-        return problems
-    if gh.status(f"/repos/{args.repo}/commits/{plan['head']}") != 200:
-        problems.append(f"commit {plan['head'][:12]} is not on GitHub yet: push it first")
-    for rel in gh.request("GET", f"/repos/{args.repo}/releases?per_page=100") or []:
-        if rel.get("tag_name") == plan["tag"]:
-            kind = "a draft" if rel.get("draft") else "a release"
-            problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
     return problems
 
 
-def _tracked_changes():
-    try:
-        return subprocess.run(["git", "-C", REPO, "diff", "--quiet", "HEAD"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode != 0
-    except OSError:
-        return False
+def default_branch(gh, args):
+    """The repo's default branch, after fetching it and the tags from origin (so the notes start at
+    the newest tag and the branch check sees what GitHub has). Raises GitHubError."""
+    info = gh.request("GET", f"/repos/{args.repo}")
+    branch = (info or {}).get("default_branch") or "main"
+    rc, url = _run_git("remote", "get-url", "origin")
+    if rc != 0 or args.repo.lower() not in url.strip().lower().replace(":", "/"):
+        raise GitHubError(f"the git remote 'origin' is not {args.repo} ({url.strip() or 'none'})")
+    rc, _ = _run_git("fetch", "-q", "--tags", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    if rc != 0:
+        raise GitHubError(f"git fetch --tags origin {branch} failed")
+    return branch
+
+
+def remote_problems(plan, args, gh, branch):
+    """Reasons not to make the draft that GitHub (and origin/<branch>) tell. Raises GitHubError."""
+    problems = []
+    if not plan["head"]:
+        return problems
+    if gh.status(f"/repos/{args.repo}/commits/{plan['head']}") != 200:
+        problems.append(f"commit {plan['head'][:12]} is not on GitHub yet: push it first")
+    rc, _ = _run_git("merge-base", "--is-ancestor", plan["head"], f"refs/remotes/origin/{branch}")
+    if rc == 1:
+        problems.append(f"commit {plan['head'][:12]} is not on {branch}: release from {branch}")
+    elif rc != 0:
+        problems.append(f"could not check that commit {plan['head'][:12]} is on origin/{branch}")
+    code = gh.status(f"/repos/{args.repo}/git/ref/tags/{urllib.parse.quote(plan['tag'])}")
+    if code == 200:
+        problems.append(f"{args.repo} already has a tag {plan['tag']}")
+    elif code != 404:
+        problems.append(f"could not check {args.repo} for a tag {plan['tag']} (HTTP {code})")
+    page = 1
+    while True:
+        rels = gh.request("GET", f"/repos/{args.repo}/releases?per_page=100&page={page}") or []
+        for rel in rels:
+            if rel.get("tag_name") == plan["tag"]:
+                kind = "a draft" if rel.get("draft") else "a release"
+                problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
+        if len(rels) < 100:
+            break
+        page += 1
+    return problems
 
 
 def upload_and_verify(gh, release, row, out=sys.stdout):
@@ -396,10 +582,13 @@ def upload_and_verify(gh, release, row, out=sys.stdout):
     if digest and digest != f"sha256:{row['sha256']}":
         return f"GitHub's digest is {digest}, the file's sha256 is {row['sha256']}"
     h, n = hashlib.sha256(), 0
-    with gh.request("GET", asset["url"], accept="application/octet-stream", raw=True) as resp:
-        for chunk in iter(lambda: resp.read(1 << 20), b""):
-            h.update(chunk)
-            n += len(chunk)
+    try:
+        with gh.request("GET", asset["url"], accept="application/octet-stream", raw=True) as resp:
+            for chunk in iter(lambda: resp.read(1 << 20), b""):
+                h.update(chunk)
+                n += len(chunk)
+    except NET_ERRORS as e:
+        raise GitHubError(f"downloading it back: {e.__class__.__name__}: {e}") from None
     if n != row["size"] or h.hexdigest() != row["sha256"]:
         return f"downloaded back {n} bytes with sha256 {h.hexdigest()}, expected {row['size']} / {row['sha256']}"
     print(f"  {row['name']:<38} uploaded, {n} bytes, sha256 matches", file=out)
@@ -408,7 +597,7 @@ def upload_and_verify(gh, release, row, out=sys.stdout):
 
 def make_draft(plan, args, gh, out=sys.stdout):
     """Creates the draft release and uploads every asset. Returns (release, [problems])."""
-    release = gh.request("POST", f"/repos/{args.repo}/releases", body={
+    release = gh.request("POST", f"/repos/{args.repo}/releases", body={  # nothing exists on GitHub before this
         "tag_name": plan["tag"], "target_commitish": plan["head"], "name": f"Cinder {plan['version']}",
         "body": plan["notes"], "draft": True, "prerelease": False})
     if not release.get("draft"):
@@ -418,8 +607,8 @@ def make_draft(plan, args, gh, out=sys.stdout):
     for row in plan["assets"]:
         try:
             why = upload_and_verify(gh, release, row, out)
-        except GitHubError as e:   # keep going: the draft exists now, so say what it holds
-            why = str(e)
+        except (GitHubError,) + NET_ERRORS as e:   # keep going: the draft exists now, so say what it holds
+            why = str(e) if isinstance(e, GitHubError) else f"{e.__class__.__name__}: {e}"
         if why:
             bad.append(f"{row['name']}: {why}")
             print(f"  {row['name']:<38} FAILED: {why}", file=out)
@@ -451,6 +640,24 @@ def main(argv=None):
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
 
+    gh = branch = None
+    if args.draft:
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+        if not token:
+            print("error: --draft needs a token in GITHUB_TOKEN", file=sys.stderr)
+            return 2
+        early = override_problems(args)
+        if early:
+            print("not making the draft:", file=sys.stderr)
+            for x in early:
+                print(f"  {x}", file=sys.stderr)
+            return 1
+        gh = GitHub(args.repo, token)
+        try:
+            branch = default_branch(gh, args)   # also fetches the tags, before the notes are written
+        except GitHubError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
     try:
         plan = build(args)
     except ValueError as e:   # make_manifest's checks
@@ -462,13 +669,8 @@ def main(argv=None):
     if not args.draft:
         return 0
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if not token:
-        print("error: --draft needs a token in GITHUB_TOKEN", file=sys.stderr)
-        return 2
-    gh = GitHub(args.repo, token)
     try:
-        problems = draft_problems(plan, args, gh)
+        problems = local_problems(plan, args) + remote_problems(plan, args, gh, branch)
         if problems:
             print("not making the draft:", file=sys.stderr)
             for x in problems:
@@ -477,6 +679,9 @@ def main(argv=None):
         release, bad = make_draft(plan, args, gh)
     except GitHubError as e:
         print(f"error: {e}", file=sys.stderr)
+        return 1
+    except NET_ERRORS as e:   # make_draft reports per asset; this is the release creation itself
+        print(f"error: {e.__class__.__name__}: {e}", file=sys.stderr)
         return 1
     if bad:
         print(f"\nThe draft {release.get('html_url')} has assets that do not match; fix or delete it on GitHub "
