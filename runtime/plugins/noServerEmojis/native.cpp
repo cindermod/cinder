@@ -63,30 +63,37 @@ Shown shown_locked() {
 
 struct RVec { size_t cap; uint8_t* ptr; size_t len; };
 
-// SEH-guarded read of the Vec and every row's kind and id (POD only in a SEH_TRY function). False
-// when anything does not look like the rows FavoriteEmojiFirst reads: then nothing is changed.
-bool read_rows(const RVec* v, size_t* len, uint8_t** ptr, u64* kinds, u64* ids, size_t max) {
+// SEH-guarded reads (POD only in a SEH_TRY function). False when anything does not look like the
+// rows FavoriteEmojiFirst reads: then nothing is changed.
+bool read_vec(const RVec* v, size_t* len, uint8_t** ptr) {
     SEH_TRY {
-        *len = v->len;
-        *ptr = v->ptr;
-        if (*len == 0 || *len > max || *len > v->cap || !*ptr) return false;
-        for (size_t i = 0; i < *len; i++) {
-            const uint8_t* e = *ptr + i * kStride;
-            kinds[i] = *(const u64*)e;
-            ids[i] = *(const u64*)(e + 0x08);
+        size_t n = v->len, cap = v->cap;
+        uint8_t* p = v->ptr;
+        if (n == 0 || n > cap || !p || n > (size_t(1) << 20)) return false;
+        *len = n, *ptr = p;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool read_rows(const uint8_t* ptr, size_t len, u64* kinds, u64* ids) {
+    SEH_TRY {
+        for (size_t i = 0; i < len; i++) {
+            const uint8_t* e = ptr + i * kStride;
+            u64 kind = *(const u64*)e;
             size_t name_len = *(const size_t*)(e + 0x20);
-            if (kinds[i] > 1 || name_len > 256) return false;
+            if (kind > 1 || name_len > 256) return false;
+            kinds[i] = kind, ids[i] = *(const u64*)(e + 0x08);
         }
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void filter(RVec* v) {
-    constexpr size_t kMax = 4096;
-    static thread_local std::vector<u64> kinds(kMax), ids(kMax);
     size_t len = 0;
     uint8_t* ptr = nullptr;
-    if (!v || !read_rows(v, &len, &ptr, kinds.data(), ids.data(), kMax)) return;
+    if (!v || !read_vec(v, &len, &ptr)) return;
+    std::vector<u64> kinds(len), ids(len);
+    if (!read_rows(ptr, len, kinds.data(), ids.data())) return;
     std::vector<size_t> keep, hide;
     {
         std::lock_guard<std::mutex> lk(g_mu);

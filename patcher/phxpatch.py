@@ -4354,18 +4354,45 @@ def sym_emoji_search(img):
     (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
     the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
     plugins can be on."""
+    import re
     q = _symbol_any(img, "emoji_query")
     beg, end = img.func_of(q)
     ins = list(img.disasm(beg, end))
     out = next((i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and i.op_str.endswith(", rcx")), None)
     if out is None:
         raise PatchError("emoji_search: emoji_query does not keep rcx (its out Vec)")
+    def rcx_is_out(k):   # the last write to rcx before the call (within 4) is `mov rcx, out`
+        for j in reversed(ins[max(0, k - 4):k]):
+            if j.mnemonic == "call":
+                return False
+            if j.op_str.split(",")[0] in ("rcx", "ecx"):
+                return j.mnemonic == "mov" and j.op_str == f"rcx, {out}"
+        return False
     hits = {int(i.op_str, 16) for k, i in enumerate(ins)
-            if i.mnemonic == "call" and i.op_str.startswith("0x")
-            and any(j.mnemonic == "mov" and j.op_str == f"rcx, {out}" for j in ins[max(0, k - 4):k])}
+            if i.mnemonic == "call" and i.op_str.startswith("0x") and rcx_is_out(k)}
     search = _one(hits, "emoji_search: emoji_query's call with its out Vec")
     if len(_call_sites(img, search)) != 1:
         raise PatchError("emoji_search: called from more than emoji_query")
+    # The hook passes 12 arguments through (4 registers, 8 on the stack up to [rsp + 0x58]) and
+    # reads the Vec after the search returns, so: no stack argument past that, and emoji_query
+    # neither writes its out Vec after the call nor reads the search's return value.
+    at = next(k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == hex(search))
+    args = [int(m.group(1), 16) for i in ins[max(0, at - 24):at]
+            for m in [re.search(r"ptr \[rsp \+ (0x[0-9a-f]+)\], ", i.op_str)] if m and i.mnemonic in ("mov", "and")]
+    if args and max(args) > 0x58:
+        raise PatchError("emoji_search: more stack arguments than the hook passes through")
+    returned = True   # rax / rdx / xmm0 still hold what the search returned
+    for i in ins[at + 1:]:
+        if i.mnemonic == "ret":
+            break
+        dst, _, src = i.op_str.partition(", ")
+        if re.match(rf"\w+ ptr \[{out}\b", dst):
+            raise PatchError("emoji_search: emoji_query writes its out Vec after the search")
+        if i.mnemonic in ("call", "jmp"):
+            returned = False
+        elif returned and (re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", src)
+                           or (i.mnemonic not in ("mov", "lea") and re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", dst))):
+            raise PatchError("emoji_search: emoji_query reads the search's return value")
     return search
 
 
