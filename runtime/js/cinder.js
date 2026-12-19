@@ -886,6 +886,16 @@
     }
     // A menu item's action under its key; a disabled item has none (its click never runs anything).
     const setAction = (key, it) => it.disabled ? actions.delete(key) : actions.set(key, it.action);
+    // An item id as Phoenix keeps it: at most 23 bytes of UTF-8 (inline), cut on a character.
+    function cutId(id) {
+        let out = "", n = 0;
+        for (const ch of id) {
+            const c = ch.codePointAt(0), b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            if (n + b > 23) break;
+            out += ch; n += b;
+        }
+        return out;
+    }
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
@@ -905,9 +915,11 @@
         collect(children, stock, added);
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
         const add = added.map(it => {
-            setAction(`${pluginName}\0${it.id}`, it);
+            // The click comes back with the id Phoenix kept, so the action is kept under that one.
+            const id = cutId(String(it.id));
+            setAction(`${pluginName}\0${id}`, it);
             const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id: String(it.id).slice(0, 23), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
         });
         return JSON.stringify({ hide, add });
     }
