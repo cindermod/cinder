@@ -4400,9 +4400,10 @@ def _typing_dots(img):
     before `test eax, eax; sete al; and al, byte ptr [props]`; the three dots pulse only while it
     answers running (1), and are drawn still otherwise. The driver's own no-animation exit drops
     the id and answers 0 without scheduling a frame; it is taken when the spec's Duration at +0
-    (secs u64, nanos u32 at +8) is zero and the Option<Duration> at +0x10 is None (nanos at +0x18
-    holding the niche 1_000_000_000). Checked here, since the plugin hands the dots' call such a
-    spec (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
+    (secs u64, nanos u32 at +8) is zero, or when the three-state value at +0x10 (a Duration, or one
+    of two states without data niched into its nanos at +0x18 as 1_000_000_000 and 1_000_000_001)
+    is in its first state. Checked here, since the plugin hands the dots' call a copy of its spec
+    with both set (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
     the driver and the return address of the render's call to it."""
     cache = img.__dict__.setdefault("_typing_dots", {})
     if "v" in cache:
