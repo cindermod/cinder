@@ -4,7 +4,7 @@
 use super::util::{hex, rmatch, Miss, Scan, R};
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Gateway {
     pub parse_a: u64,
@@ -56,7 +56,7 @@ pub fn gateway_peek(s: &Scan) -> R<u64> {
     Ok(beg)
 }
 
-pub fn find(s: &Scan) -> R<Rc<Gateway>> {
+pub fn find(s: &Scan) -> R<Arc<Gateway>> {
     s.memo("_linux_gateway", || search(s))
 }
 
