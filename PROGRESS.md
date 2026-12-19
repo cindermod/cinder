@@ -135,7 +135,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoF1 | ✅ | ⭐ | Disables F1 help bind. | Ported |
 | NoMaskedUrlPaste | ❌ |  | Pasting a link while having text selected will not paste as masked URL | Triage: composer paste behaviour |
 | NoMiddleClickPaste | 🚫 |  | Disable Linux middle-click paste - Linux only | Linux DOM only |
-| NoMosaic | ❌ |  | Removes Discord image mosaic | Triage: image layout |
+| NoMosaic | ❌ |  | Removes Discord image mosaic | Looked at on 2.0.101989: no column count to force; the grid is a layout function's rows of tiles (Rust Vecs Phoenix frees), with fixups after it keyed to the item count. 2.0.101321 and 2.0.101652 lay out media with other code (mana_gpui layout_image) |
 | NoOnboardingDelay | ⌛ | ⭐ | Skips the slow and annoying onboarding delay | Needs a server with onboarding to test; delay not located |
 | NoPendingCount | ⌛ |  | Removes the ping count of incoming friend requests, message requests, and nitro offers. | Needs a hook on Phoenix's badge counts |
 | NoProfileThemes | ✅ |  | Completely removes Nitro profile themes from everyone but yourself | Strips others' Nitro themes from profiles; not checked live yet |
