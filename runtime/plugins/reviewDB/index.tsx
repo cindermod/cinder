@@ -12,8 +12,9 @@
  * traded for a ReviewDB token. Vencord shows Discord's authorize modal; Cinder has none, so it asks
  * in the reviews modal or the plugin's settings itself (naming the app and the scope) and nothing is
  * granted without that click. The grant goes through Phoenix's REST client (Cinder never reads the
- * Discord token), and the code only to ReviewDB's own redirect URL. The ReviewDB token is kept in a
- * hidden plugin setting, never logged; Log out clears it. Without a login the plugin is read-only.
+ * Discord token), and the code only to ReviewDB's own redirect URL. The ReviewDB token is kept as
+ * Vencord keeps it: in DataStore ("rdb-auth", per Discord account), which backups and settings
+ * exports never include, read again when the account changes; never logged. Log out clears it. Without a login the plugin is read-only.
  * Confirms are inline (no modal over the modal), so where the reviews modal can't open, neither can
  * writing.
  * Not ported: blocking review authors, the new-review notice and ban notices; the "User Reviews"
@@ -21,6 +22,7 @@
  * Discord's markdown.
  */
 
+import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -82,7 +84,8 @@ const settings = definePluginSettings({
         description: "Hide reviews from blocked users",
         default: true,
     },
-    // The ReviewDB login (Log in / Log out below); never shown or logged.
+    // Where earlier builds kept the login: moved to DataStore at start and emptied (settings.json
+    // goes into backups). Never shown or logged.
     token: {
         type: OptionType.STRING,
         description: "ReviewDB login",
@@ -156,11 +159,39 @@ export function arrange(reviews: Review[]) {
     return [...shown.filter(r => r.type === ReviewType.System), ...shown.filter(r => r.type !== ReviewType.System)];
 }
 
-// ---- the login
-export const loggedIn = () => !!settings.store.token;
+// ---- the login: Vencord's "rdb-auth" DataStore entry, { [discord user id]: { token } }.
+const AUTH_KEY = "rdb-auth";
+let token = "";        // the current Discord account's, in memory only
+let tokenUser = "";    // whose it is
 
-export function logout() {
-    settings.store.token = "";
+async function saveToken(uid: string, value: string) {
+    const all = (await DataStore.get<Record<string, { token: string; }>>(AUTH_KEY)) ?? {};
+    if (value) all[uid] = { token: value };
+    else delete all[uid];
+    await DataStore.set(AUTH_KEY, all);
+}
+
+// The current account's token, at start and whenever the account may have changed
+// (CONNECTION_OPEN); a token an earlier build left in settings.json moves to DataStore first.
+export async function loadToken() {
+    const uid = myId();
+    if (!uid) { token = tokenUser = ""; return; }
+    const legacy = settings.store.token;
+    if (legacy) {
+        await saveToken(uid, legacy);
+        settings.store.token = "";
+    }
+    const all = (await DataStore.get<Record<string, { token: string; }>>(AUTH_KEY)) ?? {};
+    token = all[uid]?.token ?? "";
+    tokenUser = uid;
+}
+
+export const loggedIn = () => !!token && tokenUser === myId();
+
+export async function logout() {
+    const uid = tokenUser || myId();
+    token = "";
+    if (uid) await saveToken(uid, "");
     showToast("Logged out of ReviewDB", Toasts.Type.SUCCESS);
 }
 
@@ -195,7 +226,11 @@ export async function login(): Promise<boolean> {
             showToast(data?.message ?? "An error occured while authorizing", Toasts.Type.FAILURE);
             return false;
         }
-        settings.store.token = data.token;
+        const uid = myId();
+        if (!uid) return false;
+        token = data.token;
+        tokenUser = uid;
+        await saveToken(uid, data.token);
         showToast("Logged in to ReviewDB", Toasts.Type.SUCCESS);
         return true;
     } finally {
@@ -205,7 +240,7 @@ export async function login(): Promise<boolean> {
 
 // ---- writing (Vencord's reviewDbApi): with the token; failures are toasts, null.
 async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}): Promise<T | null> {
-    const headers: Record<string, string> = { Accept: "application/json", Authorization: settings.store.token ?? "" };
+    const headers: Record<string, string> = { Accept: "application/json", Authorization: loggedIn() ? token : "" };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(API_URL + path, {
         method: options.method ?? "GET", headers,
@@ -445,6 +480,9 @@ export default definePlugin({
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     settings,
+
+    start() { loadToken(); },
+    flux: { CONNECTION_OPEN() { loadToken(); } },
 
     contextMenus: {
         "user-context"(children, { user }) {
