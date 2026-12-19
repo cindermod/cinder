@@ -872,8 +872,8 @@ def sym_message_menu_item(img):
 
     2.0.101989 moved the id lookup into a leaf (kind -> &str) and changed the builder: it takes its
     menu entry by reference, (out, &ctx, &entry) with 16-byte entries (kind at +0, flag at +1;
-    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. The runtime's
-    hooks pass (kind, flag) by value, so that builder is refused here (the menu patches stay off)."""
+    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. That builder is
+    refused here (this name means the by-value one) and found as message_menu_entry_item."""
     sites = [r for s in img.strings("add-reactionreactions") for r in img.refs(s)]
     funcs = set()
     for r in sites:
@@ -886,14 +886,88 @@ def sym_message_menu_item(img):
     f = funcs.pop()
     if f is None:
         raise Refused("message_menu_item: the item ids are in a leaf (kind -> id) and the builder takes its "
-                         "16-byte menu entry by reference (2.0.101989), which the runtime does not support yet")
+                         "16-byte menu entry by reference (2.0.101989): see message_menu_entry_item")
     for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
         if x.mnemonic == "jmp":
             break
         if x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]"):
-            raise Refused("message_menu_item: the builder takes its menu entry by reference, which the runtime "
-                             "does not support yet")
+            raise Refused("message_menu_item: the builder takes its menu entry by reference: see "
+                             "message_menu_entry_item")
     return f
+
+
+def sym_message_menu_entry_item(img):
+    """fn(out, &ctx, &entry) -> out: 2.0.101989's message menu item builder. The menu is a list of
+    16-byte entries (kind at +0, flag at +1, a payload at +8 for some kinds), and the builder gets a
+    pointer to one (`movzx eax, byte ptr [r8]` before its jump table) and &ctx (`mov r, [rdx]`). The
+    item ids are in a leaf `id(&entry) -> &str` (`movzx eax, byte ptr [rcx]; lea rdx, [rip + table]`
+    just before the "add-reactionreactions..." blob it uses); the builder is the one function that
+    calls that leaf. Builds that pass (kind, flag) by value have message_menu_item instead."""
+    import re
+    if "_msg_entry_item" in img.__dict__:
+        if isinstance(img._msg_entry_item, PatchError):
+            raise img._msg_entry_item
+        return img._msg_entry_item
+    try:
+        leaves = set()
+        for st in img.strings("add-reactionreactions"):
+            for r in img.refs(st):
+                lo = img.rva_to_off(r - 0x80)
+                chunk = bytes(img.data[lo:lo + 0x80])
+                i = chunk.rfind(b"\x0f\xb6\x01\x48\x8d\x15")
+                if i >= 0:
+                    leaves.add(r - 0x80 + i)
+        if len(leaves) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 kind -> id leaf, found {len(leaves)}")
+        leaf = leaves.pop()
+        funcs = set()
+        for c in _call_sites(img, leaf):
+            try:
+                funcs.add(img.func_of(c)[0])
+            except PatchError:
+                pass
+        if len(funcs) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 function calling the id leaf {leaf:#x}, found {len(funcs)}")
+        f = funcs.pop()
+        ctx = kind = False
+        for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
+            if x.mnemonic == "jmp":
+                break
+            ctx |= x.mnemonic == "mov" and bool(re.match(r"^r\w+, qword ptr \[rdx\]$", x.op_str))
+            kind |= x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]")
+        if not (ctx and kind):
+            raise PatchError("message_menu_entry_item: the builder does not take (&ctx, &entry)")
+    except PatchError as e:
+        img._msg_entry_item = e
+        raise
+    img._msg_entry_item = f
+    return f
+
+
+def _message_menu_collect_entries(img):
+    """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
+    message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20, and the empty case writes
+    Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    import re
+    item = sym_message_menu_entry_item(img)
+    out = set()
+    for c in _call_sites(img, item):
+        try:
+            b, e = img.func_of(c)
+        except PatchError:
+            continue
+        if e - b > 0x200:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
+        if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
+                and has("lea", r"^r\w+, \[rdx \+ 0x20\]$") and has("add", r"^r\w+, 0x10$")
+                and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
+            out.add(b)
+    if len(out) != 1:
+        raise PatchError(f"message_menu_collect: expected 1 Vec::from_iter over message_menu_entry_item, found {len(out)}")
+    return out.pop()
 
 
 def _message_menu_loops(img):
@@ -935,6 +1009,15 @@ def sym_message_menu_next(img):
 
 
 def sym_message_menu_collect(img):
+    """See _message_menu_collect_pairs; on 2.0.101989 (the builder takes its entry by reference)
+    _message_menu_collect_entries."""
+    try:
+        return _message_menu_collect_pairs(img)
+    except Refused:
+        return _message_menu_collect_entries(img)
+
+
+def _message_menu_collect_pairs(img):
     """fn(out: *mut Vec<Item>, iter) -> out: collects one menu group (2.0.101652). Checked here, so
     the runtime can rely on it: the pairs are at [iter + 8] up to [iter + 0x18], &ctx is iter + 0x20,
     the empty case writes Vec { 0, dangling 8, 0 }, and message_menu_item takes a pointer to the ctx
@@ -1543,6 +1626,7 @@ SYMBOLS = [
     ("gateway_poll", sym_gateway_poll, "discord.exe"),
     ("gateway_ws_next", sym_gateway_ws_next, "discord.exe"),
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
+    ("message_menu_entry_item", sym_message_menu_entry_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
     ("ui_switch_inner_label", sym_ui_switch_inner_label, "discord.exe"),
@@ -4183,6 +4267,7 @@ def _listener_fields(img):
     d = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
     pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
     vecs = collections.Counter()
+    moves = collections.defaultdict(set)
     for m in pat.finditer(d):
         a, b2 = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
         if a != b2 + 0x10 or not 0x100 <= b2 <= 0x400:
@@ -4197,14 +4282,54 @@ def _listener_fields(img):
                 fe = img.func_of(q[3] - img.base) if q[2] in (1, 2, 4, 8, 16) else None
             except (PatchError, struct.error, ValueError):
                 fe = None
-            if fe and any("byte ptr [rdx + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
-                vecs[b2] += 1
+            if fe:
+                head = img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]
+                if any("byte ptr [rdx + 0x10]" in y.op_str for y in head):
+                    vecs[b2] += 1
+                elif all(any(y.mnemonic == "movss" and y.op_str.endswith(f"dword ptr {m_}") for y in head)
+                         for m_ in ("[rdx]", "[rdx + 4]")) and H in _calls_in(img, *fe):
+                    moves[b2].add(fe[0])
             break
     offs = sorted(o for o, k in vecs.items() if k >= 5)
     if len(offs) != 2 or offs[1] - offs[0] != 0x18:
         raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
     cache["v"] = {"listeners_mouse_down": offs[0], "app_propagate": prop}
+    # The mouse-move Vec, as on macOS (docs/mac-ui-abi.md): the hovered-listener closures that read
+    # the event's position and no button are pushed to two Vecs 0x18 apart, move the lower one;
+    # gpui keeps it at mouse-up + 0x30 (down, up, pressure, move). 0x1e0 on 2.0.101652 and
+    # 2.0.101989 (a closure there is pushed to both 0x1e0 and 0x1f8).
+    pairs = [v for v in moves if moves[v] & moves.get(v + 0x18, set())]
+    if len(pairs) == 1 and pairs[0] == offs[0] + 0x48:
+        cache["move"] = pairs[0]
+    else:
+        cache["move"] = PatchError(f"listener fields: mouse-move Vec {[hex(v) for v in sorted(pairs)]}, down {offs[0]:#x}")
     return cache["v"]
+
+
+def _listener_mouse_move(img):
+    _listener_fields(img)
+    v = img._listener_fields["move"]
+    if isinstance(v, PatchError):
+        raise v
+    return v
+
+
+def _window_modifiers(img):
+    """Window's modifier block (u32: Shift in its third byte), as gpui's Shift checks read it: the
+    offset of `bt dword ptr [r + M], 0x10` (Shift), the same in every such check. 0x413e on
+    2.0.101321 and 2.0.101652 (ui/click_actions.cpp reads Shift at M + 2), 0x43c8 on 2.0.101989."""
+    import re, collections
+    c = collections.Counter()
+    for m in re.finditer(rb"\x0f\xba[\xa0-\xa7](....)\x10", _text_bytes(img), re.S):
+        v = int.from_bytes(m.group(1), "little")
+        if 0x2000 <= v < 0x10000:
+            c[v] += 1
+    if not c:
+        raise PatchError("window modifiers: no Shift test")
+    (off, n), *rest = c.most_common(2)
+    if n < 5 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"window modifiers: {[(hex(o), k) for o, k in c.most_common(3)]}")
+    return off
 
 
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
@@ -4214,6 +4339,8 @@ DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "listeners_mouse_move": _listener_mouse_move,
+    "window_modifiers": _window_modifiers,
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
 })
