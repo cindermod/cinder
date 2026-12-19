@@ -52,10 +52,8 @@ What is missing or broken, each the subject of one change (see "Work plan"):
    starts. The watcher takes back `discord://` only from a Cinder build, and shortcuts not at all,
    so a Replace install quietly turns into stock Discord. Stock Discord that Cinder itself started
    (paused build, fallback) is treated like the user starting stock, so it keeps the link handler.
-8. **Distribution.** The base URL is the placeholder `https://cinder.example/dl`. GitHub releases
-   are to be the distribution point, but `InimicalPart/cinder` is private and has no releases, so
-   anonymous downloads would get 404. The manifest's `<version>/<asset>` layout does not fit
-   GitHub's flat release assets either.
+8. **Distribution.** The base URL was the placeholder `https://cinder.example/dl`; #126 makes it
+   `https://cinder.inimi.dev/dl` (the `/dl` tree: `manifest.json`, `<version>/<asset>`).
 
 ## The release manifest and channels
 
@@ -73,29 +71,26 @@ keeps working:
 | `notes_url` (new, optional) | where the full changelog is (the GitHub release page) |
 | `min_updater` (new, optional) | oldest Cinder that can update itself to this release; older ones say "update by running the installer" instead of trying |
 
-**Locations.** A channel is a base URL that serves `manifest.json` and the files:
+**Locations.** A channel is a base URL that serves `manifest.json` and the files under
+`<version>/<name>` (the `/dl` tree `install/make_manifest.py` writes):
 
-- `stable`: `https://github.com/InimicalPart/cinder/releases/latest/download` (GitHub serves the
-  newest non-prerelease's assets there). make_manifest's `--flat` layout writes every file at the
-  top of the output folder with `url` set to its bare name, so the folder uploads as release
-  assets as is.
-- `beta` (later): a prerelease under a fixed tag, `.../releases/download/beta`.
+- `stable`: `https://cinder.inimi.dev/dl` (#126), the installers' default and the launcher's
+  `DEFAULT_BASE`.
+- `beta` (later): another base URL with the same layout.
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: it runs at sign-in, where none would be set.
+- Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
+  install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
+  `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
+  `CinderInstaller.exe` installs have no `app\version.txt`: the installed version is its Apps &
+  Features `DisplayVersion`, and its own copy in `app\` (the uninstaller) is kept across updates.
 
-Files are fetched relative to the last URL of the manifest's redirect chain that still ends in
-`/manifest.json`. GitHub sends `latest/download/manifest.json` to
-`download/v0.15.0/manifest.json` and that on to its asset CDN (`release-assets.githubusercontent.com`,
-a signed URL without file names), so the tag URL is the base, not the final one. A release
-published between reading the manifest and downloading a file therefore cannot mix two releases. GitHub's
-REST API is not used (rate limits); only the `releases/.../download/` URLs.
-
-**Blocker for Inimi:** anonymous downloads need a public repository, or a separate public
-repository holding only releases (for example `InimicalPart/cinder-releases`; the base URL is the
-only thing that changes). Until then the default base stays the placeholder and updates are
-tested with a local folder (`CINDER_ALLOW_LOCAL=1`, below).
+Files are fetched relative to the manifest's URL. If the host redirects the manifest (to storage
+or a CDN, possibly under a URL without the file name), the last URL of the redirect chain that
+still ends in `/manifest.json` is used, so the other files never resolve against a CDN URL. The
+updater does not use GitHub's `releases/latest/download` layout (flat assets) or its API.
 
 ## Checks
 
@@ -106,7 +101,7 @@ tested with a local folder (`CINDER_ALLOW_LOCAL=1`, below).
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
 4. Later, once Inimi has made a signing key: `manifest.json.sig`, an Ed25519 signature of the
-   manifest's bytes, checked against a public key compiled into the launcher. TLS to GitHub plus
+   manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
    SHA-256 protects against a broken download and a hostile network, not against someone who can
    publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a
    key refuses a manifest without a valid signature; one that knows none skips the check). Until
