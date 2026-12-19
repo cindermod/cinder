@@ -668,10 +668,7 @@ def install(a, root):
         # would make the launcher check for a release at the next Discord or runtime change (and
         # install it over this one), and its pause would keep Cinder off. install.conf stays: it is
         # the only record of a Phoenix that script downloaded (its --uninstall offers to remove it).
-        for f in ("install.sh", "paused"):
-            if os.path.isfile(os.path.join(root, f)):
-                os.remove(os.path.join(root, f))
-                log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
+        # They go once this install is saved (below): an install that fails before leaves them.
     else:
         # From a release bundle (install.sh): `cinder --update` goes to install.sh, not a checkout.
         conf.pop("source", None)
@@ -683,6 +680,11 @@ def install(a, root):
                      "version": open(os.path.join(app, "VERSION")).read().strip()})
     save_conf(root, conf)
     launcher = write_launcher(conf, root)
+    if conf.get("source"):
+        for f in ("install.sh", "paused"):
+            if os.path.isfile(os.path.join(root, f)):
+                os.remove(os.path.join(root, f))
+                log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
     write_desktop(root, launcher, conf)
@@ -718,6 +720,9 @@ def undo_installer_extras(root):
       restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now
                                      (a link counts, dangling or not)
     install.sh undo_extras follows the same rules.
+    A remove that fails fails the restores of its path too (linux_mode writes the restore of the
+    user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
+    would otherwise only be left in backup/ with no line pointing at it.
     A line that fails stays in the file (the rest go), so its backup is not lost with the list;
     returns those lines."""
     path = os.path.join(root, "installer-undo")
@@ -725,7 +730,7 @@ def undo_installer_extras(root):
         lines = open(path).read().splitlines()
     except OSError:
         return []
-    failed = []
+    failed, not_removed = [], set()
     for line in reversed(lines):
         parts = line.split("\t")
         try:
@@ -744,9 +749,13 @@ def undo_installer_extras(root):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     shutil.move(backup, target)
                     log(f"restored {target}")
+            if parts[0] == "restore" and len(parts) == 3 and parts[2] in not_removed:
+                raise OSError(f"{parts[2]} could not be removed, so {parts[1]} cannot go back there")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
             failed.insert(0, line)
+            if parts[0] == "remove" and len(parts) == 3:
+                not_removed.add(parts[1])
     if failed:
         with open(path + ".new", "w") as f:
             f.write("".join(line + "\n" for line in failed))
@@ -781,15 +790,21 @@ def uninstall(root, purge, force):
         log(f"removed {launcher}")
     if purge:
         if keep:
-            for e in set(os.listdir(root)) - keep:
+            for e in sorted(set(os.listdir(root)) - keep):
                 p = os.path.join(root, e)
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p, ignore_errors=True)
-                else:
-                    os.remove(p)
+                try:
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.remove(p)
+                except OSError as err:
+                    log(f"could not remove {p}: {err}")
+            left = sorted(os.listdir(root)) if os.path.isdir(root) else []
+            log(f"removed {root} (settings, themes, user plugins, logs) except {', '.join(left)}" if left else
+                f"removed {root} (settings, themes, user plugins, logs)")
         else:
             shutil.rmtree(root, ignore_errors=True)
-        log(f"removed {root} (settings, themes, user plugins, logs)")
+            log(f"removed {root} (settings, themes, user plugins, logs)")
     else:
         for d in {"app", "runtime", "venv", "backup"} - keep:
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)

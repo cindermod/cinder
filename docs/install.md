@@ -169,7 +169,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
-    (an existing one is moved to `backup/bin/` and put back).
+    (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
+    path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
   `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
@@ -185,7 +186,12 @@ with `--purge`; the lines that worked are removed. `install.sh` and `linux.py` u
 rules. A `remove` line deletes a file that still contains its marker, or a link whose own text
 contains it (dangling or not). A link to a file with the marker stays: the installer writes files,
 never such a link, so someone else made it. A `restore` line moves the backup back only when nothing
-is at the target, and a link there (dangling or not) counts as something. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+is at the target, and a link there (dangling or not) counts as something. A `remove` that fails
+also fails the `restore` lines for the same path. `linux_mode` writes the restore of the user's own
+`discord` before the remove of Cinder's, and undo runs last line first. Without this rule, the
+restore would see Cinder's file still there, drop its line, and leave the user's command only in
+`backup/`. When a line fails, the summary says so, naming `installer-undo` and `backup/`. A `--purge`
+that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no
@@ -222,7 +228,12 @@ Discord's own install. On Linux, nothing of Phoenix goes through the temp folder
 half done:
 - The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
-- It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames.
+- It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
+  (the folder to `.old`, the new one in its place). Each rename is checked. When the first fails
+  (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
+  as it was. A stop between the two renames puts the old app back before the unpack folder is
+  deleted. A package counts as a Phoenix when its binary is found as for an installed one
+  (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
@@ -233,7 +244,10 @@ nearest folder that exists). It needs room for the package plus the app, about 4
 anything and says how much is needed and free ("Free some space, or pick another folder with
 `--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
-`--uninstall` removes the folder (asked; `--keep-phoenix` keeps it), with any leftovers next to it.
+`--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
+default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
+script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
+it cannot be undone. `--keep-phoenix` always keeps it.
 
 ## Discord's access gate
 
@@ -463,7 +477,8 @@ its version with "(not installed by this script)". The version comes from `Cinde
 Info.plist, `%LOCALAPPDATA%\Cinder\app\version.txt` or `linux.json`.
 
 On Linux the last install wins, by `linux.json`'s `"source"`. `install-linux.sh` from a checkout sets
-it and deletes the script's saved `install.sh` and `paused`. Otherwise the launcher would run the
+it and, once its install is saved (a failed one leaves them), deletes the script's saved `install.sh`
+and `paused`. Otherwise the launcher would run the
 release check at the next Discord or runtime change (with `--dev`, at every rebuild) and install the
 release over the checkout. It keeps `install.conf`, the only record of a Phoenix the script
 downloaded. The script's install drops `"source"`, so `cinder --update` updates the release and does

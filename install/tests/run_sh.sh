@@ -50,6 +50,10 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 }
 # Plain by default: one line for the scan, the access gate said first, a short end box. The
 # counts and ids are --verbose detail (and always in install.log).
+# Without a terminal (--yes, `cinder --uninstall` from a menu or a script) the Phoenix the script
+# downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
+has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
+lacks linux-uninstall "Remove Phoenix installed by Cinder"
 has linux-no-phoenix "Cinder works with this version of Discord"
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
@@ -239,6 +243,30 @@ if [ "$(uname -s)" = Linux ]; then
       printf 'ok    %-26s keeps what it could not undo\n' linux-real-undo
    else printf 'FAIL  %-26s installer-undo or its backup lost, see %s\n' linux-real-undo "$out/linux-real-undo.sh.txt"; fail=$((fail + 1)); fi
 fi
+# ... and says so where the user sees it, not only in the step's log
+has linux-real-undo "could not put back everything the installer changed"
+
+# A remove that fails keeps the restore that goes with it, in linux_mode's real order (the restore of
+# the user's own `discord` first, then the remove of Cinder's; undone last line first). Here the
+# remove fails (a read-only bin folder): the restore must not count as done because "something is
+# there", or its line goes and the user's command only survives in backup/. linux.py the same
+# (test_linux_install.py test_failed_remove_keeps_its_restore).
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
+   oh="$out/home-real-undo-order"; od="$oh/.local/share/cinder"
+   chmod -R u+w "$oh" 2>/dev/null; rm -rf "$oh"; mkdir -p "$oh/.local/bin" "$od/app/patcher" "$od/backup/bin"
+   printf 'version=0.8.1+old\nmode=replace\n' >"$od/install.conf"
+   : >"$od/app/patcher/linux.py"
+   printf '#!/bin/sh\n# cinder-install\n' >"$oh/.local/bin/discord"
+   printf "#!/bin/sh\n# the user's own\n" >"$od/backup/bin/discord"
+   ou_lines=$(printf 'restore\t%s\t%s\nremove\t%s\tcinder-install' "$od/backup/bin/discord" "$oh/.local/bin/discord" "$oh/.local/bin/discord")
+   printf '%s\n' "$ou_lines" >"$od/installer-undo"
+   chmod a-w "$oh/.local/bin"
+   env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$oh" CINDER_TEST_HOME="$oh" sh "$script" --uninstall --yes >"$out/linux-real-undo-order.sh.txt" 2>&1
+   chmod u+w "$oh/.local/bin"
+   if [ "$(cat "$od/installer-undo" 2>/dev/null)" = "$ou_lines" ] && [ -f "$od/backup/bin/discord" ]; then
+      printf 'ok    %-26s a failed remove keeps its restore\n' linux-real-undo-order
+   else printf 'FAIL  %-26s installer-undo now: %s\n' linux-real-undo-order "$(cat "$od/installer-undo" 2>/dev/null | tr '\t\n' ' |')"; fail=$((fail + 1)); fi
+fi
 
 # The undo rules for links, the same cases as patcher/tests/test_linux_install.py
 # (test_undo_links): a link whose own text carries the marker is the installer's and goes (also
@@ -359,6 +387,64 @@ case $nr_out in
 esac
 if [ -n "$nr_ok" ]; then printf 'ok    %-26s a real run stops\n' linux-no-room-real
 else printf 'FAIL  %-26s %s\n' linux-no-room-real "$nr_out"; fail=$((fail + 1)); fi
+
+# The swap of a downloaded Phoenix (install_phoenix, sourced; the unpack is a stand-in that copies a
+# tree). A first rename that fails (the folder is a mount point: EBUSY) fails the step and leaves the
+# old Phoenix as it was, not the new one moved inside it.
+if [ "$(uname -s)" = Linux ]; then
+   sw="$out/swap"; rm -rf "$sw"; mkdir -p "$sw/work" "$sw/src-new/bin" "$sw/src-v1/bin" "$sw/src-appimage/usr/bin"
+   elf=$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
+   cp "$elf" "$sw/src-new/bin/discord-phoenix"
+   cp "$elf" "$sw/src-v1/bin/DiscordDevelopment"; printf '{"version": 1}\n' >"$sw/src-v1/discord-packaging.json"
+   cp "$elf" "$sw/src-appimage/usr/bin/discord-phoenix"
+   # sw_run NAME TREE [mv-fails]: install_phoenix of TREE over $sw/NAME/opt/cinder-phoenix (an old one there)
+   sw_run() {
+      rm -rf "$sw/$1"; mkdir -p "$sw/$1/opt/cinder-phoenix/bin"
+      cp "$elf" "$sw/$1/opt/cinder-phoenix/bin/discord-phoenix"; printf 'old\npinned\n' >"$sw/$1/opt/cinder-phoenix/.cinder-phoenix"
+      sh -c '
+         . "$1"
+         src=$3
+         unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
+         if [ "$4" = mv-fails ]; then
+            mv() { case $2 in *.old) echo "mv: cannot move: Device or resource busy" >&2; return 1 ;; esac; command mv "$@"; }
+         fi
+         os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
+         owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
+         install_phoenix "$2/pkg"' sh "$out/install-lib.sh" "$sw/$1" "$2" "${3:-}" >"$out/swap-$1.txt" 2>&1
+      sw_rc=$?
+   }
+   sw_run busy "$sw/src-new" mv-fails
+   if [ "$sw_rc" != 0 ] && [ "$(sed -n 1p "$sw/busy/opt/cinder-phoenix/.cinder-phoenix")" = old ] &&
+      [ "$(LC_ALL=C ls -A "$sw/busy/opt/cinder-phoenix")" = "$(printf '.cinder-phoenix\nbin')" ] && [ "$(ls -A "$sw/busy/opt")" = cinder-phoenix ]; then
+      printf 'ok    %-26s a failed first rename fails the step\n' swap-busy
+   else printf 'FAIL  %-26s exit %s; in the folder: %s; next to it: %s\n' swap-busy "$sw_rc" \
+      "$(ls -A "$sw/busy/opt/cinder-phoenix" | tr '\n' ' ')" "$(ls -A "$sw/busy/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+   # A package whose binary is packaging version 1's bin/DiscordDevelopment is a Phoenix too.
+   sw_run v1 "$sw/src-v1"
+   if [ "$sw_rc" = 0 ] && [ -f "$sw/v1/opt/cinder-phoenix/bin/DiscordDevelopment" ]; then printf 'ok    %-26s bin/DiscordDevelopment accepted\n' swap-v1
+   else printf 'FAIL  %-26s exit %s, see %s\n' swap-v1 "$sw_rc" "$out/swap-v1.txt"; fail=$((fail + 1)); fi
+   # An extracted AppImage (no discord-packaging.json): found, and nothing printed on the screen.
+   sw_err=$(sh -c '. "$1"; linux_phoenix_binary "$2" >/dev/null' sh "$out/install-lib.sh" "$sw/src-appimage" 2>&1)
+   if [ -z "$sw_err" ]; then printf 'ok    %-26s no "cannot open" on the screen\n' appimage-quiet
+   else printf 'FAIL  %-26s printed: %s\n' appimage-quiet "$sw_err"; fail=$((fail + 1)); fi
+   # Stopped between the two renames: the old Phoenix is moved aside, the new one still in the
+   # unpack folder. The cleanup puts the old one back before it deletes the unpack folder.
+   mid="$sw/mid/opt"; rm -rf "$sw/mid"; mkdir -p "$mid/cinder-phoenix.old/bin" "$mid/.cinder-phoenix.cinder-new/bin"
+   cp "$elf" "$mid/cinder-phoenix.old/bin/discord-phoenix"; printf 'old\npinned\n' >"$mid/cinder-phoenix.old/.cinder-phoenix"
+   sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
+      sh "$out/install-lib.sh" "$mid"
+   if [ "$(ls -A "$mid")" = cinder-phoenix ] && [ "$(sed -n 1p "$mid/cinder-phoenix/.cinder-phoenix")" = old ]; then
+      printf 'ok    %-26s the old Phoenix is put back\n' swap-stopped
+   else printf 'FAIL  %-26s left: %s\n' swap-stopped "$(ls -A "$mid" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+   # The `discord` command (linux_mode) starts the launcher whatever its path holds: a quote, `$(...)`.
+   oddh="$sw/it's \$(touch PWNED) \"q\" \`id\`"; mkdir -p "$oddh/.local/bin" "$oddh/.local/share/cinder"
+   printf '#!/bin/sh\nprintf "%%s\\n" launcher "$@"\n' >"$oddh/.local/bin/cinder"; chmod +x "$oddh/.local/bin/cinder"
+   sh -c '. "$1"; os=linux dry_run= verbose= work=$3 log=$3/log mode=replace home=$2 bindir=$2/.local/bin data_home=$2/.local/share
+      state_dir=$data_home/cinder; linux_mode' sh "$out/install-lib.sh" "$oddh" "$sw/work" >"$out/odd-discord.txt" 2>&1
+   od_got=$(cd "$sw" && sh "$oddh/.local/bin/discord" "a b" 2>&1)
+   if [ "$od_got" = "$(printf 'launcher\na b')" ] && [ ! -e "$sw/PWNED" ]; then printf 'ok    %-26s quoted for the shell\n' odd-discord
+   else printf 'FAIL  %-26s got: %s\n' odd-discord "$od_got"; fail=$((fail + 1)); fi
+fi
 
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
 # group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
