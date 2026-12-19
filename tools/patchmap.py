@@ -62,7 +62,7 @@ def _sections_pe(f):
 
 
 def _sections_elf(f):
-    """[(vaddr, mem size, file offset, file size)] of an x86-64 ELF's PT_LOAD segments, or None."""
+    """[(vaddr, mem size, file offset, file size)] of a little-endian ELF64 file's PT_LOAD segments, or None."""
     f.seek(0)
     ident = f.read(16)
     if ident[:4] != b"\x7fELF" or ident[4] != 2:
