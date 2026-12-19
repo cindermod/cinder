@@ -215,6 +215,59 @@ own client does it (an attachment slot from `POST /channels/:id/attachments`, th
 `PUT` to the storage URL Discord returns). `RestAPI` cannot GET a single message for user
 accounts (403, that route is for bots): use `fetchMessage`, which asks for the history around it.
 
+### Timers belong to their plugin
+
+A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. When the plugin is
+turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
+`stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
+itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `vpcore.log`
+names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
+Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
+a safety net.
+
+Code counts as the plugin's when Cinder runs it for the plugin:
+- `start()` and `stop()`;
+- the `flux`, `gateway`, `gatewaySend` and `http*` handlers;
+- context menu patches and their items' actions;
+- `onMessageClick`, `onKeyDown`, commands, settings `onChange`, and the render hooks
+  (`renderMessageDecoration`, `userColor`, ...);
+- the callbacks a plugin hands to Cinder's APIs: `FluxDispatcher.subscribe`,
+  `addGatewayInterceptor`, `addHttpInterceptor`, the message listeners, a store's
+  `addChangeListener`, chat bar buttons, accessories, decorations, slot renderers and the
+  `onClick`/`onChange` handlers of their elements, `useEffect`, notices, notifications and modals.
+
+A timer's callback runs as the timer's plugin. So do `.then`, `.catch` and `.finally` callbacks
+added while the plugin's code runs, and the code after an `await`. For `await`,
+`tools/build_plugins.mjs` compiles the plugins' `async` functions to generators driven by `.then`.
+`sleep()` from `@utils/misc` is the caller's timer: a plugin turned off while it sleeps does not wake
+up again.
+
+A plugin that is off sets no timers. Its code may still run after `stop()`: an `async start()`
+that is still waiting, a `fetch` answer that arrives later, or a listener it forgot to remove. A
+`setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
+there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
+that `stop()` set runs, but it cannot set another.
+
+Settings code (`onChange`, `hidden()`, `disabled()`, a `COMPONENT` setting) also runs while the
+plugin is off. It counts as the plugin's only while the plugin is on; otherwise its timers belong to
+no plugin, and a debounced save on the settings page still happens.
+
+Timers made in these places belong to no plugin and are not cleared, so clear them in `stop()`:
+- code that runs at import time, outside `start()`, and callbacks registered there;
+- code after a native `await`, which `.then` never sees. This applies to user plugins loaded as plain
+  JS from the `userplugins` folder, which are not run through `build_plugins.mjs`. It also applies
+  inside Cinder's own `js/` modules, which keep native `async`. A node test that checks this for a
+  built-in plugin should compile the plugin's code the way `build_plugins.mjs` does, as
+  `runtime/test/plugintimers_test.mjs` shows.
+
+Cinder's own modules (`js/cinder/*`, `js/@api/*`, `js/@utils/*`) are kept out of this. Their timers
+come from `cinder/timers` and belong to no plugin. A store's debounce or a DataStore save that a
+plugin's call happened to start is therefore not cleared when that plugin stops. Code under
+`runtime/js/` imports `setTimeout` and the others from `cinder/timers`, and keeps each plugin
+callback it stores with `__cinder.claim(fn)`, calling it with `__cinder.callOwned(fn, ...)`. Plugins
+use the global timers.
+
 ### Elements in Phoenix's UI
 
 Some APIs draw a plugin's elements inside Phoenix's own UI (server list, ...). Phoenix has no DOM,
@@ -266,7 +319,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
   (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
   `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
-- `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup).
+- `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup). After `stop()`
+  the plugin's timers are cleared (see "Timers belong to their plugin").
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
   (`MESSAGE_CREATE` gets `{ channelId, guildId, message, optimistic }`, `MESSAGE_DELETE` gets
   `{ id, channelId, guildId }`, others get the payload with camelCase keys). Handlers observe;
