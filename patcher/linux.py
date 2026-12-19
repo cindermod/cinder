@@ -63,6 +63,11 @@ def apps_dir():
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
 
 
+def config_dir():
+    """Where xdg-mime keeps mimeapps.list."""
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+
+
 def app_dir(root):
     return os.path.join(root, "app")
 
@@ -608,6 +613,9 @@ def write_desktop(root, launcher, conf):
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
+        # xdg-mime (xdg-utils 1.2.1) writes mimeapps.list.new in the config folder and moves it over
+        # mimeapps.list; with no such folder yet it sets nothing and leaves an empty .new behind.
+        os.makedirs(config_dir(), exist_ok=True)
         subprocess.call(["xdg-mime", "default", names[1], "x-scheme-handler/discord"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
