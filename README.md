@@ -12,7 +12,7 @@ Cinder is free software under the GNU GPL v3 or later (GPL-3.0-or-later, see [LI
   - `ui/` – the Cinder Settings window
   - `plugins/<name>/` – one folder per plugin, like Vencord's `src/plugins/<name>/`: `index.ts(x)` holds the plugin (definition, settings, logic), `native.cpp` its native hooks when it needs any, plus its `test/`. New folders are picked up by `build.cmd` (see `docs/writing-plugins.md`).
 - `sandbox/` – Windows Sandbox configs for fully offline test runs.
-- `tools/` – reverse-engineering helpers (`xref.py` + query scripts).
+- `tools/` – reverse-engineering helpers (`xref.py`, `strings.py`, `pe_info.py`), `version.py` and the commit title check.
 - `docs/` – binary analysis, detection notes, design.
 
 ## Not in git
