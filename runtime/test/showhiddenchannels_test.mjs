@@ -54,6 +54,20 @@ const channels = () => [
 const guild = (extra = {}) => ({ id: G, name: "g", owner_id: "9", roles: [{ id: G, permissions: VIEW }], channels: channels(), voice_states: [], ...extra });
 const byId = list => Object.fromEntries(list.map(c => [c.id, c]));
 
+// ---- 2.0.101989: the guild being viewed comes as INITIAL_GUILD before READY (who you are isn't
+// known yet), and READY carries it without its channels. Its hidden channels follow READY.
+const early = gw("INITIAL_GUILD", { id: "9", name: "viewed", owner_id: "7", roles: [{ id: "9", permissions: VIEW }],
+    channels: [{ id: "900", type: 0, name: "lobby", permission_overwrites: [] }, { id: "901", type: 0, name: "mods", permission_overwrites: [{ ...hide, id: "9" }] }],
+    members: [{ user: { id: ME, username: "u" }, roles: [] }] });
+check("INITIAL_GUILD before READY: passed on as it came", mine(early.channels[1]), null);
+gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), { id: "9", name: "viewed", owner_id: "7", roles: [{ id: "9", permissions: VIEW }] }], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+injected.length = 0;
+await advance(50);
+check("...its hidden channel handed over once READY is through", injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, mine(f.d)?.allow]), [["901", VIEW]]);
+check("...and marked", C.channelListName("901", "mods"), "[icons/Lock.svg] mods");
+gw("GUILD_DELETE", { id: "9" });
+injected.length = 0;
+
 // ---- READY
 let ready = byId(gw("READY", { user: { id: ME, username: "u" }, guilds: [guild()], merged_members: [[{ user_id: ME, roles: [] }]] }).guilds[0].channels);
 check("READY: visible channel untouched", mine(ready["100"]), null);

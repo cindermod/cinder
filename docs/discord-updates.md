@@ -306,6 +306,11 @@ own check before they ship.
   hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
 - macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
   0x2a0 RequestOpts layout.
+- The guild being viewed comes as INITIAL_GUILD before READY, and READY then carries it without
+  its channels. A gateway handler that needs who you are (UserStore.getCurrentUser) has no user
+  yet for it: ShowHiddenChannels hands that guild's hidden channels over from the stores once READY
+  is through (showhiddenchannels_test.mjs covers this order). With two accounts signed in, each
+  sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
 ## Discord's own updates
 

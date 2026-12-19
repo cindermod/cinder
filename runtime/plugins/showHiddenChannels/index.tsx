@@ -488,6 +488,9 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
+// Guilds that came before READY, unchanged.
+const early = new Set<string>();
+
 // The lock screen opens once per selection of a hidden channel.
 let selected = { id: null as string | null, at: 0, opened: false };
 
@@ -531,6 +534,13 @@ export default definePlugin({
                 any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
             });
             if (any) console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
+            // A guild that came before READY (2.0.101989 sends the one being viewed as INITIAL_GUILD
+            // first, and READY without its channels) went to Phoenix as it was: who you are wasn't
+            // known yet. Once Phoenix has READY, its hidden channels are handed over from the stores.
+            if (early.size) {
+                early.clear();
+                setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
+            }
             return any ? d : undefined;
         },
         GUILD_CREATE(d: any) { return this.onGuild(d); },
@@ -578,7 +588,10 @@ export default definePlugin({
 
     onGuild(d: any) {
         const me = UserStore.getCurrentUser()?.id;
-        if (!me) return;
+        if (!me) {
+            if (d?.id) early.add(d.id);   // before READY: revealed after it (READY above)
+            return;
+        }
         const self = (d.members ?? []).find((m: any) => m.user?.id === me);
         // The guild's channels come afresh: what was revealed before is replaced.
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
