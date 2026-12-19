@@ -5,9 +5,11 @@
 // 0xbf9d150 on 2.0.101652, 0xe83e700 on 2.0.101989),
 //     hide(content, content_len, embeds, embeds_len, a5, a6) -> bool (al)
 // true when there is exactly one embed, its type is "image" or "gifv", it is drawn inline, and the
-// text is a single node of a link kind. Its three callers then draw no text (they store None, -2,
-// as the content). The patcher (phxpatch.sym_msg_image_link_hide) finds it by that shape. While
-// the plugin is on, the hook answers false, so the text is drawn as for any other message.
+// text is a single node of a link kind. Two of its three callers then draw no text (they store
+// None, -2, as the content); the third, the reply preview's, shows its stand-in for a message
+// without text. The patcher (phxpatch.sym_msg_image_link_hide) finds it by that shape. While the
+// plugin is on, the hook answers false for all three, so the link is drawn as any other text, in
+// the message and in replies to it.
 #include <windows.h>
 #include <cstdint>
 #include "MinHook.h"
