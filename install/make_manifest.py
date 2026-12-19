@@ -18,11 +18,12 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
-  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py, requirements-scan.txt) + VERSION
+  cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (patcher/*.py) + VERSION
+                                         + LICENSE + THIRD_PARTY_NOTICES.md
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
-(installer/build.py), linux-x86_64 (runtime/build.sh) and macos-arm64 (installer/mac/build.sh);
+(installer/build.py), linux-x86_64 (runtime/tools/build_linux_release.sh, scanner/build_release.sh) and macos-arm64 (installer/mac/build.sh);
 an os-arch without files is listed as missing and the installers say "not available yet".
 
 Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
@@ -48,6 +49,24 @@ ROLES = {
 SCRIPTS = ("install.sh", "install.ps1")
 DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+
+
+def elf_interp(path):
+    """The program interpreter a 64-bit ELF asks for (PT_INTERP), or "" for a static one."""
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if head[:5] != b"\x7fELF\x02":
+            raise SystemExit(f"{path} is not a 64-bit ELF")
+        phoff, = struct.unpack_from("<Q", head, 32)
+        phentsize, phnum = struct.unpack_from("<HH", head, 54)
+        for i in range(phnum):
+            f.seek(phoff + i * phentsize)
+            p_type, _, p_offset, _, _, p_filesz = struct.unpack("<IIQQQQ", f.read(40))
+            if p_type == 3:   # PT_INTERP
+                f.seek(p_offset)
+                return f.read(p_filesz).rstrip(b"\0").decode()
+    return ""
 
 
 def cinder_version():
@@ -157,12 +176,21 @@ def collect(dist):
         if bad:
             raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
                              "build it with runtime/tools/build_linux_release.sh")
+        # The scanner ships static (musl), so it runs on any distribution: scanner/build_release.sh.
+        scan = os.path.join(REPO, "scanner", "out", "cinder-scan")
+        if not os.path.isfile(scan):
+            raise SystemExit(f"{scan} is missing: build it with scanner/build_release.sh")
+        if elf_interp(scan):
+            raise SystemExit(f"{scan} is dynamically linked ({elf_interp(scan)}); build it with scanner/build_release.sh")
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
-            # linux.py reads its scanner packages from requirements-scan.txt
-            for f in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))) + [os.path.join(REPO, "patcher", "requirements-scan.txt")]:
-                t.add(f, "patcher/" + os.path.basename(f))
+            t.add(scan, "cinder-scan")
+            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
+            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+                t.add(os.path.join(REPO, doc), doc)
+            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
+                t.add(py, "patcher/" + os.path.basename(py))
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
