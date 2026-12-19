@@ -23,9 +23,8 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
-extern uint8_t* cinder_exe_base();
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
 
 void modal_capture(void* window, void* app);   // ui/modal.cpp

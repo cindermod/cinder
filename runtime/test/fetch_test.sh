@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/cinder-fetch-test.$$
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread -ffunction-sections -Wl,--gc-sections \
+. test/sanitize.inc
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include \
     test/fetch_test.cpp platform/linux/os.cpp -o "$out" -ldl
 # A server on a free port: /redirect answers 302 to /final, /final answers "final".

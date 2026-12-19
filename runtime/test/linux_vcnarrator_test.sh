@@ -3,8 +3,10 @@
 # runs it with fake spd-say / speech-dispatcher programs first on PATH (Linux only).
 set -e
 cd "$(dirname "$0")/.."
+. test/sanitize.inc
 mkdir -p out
-${CXX:-g++} -O1 -std=c++20 -w -I. -Ithird_party/json -Iplatform/linux/include test/linux_vcnarrator_test.cpp \
+# shellcheck disable=SC2086
+${CXX:-g++} -O1 -std=c++20 -w $SAN_FLAGS -I. -Ithird_party/json -Iplatform/linux/include test/linux_vcnarrator_test.cpp \
     plugins/vcNarrator/native.cpp platform/linux/os.cpp -ldl -pthread -o out/linux_vcnarrator_test
 # Two runs, each with its own fake programs and logs: the main one, and a fresh process whose first
 # speechd never answers (it must not spawn another; that used to cost ~63 s).

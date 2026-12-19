@@ -2,36 +2,17 @@
 // handed back to Phoenix with DeArrow's title and thumbnail; the message menu switches between the
 // two; Discord's later updates and history stay dearrowed; settings as in Vencord; stop restores.
 // Run: node runtime/test/dearrow_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-dearrow-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/dearrow/index.tsx"))};`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const injected = [];
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
+}, { allowErrors: /Failed to dearrow embed Error: offline/ });   // the lookup the test makes fail
 
 // DeArrow's branding API, faked: video id -> response.
 const api = {
@@ -50,16 +31,9 @@ globalThis.fetch = async url => {
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(api[id])) };
 };
 
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { default: Plugin } = await bundle("plugins/dearrow/index.tsx");
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; C.tick?.(); };
 await settle();
 
@@ -154,6 +128,4 @@ check("stop: dearrowed messages handed back as sent", injected.map(f => [f.d.id,
     [["1", "YOU WON'T BELIEVE THIS"], ["10", "YOU WON'T BELIEVE THIS"], ["11", "YOU WON'T BELIEVE THIS"], ["3", "YOU WON'T BELIEVE THIS"], ["4", "YOU WON'T BELIEVE THIS"], ["9", "YOU WON'T BELIEVE THIS"]]);
 check("stop: hook gone, menu gone", [hooked(), label(msg("1", []))], [0, []]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

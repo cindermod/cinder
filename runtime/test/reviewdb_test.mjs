@@ -2,44 +2,22 @@
 // modal; reviews come from ReviewDB's API as Vencord asks for them (warning flag, pages of 50),
 // system reviews first, blocked users' left out; failures show a toast and the message as a review.
 // Run: node runtime/test/reviewdb_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 import "./quickjs_env.mjs";   // no Intl.DateTimeFormat, as in Cinder (#54 failed to load live)
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-reviewdb-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { default as Plugin, getReviews } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
-    `export { renderAll } from "cinder/ui";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
 
 const stored = new Map();
 const uiSlots = new Map();
 const toasts = [];
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     imageMarker: src => `[img:${src}]`,
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
+});
 
 // ReviewDB's API, faked.
 const sender = (id, username, extra = {}) => ({ id: +id, discordID: id, username, profilePhoto: `https://cdn.discordapp.com/avatars/${id}/a.png`, badges: [], ...extra });
@@ -66,18 +44,11 @@ globalThis.fetch = async url => {
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const { Plugin, getReviews, renderAll } = await import(pathToFileURL(bundle).href);
+const [{ default: Plugin, getReviews }, { renderAll }] = await bundle(["plugins/reviewDB/index.tsx", "cinder/ui"]);
 C.sync();
 // READY with a blocked user (relationship type 2).
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, relationships: [{ id: "8", type: 2, user: { id: "8", username: "blocked" } }], guilds: [{ id: "77", name: "Forge", channels: [] }] } }));
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
@@ -160,6 +131,4 @@ await settle();
 modal = slotOf("modal:");
 check("opted out: says so", t().includes("This user opted out of ReviewDB."), true);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

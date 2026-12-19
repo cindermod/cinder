@@ -28,7 +28,7 @@
 #include "core/settings.h"
 #include "MinHook.h"
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
@@ -347,6 +347,7 @@ void render_report() {
     LONG now = g_kind_calls[0] + g_kind_calls[1] + g_kind_calls[2] + g_kind_calls[3];
     if (now == last) return;
     last = now;
-    vp_log("render: text=%ld wrapped=%ld shaped=%ld runs=%ld lines=%ld recolored=%ld faults=%ld odd_tags=%ld", g_kind_calls[0],
-           g_kind_calls[1], g_kind_calls[2], g_kind_calls[3], g_lines, g_recolored, g_faults, g_odd_tags);
+    vp_log("render: text=%ld wrapped=%ld shaped=%ld runs=%ld lines=%ld recolored=%ld faults=%ld odd_tags=%ld", (long)g_kind_calls[0],
+           (long)g_kind_calls[1], (long)g_kind_calls[2], (long)g_kind_calls[3], (long)g_lines, (long)g_recolored,
+           (long)g_faults, (long)g_odd_tags);
 }

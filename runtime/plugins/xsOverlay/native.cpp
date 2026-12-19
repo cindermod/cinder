@@ -44,7 +44,7 @@ const int kSendFlags = MSG_NOSIGNAL;   // a closed XSOverlay must not SIGPIPE Ph
 #include "json.hpp"
 #include "core/plugins.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

@@ -12,30 +12,31 @@ Cinder is free software under the GNU GPL v3 or later (GPL-3.0-or-later, see [LI
   - `ui/` – the Cinder Settings window
   - `plugins/<name>/` – one folder per plugin, like Vencord's `src/plugins/<name>/`: `index.ts(x)` holds the plugin (definition, settings, logic), `native.cpp` its native hooks when it needs any, plus its `test/`. New folders are picked up by `build.cmd` (see `docs/writing-plugins.md`).
 - `sandbox/` – Windows Sandbox configs for fully offline test runs.
-- `tools/` – reverse-engineering helpers (`xref.py` + query scripts).
+- `tools/` – reverse-engineering helpers (`xref.py`, `strings.py`, `pe_info.py`), `version.py` and the commit title check.
 - `docs/` – binary analysis, detection notes, design.
 
 ## Not in git
 Discord binaries, patched builds, string dumps, sandbox outputs and reference repos (`_ref/`, `analysis/`, `build/`, `sandbox-out*/`).
 
 ## Install
-One line, no checkout needed (the URL is a placeholder until the release host exists):
+One line, no checkout needed (the first release on https://cinder.inimi.dev/dl is not out yet):
 ```
-curl -fsSL https://cinder.example/dl/install.sh | sh                    # Linux (x86-64), macOS (Apple silicon)
-irm https://cinder.example/dl/install.ps1 | iex                         # Windows (x64), PowerShell 5.1 or 7
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh                    # Linux (x86-64), macOS (Apple silicon)
+irm https://cinder.inimi.dev/dl/install.ps1 | iex                         # Windows (x64), PowerShell 5.1 or 7
 ```
 They show what they found (system, Phoenix install and version, Cinder), ask how Cinder should sit next
 to Discord (**Replace Discord**, the default: opening Discord opens Cinder; or **Install alongside**),
 download the release and check every file's SHA-256, and install it the way Cinder installs on that
 system. With no Phoenix installed they offer Discord's own build (the tested one, or the latest per
-channel) from Discord's servers. Options: `--update`, `--repair`, `--uninstall`, `--check-update`,
-`--mode replace|alongside`, `--phoenix PATH`, `--channel stable|ptb|canary`, `--yes`, `--verbose`,
-`--dry-run` (`-Update`, `-Mode Alongside`, ... on Windows; pass them with
-`curl ... | sh -s -- --mode alongside` or `& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`).
+channel) from Discord's servers. Options: `--update`, `--repair`, `--uninstall` (with `--purge` to
+remove settings too, `--keep-phoenix` to keep a Phoenix it downloaded), `--check-update`,
+`--mode replace|alongside`, `--phoenix PATH`, `--channel stable|ptb|canary`, `--dir DIR` (where a
+downloaded Phoenix goes), `--yes`, `--verbose`, `--dry-run` (`-Update`, `-Mode Alongside`, ... on
+Windows; pass them with `curl ... | sh -s -- --mode alongside` or `& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`).
 Details, the release manifest and how to publish one: [docs/install.md](docs/install.md).
 
 ## Quick start
-One-time setup (needs Python 3.9+ with `numpy pefile capstone`, and MSVC for the runtime):
+One-time setup (needs Python 3.9+ with the scanner's packages, `pip install -r patcher/requirements-scan.txt`, and MSVC for the runtime):
 ```
 git submodule update --init
 runtime\build.cmd
@@ -67,9 +68,11 @@ git clone --recursive https://github.com/InimicalPart/cinder && cd cinder
 ```
 It builds the runtime and runs `python3 patcher/linux.py --install`, which:
 - copies `libcinder.so` and the patcher into `~/.local/share/cinder/app`, so the install keeps working if the checkout moves or is deleted (`--dev` loads `runtime/out/libcinder.so` from the checkout instead, for development),
-- sets up the scanner's Python packages (numpy, capstone, pefile, pyelftools) in `~/.local/share/cinder/venv`,
+- sets up the scanner's Python packages (`patcher/requirements-scan.txt`) in `~/.local/share/cinder/venv`,
 - writes the `~/.local/bin/cinder` launcher (`--bindir` for elsewhere) and the Discord menu entry and `discord://` handler under Phoenix's desktop id (`com.discord.libdiscord`; `--desktop-id ID` for another, `--desktop-id none` to leave the menu alone); entries it replaces are kept and put back on uninstall,
 - finds Phoenix: `--phoenix`, `$CINDER_PHOENIX`, or a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt` and `~` for a folder with `discord-packaging.json` (a folder or any executable in it is accepted). If Phoenix later moves, the launcher finds it again.
+
+Building and testing the runtime (incremental builds, `CINDER_SANITIZE=address` builds, the tests): [docs/building.md](docs/building.md).
 
 The launcher:
 ```
@@ -77,7 +80,7 @@ cinder [ARGS...]      start Discord with Cinder (ARGS, e.g. a discord:// link, g
 cinder --status       version, paths, Discord build, what the last scan found
 cinder --doctor       helper programs Cinder uses (notify-send, wl-copy/xclip, zenity/kdialog, xdg-open, libcurl) and how to install missing ones
 cinder --rescan       scan Discord again (normally automatic)
-cinder --update       git pull the checkout it was installed from and reinstall
+cinder --update       update Cinder: a release install reruns the one-line installer with --update; a checkout install git-pulls the checkout and reinstalls
 cinder --uninstall    remove Cinder, keep settings, themes and user plugins (--purge removes those too)
 ```
 It execs Phoenix straight away while Phoenix and the runtime are unchanged; after either changes it rescans the binary first (2 to 3 minutes once per Discord build, with a notification; cached by hash in `~/.local/share/cinder/symbols-cache.json`). If the scan fails, Discord starts without Cinder and `cinder --status` says why (`launcher.log`). Only the main process loads Cinder (`CINDER_TARGET`); helpers stay unmodded. Phoenix points the `discord://` handler back at itself on start; Cinder restores it while it runs. Data and `vpcore.log` go to `$CINDER_DATA_DIR` (default `~/.local/share/cinder`); `CINDER_DIAG=1` logs how often the gateway hooks fire and what they cost.
