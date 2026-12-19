@@ -66,7 +66,7 @@ export default definePlugin({
 const test = `// Node test: ${name} through the real cinder.js, with the native side faked. Run:
 // node runtime/test/${folder}_test.mjs, or all tests: node runtime/test/run_all.mjs
 // (needs npm install in runtime/tools).
-import { bootCinder, bundlePlugin } from "./harness.mjs";
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 // The native side (test/harness.mjs): settings in a Map, other native functions do nothing, an
 // error logged fails the test. Add what the plugin uses (toast, rest, notify, dataLoad/dataSave,
@@ -79,16 +79,8 @@ const C = bootCinder({
 // The plugin bundled with Cinder's own js/ modules ("@webpack/common", "@api/...", ...), after the
 // modules Cinder loads at startup (core/js.cpp's boot list): they wire up plugin fields such as
 // onBeforeMessageSend.
-const { default: Plugin } = await bundlePlugin("${folder}/index.ts", { boot: true });
+const { default: Plugin } = await bundle("plugins/${folder}/index.ts", { imports: BOOT_IMPORTS });
 C.sync();   // starts enabled plugins
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : \`\\n    want \${JSON.stringify(want)}\\n    got  \${JSON.stringify(got)}\`) + "\\n");
-};
 
 // Sending a message as Phoenix does: the REST body goes through the plugins' hooks.
 const send = content => {
@@ -100,8 +92,7 @@ check("no signature: unchanged", send("hello"), "hello");
 Plugin.settings.store.signature = "~ sent with Cinder";
 check("signature: added at the end", send("hello"), "hello ~ sent with Cinder");
 
-process.stdout.write(\`\\n\${n - bad}/\${n} passed\\n\`);
-process.exit(bad ? 1 : 0);
+done();   // prints "n/m passed"; fails the test if a check failed or an error was logged
 `;
 
 fs.mkdirSync(pluginDir);

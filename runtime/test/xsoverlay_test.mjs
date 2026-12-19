@@ -1,25 +1,7 @@
 // Node test: XSOverlay. Messages that would notify you, and calls ringing you, go to XSOverlay
 // (the native transport faked here) as Vencord's XSOverlay sends them.
 // Run: node runtime/test/xsoverlay_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-xsoverlay-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/xsOverlay/index.tsx"))};`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"],
-    logLevel: "error", jsx: "transform", jsxFactory: "__cinder.h", jsxFragment: "__cinder.Fragment",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let sent = [], connects = [];
@@ -29,28 +11,19 @@ const helpers = {
     sendToOverlay: data => { sent.push({ via: "udp", data }); return true; },
     closeSocket: () => null,
 };
-globalThis.__native = fakeNative({
+const nodeTimeout = setTimeout;   // cinder.js puts its own timers (run by C.tick) in place
+const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "XSOverlay" ? JSON.stringify(Object.keys(helpers)) : "[]",
     nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args)) ?? null),
 });
-const nodeTimeout = setTimeout;   // cinder.js puts its own timers (run by C.tick) in place
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
 // The avatar fetch: a 3-byte "PNG", or a failure for default avatars.
 globalThis.fetch = async url => url.includes("/embed/avatars/")
     ? { ok: false, status: 404 }
     : { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { default: Plugin } = await bundle("plugins/xsOverlay/index.tsx");
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = () => new Promise(r => nodeTimeout(r, 5)).then(() => C.tick());
 const G = "100", ME = "100000000000000001", BOB = "200000000000000002", BOT = "3", BLOCKED = "4", NOAVATAR = "9";
 const GEN = "11", MUTED_CH = "12", MENTIONS_CH = "13", DM = "20", GDM = "21", G2 = "101", G2CH = "30", MUTED_G = "102", MG_CH = "31";
@@ -195,6 +168,4 @@ process.off("unhandledRejection", onUnhandled);
 check("no native transport: no error, nothing sent", [threw, sent.length], [null, 0]);
 globalThis.VencordNative = realNative;
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

@@ -4,27 +4,9 @@
 // startup check runs with backgroundCheck off, the interval only with it on. Native (REST,
 // notifications, storage, clock) is faked. Run: node test/bettersessions_test.mjs
 // (needs tools/npm install).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-bettersessions-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as BetterSessions } from ${JSON.stringify(path.join(R, "plugins/betterSessions/index.ts"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
-
-let clock = 1000, data = null, sessions = [], run = 0;
+let clock = 1000, data = null, sessions = [];
 const stored = new Map(), notes = [], requests = [];
 const session = (id, os, platform, location) => ({ id_hash: id, client_info: { os, platform, location }, approx_last_used_time: "2026-12-18T00:00:00Z" });
 // cinder.js replaces setTimeout with its own (run by N.now() and __cinder.tick()); node's is kept here.
@@ -33,7 +15,7 @@ const settle = () => new Promise(r => nodeTimeout(r, 10));
 
 // One start of Discord with Cinder: fresh cinder.js and plugin, same storage and settings.
 async function start() {
-    globalThis.__native = fakeNative({
+    const C = bootCinder({
         now: () => clock, pluginEnabled: () => true, appFocused: () => true,
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
         dataLoad: () => data, dataSave: v => { data = v; },
@@ -44,22 +26,12 @@ async function start() {
             return true;
         },
     });
-    new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-    const C = globalThis.__cinder;
-    const { BetterSessions } = await import(pathToFileURL(bundle).href + `?run=${++run}`);
+    const { default: BetterSessions } = await bundle("plugins/betterSessions/index.ts");
     C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
     C.sync();
     return { C, BetterSessions };
 }
 const wait = async (C, ms) => { clock += ms; C.tick(); await settle(); C.tick(); await settle(); };
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 
 // ---- first run: nothing saved yet ----
 sessions = [session("a", "Windows", "Discord Client", "Oslo, Norway"), session("b", "Android", "Discord Android", "Oslo, Norway")];
@@ -116,6 +88,4 @@ sessions = [session("f", "Windows", "Firefox", "Madrid, Spain")];
 await wait(C, 30_000);
 check("saved list empty, new session: notified (only a run with nothing saved is the baseline)", notes, ["BetterSessions: New session:\nWindows · Firefox · Madrid, Spain"]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
