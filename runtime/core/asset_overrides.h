@@ -22,7 +22,7 @@ struct AssetOverride {
 void asset_overrides_install();
 // The overrides of JS plugins, as JSON {"<path>": {"path": "<embedded path>"} | {"data": "<file
 // contents>"}}, every one at once (they replace the JS ones before; the native ones stay). True
-// when the hook is on.
+// when the hook is on and took every one (a left-out one is logged with the reason).
 bool asset_overrides_set(const std::string& json);
 // Whether the hook is on.
 bool asset_overrides_active();
