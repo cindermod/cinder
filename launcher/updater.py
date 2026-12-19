@@ -156,7 +156,7 @@ def now_iso(t=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
 
-VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z.]+)?")
+VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z.-]+)?")   # "0.3.1+1a2b3c4-dirty"; no / or \\
 
 
 def parse_version(v):
@@ -166,9 +166,9 @@ def parse_version(v):
 
 
 def installed_build(paths):
-    """app\\version.txt: the build id install.ps1 and releases write ("0.14.0+abc1234"); for an install
-    made by CinderInstaller.exe (no version.txt) the Apps & Features DisplayVersion it wrote (the
-    same build id). None when neither is there."""
+    """app\\version.txt: the build id the installers and releases write ("0.14.0+abc1234"); without
+    it (an older CinderInstaller.exe install) the Apps & Features DisplayVersion (the same build id).
+    None when neither is there."""
     try:
         with open(os.path.join(paths.app, "version.txt"), encoding="utf-8-sig") as f:
             return f.read().strip() or None
@@ -556,7 +556,10 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return "exit"
     st = load_state(paths)
     if st.get("state") in UNFINISHED:
-        return None   # an applier runs, or its rollback waits for its next try: nothing else meanwhile
+        # An applier runs, or its rollback waits for its next try: nothing else meanwhile. A request
+        # is dropped (left on disk it would wake cinder.idle every step).
+        take_request(paths)
+        return None
     mode = mode_of(cfg)
     req = take_request(paths)
     # A restart or install wish only lasts while there is a release to install and updates are on:
@@ -838,6 +841,12 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
                 return rc
         except TimeoutError:
             _warn("another installer holds update.lock; Cinder %s waits", version)
+
+            def later(st):   # not a failed try either
+                if attempts(st, version):
+                    st["attempts"]["count"] -= 1
+                st.pop("retry_after", None)
+            update_state(paths, later)
             return 1
     finally:
         if not os.path.isdir(paths.app):
@@ -873,7 +882,8 @@ def _apply(paths, version, run, procs, discord_build):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)
         if attempts(st, version):   # not a failed try
             st["attempts"]["count"] -= 1
-            save_state(paths, st)
+        st.pop("retry_after", None)   # it goes in as soon as Discord closes again
+        save_state(paths, st)
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
     st.pop("confirm", None)   # an older install's: app.prev is about to be this one's way back
@@ -893,6 +903,9 @@ def _apply(paths, version, run, procs, discord_build):
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
     was_paused = unpause(paths, s)
+    if was_paused:   # an applier killed during the patch: the rollback (_finish_rollback) pauses again
+        st["applying"]["paused"] = was_paused
+        save_state(paths, st)
     try:
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
@@ -961,6 +974,7 @@ def _finish_rollback(paths, version):
         except OSError as e:
             _warn("rollback failed: %s", e)
             return 1
+    repause(paths, a.get("paused"))
     why = f"installing Cinder {version} was cut short; the previous release is back"
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               retry_after=time.time() + RETRY_EVERY,
