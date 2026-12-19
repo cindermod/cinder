@@ -142,7 +142,7 @@ def test_release_install_carries_the_scanner_and_no_venv():
     """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
     the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""
     with temp_home() as h:
-        write(os.path.join(h.root, "venv", "bin", "python"), "#!/bin/sh\n", 0o755)   # the old scanner's
+        old_venv(h.root)
         fake_install(h, checkout=False)
         app = linux.app_dir(h.root)
         assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
@@ -150,6 +150,40 @@ def test_release_install_carries_the_scanner_and_no_venv():
         assert conf["python"] == sys.executable
         assert not os.path.exists(os.path.join(h.root, "venv"))
         assert [sys.executable, conf["cli"], "--scan-only"] in h.calls
+
+
+def old_venv(root, packages=("numpy", "capstone", "pefile")):
+    """<data>/venv as the Python scanner left it."""
+    venv = os.path.join(root, "venv")
+    write(os.path.join(venv, "pyvenv.cfg"), "home = /usr/bin\n")
+    write(os.path.join(venv, "bin", "python"), "#!/bin/sh\n", 0o755)
+    for p in packages:
+        write(os.path.join(venv, "lib", "python3.12", "site-packages", p, "__init__.py"), "")
+    return venv
+
+
+def test_only_the_old_scanners_venv_is_removed():
+    """<data>/venv goes only when it is a venv (pyvenv.cfg) with the old scanner's numpy and
+    capstone; anything else by that name stays. A removal that fails is not logged as done."""
+    with temp_home() as h:
+        mine = write(os.path.join(h.root, "venv", "notes.txt"), "not a venv")
+        fake_install(h, checkout=False)
+        assert os.path.isfile(mine)
+    with temp_home() as h:
+        venv = old_venv(h.root, packages=("requests",))
+        fake_install(h, checkout=False)
+        assert os.path.isfile(os.path.join(venv, "pyvenv.cfg"))
+    with temp_home() as h:
+        venv = old_venv(h.root)
+        saved, err = linux.shutil.rmtree, io.StringIO()
+        linux.shutil.rmtree = lambda p, ignore_errors=False, **k: None if p == venv else saved(p, ignore_errors, **k)
+        try:
+            with contextlib.redirect_stderr(err):
+                fake_install(h, checkout=False)
+        finally:
+            linux.shutil.rmtree = saved
+        assert os.path.isdir(venv)
+        assert "removed " + venv not in err.getvalue() and "could not remove " + venv in err.getvalue(), err.getvalue()
 
 
 def test_release_install_drops_the_checkout_it_replaced():
