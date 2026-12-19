@@ -2058,18 +2058,31 @@ def _win_button(img):
     icon (`mov word [rax + icon], 0xffff`): scale = the first byte set to 2 (cl), variant = the
     second byte set to 0 (r8b). 2.0.101652: icon 0x312, scale 0x325, variant 0x32c in a 0x330-byte
     Button; 2.0.101989: 0x33a, 0x350, 0x357 in 0x360 bytes."""
+    if "_win_button" not in img.__dict__:
+        try:
+            img._win_button = _win_button_find(img)
+        except PatchError as e:
+            img._win_button = e
+    if isinstance(img._win_button, PatchError):
+        raise img._win_button
+    return img._win_button
+
+
+def _win_button_find(img):
     import re
-    if "_win_button" in img.__dict__:
-        return img._win_button
     into_any, size = _win_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
     d = _text_bytes(img)
-    news = []
+    news = {}
     for m in re.finditer(rb"\x48\x89\xc8\x49\x8b\x49\x10\x48\x89\x88(..)\x00\x00\x41\x0f\x10\x01\x0f\x11\x80", d, re.S):
-        rva = img.text_rva + m.start()
-        news.append((len(_call_sites(img, rva)), rva))
+        news[img.text_rva + m.start()] = int.from_bytes(m.group(1), "little") - 0x10
     if not news:
         raise PatchError("ui_button_new: no Button::new")
-    new = max(news)[1]
+    # One Button::new, or identical copies (then the most called); its label inside the Button.
+    if len(news) > 1 and not same_code(img, sorted(news)):
+        raise PatchError(f"ui_button_new: {len(news)} different label-moving leaves: {[hex(a) for a in sorted(news)]}")
+    new = max(news, key=lambda a: (len(_call_sites(img, a)), a))
+    if news[new] + 0x18 > size:
+        raise PatchError(f"ui_button_new: label +{news[new]:#x} does not fit a {size:#x}-byte Button")
     icon = scale = variant = None
     zeros = 0
     for x in img.disasm(new, new + 0x140):
@@ -2092,7 +2105,6 @@ def _win_button(img):
     out = {"new": new, "into_any": into_any, "size": size, "slot": _win_rc_slot(img, size, "ui_button on_click")}
     if icon is not None and scale is not None and variant is not None and icon < scale < size and icon < variant < size:
         out.update({"icon": icon, "scale": scale, "variant": variant})
-    img._win_button = out
     return out
 
 
@@ -2133,14 +2145,27 @@ def _win_select(img):
     X]` before any r9). SelectOption::new(out, value, len, label: r9) ends the option with `mov word
     [rsi + option size - 8], 0xffff`. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/
     0x1f8; 2.0.101989: 0x478 bytes, +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
+    if "_win_select" not in img.__dict__:
+        try:
+            img._win_select = _win_select_find(img)
+        except PatchError as e:
+            img._win_select = e
+    if isinstance(img._win_select, PatchError):
+        raise img._win_select
+    return img._win_select
+
+
+def _win_select_find(img):
     import re, bisect
-    if "_win_select" in img.__dict__:
-        return img._win_select
     into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
     ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
     if not ctors:
         raise PatchError("ui_select_new: no &str constructor in hosted/select.rs")
-    new = max(ctors, key=lambda f: len(_call_sites(img, f)))
+    # The most called; a tie leaves Select::new unknown (100 calls against 25 on 2.0.101989).
+    calls = sorted(((len(_call_sites(img, f)), f) for f in ctors), reverse=True)
+    if len(calls) > 1 and calls[0][0] == calls[1][0]:
+        raise PatchError(f"ui_select_new: {calls[0][1]:#x} and {calls[1][1]:#x} are called equally often")
+    new = calls[0][1]
     if img._funcs is None:
         img._build_funcs()
     starts = img._funcs[0]
@@ -2186,7 +2211,6 @@ def _win_select(img):
     out = {"new": new, "label": label, "value": value, "options": options, "into_any": into_any, "size": size,
            "option_new": max(so, key=lambda f: len(_call_sites(img, f))), "option_size": opt_size,
            "slot": _win_rc_slot(img, size, "ui_select on_change")}
-    img._win_select = out
     return out
 
 
@@ -2214,10 +2238,10 @@ def _either(*finders):
 
 def _win_widget_fields():
     """Sizes and slots of the widgets (fields ui_*, as on Linux), read off the code on every
-    build; the runtime checks them against the values it knows. Where a widget's finder finds
-    nothing (2.0.101321's Switch and Select, its Button's style stores) the field is left out
-    and the runtime keeps its 2.0.101321 defaults; a build that really lacks the widget also
-    lacks its symbol, which turns the widgets off."""
+    build; the runtime bounds them by its buffers. Where a widget's finder finds nothing
+    (2.0.101321's Switch and Select, its Button's style stores) the field is left out: the runtime
+    keeps its 2.0.101321 defaults only on 2.0.101321 and 2.0.101652, and turns the widgets off on
+    any other build."""
     def quiet(fn):
         def f(img):
             try:
