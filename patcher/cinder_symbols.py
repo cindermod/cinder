@@ -270,8 +270,8 @@ GROUPS = [
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
-        ("typing_dots_focused", "w", ""),              # noTypingAnimation
-        ("typing_dots_focused_ret", "w", ""),          # a return address, not a function
+        ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),
