@@ -18,7 +18,8 @@
 
 // What symbols.cpp links against, stubbed.
 void vp_log(const char* fmt, ...) { (void)fmt; }
-uint8_t* cinder_exe_hi() { return nullptr; }
+static uint8_t* g_image_end = nullptr;   // nullptr: end unknown, not checked
+uint8_t* cinder_exe_hi() { return g_image_end; }
 // health.cpp's writer: no data folder, so nothing is written.
 plat::fs::path plat::data_dir() { return {}; }
 bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*) { return false; }
@@ -172,6 +173,19 @@ int main(int argc, char** argv) {
     CHECK(*cinder_build() == 0);
 #ifdef __linux__
     CHECK(cinder_symbol_opt("rust_dealloc") != nullptr);    // built in on Linux, never in the map
+    // A map from another build: an rva past the image's end is refused before its head is read.
+    g_image_end = g_image + sizeof g_image;
+    memcpy(g_image + 0xfe, "\x55\x48", 2);
+    cinder_symbols_load(R"({"symbols": {"last": {"rva": 254, "head": "5548"}, "straddle": {"rva": 255, "head": "4800"},
+        "past": {"rva": 4096, "head": "55"}, "far": {"rva": 1099511627776, "head": "55"}}})", g_image);
+    CHECK(cinder_symbol("last") == g_image + 0xfe);
+    CHECK(cinder_symbol("straddle") == nullptr);
+    CHECK(cinder_symbol("past") == nullptr);
+    CHECK(cinder_symbol_opt("far") == nullptr);
+    CHECK(cinder_symbol_unchecked("last") == g_image + 0xfe);
+    CHECK(cinder_symbol_unchecked("past") == nullptr);
+    CHECK(cinder_symbol_head("past") == "55");
+    g_image_end = nullptr;
 #endif
 
     for (int i = 1; i < argc; i++) differential(argv[i]);

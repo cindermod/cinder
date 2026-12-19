@@ -85,6 +85,22 @@ static uint8_t* builtin_symbol(const char* name) {
 static uint8_t* builtin_symbol(const char*) { return nullptr; }
 #endif
 
+// Whether the symbol's head lies inside Phoenix's image. A map from another build (a stale cache, a
+// hand-copied file) can name an rva past its end, and the head check must not read unmapped memory:
+// on Linux it runs from the constructor, before main and before any fault guard is installed.
+// Unknown end (macOS): not checked.
+static bool in_image(const Symbol& s) {
+#if defined(_WIN32) || defined(__linux__)
+    const uint8_t* end = cinder_exe_end();
+    if (!end) return true;
+    uintptr_t size = (uintptr_t)(end - g_exe);
+    return s.rva < size && s.head.size() / 2 <= size - s.rva;
+#else
+    (void)s;
+    return true;
+#endif
+}
+
 std::string cinder_symbol_head(const char* name) {
     Symbol s;
     return find_symbol(name, s) ? s.head : std::string();
@@ -96,6 +112,11 @@ uint8_t* cinder_symbol(const char* name) {
     if (!g_exe || !find_symbol(name, s)) {
         vp_log("symbol %s: not in symbol map", name);
         cinder_health("symbol", name, false, "not in the symbol map");
+        return nullptr;
+    }
+    if (!in_image(s)) {
+        vp_log("symbol %s: +%#llx is outside Phoenix's image (a symbol map from another build?)", name, (unsigned long long)s.rva);
+        cinder_health("symbol", name, false, "its address is outside this build's image");
         return nullptr;
     }
     if (!head_matches(g_exe + s.rva, s.head)) {
@@ -116,7 +137,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
 
 uint8_t* cinder_symbol_unchecked(const char* name) {
     Symbol s;
-    if (!g_exe || !find_symbol(name, s)) return nullptr;
+    if (!g_exe || !find_symbol(name, s) || !in_image(s)) return nullptr;
     return g_exe + s.rva;
 }
 
