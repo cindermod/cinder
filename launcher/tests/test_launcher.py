@@ -4,7 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
-import hashlib, json, os, sys
+import hashlib, json, os, sys, time
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -219,6 +219,7 @@ def test_prune_missing_dir(tmp_path):
 class Env:
     def __init__(self, tmp_path):
         self.config = str(tmp_path / "launcher.json")
+        self.state = str(tmp_path / "launcher-state.json")
         self.source = str(tmp_path / "Discord")
         self.out = str(tmp_path / "builds")
         self.runtime = write(str(tmp_path / "vpcore.dll"), "runtime v1")
@@ -228,6 +229,7 @@ class Env:
         self.started, self.boxes, self.patcher_calls = [], [], []
         self.answer = cinder.IDYES
         self.patch_result = (True, "")
+        self.patch_record = True   # a failure the patcher itself reports (build.json status failed)
 
     def args(self, *extra):
         with mock.patch.object(cinder, "CONFIG_PATH", self.config):
@@ -239,10 +241,11 @@ class Env:
     def fake_patcher(self, source, out, name, runtime, app_access, no_runtime=False):
         self.patcher_calls.append((name, app_access) if not no_runtime else (name, app_access, "gate-only"))
         ok, why = self.patch_result
-        if ok:
-            build = os.path.join(out, name)
+        build = os.path.join(out, name)
+        if ok or self.patch_record:
             make_build(build, self.src_dir, runtime, app_access=app_access, phash=buildinfo.patcher_hash(),
-                       runtime=not no_runtime)
+                       runtime=not no_runtime, status="ok" if ok else "failed", built=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                       errors=[] if ok else [{"patch": "symbol:gateway_peek", "error": why}])
         return ok, why
 
     def run(self, *extra):
@@ -250,8 +253,36 @@ class Env:
              mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
              mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
              mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
-             mock.patch.object(cinder, "CONFIG_PATH", self.config):
-            return cinder.launch(self.args(*extra))
+             mock.patch.object(cinder, "CONFIG_PATH", self.config), \
+             mock.patch.object(cinder, "STATE_PATH", self.state):
+            a = self.args(*extra)
+            rc = cinder.launch(a)
+            cinder.show_notes(a)   # main() does this after releasing launcher.lock
+            self.last = a
+            return rc
+
+    def confirm(self, rc):
+        """launch()'s Discord exits with rc (None: still running after the window)."""
+        rcs = list(rc) if isinstance(rc, list) else [rc]
+
+        class Proc:
+            def wait(self, timeout):
+                r = rcs.pop(0) if rcs else None
+                if r is None:
+                    raise cinder.subprocess.TimeoutExpired("Discord.exe", timeout)
+                return r
+        proc, key, src, exe = self.last.started
+
+        def start(exe, args=()):
+            self.started.append(exe)
+            return Proc()
+        with mock.patch.object(cinder, "start_detached", start), \
+             mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
+             mock.patch.object(cinder, "STATE_PATH", self.state):
+            return cinder.confirm_start((Proc(), key, src, exe), self.last)
+
+    def state_now(self):
+        return cinder.load_state(self.state)
 
 
 def test_launch_up_to_date_starts_patched_without_patching(tmp_path):
@@ -346,6 +377,241 @@ def test_shortcut_never_has_app_access(tmp_path):
     assert target.lower().endswith(("pythonw.exe", "python.exe"))
 
 
+# ---------------------------------------------------------------- when Cinder cannot run a build
+
+def test_failed_build_is_not_patched_again_on_every_start(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "[symbol:gateway_peek] FAILED")
+    e.answer = 7  # IDNO
+    assert e.run() == 1 and e.run() == 1
+    assert e.patcher_calls == [("phoenix-2.0.7", False)]      # the second start did not scan again
+    assert len(e.boxes) == 2 and "gateway_peek" in e.boxes[1] and e.started == []
+
+
+def test_failure_without_a_patcher_record_is_retried(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "MemoryError: ")                  # or files in use, missing deps...
+    e.patch_record = False
+    e.answer = cinder.IDYES
+    e.run()
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")] and "next start" in e.boxes[0]
+    e.patch_result = (True, "")
+    assert e.run() == 0
+    assert len(e.patcher_calls) == 2 and e.started[-1] == os.path.join(e.build, "Discord.exe")
+
+
+def test_retry_patches_a_remembered_failure_again(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = cinder.IDYES
+    e.run()
+    e.patch_result = (True, "")
+    assert e.run("--retry") == 0
+    assert len(e.patcher_calls) == 2 and e.state_now()["failed"] == {}
+
+
+def test_failed_build_is_patched_again_when_the_runtime_changes(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = 7
+    e.run()
+    write(e.runtime, "runtime v2")
+    e.patch_result = (True, "")
+    assert e.run() == 0
+    assert len(e.patcher_calls) == 2 and e.started == [os.path.join(e.build, "Discord.exe")]
+    assert e.state_now()["failed"] == {}
+
+
+def test_failed_build_with_force_is_patched_again(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = 7
+    e.run()
+    e.run("--force")
+    assert len(e.patcher_calls) == 2
+
+
+def test_failed_build_after_yes_starts_stock_without_asking_again(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = cinder.IDYES
+    e.run()
+    e.run()
+    e.run()
+    stock = os.path.join(e.src_dir, "Discord.exe")
+    assert e.started == [stock] * 3 and len(e.patcher_calls) == 1
+    # the question once, then one short note that Discord started without Cinder (once a session)
+    assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1] and "try again" in e.boxes[1]
+
+
+def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    assert e.run("--build-only") == 1      # the watcher's child
+    e.answer = 7
+    e.run()
+    assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
+
+
+def _built(e):
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+
+
+def test_crash_exit_codes():
+    for rc in (0xC0000005, -1073741819, 0xC0000409, 0x80000003, 3, 101):
+        assert cinder.is_crash_exit(rc), rc
+    for rc in (0, 1, 2, None, 0xFFFFFFFF, -1, 0xC000013A):
+        assert not cinder.is_crash_exit(rc), rc
+
+
+def test_one_crash_at_start_only_counts(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    assert e.confirm(0xC0000005) == 0xC0000005
+    assert e.boxes == [] and len(e.started) == 1
+    assert [c["count"] for c in e.state_now()["crashes"].values()] == [1]
+    e.run()
+    assert e.started[-1] == os.path.join(e.build, "Discord.exe")   # still with Cinder
+
+
+def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    stock = os.path.join(e.src_dir, "Discord.exe")
+    for _ in range(2):
+        e.run()
+        e.confirm(0xC0000409)
+    assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
+    assert e.started[-1] == stock                                 # started right away
+    assert e.state_now().get("stock_started")
+    e.run()
+    e.run()
+    assert e.started[-1] == stock and e.last.started is None      # no question again
+    assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1]   # a note, once this session
+    e.run("--retry")
+    assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
+
+
+def test_crash_fallback_no_tries_cinder_again(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.answer = 7
+    e.run()
+    e.confirm(0xC0000005)
+    e.run()
+    assert e.confirm([0xC0000005, None]) is None   # No: Cinder again at once, and this time it lasts
+    cinder_exe = os.path.join(e.build, "Discord.exe")
+    assert e.started == [cinder_exe] * 3 and len(e.boxes) == 1
+    assert e.state_now()["crashes"] == {}
+
+
+def test_a_good_start_clears_the_crash_count(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000005)
+    e.run()
+    assert e.confirm(None) is None
+    assert e.state_now()["crashes"] == {}
+
+
+def test_an_ordinary_exit_is_not_a_crash_and_ends_the_run(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000005)
+    for rc in (0xFFFFFFFF, 0xC000013A):      # killed, Ctrl+C: not crashes, and not good runs either
+        e.run()
+        e.confirm(rc)
+        assert [c["count"] for c in e.state_now()["crashes"].values()] == [1]
+    e.run()
+    e.confirm(0)                              # handed over / closed normally: the run of crashes ends
+    assert e.state_now()["crashes"] == {} and e.boxes == []
+
+
+def test_a_broken_state_file_never_stops_discord(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    for junk in ("[1, 2", '{"failed": 3, "crashes": {"x": 5, "y": {"count": "two"}}}', '"text"'):
+        write(e.state, junk)
+        assert e.run() == 0 and e.started[-1] == os.path.join(e.build, "Discord.exe")
+
+
+def test_a_malformed_told_entry_is_dropped_or_coerced(tmp_path):
+    p = str(tmp_path / "s.json")
+    for told, want in (({"session": 5, "at": "soon"}, {"session": "5", "at": 0.0}), ("text", None), ({"at": "12.5"}, {"session": "", "at": 12.5})):
+        write(p, json.dumps({"told": told}))
+        assert cinder.load_state(p).get("told") == want
+
+
+def test_start_stock_message_waits_for_the_lock(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.answer = cinder.IDYES
+    e.run()
+    shown = []
+    with mock.patch.object(cinder, "run_patcher", e.fake_patcher), \
+         mock.patch.object(cinder, "start_detached", lambda exe, args=(): None), \
+         mock.patch.object(cinder, "message_box", lambda text, flags: shown.append(text) or e.answer), \
+         mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state):
+        a = e.args()
+        cinder.launch(a)
+        assert shown == [] and "without Cinder" in a.notes[0]    # queued, not shown under the lock
+        cinder.show_notes(a)
+    assert "without Cinder" in shown[0]
+
+
+def test_programs_dir_is_the_start_menu():
+    d = cinder.programs_dir()
+    assert os.path.isabs(d) and d.lower().endswith("programs")
+
+
+def test_state_of_builds_that_are_gone_is_dropped(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    write(e.state, json.dumps({"failed": {str(tmp_path / "builds" / "phoenix-2.0.1"): {"key": "k"}},
+                               "crashes": {str(tmp_path / "gone") + "|a|b|c": {"count": 5}}}))
+    e.run()
+    st = e.state_now()
+    assert st["failed"] == {} and st["crashes"] == {}
+
+
+def test_launcher_error_offers_discord_without_cinder(tmp_path):
+    e = Env(tmp_path)
+    boxes, started = [], []
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
+            mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "setup_logging", lambda: None), \
+            mock.patch.object(cinder, "launch", lambda a: 1 / 0), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES), \
+            mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)):
+        assert cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime]) == 1
+    assert "without Cinder" in boxes[0] and started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_crash_count_starts_over_for_a_new_runtime(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    for _ in range(2):
+        e.run()
+        e.confirm(0xC0000005)
+    write(e.runtime, "runtime v2")             # a Cinder update: rebuilt, so a new key
+    e.run()
+    assert e.started[-1] == os.path.join(e.build, "Discord.exe") and len(e.patcher_calls) == 1
+
+
+def test_stock_started_by_cinder_is_noted_and_cleared(tmp_path):
+    e = Env(tmp_path)
+    e.configure(paused="2.0.7")
+    e.run()
+    assert e.state_now().get("stock_started")
+    e.configure()
+    _built(e)
+    e.run()
+    assert "stock_started" not in e.state_now()
+
+
 # ---------------------------------------------------------------- watch mode
 
 class _Stop(Exception):
@@ -374,6 +640,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
                                "--runtime", runtime])
     with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
             mock.patch.object(cinder, "CONFIG_PATH", config), \
+            mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
             mock.patch.object(cinder.time, "sleep", fake_sleep):
         try:
@@ -517,6 +784,23 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
     reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"'}
     assert _url({}, reg) == ([], [])                       # Alongside: no url_handler in launcher.json
     assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
+
+
+def test_url_handler_taken_back_from_stock_discord_cinder_started():
+    stock = r'"C:\Users\u\AppData\Local\Discord\phoenix-2.0.7\Discord.exe" --url -- "%1"'
+    reg = {"shell\\open\\command": stock}
+    done, _ = _url({"url_handler": CMD}, reg)
+    assert done == [] and reg["shell\\open\\command"] == stock           # the user's own stock start
+    done = cinder.reassert_url_handler({"url_handler": CMD}, read=reg.get, write=reg.__setitem__,
+                                       home=r"C:\Users\u\AppData\Local\Cinder",
+                                       stock_dirs=[r"C:\Users\u\AppData\Local\Discord"])
+    assert done == ["shell\\open\\command"] and reg["shell\\open\\command"] == CMD
+    ptb = r'"C:\Users\u\AppData\Local\DiscordPTB\phoenix-2.0.7\Discord.exe" --url -- "%1"'
+    reg = {"shell\\open\\command": ptb}
+    done = cinder.reassert_url_handler({"url_handler": CMD}, read=reg.get, write=reg.__setitem__,
+                                       home=r"C:\Users\u\AppData\Local\Cinder",
+                                       stock_dirs=[r"C:\Users\u\AppData\Local\Discord"])
+    assert done == [] and reg["shell\\open\\command"] == ptb            # Discord PTB's own stays
 
 
 # ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)
