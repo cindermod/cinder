@@ -24,6 +24,9 @@ with open(COUNT, "a") as f:
     f.write("x")
 if FAIL:
     sys.exit(3)
+if MODE == "segv":
+    import os, signal
+    os.kill(os.getpid(), signal.SIGSEGV)
 names = ["a", "b", "c", "d"]
 print(json.dumps({"names": names}), flush=True)
 if HANG:   # a hung scanner (bounded, so a launcher without a timeout only waits, not forever)
@@ -37,17 +40,24 @@ for i, n in enumerate(names):
 json.dump({"version": "linux-" + sha[:12], "symbols": {"a": {"rva": 4096, "head": "55"},
            "b": {"rva": 4097, "head": "41"}}, "fields": {"f": 8}}, open(out, "w"))
 json.dump([["c", "no match"], ["fields", "g: no match"]], open(errs, "w"))
+if MODE in BAD:   # cut short, or not the shape linux.py reads
+    open(out if MODE.startswith("map") else errs, "w").write(BAD[MODE])
 '''
 
 
-def setup(t, fail=False, hang=0):
+BAD = {"map-cut": '{"version": "linux-', "map-list": "[]", "map-symbols": '{"version": "x", "symbols": [], "fields": {}}',
+       "errors-cut": '[["c", ', "errors-shape": '[["c"]]'}
+
+
+def setup(t, fail=False, hang=0, mode=None):
     phoenix = os.path.join(t, "discord-phoenix")
     with open(phoenix, "wb") as f:
         f.write(b"\x7fELF" + b"\0" * 60)
     scanner = os.path.join(t, "cinder-scan")
     with open(scanner, "w") as f:
         f.write(FAKE.replace("PYTHON", sys.executable).replace("PHOENIX", repr(phoenix))
-                .replace("COUNT", repr(os.path.join(t, "runs"))).replace("FAIL", repr(fail)).replace("HANG", repr(hang)))
+                .replace("COUNT", repr(os.path.join(t, "runs"))).replace("FAIL", repr(fail)).replace("HANG", repr(hang))
+                .replace("MODE", repr(mode)).replace("BAD", repr(BAD)))
     os.chmod(scanner, 0o755)
     os.environ["CINDER_SCAN"] = scanner
     return phoenix, os.path.join(t, "data", "symbols-cache.json")
@@ -101,6 +111,58 @@ def test_a_failed_scan_stops_without_a_cache():
             except SystemExit as e:
                 assert "scan failed" in str(e.code) and "exited with 3" in str(e.code)
             assert not os.path.exists(cache)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def scan_exit(t, **kw):
+    """symbol_map with a stand-in scanner set up by kw: the message it exits with (no traceback)."""
+    phoenix, cache = setup(t, **kw)
+    try:
+        linux.symbol_map(phoenix, cache)
+    except SystemExit as e:
+        assert not os.path.exists(cache)
+        return str(e.code)
+    raise AssertionError("no exit")
+
+
+def test_a_scanner_killed_by_a_signal_says_which():
+    saved = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            msg = scan_exit(t, mode="segv")
+            assert "killed by SIGSEGV" in msg and "without Cinder" in msg, msg
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def test_unreadable_scanner_output_stops_with_a_message():
+    saved = dict(os.environ)
+    try:
+        for mode in BAD:
+            with tempfile.TemporaryDirectory() as t:
+                msg = scan_exit(t, mode=mode)
+                assert "unreadable" in msg and "without Cinder" in msg, (mode, msg)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def test_a_scanner_that_cannot_start_stops_with_a_message():
+    """Executable, but not a program this system runs (ENOEXEC): no traceback."""
+    saved = dict(os.environ)
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            phoenix, cache = setup(t)
+            with open(os.environ["CINDER_SCAN"], "wb") as f:
+                f.write(b"\x7fELF" + b"\0" * 60)
+            try:
+                linux.symbol_map(phoenix, cache)
+                raise AssertionError("no exit")
+            except SystemExit as e:
+                assert "could not run" in str(e.code) and "without Cinder" in str(e.code), e.code
     finally:
         os.environ.clear()
         os.environ.update(saved)
