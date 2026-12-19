@@ -3,48 +3,20 @@
 // Ctrl+Shift+Up/Down walks your own and starts an edit, as Vencord's getNextMessage: deleted,
 // ephemeral, non-replyable and (by default) blocked users' messages are skipped.
 // Run: node runtime/test/quickreply_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-quickreply-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/quickReply/index.ts"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), wants = new Map();
-globalThis.__native = fakeNative({
+const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
 });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+const { default: Plugin } = await bundle("plugins/quickReply/index.ts");
 C.sync();
 // What Phoenix would be asked to run. Core only takes these during a message click so far; the
 // keydown side is native work still to come, so the test takes them at any time.
 let cmds = [];
 C.queueUiCommand = c => { cmds.push(c); return true; };
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 
 // Me ("1"), "5" blocked. g1: c1 and c2 can be sent in, c1ro can't. dm: a DM with "2".
 const P = b => String(b.reduce((a, x) => a | (1n << BigInt(x)), 0n));
@@ -98,6 +70,4 @@ check("blocked users included when the setting is off", walk([UP, UP, UP, UP, UP
 Plugin.settings.store.shouldMention = 0;
 check("Ping reply: Disabled", walk([UP, UP]), ["nothing", "reply 107 (no ping)"]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

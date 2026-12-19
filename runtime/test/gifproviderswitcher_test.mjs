@@ -2,36 +2,16 @@
 // GIFs) are answered from Tenor or Giphy in Discord's shapes, with Phoenix's media format and locale;
 // Klipy (or a failing or slow provider) keeps Discord's; picking a GIF is reported to Tenor.
 // Run: node runtime/test/gifproviderswitcher_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-gifproviderswitcher-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, replacement, describe } from ${JSON.stringify(path.join(R, "plugins/gifProviderSwitcher/index.ts"))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let now = 1000, waits = 0;
-globalThis.__native = fakeNative({
+const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     waitIO: ms => { waits++; now += ms; },
 });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, replacement, describe } = await import(pathToFileURL(bundle).href);
+const { default: Plugin, replacement, describe } = await bundle("plugins/gifProviderSwitcher/index.ts");
 C.sync();
 const s = Plugin.settings.store;
 
@@ -46,13 +26,6 @@ globalThis.fetch = async url => {
     return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => JSON.parse(text) };
 };
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const q = url => Object.fromEntries(new URL(url).searchParams);
 const reset = () => { requests.length = 0; };
 
@@ -168,6 +141,4 @@ check("the log's shape of an object answer: its keys and its list's first item",
     'object {categories, gifs, total} gifs[1] first {src} src="x" gif_src=undefined preview=undefined width=undefined height=undefined');
 check("the log's shape of nothing", [describe(undefined), describe([]), describe("")], ["undefined", "array(0)", '""']);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

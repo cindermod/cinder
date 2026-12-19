@@ -3,28 +3,13 @@
 // IDENTIFY) is the detector, the presence itself goes out unchanged, and the status is set with
 // PATCH /users/@me/settings-proto/1 once the state has settled for 3 s.
 // Run: node runtime/test/autodndwhileplaying_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-autodndwhileplaying-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, statusOf, encodeStatus } from ${JSON.stringify(path.join(R, "plugins/autoDndWhilePlaying/index.ts"))};`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error" });
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let now = 1000;
 const patches = [], logs = [];
 let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
-globalThis.__native = fakeNative({
+const C = bootCinder({
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
@@ -34,18 +19,9 @@ globalThis.__native = fakeNative({
         return true;
     },
 });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, statusOf, encodeStatus } = await import(pathToFileURL(bundle).href);
+const { default: Plugin, statusOf, encodeStatus } = await bundle("plugins/autoDndWhilePlaying/index.ts");
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 const proto = status => encodeStatus(status);
 const GAME = { type: 0, name: "osu!", application_id: "367827983903490050" };
@@ -152,6 +128,4 @@ setting("invisible");
 await presence("invisible", [GAME]);
 check("an update before the game: no fetch needed", await after(3000), []);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

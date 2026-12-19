@@ -1,4 +1,8 @@
-// Shared pieces of the node plugin tests (*_test.mjs).
+// Shared pieces of the node plugin tests (*_test.mjs). A test is its fakes and its checks:
+//   const C = bootCinder({ now: () => 1000, ... });
+//   const { default: Plugin, helper } = await bundle("plugins/x/index.ts");
+//   check("name", got, want); ...
+//   done();
 //
 // fakeNative(impl, opts): a stand-in for globalThis.__native (core/js.cpp's install_native). The
 // functions in impl answer; any other function core/js.cpp provides returns undefined; a name
@@ -10,10 +14,19 @@
 //
 // bootCinder(impl, opts): fakeNative(impl, opts) as globalThis.__native, then js/cinder.js run;
 // returns globalThis.__cinder.
-// bundlePlugin(rel, { boot }): bundles plugins/<rel> (and what it imports) as Cinder's build does,
-// with Cinder's js/ modules aliased in, and imports it: returns the module. With an array of paths,
-// one bundle (so the js/ modules are shared) whose module has their default exports as p0, p1, ...
-// boot: true loads the modules core/js.cpp loads at startup first (stores, MessageEvents, ...).
+//
+// bundle(specs, { imports, plugins }): bundles specs (and what they import) into one module as
+// Cinder's build does, with Cinder's js/ modules aliased in, and imports it. A spec is a path under
+// runtime/ ("plugins/x/index.tsx", "js/cinder/rest.js"; a plugin folder finds its index), a module
+// name ("@webpack/common", "cinder/ui") or { ts: "source" }. One spec: returns its module; an
+// array: an array of their modules, in one bundle (so they share the js/ modules).
+// imports: modules imported first for their side effects (BOOT_IMPORTS: what core/js.cpp loads at
+// startup). plugins: extra esbuild plugins. Each call is a fresh bundle, so a fresh plugin module.
+//
+// check(name, got, want, key = JSON.stringify): passes when key(got) === key(want).
+// ok(name, pass, extra): passes when pass is truthy; extra is printed when it fails.
+// done(): prints "n/m passed" and exits, 1 if a check failed (or, via fakeNative, an error was logged).
+// tempDir(): a fresh directory, removed when the process exits.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,29 +94,61 @@ export function bootCinder(impl, opts) {
     return globalThis.__cinder;
 }
 
-export async function bundlePlugin(rel, { boot = false } = {}) {
+export function tempDir() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-test-"));
+    process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+    return dir;
+}
+
+export async function bundle(specs, { imports = [], plugins = [] } = {}) {
     const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-test-"));
-    const alias = { cinder: path.join(R, "js/cinder") };
-    for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-    const out = path.join(tmp, "bundle.mjs");
-    const file = r => JSON.stringify(path.join(R, "plugins", r));
-    const entry = path.join(tmp, "entry.js");
-    fs.writeFileSync(entry, [
-        ...(boot ? BOOT_IMPORTS.map(m => `import "${m}";`) : []),
-        ...(Array.isArray(rel) ? rel.map((r, i) => `export { default as p${i} } from ${file(r)};`) : [`export * from ${file(rel)};`, `export { default } from ${file(rel)};`]),
-    ].join("\n"));
-    await build({
-        entryPoints: [entry], bundle: true, format: "esm", outfile: out, jsx: "transform", jsxFactory: "__cinder.h",
-        jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
-        nodePaths: [path.join(R, "tools", "node_modules")],
-        plugins: [{   // js/cinder/version.js is written by tools/embed_js.py at build time
-            name: "cinder-version",
-            setup(b) {
-                b.onResolve({ filter: /^cinder\/version$/ }, () => ({ path: "version", namespace: "cinder-test" }));
-                b.onLoad({ filter: /.*/, namespace: "cinder-test" }, () => ({ contents: 'export const version = "0.0.0-test";\nexport const gitHash = "test";\n' }));
-            },
-        }],
-    });
-    try { return await import(pathToFileURL(out).href); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    try {
+        const alias = { cinder: path.join(R, "js/cinder") };
+        for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
+        const list = Array.isArray(specs) ? specs : [specs];
+        const source = (s, i) => {
+            if (typeof s === "object") { const f = path.join(tmp, `m${i}.ts`); fs.writeFileSync(f, s.ts); return f; }
+            return /^(plugins|js)\//.test(s) ? path.join(R, s) : s;
+        };
+        const entry = path.join(tmp, "entry.js"), out = path.join(tmp, "bundle.mjs");
+        fs.writeFileSync(entry, [
+            ...imports.map(m => `import ${JSON.stringify(m)};`),
+            ...list.map((s, i) => `export * as m${i} from ${JSON.stringify(source(s, i))};`),
+        ].join("\n"));
+        await build({
+            entryPoints: [entry], bundle: true, format: "esm", outfile: out, jsx: "transform", jsxFactory: "__cinder.h",
+            jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
+            nodePaths: [path.join(R, "tools", "node_modules")],
+            plugins: [...plugins, {   // js/cinder/version.js is written by tools/embed_js.py at build time
+                name: "cinder-version",
+                setup(b) {
+                    b.onResolve({ filter: /^cinder\/version$/ }, () => ({ path: "version", namespace: "cinder-test" }));
+                    b.onLoad({ filter: /.*/, namespace: "cinder-test" }, () => ({ contents: 'export const version = "0.0.0-test";\nexport const gitHash = "test";\n' }));
+                },
+            }],
+        });
+        const mod = await import(pathToFileURL(out).href);
+        const mods = list.map((_, i) => mod[`m${i}`]);
+        return Array.isArray(specs) ? mods : mods[0];
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+let checked = 0, failed = 0;
+function result(name, pass, detail) {
+    checked++;
+    if (!pass) failed++;
+    process.stdout.write((pass ? "PASS " : "FAIL ") + name + (pass ? "" : detail) + "\n");
+}
+export function check(name, got, want, key = JSON.stringify) {
+    result(name, key(got) === key(want), `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`);
+}
+export function ok(name, pass, extra = "") {
+    result(name, pass, "  " + extra);
+}
+export function done() {
+    process.stdout.write(`\n${checked - failed}/${checked} passed\n`);
+    process.exit(failed ? 1 : 0);
 }

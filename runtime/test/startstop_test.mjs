@@ -5,7 +5,7 @@
 // Run: node runtime/test/startstop_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
-import { NATIVE_HELPERS, R, bootCinder, bundlePlugin } from "./harness.mjs";
+import { BOOT_IMPORTS, NATIVE_HELPERS, R, bootCinder, bundle, done, ok } from "./harness.mjs";
 
 const stored = new Map(), keys = new Map();
 let enabled = null;   // the one plugin on
@@ -25,7 +25,7 @@ globalThis.clearInterval = globalThis.clearTimeout = id => { intervals.delete(id
 const dirs = fs.readdirSync(path.join(R, "plugins")).sort()
     .map(d => ["index.tsx", "index.ts", "index.jsx", "index.js"].map(f => `${d}/${f}`).find(f => fs.existsSync(path.join(R, "plugins", f))))
     .filter(Boolean);
-await bundlePlugin(dirs, { boot: true });
+await bundle(dirs.map(f => `plugins/${f}`), { imports: BOOT_IMPORTS });
 
 const size = m => [...m.values()].reduce((n, v) => n + (v?.size ?? v?.length ?? 1), 0);
 const state = () => ({
@@ -33,10 +33,8 @@ const state = () => ({
     intervals: intervals.size, keybinds: [...keys.values()].filter(n => n !== 0).length,
 });
 
-let n = 0, bad = 0;
 for (const p of C.plugins) {
     if (p.required) continue;   // always on
-    n++;
     const before = JSON.stringify(state());
     enabled = p.name;
     C.syncOne(p.name);
@@ -44,9 +42,6 @@ for (const p of C.plugins) {
     enabled = null;
     C.syncOne(p.name);
     const after = JSON.stringify(state());
-    const ok = on && !p.started && after === before;
-    if (!ok) bad++;
-    process.stdout.write(`${ok ? "PASS" : "FAIL"} ${p.name}${ok ? "" : `: ${!on ? "did not start" : p.started ? "did not stop" : `left ${after} (was ${before})`}`}\n`);
+    ok(p.name, on && !p.started && after === before, !on ? "did not start" : p.started ? "did not stop" : `left ${after} (was ${before})`);
 }
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-process.exit(bad ? 1 : 0);
+done();

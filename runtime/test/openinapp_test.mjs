@@ -2,46 +2,17 @@
 // are resolved with HEAD requests that don't follow redirects, then opened in the app; a loop, the
 // time limit, a non-https hop or macOS's refusal opens the original link. Run:
 // node runtime/test/openinapp_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-openinapp-"));
-const entry = path.join(tmp, "entry.js");
-const file = fs.readdirSync(path.join(R, "plugins/openInApp")).find(f => f.startsWith("index."));
-fs.writeFileSync(entry, `export { default as Plugin, resolveRedirect } from ${JSON.stringify(path.join(R, "plugins/openInApp", file))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), opened = [], toasts = [];
 let now = 1000;
-globalThis.__native = fakeNative({
+const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     openUrl: url => { opened.push(url); return true; }, toast: msg => { toasts.push(msg); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, resolveRedirect } = await import(pathToFileURL(bundle).href);
+const { default: Plugin, resolveRedirect } = await bundle("plugins/openInApp");
 C.sync();
-
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 
 // fetch faked: routes[url] = [status, location] or "hang" / "mac" / "error"
 let routes = {}, requests = [];
@@ -122,6 +93,4 @@ Plugin.settings.store.spotify = true;
 
 check("resolveRedirect: a non-short link is returned as it is", await resolveRedirect("https://example.com/x"), "https://example.com/x");
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

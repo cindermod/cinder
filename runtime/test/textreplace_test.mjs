@@ -4,30 +4,9 @@
 // cinder/ui as the settings page drives it. Run: node runtime/test/textreplace_test.mjs
 // (needs npm install in runtime/tools).
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeNative } from "./harness.mjs";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-textreplace-"));
-const entry = path.join(tmp, "entry.js");
-const pluginFile = path.join(R, "plugins/textReplace/index.tsx");
-fs.writeFileSync(entry, [
-    ...["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"].map(m => `import "${m}";`),
-    `export { default as Plugin, applyRules, migrateRules } from ${JSON.stringify(pluginFile)};`,
-    `export { renderAll } from "cinder/ui";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { R, bootCinder, bundle, check as checkBy, done, tempDir } from "./harness.mjs";
 
 // Vencord's own applyRules (src/plugins/textReplace), to compare with.
 function vencordApply(content, stringRules, regexRules) {
@@ -52,26 +31,19 @@ function vencordApply(content, stringRules, regexRules) {
 const stored = new Map();
 const uiSlots = new Map();
 let now = 1000;
-globalThis.__native = fakeNative({
+const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
 }, { allowErrors: /Invalid regex: (\[|\/a\(\/)$/ });   // the bad patterns the test enters
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, applyRules, migrateRules, renderAll } = await import(pathToFileURL(bundle).href);
+const [{ default: Plugin, applyRules, migrateRules }, { renderAll }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui"],
+    { imports: ["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"] });
 const get = k => { const v = stored.get(`TextReplace.${k}`); return v === undefined ? undefined : JSON.parse(v); };
 const put = (k, v) => stored.set(`TextReplace.${k}`, JSON.stringify(v));
 
 // JSON with object keys sorted (core's JSON library sorts them)
 const canon = v => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = canon(got) === canon(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
+const check = (name, got, want) => checkBy(name, got, want, canon);
 const send = (content, channel = "123") => {
     const r = C.http("req:POST /channels/:id/messages", `/channels/${channel}/messages`, 0, JSON.stringify({ content }));
     return r ? JSON.parse(r).content : content;
@@ -149,6 +121,7 @@ let haveCxx = true;
 try { execFileSync(cxx, ["--version"], { stdio: "ignore" }); } catch { haveCxx = false; }
 if (!haveCxx) process.stdout.write("SKIP import: no C++ compiler (set CXX)\n");
 else {
+    const tmp = tempDir();
     // core/import_vencord.cpp with the plugin list core/js.cpp makes from describe() (its switch)
     // and settings in a JSON object; prints the settings it set.
     const harness = path.join(tmp, "import_harness.cpp");
@@ -277,6 +250,4 @@ const t0 = process.hrtime.bigint();
 for (let i = 0; i < 20000; i++) applyRules("running late brb, u ok? apple");
 process.stdout.write(`applyRules with 8 rules: ${(Number(process.hrtime.bigint() - t0) / 20000 / 1000).toFixed(1)} µs per message (node)\n`);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();
