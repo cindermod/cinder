@@ -308,8 +308,11 @@ own check before they ship.
   0x2a0 RequestOpts layout.
 - The guild being viewed comes as INITIAL_GUILD before READY, and READY then carries it without
   its channels. A gateway handler that needs who you are (UserStore.getCurrentUser) has no user
-  yet for it: ShowHiddenChannels hands that guild's hidden channels over from the stores once READY
-  is through (showhiddenchannels_test.mjs covers this order). With two accounts signed in, each
+  yet for it, and Phoenix keeps what that frame carries: a channel update after READY doesn't
+  change it (live, 0.35.3). ShowHiddenChannels changes the frame itself as the account of the last
+  login (kept in its settings) when the guild's members include it, and otherwise hands that
+  guild's hidden channels over from the stores once READY is through (showhiddenchannels_test.mjs
+  covers both). With two accounts signed in, each
   sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
 ## Discord's own updates

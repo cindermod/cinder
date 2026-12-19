@@ -54,18 +54,33 @@ const channels = () => [
 const guild = (extra = {}) => ({ id: G, name: "g", owner_id: "9", roles: [{ id: G, permissions: VIEW }], channels: channels(), voice_states: [], ...extra });
 const byId = list => Object.fromEntries(list.map(c => [c.id, c]));
 
-// ---- 2.0.101989: the guild being viewed comes as INITIAL_GUILD before READY (who you are isn't
-// known yet), and READY carries it without its channels. Its hidden channels follow READY.
+// ---- 2.0.101989: the guild being viewed comes as INITIAL_GUILD before READY, and READY carries it
+// without its channels. Phoenix keeps what that frame carries: as the account of the last login
+// (one of the guild's members), its hidden channels are revealed in it.
+settings.store.lastUser = ME;
+const viewed = (id, members) => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }],
+    channels: [{ id: id + "0", type: 0, name: "lobby", permission_overwrites: [] }, { id: id + "1", type: 0, name: "mods", permission_overwrites: [{ ...hide, id }] }],
+    members });
+const inflight = gw("INITIAL_GUILD", viewed("19", [{ user: { id: ME, username: "u" }, roles: [] }]));
+check("INITIAL_GUILD before READY, as the last login's account: revealed in the frame", [mine(inflight.channels[0]), mine(inflight.channels[1])?.allow], [null, VIEW]);
+check("...and marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
+const other = gw("INITIAL_GUILD", viewed("29", [{ user: { id: "77", username: "x" }, roles: [] }]));
+check("...not when that account isn't among its members", mine(other.channels[1]), null);
+// Without the last login's account (the first start, or another account): passed on as it came,
+// and its hidden channels follow READY.
+settings.store.lastUser = "";
 const early = gw("INITIAL_GUILD", { id: "9", name: "viewed", owner_id: "7", roles: [{ id: "9", permissions: VIEW }],
     channels: [{ id: "900", type: 0, name: "lobby", permission_overwrites: [] }, { id: "901", type: 0, name: "mods", permission_overwrites: [{ ...hide, id: "9" }] }],
     members: [{ user: { id: ME, username: "u" }, roles: [] }] });
 check("INITIAL_GUILD before READY: passed on as it came", mine(early.channels[1]), null);
-gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), { id: "9", name: "viewed", owner_id: "7", roles: [{ id: "9", permissions: VIEW }] }], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["9", "19"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+check("READY without its channels: the guild revealed before it stays marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
 injected.length = 0;
 await advance(50);
-check("...its hidden channel handed over once READY is through", injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, mine(f.d)?.allow]), [["901", VIEW]]);
+check("...those passed on as they came handed over once READY is through (not the one revealed in it)", injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, mine(f.d)?.allow]), [["291", VIEW], ["901", VIEW]]);
 check("...and marked", C.channelListName("901", "mods"), "[icons/Lock.svg] mods");
-gw("GUILD_DELETE", { id: "9" });
+check("the login's account is kept for the next start", settings.store.lastUser, ME);
+for (const id of ["9", "19", "29"]) gw("GUILD_DELETE", { id });
 injected.length = 0;
 
 // ---- READY

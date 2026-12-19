@@ -74,6 +74,13 @@ export const settings = definePluginSettings({
         default: "",
         onChange: reapplyOnChange,
     },
+    // Cinder: who you were last session, for the guild that comes before READY (see onGuild).
+    lastUser: {
+        description: "The account seen at the last login",
+        type: OptionType.STRING,
+        default: "",
+        hidden: true,
+    },
 });
 
 const VIEW_CHANNEL = 1n << 10n;
@@ -488,8 +495,10 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
-// Guilds that came before READY, unchanged.
+// Guilds that came before READY: unchanged (early), or revealed as the account of the last login
+// (guessed: guild id -> that account's id).
 const early = new Set<string>();
+const guessed = new Map<string, string>();
 
 // The lock screen opens once per selection of a hidden channel.
 let selected = { id: null as string | null, at: 0, opened: false };
@@ -525,7 +534,16 @@ export default definePlugin({
         READY(d: any) {
             const me = d?.user?.id;
             if (!me) return;
-            hidden.clear();   // a new session: Phoenix gets all channels afresh
+            if (settings.store.lastUser !== me) settings.store.lastUser = me;
+            // A new session: Phoenix gets all channels afresh, but for the guild that came before
+            // READY (whose channels READY leaves out). What was revealed there as the right account
+            // stays; as another account, it is dropped and the guild revealed from the stores.
+            for (const [id, c] of [...hidden]) {
+                const who = guessed.get(c?.guild_id);
+                if (who !== me) hidden.delete(id);
+                if (who && who !== me) early.add(c.guild_id);
+            }
+            guessed.clear();
             pending.clear();
             scan++;
             let any = false;
@@ -587,17 +605,23 @@ export default definePlugin({
     },
 
     onGuild(d: any) {
-        const me = UserStore.getCurrentUser()?.id;
-        if (!me) {
-            if (d?.id) early.add(d.id);   // before READY: revealed after it (READY above)
+        // Before READY (2.0.101989's INITIAL_GUILD) who you are isn't known yet. Phoenix keeps what
+        // this frame carries, so it is changed now: as the account of the last login, when the
+        // guild's members include that account (your own member comes with the guild). Otherwise
+        // it goes on as it came, and is revealed from the stores once READY is through (READY above).
+        const current = UserStore.getCurrentUser()?.id;
+        const me = current ?? settings.store.lastUser;
+        const self = me ? (d?.members ?? []).find((m: any) => m.user?.id === me) : undefined;
+        if (!current && !self) {
+            if (d?.id) early.add(d.id);
             return;
         }
-        const self = (d.members ?? []).find((m: any) => m.user?.id === me);
         // The guild's channels come afresh: what was revealed before is replaced.
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
-        if (!revealGuild(d, me, self?.roles ?? rolesFromStore(d.id, me))) return;
+        if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
+        if (!current) guessed.set(d.id, me!);
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in ${d.id}`);
         return d;
     },
