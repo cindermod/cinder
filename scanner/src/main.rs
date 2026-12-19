@@ -5,18 +5,22 @@ use std::time::Instant;
 
 // The release binary is static musl, whose allocator takes one lock: there the finder threads
 // spend their time waiting on each other's allocations, and 4 threads add CPU rather than speed.
-// mimalloc keeps a heap per thread (musl, 4 threads: 1.34 s and 3.7 s of CPU with it).
+// mimalloc keeps a heap per thread (musl, 4 threads: 1.34 s and 3.7 s of CPU with it). Only
+// there: other builds keep the system allocator (Cargo.toml has the same cfg).
+#[cfg(all(target_os = "linux", target_env = "musl"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// `mi_option_purge_delay` in mimalloc.h (15 in both 2.x and the 3.x built here; the Rust
 /// bindings do not name it).
+#[cfg(all(target_os = "linux", target_env = "musl"))]
 const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
 
 /// Freed memory goes back to the system at once rather than after a delay: peak RSS 700 instead
 /// of 905 MiB at 4 threads, and no slower (the scan frees large index buffers as it builds them).
 /// Set only if the option there has its default (10 ms in 2.x, 1000 in 3.x), so another mimalloc
 /// cannot get a different option changed.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
 fn purge_at_once() {
     unsafe {
         if matches!(libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY), 10 | 1000) {
@@ -167,6 +171,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
     purge_at_once();
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {

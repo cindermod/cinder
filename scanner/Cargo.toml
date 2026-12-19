@@ -10,11 +10,16 @@ publish = false
 capstone = "0.14"
 memchr = "2"
 memmap2 = "0.9"
-libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
-mimalloc = { version = "0.1", default-features = false }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+
+# mimalloc only in the static musl build (the Linux release, build_release.sh), whose own
+# allocator takes one lock that the scan's threads queue on (src/main.rs). Elsewhere the system
+# allocator is used: the Windows and macOS builds are untested with mimalloc.
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+mimalloc = { version = "0.1", default-features = false }
 
 [profile.release]
 lto = true
