@@ -95,11 +95,14 @@ private:
 
 // One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway
 // event handed to the stores and the plugins (core/js.cpp cinder_js_gateway_event); those run in the
-// order they came, on the JS thread only (js_take_io).
+// order they came, on the JS thread only (js_take_io). feed: for a gateway event small enough, its
+// store update alone, which a gateway rewrite may run ahead of the job (js_feed_ahead); fed: it has.
 struct JsJob {
     std::function<void()> fn;
     uint64_t seq = 0;
     bool gateway = false;
+    std::function<void()> feed;
+    bool fed = false;
 };
 
 // The JS thread's jobs. Never freed (see core/js.cpp jsq()).
@@ -113,11 +116,11 @@ struct JsQueue {
 };
 
 // Queues a job for the JS thread. False (the job is dropped) once the queue is closed.
-inline bool js_post(JsQueue& q, std::function<void()> fn, bool gateway = false) {
+inline bool js_post(JsQueue& q, std::function<void()> fn, bool gateway = false, std::function<void()> feed = {}) {
     {
         std::lock_guard<std::mutex> lk(q.mu);
         if (q.closed) return false;
-        q.jobs.push_back({std::move(fn), q.next_seq++, gateway});
+        q.jobs.push_back({std::move(fn), q.next_seq++, gateway, std::move(feed), false});
         q.wake = true;
     }
     q.cv.notify_one();
@@ -184,6 +187,46 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
             ran = true;
         });
         if (!ran) return n;
+        n++;
+    }
+}
+
+// A gateway rewrite, once it holds the JS lock: the store updates of the gateway events queued ahead
+// of it, which the JS thread has not run yet, run first (feed, in their order), so the rewrite's
+// handlers find the stores as of the frame before theirs rather than a few frames behind. Each event's
+// flux job still runs later on the JS thread, with the payload already parsed and fed (cinder.js
+// feedEarly / flux), and hands it to the plugins' handlers there; plugin code never runs here.
+// Bounded so the rewrite itself stays prompt, and it never feeds out of order. What that costs:
+//   - at most kGatewayFeedAheadMs of feeding (checked before each event; one event's feed is a JSON.parse
+//     of a frame under kFluxSlicedFrameBytes and the stores' own handler, tens of microseconds);
+//     what is left over stays behind and the rewrite runs with the stores that far behind;
+//   - never past a big event (no feed: handed over in slices) nor while the JS thread is in the middle
+//     of one (lock.suspended()): its later events wait for it, and a rewrite during a READY finds the
+//     stores partly fed;
+//   - a plugin's flux handler, or a job that is not a gateway event (a click, a timer) and was queued
+//     ahead, runs after the stores have taken the later events too.
+// Returns how many it fed.
+constexpr uint32_t kGatewayFeedAheadMs = 2;
+template <class Run>
+unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms = kGatewayFeedAheadMs) {
+    if (lock.suspended()) return 0;
+    auto t0 = std::chrono::steady_clock::now();
+    unsigned n = 0;
+    for (;;) {
+        std::function<void()> feed;
+        {
+            std::lock_guard<std::mutex> lk(q.mu);
+            for (JsJob& j : q.jobs) {
+                if (!j.gateway || j.fed) continue;
+                if (!j.feed) return n;   // a big one: never past it
+                if (std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(budget_ms)) return n;
+                j.fed = true;   // (nothing else runs it: the JS thread waits for the lock this thread holds)
+                feed = j.feed;
+                break;
+            }
+        }
+        if (!feed) return n;
+        run(feed);
         n++;
     }
 }

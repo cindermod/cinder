@@ -1551,7 +1551,12 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
     if (len < kFluxSlicedFrameBytes) {
-        js_post(jsq(), [type, text] { call_cinder("flux", {type, *text}); }, true);
+        // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
+        // job, which then hands the event to the plugins without feeding the stores again.
+        static std::atomic<uint64_t> ids{0};
+        std::string id = std::to_string(++ids);
+        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
         return;
     }
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
@@ -1663,6 +1668,11 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     auto take = [&] { return gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready); };
     if (!(ready ? js_lock_after_startup(g_startup, g_mu, take) : take())) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
+    js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {
+        JsScope js(kGatewayRewriteBudgetMs);
+        feed();
+    });
     std::string text((const char*)frame, len), res;
     {
         // runs on Phoenix's gateway task: keep it short

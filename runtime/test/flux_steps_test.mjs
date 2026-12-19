@@ -126,4 +126,28 @@ C.fluxPiece("2", "", "");
 C.fluxAbort();
 check("fluxAbort: no step left", [C.fluxStep(), got], ["", []]);
 
+// A rewrite fed the stores two events ahead of their jobs (feedEarly): the stores have them at once;
+// each job then hands its event to the handlers without feeding the stores again, with what the
+// stores knew before it (a voice move's oldChannelId).
+({ C, got } = await boot());
+const frameOf = (t, dd) => JSON.stringify({ t, s: 1, op: 0, d: dd });
+C.flux("GUILD_CREATE", frameOf("GUILD_CREATE", { id: "g1", member_count: 10, channels: [] }));
+C.flux("VOICE_STATE_UPDATE", frameOf("VOICE_STATE_UPDATE", { user_id: "u9", guild_id: "g1", channel_id: "v1", session_id: "x" }));
+const adds = [], moves = [];
+C.fluxListeners.set("GUILD_MEMBER_ADD", new Set([a => adds.push(a.userId ?? a.user?.id)]));
+C.fluxListeners.set("VOICE_STATE_UPDATES", new Set([a => moves.push(`${a.voiceStates[0].oldChannelId}>${a.voiceStates[0].channelId}`)]));
+const add = frameOf("GUILD_MEMBER_ADD", { guild_id: "g1", user: { id: "u7", username: "seven" } });
+const move = frameOf("VOICE_STATE_UPDATE", { user_id: "u9", guild_id: "g1", channel_id: "v2", session_id: "x" });
+const move2 = frameOf("VOICE_STATE_UPDATE", { user_id: "u9", guild_id: "g1", channel_id: "v3", session_id: "x" });
+C.feedEarly("1", "GUILD_MEMBER_ADD", add);
+C.feedEarly("2", "VOICE_STATE_UPDATE", move);
+C.feedEarly("3", "VOICE_STATE_UPDATE", move2);
+check("fed ahead: the stores have the events before their jobs ran", [stores.GuildMemberCountStore.getMemberCount("g1"), C.voiceChannelOf("u9"), adds, moves], [11, "v3", [], []]);
+C.flux("GUILD_MEMBER_ADD", add, "1");
+C.flux("VOICE_STATE_UPDATE", move, "2");
+C.flux("VOICE_STATE_UPDATE", move2, "3");
+check("then the jobs: handlers once each, stores not fed twice, oldChannelId as it was", [stores.GuildMemberCountStore.getMemberCount("g1"), adds, moves], [11, ["u7"], ["v1>v2", "v2>v3"]]);
+C.flux("GUILD_MEMBER_ADD", frameOf("GUILD_MEMBER_ADD", { guild_id: "g1", user: { id: "u8" } }), "4");
+check("a job that was not fed ahead feeds the stores itself", stores.GuildMemberCountStore.getMemberCount("g1"), 12);
+
 done();

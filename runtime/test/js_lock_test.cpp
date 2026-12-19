@@ -211,6 +211,84 @@ int main() {
         printf("waitIO: took the 2 completions, left the 2 gateway events queued in order\n");
     }
 
+    // A rewrite first feeds the stores the gateway events queued ahead of it (L3), in their order, and
+    // never past a big one; the events' jobs still run later on the JS thread, in order.
+    {
+        JsLock lock;
+        JsQueue q;
+        std::vector<std::string> log;   // under the JS lock
+        std::atomic<bool> busy{false}, release{false};
+        post(q, [&] { busy = true; while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1)); });
+        auto event = [&](const char* name, bool small) {
+            std::string n = name;
+            js_post(q, [&, n] { log.push_back("job " + n); }, true,
+                    small ? std::function<void()>([&, n] { log.push_back("feed " + n); }) : std::function<void()>());
+        };
+        event("A", true);
+        event("B", true);
+        js_post(q, [&] { log.push_back("job click"); });   // not a gateway event: not fed, not in the way
+        event("C", true);
+        event("READY", false);                             // big: handed over in slices, never fed early
+        event("D", true);
+        std::thread js([&] {
+            js_run_queued(lock, q, [&](const auto& job) { std::lock_guard<JsLock> lk(lock); job(); });
+            js_run_queued(lock, q, [&](const auto& job) { std::lock_guard<JsLock> lk(lock); job(); });
+        });
+        while (!busy) std::this_thread::yield();
+        std::thread gateway([&] {
+            if (!lock.lock_for(JsLock::kNoLimit)) return;
+            unsigned fed = js_feed_ahead(lock, q, [](const std::function<void()>& f) { f(); });
+            log.push_back("rewrite (" + std::to_string(fed) + " fed)");
+            lock.unlock();
+        });
+        while (lock.waiting() == 0) std::this_thread::yield();
+        release = true;
+        gateway.join();
+        js.join();
+        std::string got;
+        for (auto& l : log) got += l + "; ";
+        printf("L3: %s\n", got.c_str());
+        CHECK((log == std::vector<std::string>{"feed A", "feed B", "feed C", "rewrite (3 fed)", "job A", "job B", "job click",
+                                               "job C", "job READY", "job D"}));
+    }
+    // Bounded: feeding stops at its time budget; what is left is fed by the next rewrite (or simply
+    // runs with its job). And none while the JS thread is half way through a big event.
+    {
+        JsLock lock;
+        JsQueue q;
+        int fed_calls = 0;
+        for (int i = 0; i < 10; i++)
+            js_post(q, [] {}, true, [&] { fed_calls++; std::this_thread::sleep_for(std::chrono::milliseconds(1)); });
+        lock.lock();
+        auto t0 = Clock::now();
+        unsigned first = js_feed_ahead(lock, q, [](const std::function<void()>& f) { f(); }, 3);
+        double ms = ms_since(t0);
+        unsigned second = js_feed_ahead(lock, q, [](const std::function<void()>& f) { f(); }, 100);
+        lock.unlock();
+        printf("L3: a 3 ms budget fed %u event(s) in %.1f ms, the next rewrite the other %u\n", first, ms, second);
+        CHECK(first >= 2 && first <= 5);
+        CHECK(ms < 3 + 1.5 + 5.0);   // the budget, the event started before it ran out, scheduling
+        CHECK(first + second == 10 && fed_calls == 10);
+
+        JsQueue q2;
+        int fed2 = 0;
+        js_post(q2, [] {}, true, [&] { fed2++; });
+        unsigned during = 99;
+        std::atomic<bool> in_job{false};
+        std::thread job([&] {
+            std::lock_guard<JsLock> lk(lock);
+            in_job = true;
+            while (lock.waiting() == 0) std::this_thread::yield();
+            lock.yield_held();   // between two slices of a big event
+        });
+        while (!in_job) std::this_thread::yield();
+        lock.lock();
+        during = js_feed_ahead(lock, q2, [](const std::function<void()>& f) { f(); });
+        lock.unlock();
+        job.join();
+        CHECK(during == 0 && fed2 == 0);
+    }
+
     // The startup sync takes the lock per plugin (L2): a click or a rewrite that waits for the lock gets
     // in between two plugins, not after all of them, while READY still sees every plugin started.
     {
