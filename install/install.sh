@@ -1150,23 +1150,32 @@ while True:
 sys.exit(0 if d.is_finished() else "the brotli stream ends early")'
 
 # unpack_phoenix PACKAGE DEST: Discord's .distro is a brotli-compressed tar; its app is under files/.
+# A pipeline's status is only its last command's, so each side leaves a marker when it succeeded:
+# the decoder (not cut short) and tar (wrote every file: a full disk fails it, not the decoder).
 unpack_phoenix() {
    mkdir -p "$2"
-   ok=$work/unbrotli.ok
-   rm -f "$ok"
+   ok=$work/unbrotli.ok tar_ok=$work/untar.ok
+   rm -f "$ok" "$tar_ok"
    if has_decoder brotli; then
-      { brotli -dc <"$1" && : >"$ok"; } | { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+      { brotli -dc <"$1" && : >"$ok"; } | untar_files "$2"
    elif has_decoder node; then
       { node -e "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)" <"$1" && : >"$ok"; } |
-         { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+         untar_files "$2"
    elif [ "$os" = linux ]; then
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
-      { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | { tar -x -C "$2" --strip-components=1 files && cat >/dev/null; }
+      { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
-   [ -f "$ok" ] || { echo "Discord's package could not be unpacked"; fail_step; return 1; }
+   [ -f "$ok" ] && [ -f "$tar_ok" ] || { echo "Discord's package could not be unpacked"; fail_step; return 1; }
+}
+
+# untar_files DEST: the package's files/ from stdin into DEST; $tar_ok when tar succeeded. The rest
+# of the stream is read either way, so the decoder never stops on a closed pipe.
+untar_files() {
+   tar -x -C "$1" --strip-components=1 files && : >"$tar_ok"
+   cat >/dev/null
 }
 
 # install_phoenix PACKAGE: unpacked beside its target, then swapped in. Only replaces what this
