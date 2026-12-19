@@ -840,6 +840,14 @@ function Compat([string]$Build) {
     return $r
 }
 
+# The installed Cinder ("0.14.0+abc") is known and older than $Need, the first release that
+# supports a Discord build. Unknown: $false (the updater cannot compare it either).
+function Needs-NewCinder([string]$Installed, [string]$Need) {
+    $mine = ($Installed -split '[+-]')[0]
+    if ($mine -notmatch '^\d+\.\d+\.\d+$' -or $Need -notmatch '^\d+\.\d+\.\d+$') { return $false }
+    return -not (Version-Ge $mine $Need)
+}
+
 function Supported([string]$Build) {
     $c = Compat $Build
     if ($c.status -eq 'ok' -or $c.status -eq 'partial') { return (Version-Ge $script:Release $c.cinder) }
@@ -1238,7 +1246,7 @@ function Cinder-Processes {
     foreach ($p in Get-Process -Name Discord, Cinder -ErrorAction SilentlyContinue) {
         $path = $null; try { $path = $p.Path } catch { }
         if (-not $path) { continue }
-        if ($path.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $exe) { $out += $p }
+        if ($path.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $exe -or $path.StartsWith((Join-Path $script:CinderHome 'updates\'), [StringComparison]::OrdinalIgnoreCase)) { $out += $p }
     }
     return $out
 }
@@ -1267,6 +1275,7 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($f in "$($script:AppDir).prev", (Join-Path $script:CinderHome 'update.json')) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }   # a fresh app: no self-update state to roll back
     }
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
@@ -1566,10 +1575,10 @@ function Remove-Cinder {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'))) {
+    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
         if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
+    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
@@ -1620,9 +1629,31 @@ function Do-CheckUpdate {
     if (Supported $target) {
         $c = Compat $target
         Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))."
-        $cfg = $script:LCfg; $cfg.Remove('paused'); $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
+        $cfg = $script:LCfg
+        # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
+        # the launcher's updater is asked to install that release (it unpauses once it is in).
+        if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
+            if (-not $cfg['pin']) { $cfg['paused'] = $target }
+            Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'install'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
+        } else { $cfg.Remove('paused'); $cfg.Remove('pin') }
+        Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
         if ($script:InstalledVersion -ne $script:ReleaseBuild -or ($script:PhxOwned -and $offered -ne $current)) {
+            # From the watcher (-Gui): never install here (no rollback, and it would race the
+            # watcher's own updater, launcher/updater.py, which honours "updates" and rolls back).
+            if ($Gui) {
+                if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }   # a new folder; the watcher patches it
+                if ($script:InstalledVersion -ne $script:ReleaseBuild) {
+                    if ($script:LCfg['updates'] -eq 'off') {
+                        # the watcher runs this hidden: the reason Discord stays without Cinder goes in a window
+                        $t = "Discord $target needs Cinder $($script:Release), but Cinder updates are off, so Cinder stays paused.`n`nRun the Cinder installer (or install.ps1 -Update) to install it, or turn updates on in launcher.json (`"updates`")."
+                        if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
+                        else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
+                    }
+                    else { Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")." }
+                }
+                return
+            }
             Say 'Updating Cinder and patching Discord...'
             Set-Variable -Name Update -Value ([switch]$true) -Scope Script
             Set-Variable -Name Yes -Value ([switch]$true) -Scope Script
@@ -1691,6 +1722,12 @@ function Update-OwnedPhoenix {
     }
     Run-Step $b { Install-Phoenix $pkg }
     End-Plan
+}
+
+# A message in a window (the watcher runs -CheckUpdate -Gui hidden, so Say is not seen).
+function Gui-Note([string]$Text) {
+    if ($DryRun) { Log "would show in a window: $Text"; return }
+    try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'Cinder') } catch { Log "could not show a window: $_" }
 }
 
 # Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
