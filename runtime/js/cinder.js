@@ -436,11 +436,24 @@
     const pluginHooks = new Set();
     const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
 
+    // A promise a plugin hook returned: its rejection is reported under the plugin's name.
+    const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
+
     function startPlugin(p) {
         if (p.started) return;
         globalThis.__cinder.currentPlugin = p.name;
-        try { p.start?.(); } catch (e) { report(`${p.name} start`, e); }
+        let failed = false;
+        try { reportAsync(p.start?.(), `${p.name} start`); } catch (e) { failed = true; report(`${p.name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
+        if (failed) {
+            // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
+            // stop() undoes what start() did before it threw. Not tried again until it is turned
+            // off and on.
+            p.cinderFailed = true;
+            try { p.stop?.(); } catch { }
+            console.warn(`plugin ${p.name} failed to start`);
+            return;
+        }
         p.started = true;
         for (const h of pluginHooks) try { h.start?.(p); } catch (e) { report(`${p.name} start hook`, e); }
         console.info(`plugin ${p.name} started`);
@@ -949,7 +962,7 @@
 
     function menuAction(pluginName, id) {
         const fn = actions.get(`${pluginName}\0${id}`);
-        try { fn?.(); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        try { reportAsync(fn?.(), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
@@ -1015,8 +1028,8 @@
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
-            if (!isEnabled(p)) return stopPlugin(p);
-            if (p.started) return;
+            if (!isEnabled(p)) { p.cinderFailed = false; return stopPlugin(p); }
+            if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
             startPlugin(p);
             p.cinderStarting = false;
@@ -1308,7 +1321,7 @@
                 if (!timers.has(id)) continue;
                 if (t.at <= now) {
                     if (t.every) t.at = now + t.every; else timers.delete(id);
-                    try { t.fn(...t.args); } catch (e) { report("timer", e); }
+                    try { reportAsync(t.fn(...t.args), "timer"); } catch (e) { report("timer", e); }
                 }
             }
             for (const t of timers.values()) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
