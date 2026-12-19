@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ValidUser (Devs.Ven, Devs.Dolfies).
  *
  * Phoenix renders mentions natively, so there is no mention to hover. Instead, a message that

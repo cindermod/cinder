@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's MutualGroupDMs (Devs.amia).
  *
  * Phoenix has no profile tabs to add to, so the mutual group DMs with a message's author are
