@@ -3594,7 +3594,10 @@ def _user_menu_kinds(img):
     after: `lea rcx, [rbp + D]; call items` ... `lea rdx, [rbp + D]; call collect`. The per-kind
     builder collects its submenus with the same collector. Its two other callers loop over the
     kinds themselves, (out, user, guild, ...): the guild settings members page's (its caller names
-    "guild settings members page") and the other one."""
+    "guild settings members page") and the server one. Nothing calls the server one directly: it
+    sits next to the user menu builder in an .rdata table of user menu builders (RVA 0x14260c20 on
+    2.0.101989, registered by 0x14052a5), so it is taken only where it hands the per-kind builder
+    the {Some, guild} it builds from its own r8 (_r8_some_to)."""
     cache = img.__dict__.setdefault("_user_menu_kinds", {})
     if "v" not in cache:
         try:
@@ -3615,6 +3618,55 @@ def _direct_callees(img, f):
     if b != f:
         return set()
     return {int(x.op_str, 16) for x in _menu_ins(img, f) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _r8_some_to(img, f, callee):
+    """True if f builds Option{Some, its r8} on its stack and hands it to callee as r8: a copy of
+    the incoming r8 into a callee-saved register, taken before r8 is written or anything is called
+    (`mov R, r8`), then `mov e?x, 1; mov [rbp + X], r?x` (or `mov qword ptr [rbp + X], 1`) and
+    `mov [rbp + X + 8], R` with R unchanged since, and
+    `lea r8, [rbp + X]` shortly before `call callee` (2.0.101989's server user menu builder)."""
+    import re
+    ins = _menu_ins(img, f)
+
+    def regs(r):
+        return {r, r + "d"} if r[1].isdigit() else {r, "e" + r[1:]}
+
+    def writes(x, r):
+        ops = x.op_str.split(", ")
+        return x.mnemonic not in ("cmp", "test", "push") and ops[0] in regs(r)
+
+    copies = {}
+    for i, x in enumerate(ins[:32]):
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "mov" and len(ops) == 2 and ops[1] == "r8" and                 ops[0] in ("rbx", "rsi", "rdi", "r12", "r13", "r14", "r15"):
+            copies[ops[0]] = i
+        elif x.mnemonic == "call" or writes(x, "r8"):
+            break
+    store = re.compile(r"^qword ptr \[rbp \+ (0x[0-9a-f]+)\], (\w+)$")
+    slots = set()
+    for i in range(1, len(ins) - 1):
+        m, n = store.match(ins[i].op_str), store.match(ins[i + 1].op_str)
+        if ins[i].mnemonic != "mov" or ins[i + 1].mnemonic != "mov" or not m or not n:
+            continue
+        x, src = int(m.group(1), 16), m.group(2)
+        prev = ins[i - 1].op_str.split(", ")
+        tag = src == "1" or (ins[i - 1].mnemonic == "mov" and prev[1:] == ["1"]
+                             and re.match(r"^r[a-z0-9]+$", src) and prev[0] in regs(src))
+        r = n.group(2)
+        if tag and int(n.group(1), 16) == x + 8 and r in copies and copies[r] < i \
+                and not any(writes(y, r) for y in ins[copies[r] + 1:i + 1]):
+            slots.add(x)
+    for j, x in enumerate(ins):
+        if x.mnemonic == "lea" and x.op_str in {f"r8, [rbp + {s:#x}]" for s in slots}:
+            for y in ins[j + 1:j + 7]:
+                if y.mnemonic == "call":
+                    if y.op_str == hex(callee):
+                        return True
+                    break
+                if writes(y, "r8"):
+                    break
+    return False
 
 
 def _user_menu_kinds_find(img):
@@ -3657,7 +3709,7 @@ def _user_menu_kinds_find(img):
     if len(others) == 2 and len(members) == 1:
         m = members.pop()
         g = (others - {m}).pop()
-        if collect in _direct_callees(img, m) and collect in _direct_callees(img, g):
+        if collect in _direct_callees(img, m) and collect in _direct_callees(img, g) and _r8_some_to(img, g, kind):
             out["members"], out["guild"] = m, g
     return out
 
@@ -3720,16 +3772,33 @@ def sym_menu_user_collect(img):
     return cands[0]
 
 
-def sym_menu_user_collect_any(img):
-    """menu_user_collect: the builder's own collector (2.0.101321, 2.0.101652), else the one the
-    list of item kinds is handed to (2.0.101989, shared with the per-kind builder's submenus)."""
-    try:
-        return sym_menu_user_collect(img)
-    except PatchError as e:
+def _user_menu_route(img):
+    """(by_kind, collect): (0, the builder's own collector, called from nowhere else, as
+    sym_menu_user_collect checks) where the user menu is built in one function (2.0.101321,
+    2.0.101652), else (1, the collector the list of item kinds is handed to,
+    shared with the per-kind builder's submenus: 2.0.101989)."""
+    cache = img.__dict__.setdefault("_user_menu_route", {})
+    if "v" not in cache:
         try:
-            return _user_menu_kinds(img)["collect"]
-        except PatchError as e2:
-            raise PatchError(f"{e}; kinds: {e2}")
+            cache["v"] = (0, sym_menu_user_collect(img))
+        except PatchError as e:
+            try:
+                cache["v"] = (1, _user_menu_kinds(img)["collect"])
+            except PatchError as e2:
+                cache["v"] = PatchError(f"{e}; kinds: {e2}")
+    if isinstance(cache["v"], PatchError):
+        raise cache["v"]
+    return cache["v"]
+
+
+def sym_menu_user_collect_any(img):
+    """menu_user_collect, by _user_menu_route."""
+    return _user_menu_route(img)[1]
+
+
+# Which user menu the build has, by its shape (_user_menu_route): 1 where it is built kind by kind
+# and the runtime must find the per-kind builder too, 0 where the builder collects its own items.
+DERIVED_FIELDS["menu_user_by_kind"] = lambda img: _user_menu_route(img)[0]
 
 
 def _reg_slot(ins, k, reg, back=16):
