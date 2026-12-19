@@ -26,7 +26,6 @@
 
 extern void vp_log(const char* fmt, ...);
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
-extern uint8_t* cinder_exe_base();
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 

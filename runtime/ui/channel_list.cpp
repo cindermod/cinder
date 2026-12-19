@@ -28,7 +28,6 @@
 #include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
 
 namespace {

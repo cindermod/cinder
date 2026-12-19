@@ -42,7 +42,6 @@
 #include "MinHook.h"
 
 extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp

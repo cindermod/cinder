@@ -28,10 +28,6 @@
 #include <atomic>
 #include <string>
 
-// <windows.h> has min/max macros; code written for it calls them unqualified.
-using std::min;
-using std::max;
-
 // ---------------------------------------------------------------- types
 typedef int BOOL;
 typedef unsigned char BYTE, UINT8, *LPBYTE, *PBYTE;

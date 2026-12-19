@@ -24,7 +24,6 @@
 #include "ui/native_page.h"
 
 extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
 bool cinder_js_voice_elapsed(long long& ms);   // core/js.cpp
 
 namespace {
