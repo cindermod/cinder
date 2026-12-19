@@ -23,9 +23,15 @@ ELECTRON = "the official Discord app is set to the Electron client; Cinder needs
 @contextlib.contextmanager
 def official(**kw):
     """A temp home with the official app's layout: (h, {version: real binary path})."""
+    saved = linux.PHOENIX_LOG
     with temp_home() as h:
-        bins = make_fixtures.official_discord(h.home, **kw)
-        yield h, {v: os.path.realpath(os.path.join(h.home, p)) for v, p in bins.items()}
+        # (expanded at import, from the real home)
+        linux.PHOENIX_LOG = os.path.join(h.home, ".local", "state", "discord-phoenix", "logs", "discord-desktop.log")
+        try:
+            bins = make_fixtures.official_discord(h.home, **kw)
+            yield h, {v: os.path.realpath(os.path.join(h.home, p)) for v, p in bins.items()}
+        finally:
+            linux.PHOENIX_LOG = saved
 
 
 @contextlib.contextmanager
@@ -170,10 +176,12 @@ def test_update_pending_window():
             assert f"update installed: {OFFICIAL_NEW}" in text, text
             assert "running    yes\n" in text, text
             assert text.count("\n  scan       ") == 1, text
-            # the next start (the launcher's slow path): the new build is scanned, the launcher rewritten
+            # the next start (the launcher's slow path): the launcher is rewritten for the new build and
+            # runs again, which scans it
             rc, seen, err = scan_only(h)
-            assert rc == linux.EXIT_RELOCATED and seen == [b[OFFICIAL_NEW]], (rc, seen)
+            assert rc == linux.EXIT_RELOCATED and seen == [], (rc, seen)
             assert "Discord updated (install-state/phoenix.toml)" in err
+            assert scan_only(h)[:2] == (0, [b[OFFICIAL_NEW]])
             assert linux.load_conf(h.root)["phoenix"] == b[OFFICIAL_NEW]
             body = open(launcher).read()
             assert f"bin={b[OFFICIAL_NEW]}\n" in body and f"state={linux.official_state()}\n" in body
@@ -192,6 +200,19 @@ def test_update_pending_window():
             with contextlib.redirect_stdout(out):
                 linux.doctor(h.root)
             assert f"running: the older build {OFFICIAL_OLD}" in out.getvalue(), out.getvalue()
+            # Phoenix's log says the build expired: that is the running old build's run
+            log = write(linux.PHOENIX_LOG, '{"step":"logging"}\nThis build has expired\n')
+            t = os.path.getmtime(b[OFFICIAL_NEW]) + 100
+            os.utime(log, (t, t))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                linux.status(h.root)
+                linux.doctor(h.root)
+            text = out.getvalue()
+            assert "EXPIRED" not in text and "MISS  Discord" not in text, text
+            assert "the running older build says it has expired" in text, text
+            assert f"running: the older build {OFFICIAL_OLD} " in text and "(it says it has expired)" in text, text
+            os.remove(log)
             # uninstall waits for the running old build too
             assert "quit Discord first" in exits(linux.uninstall, h.root, False, False)
         with running():
@@ -255,6 +276,38 @@ def test_launcher_rechecks_when_phoenix_toml_changes():
         other = write(os.path.join(h.home, "Applications", "phx", "bin", "discord-phoenix"), ELF, 0o755)
         assert linux.phoenix_watch(other) == "" and linux.stamp(other, conf["runtime"]).count("|") == 1
         assert "state=''\n" in open(linux.write_launcher(dict(conf, phoenix=other), h.root)).read()
+
+
+def test_paused_new_build_is_not_scanned():
+    """An official update to a build no Cinder release supports: install.sh --check-update (which
+    follows phoenix.toml as linux.py does) paused Cinder for the NEW binary. The launcher, still
+    written for the old build, runs linux.py --scan-only, which rewrites it for the new build and
+    has it run again before any scan; the rewritten launcher sees the pause and starts the new
+    build without Cinder. Runs the real launcher and linux.py (no scan can happen: there is no
+    scanner here)."""
+    if os.name == "nt" or not shutil.which("true") or not shutil.which("stat"):
+        return
+    with official(nxt=OFFICIAL_OLD) as (h, b):
+        for v in b:
+            os.remove(b[v])
+            shutil.copy2(os.path.realpath(shutil.which("true")), b[v])
+        launcher = installed(h, b[OFFICIAL_OLD])
+        conf = linux.load_conf(h.root)
+        write(os.path.join(h.root, "runtime", "libcinder.so"), ELF)
+        old_stamp = linux.stamp(b[OFFICIAL_OLD], conf["runtime"])
+        write(os.path.join(h.root, "runtime", "stamp"), old_stamp)
+        # the update, and the pause install.sh pause_for writes for it (build, then the binary's stat)
+        write(linux.official_state(), f'next = "{OFFICIAL_NEW}"\n')
+        st = os.stat(b[OFFICIAL_NEW])
+        write(os.path.join(h.root, "paused"), f"2.0.20261217224052.105\n{st.st_size} {int(st.st_mtime)} {st.st_ino}\n")
+        r = subprocess.run(["sh", launcher], capture_output=True, text=True, cwd=h.home,
+                           env=dict(os.environ, PATH="/usr/bin:/bin", CINDERLAUNCH_CHECKED="1"))
+        assert r.returncode == 0, r
+        assert linux.load_conf(h.root)["phoenix"] == b[OFFICIAL_NEW]
+        assert f"bin={b[OFFICIAL_NEW]}\n" in open(launcher).read()
+        assert "Discord updated (install-state/phoenix.toml)" in open(os.path.join(h.root, "launcher.log")).read()
+        assert not os.path.exists(os.path.join(h.root, "symbols-cache.json"))   # nothing scanned
+        assert open(os.path.join(h.root, "runtime", "stamp")).read() == old_stamp
 
 
 def test_reads_but_never_writes_discords_files():
