@@ -62,6 +62,10 @@ using heights_fn = void(__fastcall*)(u64* acc, void* iter);
 keys_fn g_keys_orig = nullptr;
 heights_fn g_heights_orig = nullptr;
 std::atomic<bool> g_heights_on{false};
+// Off: live on 2.0.101989 (0.35.8, 0.35.9) the entries' heights grew (the offset at +8 is always
+// 0) but the list kept placing the rows below where they were, so a header overlapped the next DM.
+// The list keeps its row sizes elsewhere (not found yet); until then no slot is drawn above rows.
+constexpr bool kListRoom = false;
 std::mutex g_key_mu;
 std::unordered_map<u64, uint32_t> g_key_extra;   // list key -> extra height, quarter units
 
@@ -281,7 +285,9 @@ bool dm_row_install() {
     vp_log("dm row: hook @ +%#llx: %s", (unsigned long long)(row - exe), MH_StatusToString(st));
     uint8_t* keys = cinder_symbol_opt("dm_list_keys");
     uint8_t* heights = cinder_symbol_opt("dm_list_heights");
-    if (st == MH_OK && keys && heights) {
+    if (!kListRoom) {
+        vp_log("dm row: elements above DM rows are off (the DM list can't make room for them yet)");
+    } else if (st == MH_OK && keys && heights) {
         MH_STATUS a = MH_CreateHook(keys, (void*)&keys_hook, (void**)&g_keys_orig);
         MH_STATUS b = MH_CreateHook(heights, (void*)&heights_hook, (void**)&g_heights_orig);
         if (a == MH_OK) a = MH_EnableHook(keys);
