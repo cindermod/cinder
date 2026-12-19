@@ -26,6 +26,7 @@
 #include "ui/ui_inject.h"
 #include "ui/tooltip.h"
 #include "core/log.h"
+#include "core/settings.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
@@ -134,7 +135,7 @@ const Site kSites[] = {
     // It also hosts the hover tooltips (on every build, always on screen in the main window).
     {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    // Not on 2.0.101989 and Linux, where it is an absolutely placed frame region (no site there).
+    // Not on 2.0.101989 (a frame region): there the slot goes into its cards (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
@@ -145,6 +146,7 @@ const Site kSites[] = {
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
+bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
 bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
@@ -628,6 +630,123 @@ bool footer_inline_install(uint8_t* exe) {
 }  // namespace
 #endif
 
+// The account panel on 2.0.101989 is a frame region, not a site: its builder makes a column
+// "user-panels-host" (absolutely placed at the bottom left, its height set by its children) and
+// puts Discord's cards in it, the first through ui_child_any(out, &host, &card)
+// (user_panels_child_call, phxpatch). That call goes to user_panels_child, which first adds the
+// "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
+// Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
+// default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
+#ifdef __linux__
+void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
+#else
+extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // MinHook's buffer.c: 64 bytes within 2 GB of pOrigin
+#endif
+namespace {
+using CardChildFn = void* (*)(void* out, void* host, void* card);
+CardChildFn g_cards_child = nullptr;
+const nlohmann::json kPanelProbe = {{"st", {{"h", 60}, {"fullWidth", 1}, {"bg", 0xff00ff59u}, {"radius", 8}}}};
+unsigned g_probe_gen = ~0u;
+bool g_probe = false;
+
+bool panel_probe() {   // UI thread only
+    unsigned gen = cinder_settings_generation();
+    if (gen != g_probe_gen) {
+        g_probe = cinder_setting_bool("Cinder", "userPanelProbe", false);
+        g_probe_gen = gen;
+    }
+    return g_probe;
+}
+
+bool panel_cards_guarded(void* host, const nlohmann::json* node, bool probe) {
+    SEH_TRY {
+        alignas(16) uint8_t any[0x40];
+        if (probe && (!native_tree_build(kPanelProbe, any, &add_press) || !native_div_append(host, any))) return false;
+        if (node && (!native_tree_build(*node, any, &add_press) || !native_div_append(host, any))) return false;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void* user_panels_child(void* out, void* host, void* card) {
+    if (!g_failed && native_page_ready()) {
+        auto node = slot("accountpanel-above");
+        const nlohmann::json* n = node && node->is_object() ? node.get() : nullptr;
+        bool probe = panel_probe();
+        if ((n || probe) && !panel_cards_guarded(host, n, probe)) {
+            g_failed = true;
+            vp_log("ui: building slot accountpanel-above faulted, plugin elements off");
+        }
+    }
+    return g_cards_child(out, host, card);
+}
+
+// Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
+// Run at startup, before Phoenix's first frame builds the panel.
+bool user_panels_install(uint8_t* exe) {
+    uint8_t* at = cinder_symbol_opt("user_panels_child_call");
+    uint8_t* child = cinder_symbol_opt("ui_child_any");
+    if (!at || !child) {
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
+        return false;
+    }
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
+               (unsigned long long)(at - exe));
+        return false;
+    }
+#ifdef __linux__
+    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
+#else
+    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
+#endif
+    if (!thunk) {
+        vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
+        return false;
+    }
+    void* to = (void*)&user_panels_child;
+    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, user_panels_child; jmp rax
+    memcpy(code + 2, &to, 8);
+    code[10] = 0xff; code[11] = 0xe0;
+    int64_t rel = (int64_t)(thunk - (at + 5));
+    if (rel != (int32_t)rel) {
+        vp_log("ui: the account panel's thunk is out of call range, accountpanel-above off");
+        return false;
+    }
+    int32_t rel32 = (int32_t)rel;
+    g_cards_child = (CardChildFn)child;
+#ifdef __linux__
+    memcpy(thunk, code, sizeof code);
+    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
+    uint8_t call[5] = {0xe8};
+    memcpy(call + 1, &rel32, 4);
+    if (!cinder_write_code(at, call, 5)) {
+        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
+        return false;
+    }
+#else
+    DWORD old;
+    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
+    memcpy(thunk, code, sizeof code);
+    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
+    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's card call can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
+    *(volatile int32_t*)(at + 1) = rel32;
+    VirtualProtect(at + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, 5);
+#endif
+    vp_log("ui: accountpanel-above goes into the account panel's cards (call at +%#llx)", (unsigned long long)(at - exe));
+    return true;
+}
+}  // namespace
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -727,6 +846,10 @@ bool ui_inject_install(uint8_t* exe) {
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK && strcmp(s.name, "account_panel") == 0) {
+            g_account_hooked = true;
+            vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
+        }
         if (st == MH_OK) { on++; g_hooked[i] = true; }
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
@@ -778,6 +901,13 @@ bool ui_inject_install(uint8_t* exe) {
 #ifdef __linux__
     if (native_page_ready()) g_footer_inline = footer_inline_install(exe);
 #endif
+    // Where the account panel is no site (2.0.101989), its cards take the slot instead.
+    if (g_account_hooked)
+        vp_log("ui: the account panel is a site on this build, accountpanel-above wraps it (its cards are left alone)");
+    else if (!native_page_ready())
+        vp_log("ui: no native page, accountpanel-above off");
+    else
+        user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;
