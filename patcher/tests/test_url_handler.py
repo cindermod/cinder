@@ -4,6 +4,9 @@ xdg-utils 1.2.1's `xdg-mime default` sets nothing and leaves an empty mimeapps.l
 ~/.config is missing, so write_desktop has to create it first. The stand-in xdg-mime here records
 whether the folder existed when it ran.
 
+Linux only: the stand-in is a shell script, and linux.py's desktop entries are Linux's. On other
+systems each test returns at once.
+
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_url_handler.py`.
 """
 import os, stat, sys, tempfile
@@ -50,12 +53,16 @@ def _run(use_xdg_config_home):
 
 
 def test_config_folder_exists_before_xdg_mime():
+    if os.name != "posix":
+        return
     line, made = _run(False)
     assert line.startswith("has-config default ") and line.endswith(" x-scheme-handler/discord"), line
     assert made
 
 
 def test_xdg_config_home_is_respected():
+    if os.name != "posix":
+        return
     line, made = _run(True)
     assert line.startswith("has-config "), line
     assert made
