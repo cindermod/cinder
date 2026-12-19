@@ -143,9 +143,10 @@ pub struct Found {
 
 /// What the scan reports while it runs (linux.py feeds it to progress_text.ScanReport).
 pub enum Progress<'a> {
-    /// About to look for the i-th of n symbols.
+    /// About to look for a symbol, the (i+1)-th of n to start (chains run out of symbol order, so
+    /// i counts the starts: it rises by one each time, for "i+1 of n").
     Look(usize, usize, &'a str),
-    /// Found a symbol.
+    /// Found a symbol (when its finder ends, so not in Look's order).
     Hit(&'a str, u64),
 }
 
@@ -167,6 +168,9 @@ pub fn guarded<T>(what: &str, f: impl FnOnce() -> R<T>) -> R<T> {
 enum Job { Sym(usize), Fields(usize) }
 
 enum Done { Sym(R<u64>), Fields(R<Fields>) }
+
+/// What a chain worker tells the scan's thread, in the order it happens.
+enum Event { Start(Job), Done(Job, (Done, (f64, f64))) }
 
 /// The jobs in chains, each chain run in order on one thread: a group's symbols together (they
 /// share its search, so splitting them would only make threads wait on each other), then the
@@ -229,8 +233,8 @@ pub fn default_threads() -> usize {
 
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
 /// checking one group. The finder chains run on the image's pool (`Elf::open`'s threads); the
-/// result does not depend on how many (each finder's result depends only on the image), and
-/// progress is reported in symbol order as the symbols before it finish.
+/// result does not depend on how many (each finder's result depends only on the image). Progress
+/// comes as the scan goes: a Look as each symbol's finder starts, a Hit as one finds its symbol.
 pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
     let threads = img.pool().threads();
     let s = Scan::new(img);
@@ -261,24 +265,24 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
     };
     let mut syms: Vec<Option<(R<u64>, (f64, f64))>> = (0..todo.len()).map(|_| None).collect();
     let mut flds: Vec<Option<(R<Fields>, (f64, f64))>> = (0..FIELDS.len()).map(|_| None).collect();
-    let mut next = 0;   // the first symbol not yet reported
-    let mut report = |syms: &[Option<(R<u64>, (f64, f64))>], next: &mut usize| {
-        while let Some(Some((r, _))) = syms.get(*next) {
-            progress(Progress::Look(*next, todo.len(), todo[*next].0));
-            if let Ok(rva) = r { progress(Progress::Hit(todo[*next].0, *rva)); }
-            *next += 1;
+    let mut started = 0;   // symbols whose finder has started
+    let mut on = |ev: Event| match ev {
+        Event::Start(Job::Sym(i)) => {
+            progress(Progress::Look(started, todo.len(), todo[i].0));
+            started += 1;
         }
-    };
-    let mut store = |job: Job, (d, t): (Done, (f64, f64)), syms: &mut Vec<Option<(R<u64>, (f64, f64))>>| match (job, d) {
-        (Job::Sym(i), Done::Sym(r)) => syms[i] = Some((r, t)),
-        (Job::Fields(k), Done::Fields(r)) => flds[k] = Some((r, t)),
-        _ => unreachable!(),
+        Event::Start(Job::Fields(_)) => {}
+        Event::Done(Job::Sym(i), (Done::Sym(r), t)) => {
+            if let Ok(rva) = r { progress(Progress::Hit(todo[i].0, rva)); }
+            syms[i] = Some((r, t));
+        }
+        Event::Done(Job::Fields(k), (Done::Fields(r), t)) => flds[k] = Some((r, t)),
+        Event::Done(..) => unreachable!(),
     };
     if threads <= 1 {
         for job in chains.into_iter().flatten() {
-            let d = run(job);
-            store(job, d, &mut syms);
-            report(&syms, &mut next);
+            on(Event::Start(job));
+            on(Event::Done(job, run(job)));
         }
     } else {
         let queue = std::sync::Mutex::new(chains.into_iter());
@@ -295,19 +299,18 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
                     let _lease = lease;
                     loop {
                         let Some(chain) = queue.lock().unwrap_or_else(|e| e.into_inner()).next() else { break };
-                        for job in chain { if tx.send((job, run(job))).is_err() { return; } }
+                        for job in chain {
+                            if tx.send(Event::Start(job)).is_err() || tx.send(Event::Done(job, run(job))).is_err() { return; }
+                        }
                     }
                 });
             }
             drop(tx);
-            for (job, d) in rx {
-                store(job, d, &mut syms);
-                report(&syms, &mut next);
-            }
+            for ev in rx { on(ev); }
         });
         drop(lent);
     }
-    drop(store);
+    drop(on);
     let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), times };
     for (i, slot) in syms.into_iter().enumerate() {
         let (r, t) = slot.expect("every symbol ran");
