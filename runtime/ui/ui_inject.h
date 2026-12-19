@@ -14,6 +14,9 @@ void ui_inject_message(void* sret, uint64_t message_id);
 // The plugin element site Phoenix is building on this thread ("typing", "account_panel", ...), or
 // nullptr outside them.
 const char* ui_inject_current_site();
+// Whether the site that hosts the hover tooltips (ui/tooltip.cpp: the server list's Home button) is
+// hooked on this build.
+bool ui_inject_tip_host();
 // The open message box's text, as of the last time the chat bar was built ("" before that).
 std::string ui_inject_draft();
 // Adds text at the end of the open message box (applied on the UI thread at the next chat bar
