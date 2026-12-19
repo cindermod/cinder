@@ -5,7 +5,9 @@
 // kind "block": the handler gets only { method, path, route } and returns true to stop the
 // request before it is sent. A blocked request never completes (as if the network hung), so
 // block only requests nothing waits on: typing indicators, telemetry, read receipts.
-// Plugins can also use the `httpRequest` / `httpResponse` / `httpBlock` fields of definePlugin.
+// Plugins can also use the `httpRequest` / `httpResponse` / `httpBlock` fields of definePlugin, and
+// `httpQuery: { "GET /route"(query, info) {} }` to change values of a GET's query before it is sent
+// (only keys it already has: return { key: "value" }).
 const C = globalThis.__cinder;
 
 export function addHttpInterceptor(kind, route, fn) {

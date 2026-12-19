@@ -73,11 +73,36 @@ check("history: an error body is left alone", C.http("res:GET /channels/:id/mess
 check("live: blocked and ignored dropped (ignoreMessages on, Cinder's default)", [live("5"), live("6"), live("7")], ["DROP", "DROP", "kept"]);
 check("shouldIgnoreMessage, as Vencord's (QuickReply uses it)", [Plugin.shouldIgnoreMessage(m("1", "5")), Plugin.shouldIgnoreMessage(m("1", "7")), Plugin.shouldIgnoreMessage({})], [true, false, false]);
 
+// ---- older pages asked for at twice their size, given back at the size asked for
+const query = p => C.http("query:GET /channels/:id/messages", p, 0, "");
+check("older pages: limit doubled (before, or the newest page)", [query("/channels/c1/messages?limit=50&before=99"), query("/channels/c1/messages?limit=50"), query("/channels/c1/messages?limit=30")],
+    ["limit=100", "limit=100", "limit=60"]);
+check("never past Discord's 100; no limit key: left alone", [query("/channels/c1/messages?limit=80"), query("/channels/c1/messages?limit=100"), query("/channels/c1/messages")],
+    ["limit=100", "", ""]);
+check("pages after or around a message: left alone", [query("/channels/c1/messages?limit=50&after=5"), query("/channels/c1/messages?limit=50&around=5")], ["", ""]);
+const big = Array.from({ length: 100 }, (_, i) => m(String(1000 - i), i % 10 === 3 ? "5" : "7"));   // newest first, 10 blocked
+logs.length = 0;
+const back = C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50&before=1001", 200, JSON.stringify(big));
+check("a doubled page comes back full: the newest 50 not blocked, in order",
+    JSON.parse(back).map(x => x.id), notBlocked(big).slice(0, 50));
+check("and nothing logged (not short)", fullLogs().length, 0);
+const after = C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50&after=5", 200, JSON.stringify(big));
+check("an after page is only filtered, not cut", JSON.parse(after).length, 90);
+const mostlyBlocked = Array.from({ length: 100 }, (_, i) => m(String(2000 - i), i % 4 ? "5" : "7"));
+logs.length = 0;
+check("more than half blocked: short, and logged", [JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50", 200, JSON.stringify(mostlyBlocked))).length, fullLogs().length], [25, 1]);
+
 Plugin.settings.store.applyToIgnoredUsers = false;
 check("ignored users kept when \"apply to ignored\" is off, blocked still out",
     [page([m("103", "6"), m("102", "5"), m("101", "7")]), live("6"), live("5")], [["103", "101"], "kept", "DROP"]);
 Plugin.settings.store.ignoreMessages = false;
 check("ignoreMessages off: live messages kept, history still filtered (Vencord always hides them)", [live("5"), page([m("102", "5"), m("101", "7")])], ["kept", ["101"]]);
+
+// nobody blocked or ignored: pages at the size Phoenix asks for
+C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id: "5", type: 2 } }));
+check("nobody blocked (ignored ones don't count with the setting off): no doubling", query("/channels/c1/messages?limit=50"), "");
+Plugin.settings.store.applyToIgnoredUsers = true;
+check("an ignored user counts again with the setting on", query("/channels/c1/messages?limit=50"), "limit=100");
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
