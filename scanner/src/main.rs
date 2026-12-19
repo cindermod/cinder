@@ -83,8 +83,10 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
 /// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
-/// {"names": [...]} first, then {"look": [i, n, name]} before and {"hit": [name, rva]} after each
-/// symbol found, for linux.py's progress_text.ScanReport.
+/// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
+/// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
+/// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
+/// hits come as finders end, after their look.
 /// --threads N: how many threads the scan uses, all told (default $CINDER_SCAN_THREADS, else the
 /// usable CPUs, at most 16; a number given is used as is). The finder chains and the sweeps and
 /// par_maps inside them share that budget rather than each starting N. The output is the same
