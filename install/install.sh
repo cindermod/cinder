@@ -146,8 +146,9 @@ cleanup() {
    cleanup_rc=${1:-$?}
    [ -n "${tty_saved:-}" ] && stty "$tty_saved" </dev/tty 2>/dev/null
    [ -n "${tty_out:-}" ] && printf '\033[?25h'
-   # --window: a progress window still up (an error or a signal ended the run)
+   # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
+   [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -876,7 +877,7 @@ download() {
             redraw "$d_n" "$f"
             status_line "$(progress_bar "$got" "${d_size:-0}" "$speed")"
          elif [ -n "${win_on:-}" ] && [ $((d_tick % 10)) = 0 ] && [ "${d_size:-0}" != 0 ]; then
-            eval "win_say \"\$st_title_$d_n (\$(human \$got) of \$(human \$d_size))\""
+            win_say "$(human "$got") of $(human "$d_size")"
          fi
          d_tick=$((d_tick + 1))
          sleep 0.1 2>/dev/null || sleep 1
@@ -1255,10 +1256,11 @@ arch_from_phoenix() {
 do_install() {
    banner "installer · $os"
    if [ -n "$win" ] && ! win_ok; then
-      gui_note "Cinder's installer needs zenity to show its windows (sudo apt install zenity)."
+      gui_note "Cinder's installer needs zenity to show its windows ($(pkg_hint zenity))."
       win=''
       die "--window needs zenity and a desktop session (Linux)"
    fi
+   [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    find_phoenix
    arch_from_phoenix
@@ -1493,7 +1495,7 @@ stock_discord() {
 plain_plan() {
    section "Cinder will"
    win_plan=
-   [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app from Discord ($(human "${pick_size:-0}"))"
+   [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
    [ -n "$want_phoenix" ] && plan_line "ask you to log in to Discord once, in the new app"
@@ -1502,6 +1504,15 @@ plain_plan() {
 }
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
+
+# pkg_hint PACKAGE: how to install PACKAGE on this distribution, for a message.
+pkg_hint() {
+   if need apt-get; then printf 'sudo apt install %s' "$1"
+   elif need pacman; then printf 'sudo pacman -S %s' "$1"
+   elif need dnf; then printf 'sudo dnf install %s' "$1"
+   elif need zypper; then printf 'sudo zypper install %s' "$1"
+   else printf "install %s with your distribution's package manager" "$1"; fi
+}
 
 # Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv). With a terminal the
 # installer offers to install what is missing through the distribution's package manager (sudo asks
@@ -1675,6 +1686,12 @@ save_record() {
 
 summary_install() {
    section "Done"
+   if [ "$os" = linux ]; then
+      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
+      else open_line="Open Cinder from your app menu."; fi
+   elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
+   else open_line="Open Cinder from Applications or the Dock."; fi
+   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
          start="cinder (or Discord in your app menu)"
@@ -1692,18 +1709,11 @@ summary_install() {
          "Start:     $start" \
          "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
          "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+      [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then
-      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
-      else open_line="Open Cinder from your app menu."; fi
-      later="Later: cinder --update to update, cinder --uninstall to remove it."
-   else
-      if [ "$mode" = replace ]; then open_line="Open Discord, as always."
-      else open_line="Open Cinder from Applications or the Dock."; fi
-      later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."
-   fi
-   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
+   if [ "$os" = linux ]; then later="Later: cinder --update to update, cinder --uninstall to remove it."
+   else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
@@ -1725,7 +1735,8 @@ $login_line}
 To remove Cinder later, run cinder --uninstall in a terminal.${CINDER_SETUP_VERSION:+
 (Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" --cancel-label=Close || return 0
    [ -n "$dry_run" ] && { vlog "would open $bindir/cinder"; return 0; }
-   (cd / && setsid "$bindir/cinder" </dev/null >/dev/null 2>&1 &)
+   # (fd 9: cinder-setup's lock, which Discord must not keep)
+   (cd / && setsid "$bindir/cinder" </dev/null >/dev/null 2>&1 9>&- &)
    return 0
 }
 
@@ -1975,25 +1986,64 @@ win_zenity() {
    if [ -n "$unicode" ]; then zenity "$@"; else LC_ALL=C.UTF-8 zenity "$@"; fi
 }
 
-# zenity's texts are Pango markup.
-win_esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+# zenity's dialog texts are Pango markup; colour codes (a terminal run) are dropped too.
+win_esc() { sed "s/$(printf '\033')\[[0-9;]*m//g; s/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g"; }
+# A progress window's "# " lines are plain text that zenity runs through g_strcompress: a backslash
+# is doubled, and "\n" (backslash, n) is how a line breaks.
+win_plain() { sed "s/$(printf '\033')\[[0-9;]*m//g; s/\\\\/\\\\\\\\/g" | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'; }
 
 win_ok() { need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
 
 # win_dialog --question|--error|--info TEXT [zenity options]
 win_dialog() {
    [ -z "${win_sub:-}" ] && win_ok || return 1
+   win_wait_close
    wd_kind=$1 wd_text=$(printf '%s' "$2" | win_esc)
    shift 2
    win_zenity "$wd_kind" --title=Cinder --width=520 --text="$wd_text" "$@" </dev/null >/dev/null 2>&1
 }
 
+# win_bg FIFO ZENITY_ARGS...: zenity in the background reading FIFO; $! is zenity itself (exec), so
+# a kill reaches it.
+win_bg() {
+   wb_fifo=$1
+   shift
+   if [ -n "$unicode" ]; then (exec zenity "$@" <"$wb_fifo" >/dev/null 2>&1) &
+   else (LC_ALL=C.UTF-8; export LC_ALL; exec zenity "$@" <"$wb_fifo" >/dev/null 2>&1) &
+   fi
+}
+
+# win_wait TEXT: a small pulsing window while nothing else shows (the release list is fetched,
+# Discord looked for), so a click on the menu entry visibly did something. Closed by the next window.
+win_wait() {
+   win_wait_pid=''
+   [ -z "${win_sub:-}" ] && win_ok || return 0
+   mkfifo "$work/win-wait.fifo" 2>/dev/null || { vlog "no waiting window: mkfifo failed in $work"; return 0; }
+   win_bg "$work/win-wait.fifo" --progress --pulsate --title=Cinder --width=420 \
+      --text="$(printf '%s' "$1" | win_esc)" --no-cancel
+   win_wait_pid=$!
+   exec 8<>"$work/win-wait.fifo"
+}
+
+win_wait_close() {
+   [ -n "${win_wait_pid:-}" ] || return 0
+   exec 8>&-
+   kill "$win_wait_pid" 2>/dev/null
+   wait "$win_wait_pid" 2>/dev/null
+   win_wait_pid=''
+}
+
 win_open() {
-   win_on='' win_pid=''
+   win_on='' win_pid='' win_cur=0 win_detail=''
+   win_wait_close
    win_ok || return 0
-   mkfifo "$work/win.fifo" 2>/dev/null || return 0
-   win_zenity --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \
-      --auto-close --no-cancel <"$work/win.fifo" >/dev/null 2>&1 &
+   if ! mkfifo "$work/win.fifo" 2>/dev/null; then
+      vlog "no progress window: mkfifo failed in $work"
+      win_dialog --info "Installing Cinder. This takes a few minutes; a window says when it is done." --timeout=5 || :
+      return 0
+   fi
+   win_bg "$work/win.fifo" --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \
+      --auto-close --no-cancel
    win_pid=$!
    # Read-write, so the open never waits for zenity and a write never raises SIGPIPE (which would
    # end this script without its cleanup) if zenity is gone: this shell holds a reader too.
@@ -2001,22 +2051,39 @@ win_open() {
    win_on=1
 }
 
-# win_say TEXT: the progress window's line, at the current step's share of the bar.
-win_say() {
+# The progress window shows the whole step list: done, the current one (with its detail line, such
+# as the download's "(X of Y)" or the scan's "Locating ... (n of N)"), and the ones still to come.
+win_draw() {
    [ -n "${win_on:-}" ] && [ -z "${win_sub:-}" ] || return 0
    # The window was closed or zenity died: the install goes on without it (the result still shows).
-   kill -0 "$win_pid" 2>/dev/null || { exec 7>&-; win_on=''; return 0; }
-   printf '%s\n# %s\n' "${win_pct:-0}" "$(printf '%s' "$1" | win_esc)" >&7 2>/dev/null || :
+   if ! kill -0 "$win_pid" 2>/dev/null; then exec 7>&-; win_on='' win_pid=''; return 0; fi
+   wd_list='' wd_i=1
+   while [ $wd_i -le $steps ]; do
+      eval "wd_t=\$st_title_$wd_i wd_s=\$st_state_$wd_i"
+      if [ $wd_i -eq "$win_cur" ]; then wd_m='▸'
+      else case $wd_s in ok) wd_m='✓' ;; skip) wd_m='–' ;; fail) wd_m='✗' ;; *) wd_m='·' ;; esac; fi
+      wd_list="$wd_list$wd_m $wd_t
+"
+      [ $wd_i -eq "$win_cur" ] && [ -n "$win_detail" ] && wd_list="$wd_list      $win_detail
+"
+      wd_i=$((wd_i + 1))
+   done
+   printf '%s\n# %s\n' "$((($win_cur > 0 ? $win_cur - 1 : 0) * 100 / (steps > 0 ? steps : 1)))" \
+      "$(printf '%s' "$wd_list" | win_plain)" >&7 2>/dev/null || :
 }
+
+# win_say TEXT: the current step's detail line.
+win_say() { win_detail=$1; win_draw; }
 
 # win_step N: step N started.
 win_step() {
    [ -n "${win_on:-}" ] || return 0
-   win_pct=$((($1 - 1) * 100 / steps))
-   eval "win_say \"\$st_title_$1\""
+   win_cur=$1 win_detail=''
+   win_draw
 }
 
 win_close() {
+   win_wait_close
    [ -n "${win_on:-}" ] && [ -z "${win_sub:-}" ] || return 0
    printf '100\n' >&7 2>/dev/null || :
    exec 7>&-
@@ -2025,6 +2092,7 @@ win_close() {
    wc_i=0
    while kill -0 "$win_pid" 2>/dev/null && [ $wc_i -lt 30 ]; do sleep 0.1 2>/dev/null || sleep 1; wc_i=$((wc_i + 1)); done
    kill "$win_pid" 2>/dev/null || :
+   win_pid=''
 }
 
 main "$@"

@@ -55,10 +55,16 @@ def files(version):
     with open(INSTALL_SH, "rb") as f:
         install_sh = f.read()
     setup = read("cinder-setup").replace(b"@VERSION@", version.encode())
+    desktop = read("dev.inimi.Cinder.desktop")
+    # A checkout made on Windows can have CRLF line ends (.gitattributes pins LF here): "#!/bin/sh\r"
+    # is "not found", and a CRLF .desktop is rejected. Refuse rather than ship that.
+    for name, data in (("cinder-setup", setup), ("install.sh", install_sh), ("dev.inimi.Cinder.desktop", desktop)):
+        if b"\r" in data:
+            raise SystemExit(f"make_deb: {name} has CR line ends; check it out with LF (git add --renormalize .)")
     return [
         ("usr/bin/cinder-setup", 0o755, setup),
         ("usr/share/cinder-setup/install.sh", 0o644, install_sh),
-        ("usr/share/applications/dev.inimi.Cinder.desktop", 0o644, read("dev.inimi.Cinder.desktop")),
+        ("usr/share/applications/dev.inimi.Cinder.desktop", 0o644, desktop),
         ("usr/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg", 0o644, read("dev.inimi.Cinder.svg")),
     ]
 
@@ -113,7 +119,8 @@ def build(version, out_dir):
         raise SystemExit(f"make_deb: {version!r} is not a Debian version")
     fs = files(version)
     md5sums = "".join(f"{hashlib.md5(d).hexdigest()}  {p}\n" for p, _, d in fs).encode()
-    kb = max(1, sum((len(d) + 1023) // 1024 for _, _, d in fs))
+    # as dpkg-gencontrol counts it: each file rounded up to a KiB, plus one per folder
+    kb = sum((len(d) + 1023) // 1024 for _, _, d in fs) + sum(1 for _, _, d in with_folders(fs) if d is None)
     ctrl = tar_gz([("", 0o755, None), ("control", 0o644, control(version, kb).encode()),
                    ("md5sums", 0o644, md5sums)])
     data = tar_gz(with_folders(fs))

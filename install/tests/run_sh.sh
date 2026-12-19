@@ -149,9 +149,14 @@ has linux-window "Install Cinder 0."
 has linux-window "Cinder will:"
 has linux-window "Good to know: Cinder runs on Discord's new desktop app"
 has linux-window "--ok-label=Install"
-has linux-window "PROGRESS # Download Discord's new app from Discord"
-has linux-window "PROGRESS # Locating"
-has linux-window "PROGRESS # Get Cinder ready for your Discord"
+has linux-window "ZENITY --progress --pulsate --title=Cinder --width=420 --text=Checking for the newest Cinder..."
+has linux-window "download Discord's new desktop app (2.0."
+# the progress window shows the whole list: done, the current step with its detail line, and the rest
+has linux-window "PROGRESS # ▸ Download Discord's new app from Discord\n· Set up Discord's new app"
+has linux-window "PROGRESS # ✓ Download Discord's new app from Discord (2.0 MB, verified)\n▸ Set up Discord's new app"
+has linux-window "▸ Download Cinder 0.9.0\n      0 B of "
+has linux-window "▸ Get Cinder ready for your Discord (about 2 minutes)\n      Locating "
+has linux-window "\n· Finish"
 has linux-window "PROGRESS 100"
 has linux-window "is ready (dry run: nothing changed)"
 has linux-window "Cinder works with this version of Discord (found"
@@ -160,7 +165,7 @@ lacks linux-window "ZENITY --error"
 ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
-lacks linux-window-cancel "ZENITY --progress"
+lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"
@@ -169,7 +174,22 @@ ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
 has linux-window-nowin "is ready (dry run: nothing changed)"
 ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
 has linux-window-closed "is ready (dry run: nothing changed)"
-lacks linux-window-closed "PROGRESS # Finish"
+lacks linux-window-closed "▸ Finish"
+# --verbose: the terminal gets the long summary, the window still gets its result
+wrun linux-window-verbose linux x86_64  home-linux-empty      0 --verbose
+has linux-window-verbose "is ready (dry run: nothing changed)"
+has linux-window-verbose "--ok-label=Open Discord"
+
+# The window texts (install.sh's own functions, sourced): colour codes from a terminal run are
+# dropped; dialog texts are Pango markup; progress lines are plain text that zenity runs through
+# g_strcompress (a backslash doubled, "\n" for a line break).
+sed '$d' "$script" >"$out/install-lib.sh"
+esc=$(printf '\033')
+w_esc=$(printf '%sA & <B> C\\D%s' "$esc[1;31m" "$esc[0m" | sh -c '. "$1"; win_esc' sh "$out/install-lib.sh")
+w_plain=$(printf '%sA & B\\C%s\nline 2' "$esc[2m" "$esc[0m" | sh -c '. "$1"; win_plain' sh "$out/install-lib.sh")
+if [ "$w_esc" = 'A &amp; &lt;B&gt; C\D' ] && [ "$w_plain" = 'A & B\\C\nline 2' ]; then
+   printf 'ok    %-26s markup and plain lines\n' window-text
+else printf 'FAIL  %-26s win_esc=%s win_plain=%s\n' window-text "$w_esc" "$w_plain"; fail=$((fail + 1)); fi
 
 # cinder-setup (the package's menu entry): Discord with Cinder only after a finished install.
 sbin="$out/setup-bin"; mkdir -p "$sbin"
@@ -180,7 +200,7 @@ setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP d
    printf '#!/bin/sh\necho LAUNCHER\n' >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
    n=$1 w=$2; shift 2
    for f in "$@"; do printf '%s\n' "${f#*=}" >"$sh_home/.local/share/cinder/${f%%=*}"; done
-   got=$(env -u XDG_DATA_HOME HOME="$sh_home" sh "$sbin/cinder-setup")
+   got=$(env -u XDG_DATA_HOME HOME="$sh_home" XDG_RUNTIME_DIR="$sh_home" sh "$sbin/cinder-setup")
    if [ "$got" = "$w" ]; then printf 'ok    %-26s %s\n' "setup-$n" "$got"
    else printf 'FAIL  %-26s %s (want %s)\n' "setup-$n" "$got" "$w"; fail=$((fail + 1)); fi
 }
@@ -188,6 +208,23 @@ setup_case half-install INSTALLER                       # launcher written, scan
 setup_case finished LAUNCHER "install.conf=version=0.9.0"
 setup_case checkout LAUNCHER 'linux.json={"source": "/src/cinder"}'
 setup_case script-linux-json INSTALLER 'linux.json={"phoenix": "/x"}'
+# A second click while the installer runs (its lock held): a window says so, no second installer.
+if command -v flock >/dev/null 2>&1; then
+   sh_home="$out/setup-locked"; rm -rf "$sh_home"; mkdir -p "$sh_home"
+   ZENITY_LOG="$out/setup-locked.zenity.txt"; export ZENITY_LOG; : >"$ZENITY_LOG"
+   got=$(flock "$sh_home/cinder-setup.lock" env -u XDG_DATA_HOME HOME="$sh_home" XDG_RUNTIME_DIR="$sh_home" PATH="$zpath" sh "$sbin/cinder-setup")
+   if [ -z "$got" ] && grep -q "already being installed" "$ZENITY_LOG"; then printf 'ok    %-26s %s\n' setup-locked "a window, no installer"
+   else printf 'FAIL  %-26s got %s\n' setup-locked "$got"; fail=$((fail + 1)); fi
+fi
+
+# make_deb refuses CRLF files (a Windows checkout): "#!/bin/sh\r" would be "not found".
+crlf="$out/crlf/install"; rm -rf "$out/crlf"; mkdir -p "$crlf"
+cp -R "$here/../linux-pkg" "$crlf/linux-pkg"; cp "$script" "$crlf/install.sh"
+sed 's/$/\r/' "$here/../linux-pkg/dev.inimi.Cinder.desktop" >"$crlf/linux-pkg/dev.inimi.Cinder.desktop"
+if python3 "$crlf/linux-pkg/make_deb.py" --version 0.9.0 --out "$out/crlf/out" >"$out/crlf.txt" 2>&1; then
+   printf 'FAIL  %-26s built a .deb from CRLF files\n' deb-crlf; fail=$((fail + 1))
+elif grep -q "CR line ends" "$out/crlf.txt" && [ ! -d "$out/crlf/out" ]; then printf 'ok    %-26s refused\n' deb-crlf
+else printf 'FAIL  %-26s see %s\n' deb-crlf "$out/crlf.txt"; fail=$((fail + 1)); fi
 
 ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
