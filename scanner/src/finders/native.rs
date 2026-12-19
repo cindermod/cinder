@@ -65,6 +65,25 @@ fn pymax<T: Copy, K: Ord>(items: impl IntoIterator<Item = T>, key: impl Fn(T) ->
     best.map(|b| b.0)
 }
 
+/// `max(items, key=key)` over a Python set, whose order among equal keys is the set's hash order,
+/// not one this port can repeat: the one item with the greatest key (None for no items), or a
+/// miss naming two that tie for it, rather than a silent pick that may not be Python's.
+fn max_unique<T: Copy + std::fmt::LowerHex, K: Ord + std::fmt::Display>(
+    items: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, what: &str,
+) -> R<Option<T>> {
+    let (mut best, mut tie): (Option<(T, K)>, Option<T>) = (None, None);
+    for x in items {
+        let k = key(x);
+        match best.as_ref().map(|b| k.cmp(&b.1)) {
+            None | Some(std::cmp::Ordering::Greater) => { best = Some((x, k)); tie = None; }
+            Some(std::cmp::Ordering::Equal) => { tie.get_or_insert(x); }
+            Some(std::cmp::Ordering::Less) => {}
+        }
+    }
+    if let (Some((b, k)), Some(t)) = (&best, tie) { miss!("{what}: {b:#x} and {t:#x} tie with {k} each"); }
+    Ok(best.map(|b| b.0))
+}
+
 /// Python's `d[a:b]` (negative indices count from the end; out-of-range ones are clamped).
 fn pyslice(d: &[u8], a: i64, b: i64) -> &[u8] {
     let n = d.len() as i64;
@@ -536,13 +555,16 @@ fn lx_button_style(s: &Scan, new: u64, size: i64) -> R<Vec<(&'static str, i64)>>
             if x.mnemonic == "call" && !x.op_str.contains("rip") { break; }
         }
     }
-    let icon = pymax(ffff.iter().copied(), |o| words.get(&o));
+    // max over sets (Python: hash order on ties): a tie is a miss. The style fields are optional
+    // and the caller goes on without them, so the tie is noted (--errors lists it under "fields").
+    let tie = |e: &Miss| s.note("fields", &format!("{} (the button style fields are left out)", e.msg()));
+    let icon = max_unique(ffff.iter().copied(), |o| words.get(&o), "ui_button_icon").inspect_err(tie)?;
     // `bytes_[o][1]` inserts an empty Counter for each o in twos (defaultdict)
     for &t in &twos {
         if !bytes_.iter().any(|p| p.0 == t) { bytes_.push((t, Counter::new())); }
     }
     let byte_count = |o: i64, v: i64| bytes_.iter().find(|p| p.0 == o).map_or(0, |p| p.1.get(&v));
-    let scale = pymax(twos.iter().copied(), |o| byte_count(o, 1));
+    let scale = max_unique(twos.iter().copied(), |o| byte_count(o, 1), "ui_button_scale").inspect_err(tie)?;
     let variant = pymax(bytes_.iter().map(|p| p.0), |o| {
         bytes_.iter().find(|p| p.0 == o).unwrap().1.order.iter().filter(|&&v| v < 16).count()
     });
@@ -603,8 +625,8 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     let named: Vec<(u64, u64)> = s.funcs_referencing("mana_gpui::field_state::FieldState")?.into_iter()
         .filter(|&(b, e)| 0x40 <= e - b && e - b <= 0xc0).collect();
     if named.is_empty() { miss!("ui_field_state_new: no FieldState helper"); }
-    // max over a Python set of tuples (hash order); ascending order here
-    let helper = pymax(named.iter().map(|p| p.0), |b| s.lx_ncallers(b)).unwrap();
+    // max over a Python set of tuples (hash order on ties): a tie is a miss
+    let helper = max_unique(named.iter().map(|p| p.0), |b| s.lx_ncallers(b), "ui_field_state_new: FieldState helper")?.unwrap();
     let thunks: BTreeSet<u64> = bre(&esc(b"\x53\x48\x89\xd1\x48\x89\xf2\x48\x89\xfb\x31\xf6\xe8")).find_iter(d)
         .map(|m| t0 + m.start() as u64).collect();
     let mut fsn = Vec::new();
@@ -710,4 +732,19 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     }
     o.sym("ui_app_notify", one(notify, "ui_app_notify")?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_unique_misses_on_a_tie() {
+        assert_eq!(max_unique([3u64, 5, 4], |x| x, "x"), Ok(Some(5)));
+        assert_eq!(max_unique(Vec::<u64>::new(), |x| x, "x"), Ok(None));
+        // a tie below the maximum is no matter
+        assert_eq!(max_unique([0x10i64, 0x20, 0x30], |o| if o == 0x30 { 2 } else { 1 }, "x"), Ok(Some(0x30)));
+        assert_eq!(max_unique([0x10i64, 0x20, 0x30], |o| if o == 0x10 { 1 } else { 2 }, "ui_button_icon"),
+                   Err(Miss::Error("ui_button_icon: 0x20 and 0x30 tie with 2 each".into())));
+    }
 }
