@@ -1,8 +1,8 @@
 // Node test: petpet's options, as Vencord's: "image" (an attachment) is asked for with the system
 // Open dialog when the command runs (@api/Commands) and read from UploadAttachmentStore as Vencord
 // does; a file that is not an image gives Vencord's "Upload is not an image"; a cancelled dialog
-// falls through to url / user and then "No Image specified!"; url, user, delay and resolution work
-// as before. The GIF is drawn from the picked file's bytes and sent as petpet.gif; the upload is
+// cancels the command (nothing is sent, even with url or user given); a file over 25 MB is refused;
+// url, user, delay and resolution work as before. The GIF is drawn from the picked file's bytes and sent as petpet.gif; the upload is
 // cleared afterwards. Run: node runtime/test/petpet_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -38,8 +38,8 @@ const C = bootCinder({
         setImmediate(() => globalThis.__cinderRestDone(id, 200, JSON.stringify(answer), ""));
         return true;
     },
-});
-const [{ default: Plugin }, { FluxDispatcher, UploadAttachmentStore, DraftType }] = await bundle(["plugins/petpet/index.ts", "@webpack/common"]);
+}, { allowErrors: /at most 25 MB/ });   // the refused big file
+const [{ default: Plugin }, { FluxDispatcher, UploadAttachmentStore, DraftType }, { contentTypeOf }] = await bundle(["plugins/petpet/index.ts", "@webpack/common", "@api/Upload"]);
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, users: [{ id: "222222222222222222", username: "alice", avatar: "abc" }] } }));
 C.sync();
 
@@ -78,9 +78,17 @@ check("not an image: the upload is cleared", UploadAttachmentStore.getUploads("1
 
 pick = null;
 await run("/petpet image");
-check("dialog cancelled, nothing else: Vencord's message", [bot, sentGif()], [["No Image specified!"], undefined]);
+check("dialog cancelled: the command is cancelled, nothing shown or sent", [bot, sentGif(), posts.length], [[], undefined, 0]);
 await run("/petpet image url:https://example.com/x.png");
-check("dialog cancelled: falls through to url", [fetched.includes("https://example.com/x.png"), sentGif()], [true, ["petpet.gif"]]);
+check("dialog cancelled with url given: still cancelled, the url not used", [fetched.includes("https://example.com/x.png"), bot, posts.length], [false, [], 0]);
+await run("/petpet image user:<@222222222222222222>");
+check("dialog cancelled with user given: still cancelled", [fetched.some(u => u.includes("/avatars/")), bot, posts.length], [false, [], 0]);
+
+pick = { name: "huge.png", bytes: new Uint8Array(25 * 1024 * 1024 + 1) };
+await run("/petpet image");
+check("over 25 MB: refused with a clear error, nothing sent", [bot.length === 1 && /huge\.png is 25\.0 MB: a file for a command can be at most 25 MB\./.test(bot[0]), posts.length], [true, 0]);
+check("over 25 MB: no upload left", UploadAttachmentStore.getUploads("10", DraftType.SlashCommand), []);
+pick = null;
 
 await run("/petpet url:https://example.com/y.png");
 check("url: no dialog", [dialogs, fetched.includes("https://example.com/y.png"), sentGif()], [[], true, ["petpet.gif"]]);
@@ -90,5 +98,8 @@ await run("/petpet url:https://example.com/y.png delay:10");
 check("delay below 20: Vencord's message", bot, ["Delay must be at least 20."]);
 await run("/petpet");
 check("no image option at all", [dialogs, bot], [[], ["No Image specified!"]]);
+
+check("content types: by extension, never an inherited property",
+    ["a.PNG", "b.bmp", "c.constructor", "d.__proto__", "e.toString", "noext"].map(contentTypeOf), ["image/png", "image/bmp", "", "", "", ""]);
 
 done();

@@ -469,10 +469,14 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   returns; other commands send what they want themselves (`sendMessage`), and
   `sendBotMessage(channelId, { content })` shows a message only you see. An `ATTACHMENT` option is
   named on its own (`/petpet image`, or `image:`): when the command runs, the system Open dialog asks
-  for the file (one dialog per option; cancelling leaves the option out), and `execute` finds it as
-  on Discord, `UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand)`
+  for the file (one dialog per option; cancelling one cancels the command, and files over 25 MB
+  are refused), and `execute` finds it as on Discord,
+  `UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand)`
   (`{ filename, mimeType, isImage, isVideo, item: { file } }`, `file` a `File`); the option's
-  value is the file's name. The files are cleared when `execute` is done. A Cinder command takes precedence over a bot's slash command with the same name
+  value is the file's name. The run's files are removed when `execute` is done. A command run
+  while another run in the channel still holds a file under the same option name is refused.
+  The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
+  values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
   typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
   when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
   Enter picks that match, so type a space after the name.
