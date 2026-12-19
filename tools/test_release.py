@@ -161,7 +161,8 @@ def test_dry_run_and_dl_out(tmp_path):
         assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
-    want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt"] + [f"{VERSION}/{n}" for n in NAMES]
+    # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
+    want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED)
