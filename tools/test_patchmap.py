@@ -87,7 +87,7 @@ def test_sections():
         secs = pm.read_sections(os.path.join(d, "a.exe"))
         assert secs == [(0x1000, 0x200, 0x200, 0x200)]
         assert pm.rva_to_offset(secs, 0x1010) == 0x210
-        assert pm.rva_to_offset(secs, 0x2000) is None and pm.rva_to_offset(secs, 0x10) is None
+        assert pm.rva_to_offset(secs, 0x2000) is None and pm.rva_to_offset(secs, 0x10) == 0x10   # headers
         elf = pm.read_sections(os.path.join(d, "a.elf"))
         assert pm.rva_to_offset(elf, 0x401000) == 0x1000
         for bad in ("a.txt", "cut.exe"):
@@ -159,6 +159,107 @@ def test_cli():
         assert pm.main(["verify", out, d]) == 0
         write(os.path.join(d, "Discord.exe"), b"MZ broken")
         assert pm.main(["verify", out, d]) == 1
+
+
+def test_header_offsets():
+    secs = [(0x1000, 0x200, 0x200, 0x200)]
+    assert pm.rva_to_offset(secs, 0x80) == 0x80          # PE headers map 1:1
+    assert pm.rva_to_offset(secs, 0x200) is None         # past the headers' file bytes
+
+
+def loader_edits(stock):
+    """Edits like add_entry_loader records: a certificate at the end, header and tail jmp byte edits, a
+    new section."""
+    cert_off = len(stock) - 0x40
+    return [
+        {"file": "Discord.exe", "patch": "entry-loader", "kind": "strip_cert", "offset": hex(cert_off), "size": 0x40,
+         "file_size": len(stock), "blob_sha256": sha(stock[cert_off:])},
+        {"file": "Discord.exe", "patch": "entry-loader", "rva": "0x46", "offset": "0x46", "old": "0100", "new": "0200"},
+        {"file": "Discord.exe", "patch": "entry-loader", "rva": "0x1000", "offset": "0x200", "old": "9090909090",
+         "new": "e9fb0f0000"},
+        {"file": "Discord.exe", "patch": "entry-loader", "kind": "append_section", "name": ".vpload", "rva": "0x2000",
+         "offset": hex(cert_off + 0x10), "raw_size": 0x20, "characteristics": "0x60000060", "body": "4883ec28c3"},
+    ]
+
+
+def test_apply_file():
+    stock = make_pe(b"\x90" * 0x40) + b"C" * 0x40            # a 0x40-byte "certificate" at the end
+    edits = loader_edits(stock)
+    out = pm.apply_file(stock, edits)
+    cert_off = len(stock) - 0x40
+    assert len(out) == cert_off + 0x10 + 0x20
+    assert out[0x46:0x48] == b"\x02\x00" and out[0x200:0x205] == bytes.fromhex("e9fb0f0000")
+    assert out[cert_off:cert_off + 0x10] == bytes(0x10)
+    assert out[cert_off + 0x10:] == bytes.fromhex("4883ec28c3") + bytes(0x20 - 5)
+    assert out[0x205:cert_off] == stock[0x205:cert_off]
+    for bad in ({**edits[0], "blob_sha256": "0" * 64}, {**edits[1], "old": "ffff"}):
+        try:
+            pm.apply_file(stock, [bad] + edits[2:])
+            assert False, bad
+        except ValueError:
+            pass
+    try:
+        pm.apply_file(stock, [{"kind": "mystery"}])
+        assert False
+    except ValueError:
+        pass
+
+
+def test_build_keeps_non_byte_edits():
+    with tempfile.TemporaryDirectory() as d:
+        patched_folder(d)
+        info = json.load(open(os.path.join(d, "build.json")))
+        extra = [{**e, "why": "x"} for e in loader_edits(b"\0" * 0x400) if "kind" in e]
+        info["edits"] += extra
+        write(os.path.join(d, "build.json"), json.dumps(info).encode())
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        kinds = [e for e in m["edits"] if "kind" in e]
+        assert kinds == [{k: v for k, v in e.items() if k != "why"} for e in extra]
+
+
+def test_sign_and_verify_signature():
+    import pytest
+    nacl_signing = pytest.importorskip("nacl.signing")
+    seed = bytes(nacl_signing.SigningKey.generate())         # a made-up key, never the real one
+    pub = pm.public_key_of(seed)
+    with tempfile.TemporaryDirectory() as d:
+        patched_folder(d)
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        signed = pm.sign_map(m, seed)
+        assert signed["signature"].startswith("ed25519:") and pm.check_signature(signed, pub)
+        assert pm.signing_bytes(signed) == pm.signing_bytes(m)
+        assert not pm.check_signature({**signed, "status": "supported"}, pub)         # changed after signing
+        assert not pm.check_signature(m, pub)                                         # unsigned
+        other = pm.public_key_of(bytes(nacl_signing.SigningKey.generate()))
+        assert not pm.check_signature(signed, other)
+        assert not pm.check_signature(signed, "")
+        # the CLI: key from a file and from the environment
+        key = os.path.join(d, "key.b64")
+        write(key, __import__("base64").b64encode(seed))
+        path = os.path.join(d, "map.json")
+        write(path, json.dumps(m).encode())
+        assert pm.main(["sign", path, "--key", key, "-o", path + ".signed"]) == 0
+        assert pm.main(["verify-signature", path + ".signed", "--pubkey", pub]) == 0
+        assert pm.main(["verify-signature", path, "--pubkey", pub]) == 1
+        old = os.environ.get(pm.KEY_ENV)
+        os.environ[pm.KEY_ENV] = open(key).read()
+        try:
+            assert pm.main(["sign", path]) == 0
+        finally:
+            if old is None:
+                del os.environ[pm.KEY_ENV]
+            else:
+                os.environ[pm.KEY_ENV] = old
+        assert pm.check_signature(json.load(open(path)), pub)
+        assert pm.main(["verify-signature", path]) == 2       # tools/map_pubkey.py is empty for now
+        write(os.path.join(d, "short.b64"), __import__("base64").b64encode(b"short"))
+        for bad in (os.path.join(d, "short.b64"), os.path.join(d, "empty")):
+            write(os.path.join(d, "empty"), b"")
+            try:
+                pm.load_signing_key(bad)
+                assert False, bad
+            except ValueError:
+                pass
 
 
 if __name__ == "__main__":
