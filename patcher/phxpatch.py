@@ -4783,8 +4783,10 @@ def _win_redraw(img):
     token (`lea eax, [r - 0x401]; cmp eax, 0x13; ...; mov e?x, MASK; bt e?x, eax`):
     2.0.101321 and 2.0.101652 compare it inline (`cmp rdx, [rcx + T]`, rcx the window's RcBox);
     2.0.101989 hands the window (RcBox + 0x10) to a function that compares it first
-    (`cmp r9, [rcx + T]`) and has the jump table. The message is the one validated case that only
-    draws: `mov r8b, 1` (force) and a direct call. {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
+    (`cmp r9, [rcx + T]`) and has the jump table; the window is handed over with `add rcx, imm` or
+    `lea rcx, [rcx + imm]`. The message is the one validated case that only draws: before its first
+    branch, `mov r8b, 1` (force) and a direct call to the draw function, the one the same function
+    also calls unforced (`xor r8d, r8d`, the paint path). {"ui_redraw_msg": 0x405 (0x404 on 2.0.101989),
     "ui_redraw_token": T from the RcBox (0x1ac8 on 2.0.101652, 0x1b20 on 2.0.101989)}."""
     cache = img.__dict__.setdefault("_win_redraw", {})
     if "v" not in cache:
@@ -4834,15 +4836,17 @@ def _win_redraw_find(img):
     if mask is None:
         raise PatchError("redraw: no validated-message mask")
     token = cases = None
-    base = 0
+    base, owner = 0, ins
     for j in range(k + 1, min(len(ins), k + 12)):
         x = ins[j]
         m = tok.match(x.op_str)
         if x.mnemonic == "cmp" and m:                                   # checked inline
             token, cases = int(m.group(1), 16), table(ins, j)
             break
-        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str)
-        if x.mnemonic == "add" and a:
+        # the window handed to the callee: `add rcx, imm` or `lea rcx, [rcx + imm]`
+        a = re.match(r"^rcx, (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "add" else \
+            re.match(r"^rcx, \[rcx \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "lea" else None
+        if a:
             base = int(a.group(1), 16)
         if x.mnemonic == "call" and x.op_str.startswith("0x"):         # checked in a callee
             h = img.disasm(*img.func_of(int(x.op_str, 16)))
@@ -4851,19 +4855,36 @@ def _win_redraw_find(img):
                 if y.mnemonic == "cmp" and m and y.op_str.startswith("r9, "):
                     hk = dispatch(h, i)
                     if hk is not None:
-                        token, cases = base + int(m.group(1), 16), table(h, hk)
+                        token, cases, owner = base + int(m.group(1), 16), table(h, hk), h
                     break
             break
     if token is None or not cases:
         raise PatchError("redraw: no window token check before the message cases")
+    # The draw function: the one the cases' function also calls unforced (`xor r8d, r8d`, the
+    # WM_PAINT path); the force-draw case must call that one, not just any function.
+    plain = set()
+    for i, x in enumerate(owner):
+        if x.mnemonic == "call" and x.op_str.startswith("0x"):
+            r8 = [y for y in owner[max(0, i - 4):i] if re.match(r"^r8[bdw]?, ", y.op_str)]
+            if r8 and r8[-1].mnemonic == "xor" and r8[-1].op_str == "r8d, r8d":
+                plain.add(int(x.op_str, 16))
     draws = []
     for msg, at in cases.items():
         if not mask >> (msg - 0x401) & 1:
             continue
-        head = img.disasm(at, at + 0x20)[:5]
-        if any(y.mnemonic == "mov" and y.op_str == "r8b, 1" for y in head) and \
-                any(y.mnemonic == "call" and y.op_str.startswith("0x") for y in head):
-            draws.append(msg)
+        head = []
+        for y in img.disasm(at, at + 0x20)[:5]:
+            if y.mnemonic.startswith("j") or y.mnemonic.startswith("ret"):
+                break
+            head.append(y)
+        forced = False
+        for y in head:
+            if y.mnemonic == "mov" and y.op_str == "r8b, 1":
+                forced = True
+            elif y.mnemonic == "call":
+                if forced and y.op_str.startswith("0x") and int(y.op_str, 16) in plain:
+                    draws.append(msg)
+                break
     msg = _one(set(draws), "ui_redraw_msg (force-draw case)")
     if not 0x1000 <= token < 0x10000:
         raise PatchError(f"redraw: token offset {token:#x} out of range")
