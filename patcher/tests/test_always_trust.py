@@ -1,13 +1,16 @@
-"""phxpatch._masked_link_trusted (masked_link_trusted and masked_link_trusted_ret) and
-sym_masked_link_download_warning (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp).
+"""phxpatch._masked_link_trusted (masked_link_trusted and masked_link_trusted_ret),
+sym_masked_link_download_warning and _masked_link_download_rets (masked_link_download_ret and
+masked_link_download_attachment_ret) (AlwaysTrust, runtime/plugins/alwaysTrust/native.cpp).
 
 On code made up here in the shape of 2.0.101989's:
 - getOnClick: `call external; nop; mov r12d, eax; test al, al; je; mov rcx, rdi; call trusted; nop;
   mov r15d, eax`, and a call to the download check;
 - the trusted check: four pushes, three calls, `nop; mov bl, al`, a fourth call, `mov eax, ebx`;
-- its other caller, the dialog's "trust this domain": `call trusted; test al, al; jne`.
-That the finders take them, and what they refuse. getOnClick (the "getOnClick" string) and the
-suspicious_download.rs panic Location are the string and Location helpers' work, stubbed here; the
+- its other caller, the dialog's "trust this domain": `call trusted; test al, al; jne`;
+- the attachment link's click (the "attachment link: URL refresh failed" string) calling the
+  attachment classifier, whose call of the download check is tested for None (-1), as getOnClick's.
+That the finders take them, and what they refuse. The strings and the suspicious_download.rs panic
+Location are the string and Location helpers' work, stubbed here; the
 real builds are checked in test_build_scans.py (CINDER_TEST_PHOENIX).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_always_trust.py`.
 """
@@ -18,7 +21,8 @@ sys.path.insert(0, PATCHER)
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
-GOC, TRUSTED, DIALOG, DOWNLOAD, STUB, TRUSTED2, EXTRA, OTHER = (0x1000 * n for n in range(1, 9))
+GOC, TRUSTED, DIALOG, DOWNLOAD, STUB, TRUSTED2, EXTRA, OTHER, CLASSIFIER, ATTACH = (0x1000 * n for n in range(1, 11))
+NONE_TEST = "48837d58ff"                         # cmp qword ptr [rbp + 0x58], -1
 EXTERNAL = STUB
 
 
@@ -37,14 +41,15 @@ def code(at, parts):
     return bytes(out)
 
 
-def get_on_click(trusted=TRUSTED, test="84c0", jcc="74", result="4189c7", second=None, downloads=(DOWNLOAD,)):
+def get_on_click(trusted=TRUSTED, test="84c0", jcc="74", result="4189c7", second=None, downloads=(DOWNLOAD,),
+                 none=NONE_TEST):
     """call external; nop; mov r12d, eax; test al, al; je SKIP; mov rcx, rdi; call trusted; nop;
-    mov r15d, eax; SKIP: [the same again for `second`]; call each of `downloads`; nop; ret."""
+    mov r15d, eax; SKIP: [the same again for `second`]; call each of `downloads` (nop; `none`); ret."""
     def ask(t):
         tail = [("call", t), "90", result]
         skip = len(code(0, tail)) + 3                                  # + mov rcx, rdi
         return [("call", EXTERNAL), "90", "4189c4", test, jcc + f"{skip:02x}", "4889f9"] + tail
-    parts = ask(trusted) + (ask(second) if second else []) + [("call", d) for d in downloads] + ["90", "c3"]
+    parts = ask(trusted) + (ask(second) if second else []) + sum(([("call", d), "90", none] for d in downloads), []) + ["c3"]
     return lambda: code(GOC, parts)
 
 
@@ -62,6 +67,19 @@ def dialog(target=TRUSTED, at=DIALOG, jcc="75"):
 
 def download(at=DOWNLOAD):
     return lambda: code(at, ["55" "4889ce" "48c706ffffffff" "4889f0" "5d" "c3"])   # None at out
+
+
+def classifier(at=CLASSIFIER, after=("90", NONE_TEST), calls=1):
+    """lea rcx, [rbp + 0x58]; call download (x `calls`); `after`; ret."""
+    return lambda: code(at, ["488d4d58"] + [("call", DOWNLOAD)] * calls + list(after) + ["c3"])
+
+
+# 2.0.101321's: nop; lea rcx, [rbp - 0x28]; mov rdi, [rcx]; call drop; nop; xor eax, eax; cmp rdi, -1
+CLASSIFIER_321 = ("90", "488d4dd8", "488b39", ("call", STUB), "90", "31c0", "4883ffff")
+
+
+def attach_click(targets=(CLASSIFIER,), at=ATTACH):
+    return lambda: code(at, [("call", t) for t in targets] + ["c3"])
 
 
 class FakeImage:
@@ -84,10 +102,11 @@ class FakeImage:
                 if i.mnemonic == "call" and i.op_str == f"{target:#x}"}
 
 
-def run(find, funcs, goc=(GOC,), located=(DOWNLOAD,)):
+def run(find, funcs, goc=(GOC,), located=(DOWNLOAD,), attach=(ATTACH,)):
     img = FakeImage(funcs)
     saved = P.funcs_referencing, P._location_funcs_any, P._callers
-    P.funcs_referencing = lambda im, text: {im.func_of(g) for g in goc} if text == "getOnClick" else set()
+    texts = {"getOnClick": goc, "attachment link: URL refresh failed": attach}
+    P.funcs_referencing = lambda im, text: {im.func_of(g) for g in texts.get(text, ()) if g in im.code}
     P._location_funcs_any = lambda im, path: set(located) if path.endswith("\\suspicious_download.rs") else set()
     P._callers = lambda im, target: im.callers(target)
     try:
@@ -104,7 +123,8 @@ def refused(find, funcs, **kw):
     return None
 
 
-REAL = {GOC: get_on_click(), TRUSTED: trusted(), DIALOG: dialog(), DOWNLOAD: download()}
+REAL = {GOC: get_on_click(), TRUSTED: trusted(), DIALOG: dialog(), DOWNLOAD: download(), CLASSIFIER: classifier(),
+        ATTACH: attach_click()}
 
 
 def test_made_up_code_decodes_as_meant():
@@ -113,7 +133,14 @@ def test_made_up_code_decodes_as_meant():
     assert ops[:9] == [("call", f"{EXTERNAL:#x}"), ("nop", ""), ("mov", "r12d, eax"), ("test", "al, al"),
                        ("je", f"{GOC + 0x19:#x}"), ("mov", "rcx, rdi"), ("call", f"{TRUSTED:#x}"), ("nop", ""),
                        ("mov", "r15d, eax")]
-    assert ops[9] == ("call", f"{DOWNLOAD:#x}")
+    assert ops[9:12] == [("call", f"{DOWNLOAD:#x}"), ("nop", ""), ("cmp", "qword ptr [rbp + 0x58], -1")]
+    ops = [(i.mnemonic, i.op_str) for i in img.disasm(*img.func_of(CLASSIFIER))]
+    assert ops == [("lea", "rcx, [rbp + 0x58]"), ("call", f"{DOWNLOAD:#x}"), ("nop", ""),
+                   ("cmp", "qword ptr [rbp + 0x58], -1"), ("ret", "")]
+    img = FakeImage({**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)})
+    ops = [(i.mnemonic, i.op_str) for i in img.disasm(*img.func_of(CLASSIFIER))]
+    assert ops[2:9] == [("nop", ""), ("lea", "rcx, [rbp - 0x28]"), ("mov", "rdi, qword ptr [rcx]"), ("call", f"{STUB:#x}"),
+                        ("nop", ""), ("xor", "eax, eax"), ("cmp", "rdi, -1")]
     ops = [(i.mnemonic, i.op_str) for i in img.disasm(*img.func_of(TRUSTED))]
     assert ("mov", "bl, al") in ops and ("mov", "eax, ebx") in ops and ops[-1] == ("ret", "")
     assert [o for m, o in ops if m == "call"] == [f"{STUB:#x}"] * 4
@@ -126,6 +153,21 @@ def test_found():
     assert got == {"fn": TRUSTED, "ret": GOC + 0x15}                    # the address after getOnClick's call
     assert run(P.sym_masked_link_trusted, REAL) == TRUSTED
     assert run(P.sym_masked_link_download_warning, REAL) == DOWNLOAD
+    assert run(P._masked_link_download_rets, REAL) == {"click": GOC + 0x1e, "attachment": CLASSIFIER + 0x9}
+    got = run(P._masked_link_download_rets, {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321)})
+    assert got["attachment"] == CLASSIFIER + 0x9                           # 2.0.101321's shape
+
+
+def test_download_rets_refusals():
+    find = P._masked_link_download_rets
+    assert "click call" in refused(find, {**REAL, GOC: get_on_click(none="90")})            # getOnClick: no None test
+    assert "attachment call" in refused(find, {**REAL, CLASSIFIER: classifier(after=("90",))})  # classifier: none
+    assert "attachment call" in refused(find, {**REAL, CLASSIFIER: classifier(calls=2)})     # two calls of it
+    assert "found 0" in refused(find, {**REAL, ATTACH: attach_click(())})                      # no classifier called
+    assert "found 0" in refused(find, REAL, attach=())                                         # no attachment click
+    assert "found 2" in refused(find, {**REAL, EXTRA: classifier(EXTRA), ATTACH: attach_click((CLASSIFIER, EXTRA))})
+    # the attachment click's other callees that don't call the download check don't count
+    assert run(find, {**REAL, ATTACH: attach_click((STUB, CLASSIFIER))})["attachment"] == CLASSIFIER + 0x9
 
 
 def test_trusted_refusals():

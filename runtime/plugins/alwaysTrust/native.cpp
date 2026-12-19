@@ -14,9 +14,14 @@
 // - masked_link_download_warning (0xaec3480 / 0xe2d5b80 / 0xe8325d0), check(out, url, url_len):
 //   writes Some(the warning) to *out for a link to a file that can run code, None (-1 in the first
 //   qword) otherwise, and returns out. It decides from the url alone. Its six callers each read
-//   that first qword for None: getOnClick and the attachment link's click then open the link as
-//   any other; the other four are not identified yet. While `file` is on, the hook writes None for
-//   all six, as Vencord's makes the check return null.
+//   that first qword for None. While `file` is on, the hook writes None only for the two a user's
+//   click makes: getOnClick's (masked_link_download_ret: chat links, embeds, link buttons, menus)
+//   and the attachment link classifier's (masked_link_download_attachment_ret: the attachment
+//   link's click and markup's attachment link rule). The others keep Phoenix's warning: Activities'
+//   RPC link requests, the video player's link action and the workspace's link opening. This is a
+//   deliberate difference from Vencord's, which drops the warning everywhere: an embedded app
+//   opening an .exe link without a warning is not worth the parity. A return address not found on
+//   a build leaves the warning on that path; with neither, the hook is not installed.
 // Neither hook skips anything that records state: trusting a domain from the dialog, and its
 // analytics, are in the dialog's own handlers, which keep Phoenix's answers.
 #include <windows.h>
@@ -36,6 +41,8 @@ using download_t = void*(__fastcall*)(void*, const char*, uintptr_t);
 trusted_t g_orig_trusted = nullptr;
 download_t g_orig_download = nullptr;
 uint8_t* g_trusted_ret = nullptr;  // getOnClick's call: the one caller answered
+uint8_t* g_download_ret = nullptr;             // getOnClick's call of the download check
+uint8_t* g_download_attachment_ret = nullptr;  // the attachment link classifier's
 
 bool on(const char* key) {
     return cinder_plugin_enabled("AlwaysTrust", false) && cinder_setting_bool("AlwaysTrust", key, true);
@@ -47,7 +54,8 @@ bool __fastcall trusted_hook(void* ctx, const char* url, uintptr_t url_len) {
 }
 
 void* __fastcall download_hook(void* out, const char* url, uintptr_t url_len) {
-    if (on("file")) {
+    uint8_t* from = (uint8_t*)_ReturnAddress();
+    if ((from == g_download_ret || from == g_download_attachment_ret) && on("file")) {
         *(uint64_t*)out = ~0ull;  // None
         return out;
     }
@@ -70,8 +78,14 @@ void start() {
         hook(exe, "masked_link_trusted", "the trusted domain check", (void*)&trusted_hook, (void**)&g_orig_trusted);
     else
         vp_log("AlwaysTrust: where a link asks if it is trusted is not found on this build");
-    hook(exe, "masked_link_download_warning", "the suspicious download check", (void*)&download_hook,
-         (void**)&g_orig_download);
+    g_download_ret = cinder_symbol_opt("masked_link_download_ret");
+    g_download_attachment_ret = cinder_symbol_opt("masked_link_download_attachment_ret");
+    if (!g_download_ret) vp_log("AlwaysTrust: a link's download warning call is not found; links keep the warning");
+    if (!g_download_attachment_ret)
+        vp_log("AlwaysTrust: an attachment's download warning call is not found; attachment links keep the warning");
+    if (g_download_ret || g_download_attachment_ret)
+        hook(exe, "masked_link_download_warning", "the suspicious download check", (void*)&download_hook,
+             (void**)&g_orig_download);
 }
 #else
 void start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
