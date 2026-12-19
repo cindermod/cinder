@@ -269,6 +269,8 @@ GROUPS = [
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
         ("gif_picker_new", "w", ""),                   # betterGifPicker
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
+        ("gif_picker_render", "w", ""),
+        ("gif_picker_load_favorites", "w", ""),
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles
         ("profile_roles_section", "wm", ""),

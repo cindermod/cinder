@@ -4214,6 +4214,11 @@ def _gif_picker(img):
                    if ins[i].op_str == f"byte ptr [{reg} + {view + 1:#x}], al"]
             if len(nxt) != 1 or ins[nxt[0] - 1].op_str != "al, 1":
                 raise Refused(f"gif picker: the favourites view at {ins[k].address:#x} is not followed by 1")
+            # the query it passes is an empty String {cap 0, ptr 1 (dangling), len 0}, which the
+            # runtime passes the same way
+            if not any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[r[a-z0-9]+ \+ 8\], 1", x.op_str)
+                       for x in ins[-14:-1]):
+                raise Refused(f"gif picker: the favourites load at {c:#x} is not given an empty query")
             found.append((ins[k].address, view))
         if len(found) != 1:
             raise Refused(f"gif picker: {len(found)} favourites tile handlers")
@@ -4221,10 +4226,37 @@ def _gif_picker(img):
         if not 0x100 <= view <= 0x2000:
             raise Refused(f"gif picker: view offset {view:#x}")
         _returns_struct(img, new, view + 2)
+        render = _gif_picker_render(img, view)
     except (ValueError, StopIteration, IndexError) as ex:
         raise Refused(f"gif picker: unexpected code ({ex})")
-    cache["map"] = {"new": new, "view_store": at, "view": view}
+    cache["map"] = {"new": new, "view_store": at, "view": view, "load": load, "render": render}
     return cache["map"]
+
+
+def _gif_picker_render(img, view):
+    """GifPicker's render(out, self, window, cx). Two functions name "gif-picker-page": the
+    render and a page builder only the render calls (when self+0x4c8 is set; 0x2f4b20f on
+    2.0.101989). The render is the one no other of them calls, and it reads the view byte off
+    self (rdx). 0x2f3e55e on 2.0.101989."""
+    import re
+    pages = {b for b, _ in funcs_referencing(img, "gif-picker-page")}
+    called = {b for b in pages if any(img.func_of(c)[0] in pages for c in _call_sites(img, b))}
+    renders = pages - called
+    if len(renders) != 1:
+        raise Refused(f"gif picker: {len(renders)} renders name \"gif-picker-page\"")
+    render = renders.pop()
+    b, e = img.func_of(render)
+    ins = img.disasm(b, e)
+    self_regs = {"rdx"}
+    for x in ins[:40]:
+        m = re.fullmatch(r"(r[a-z0-9]+), rdx", x.op_str)
+        if x.mnemonic == "mov" and m:
+            self_regs.add(m.group(1))
+    reads = [x for x in ins if re.search(r"byte ptr \[(r[a-z0-9]+) \+ " + f"{view:#x}" + r"\]", x.op_str)
+             and re.search(r"\[(r[a-z0-9]+) \+", x.op_str).group(1) in self_regs]
+    if not reads:
+        raise Refused(f"gif picker: the render at {render:#x} does not read the view off self")
+    return render
 
 
 def _returns_struct(img, fn, size):
@@ -5570,6 +5602,8 @@ SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.e
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
+SYMBOLS.append(("gif_picker_render", lambda img: _gif_picker(img)["render"], "discord.exe"))
+SYMBOLS.append(("gif_picker_load_favorites", lambda img: _gif_picker(img)["load"], "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
