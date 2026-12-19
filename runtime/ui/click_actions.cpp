@@ -15,13 +15,16 @@
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
 #include "core/seh.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <mutex>
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <thread>
 #include "MinHook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -472,26 +475,42 @@ bool click_actions_install() {
     return g_on;
 }
 
+// Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
+bool click_actions_on() { return g_on && !g_failed; }
+
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
-// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor.
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
+// "settle": N (a jump to the message was opened in the same keypress), the move is posted N ms
+// later, so the reply or edit starts in the view the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
-    if (!g_on || g_failed) return;
+    if (!g_on || g_failed) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) vp_log("clicks: keybind reply/edit dropped: message clicks are off on this build");
+        return;
+    }
+    unsigned settle = 0;
+    size_t at = res.find("\"settle\":");
+    if (at != std::string::npos) settle = (unsigned)std::min(2000ul, strtoul(res.c_str() + at + 9, nullptr, 10));
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         g_key_cmds = res;
-        g_key_cmds_at = GetTickCount64();
+        g_key_cmds_at = GetTickCount64() + settle;
     }
 #ifdef _WIN32
-    HWND w = GetForegroundWindow();
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
-    POINT pt{};
-    GetCursorPos(&pt);
-    ScreenToClient(w, &pt);
-    // Phoenix skips a move to where the mouse already is, so one pixel over and back.
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    auto post = [] {
+        HWND w = GetForegroundWindow();
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
+        POINT pt{};
+        GetCursorPos(&pt);
+        ScreenToClient(w, &pt);
+        // Phoenix skips a move to where the mouse already is, so one pixel over and back.
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    };
+    if (!settle) return post();
+    std::thread([post, settle] { Sleep(settle); post(); }).detach();
 #else
     vp_log("clicks: keybind commands are not run on this platform yet");
 #endif

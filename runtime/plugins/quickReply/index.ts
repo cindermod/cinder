@@ -26,8 +26,11 @@
 // reply bar is its own).
 // Off-screen messages: Vencord measures the message on the page and jumps to it when it is out of
 // view. Phoenix doesn't tell plugins what is on screen, so here a message counts as off-screen when
-// more than OFFSCREEN_AFTER messages are newer than it in the channel; the jump goes through
-// MessageActions.jumpToMessage (Phoenix's discord:// handler).
+// more than OFFSCREEN_AFTER messages away from where the view is: the newest messages, or the
+// message the last jump went to (so going back down jumps back, and holding the key jumps once per
+// OFFSCREEN_AFTER messages, not on every press). The jump goes through MessageActions.jumpToMessage
+// (Phoenix's discord:// handler); the reply or edit then starts once the view has moved (Cinder
+// waits for it). Where message clicks are off (2.0.101989 for now) the keys are left to Phoenix.
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
@@ -40,6 +43,7 @@ import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStor
 let currentlyReplyingId: string | null = null;
 let currentlyEditingId: string | null = null;
 let trackedChannelId: string | null = null;
+let viewAt: string | null = null;   // the message the last jump went to; null: the newest messages
 
 const enum MentionOptions {
     DISABLED,
@@ -70,25 +74,37 @@ const settings = definePluginSettings({
 
 export const OFFSCREEN_AFTER = 10;
 
-export function isOffScreen(channelId: string, messageId: string) {
+function place(channelId: string, messageId: string) {
     const all: Message[] = MessageStore.getMessages(channelId)?._array ?? [];
     const idx = all.findIndex(m => m.id === messageId);
-    return idx !== -1 && all.length - 1 - idx > OFFSCREEN_AFTER;
+    const newest = all.length - 1;
+    const at = viewAt ? all.findIndex(m => m.id === viewAt) : -1;
+    return { idx, newest, view: at === -1 ? newest : at };
 }
+
+export function isOffScreen(channelId: string, messageId: string) {
+    const { idx, view } = place(channelId, messageId);
+    return idx !== -1 && Math.abs(view - idx) > OFFSCREEN_AFTER;
+}
+
+export const viewAnchor = () => viewAt;
 
 function jumpIfOffScreen(channelId: string, messageId: string) {
     if (!isOffScreen(channelId, messageId)) return;
+    const { idx, newest } = place(channelId, messageId);
     MessageActions.jumpToMessage({
         channelId,
         messageId,
-        flash: false,
+        flash: false,   // (Phoenix's jump takes neither: it opens the message's link)
         jumpType: "INSTANT"
     });
+    viewAt = newest - idx <= OFFSCREEN_AFTER ? null : messageId;
 }
 
 function reset() {
     currentlyReplyingId = null;
     currentlyEditingId = null;
+    viewAt = null;
 }
 
 export default definePlugin({
@@ -98,6 +114,8 @@ export default definePlugin({
     tags: ["Chat", "Shortcuts"],
     settings,
 
+    // Its keys only start replies and edits: left to Phoenix where those can't run.
+    keybindsNeedMessageClicks: true,
     keybinds: [
         { key: "ArrowUp", ctrl: true },
         { key: "ArrowDown", ctrl: true },
@@ -128,8 +146,10 @@ export default definePlugin({
         },
         MESSAGE_CREATE({ message }: any) {
             // Your own message in the channel: the reply was sent.
-            if (message?.channel_id === trackedChannelId && message?.author?.id === UserStore.getCurrentUser()?.id)
+            if (message?.channel_id === trackedChannelId && message?.author?.id === UserStore.getCurrentUser()?.id) {
                 currentlyReplyingId = null;
+                viewAt = null;   // sending scrolls to the newest
+            }
         },
         MESSAGE_UPDATE({ message }: any) {
             if (message?.id && message.id === currentlyEditingId) currentlyEditingId = null;

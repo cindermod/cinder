@@ -190,6 +190,7 @@ export const MessageActions = {
     jumpToMessage({ channelId, messageId }) {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
+        C.noteNavigate?.();
         N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
     },
     deleteMessage(channelId, messageId) {

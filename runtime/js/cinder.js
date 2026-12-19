@@ -479,8 +479,17 @@
         }
         return out;
     }
+    // A plugin whose keys only start a reply or edit (keybindsNeedMessageClicks: true) leaves them to
+    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once.
     pluginHooks.add({
-        start(p) { if (p.keybinds) for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true); },
+        start(p) {
+            if (!p.keybinds) return;
+            if (p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false) {
+                console.info(`[${p.name}] keybinds left to Phoenix: message clicks are off on this build, so replies and edits can't start`);
+                return;
+            }
+            for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true);
+        },
         stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
     });
     // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
@@ -493,6 +502,7 @@
         // returned as messageClick's are; "" = none.
         const cmds = [];
         uiQueue = cmds;
+        uiNavigated = false;
         try {
             for (const p of plugins) {
                 if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
@@ -509,7 +519,8 @@
         } finally {
             uiQueue = null;
         }
-        return cmds.length ? JSON.stringify({ cmds }) : "";
+        // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
+        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -701,6 +712,8 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
+    let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
+    const UI_SETTLE_MS = 400;
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
@@ -1161,6 +1174,8 @@
             }
             return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
         },
+        // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
+        noteNavigate() { if (uiQueue) uiNavigated = true; },
         queueUiCommand(c) {
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);
