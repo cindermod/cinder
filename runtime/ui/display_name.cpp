@@ -210,6 +210,47 @@ void log_glyphs(const uint8_t* run) {
     vp_log("%s", line);
 }
 
+// The window's content masks at the painter, read (and lowered) by lower_masks.
+struct Masks {
+    size_t depth;              // the mask stack's depth at the painter
+    bool lowered;              // depth was lowered to the glyph's (tl.masks): paint_icons restores it
+    float top[4], outer[4];    // the painter's mask, and the one the glyph was entered with
+};
+
+// The painter clips its glyphs to a content mask it pushes (its bounds, padded for the effect);
+// the icon is drawn under the mask the painter was entered with, as text_paint draws it, so the
+// depth is lowered to that one here. All zero on a fault: nothing lowered. Each guard of draw is a
+// function of its own, so that nothing draw reads after a fault is written inside one (core/seh.h).
+Masks lower_masks(void* window) {
+    SEH_TRY {
+        Masks r{};
+        size_t* depth = (size_t*)((uint8_t*)window + kMaskLen);
+        r.depth = *depth;
+        const float* m = *(const float* const*)((uint8_t*)window + kMaskPtr);
+        if (r.depth && r.depth < 256 && m) memcpy(r.top, m + (r.depth - 1) * 4, sizeof r.top);
+        if (tl.masks && tl.masks < r.depth && m) memcpy(r.outer, m + (tl.masks - 1) * 4, sizeof r.outer);
+        if (tl.masks < r.depth && r.depth < 256) { *depth = tl.masks; r.lowered = true; }
+        return r;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return Masks{}; }
+}
+
+void restore_masks(void* window, const Masks& mk) {
+    if (mk.lowered) *(size_t*)((uint8_t*)window + kMaskLen) = mk.depth;
+}
+
+// Paints the icons on the glyphs and restores the mask depth; the icons drawn, -1 on a fault.
+int paint_icons(const InlineGlyph* g, size_t ng, float font, void* window, void* app, float* b, const Masks& mk) {
+    SEH_TRY {
+        int n = inline_icons_paint_glyphs(tl.text, tl.len, g, ng, font, window, app, b);
+        restore_masks(window, mk);
+        return n;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        restore_masks(window, mk);
+        if (g_faults.fetch_add(1) < 3) vp_log("display name: fault drawing a name's icons (ignored)");
+        return -1;
+    }
+}
+
 // Draws the name's icons from the run's glyphs. `how` names the path for the log.
 void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigned long long from) {
     InlineGlyph g[512];
@@ -234,39 +275,21 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     }
     void* app = tl.app ? tl.app : modal_app();
     float b[5] = {};
-    int n = 0;
-    // The painter clips its glyphs to a content mask it pushes (its bounds, padded for the effect);
-    // the icon is drawn under the mask the painter was entered with, as text_paint draws it.
-    size_t* depth = (size_t*)((uint8_t*)window + kMaskLen);
-    size_t now_depth = 0;
-    float top[4] = {}, outer[4] = {};
-    bool lowered = false;
-    if (g_masks_known) SEH_TRY {
-        now_depth = *depth;
-        const float* m = *(const float* const*)((uint8_t*)window + kMaskPtr);
-        if (now_depth && now_depth < 256 && m) memcpy(top, m + (now_depth - 1) * 4, sizeof top);
-        if (tl.masks && tl.masks < now_depth && m) memcpy(outer, m + (tl.masks - 1) * 4, sizeof outer);
-        if (tl.masks < now_depth && now_depth < 256) { *depth = tl.masks; lowered = true; }
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { lowered = false; }
-    SEH_TRY {
-        n = inline_icons_paint_glyphs(tl.text, tl.len, g, ng, font, window, app, b);
-        if (lowered) *depth = now_depth;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        if (lowered) *depth = now_depth;
-        if (g_faults.fetch_add(1) < 3) vp_log("display name: fault drawing a name's icons (ignored)");
-        return;
-    }
+    Masks mk = g_masks_known ? lower_masks(window) : Masks{};
+    int n = paint_icons(g, ng, font, window, app, b, mk);
+    if (n < 0) return;
     if (n > 0) {
         if (!g_first_draw.exchange(true) || g_draw_log.ok(fnv(b, sizeof b, (uint32_t)n)))
             vp_log("display name: icon drawn at %.1f,%.1f (bounds %.1f %.1f %.1f %.1f, baseline %.1f, font %.1f, "
                    "origin %.1f,%.1f, %d icon(s), %zu glyphs, via %s from +%#llx)",
                    b[0], b[1], b[0], b[1], b[2], b[3], b[4], font, ox, oy + yoff, n, ng, how, from);
         if (g_draw_log.count.load() <= 3 && g_dump_log.ok(1)) log_glyphs(run);
-        if (g_mask_log.ok(fnv(top, sizeof top, (uint32_t)(now_depth << 8 | tl.masks))))
+        if (g_mask_log.ok(fnv(mk.top, sizeof mk.top, (uint32_t)(mk.depth << 8 | tl.masks))))
             vp_log("display name: content masks %zu at the painter, %zu at the glyph (%s); glyph's mask %.1f %.1f %.1f %.1f, "
                    "painter's %.1f %.1f %.1f %.1f, painter bounds %.1f %.1f %.1f %.1f",
-                   tl.masks, now_depth, lowered ? "icon drawn under the painter's" : "unchanged", top[0], top[1], top[2],
-                   top[3], outer[0], outer[1], outer[2], outer[3], tl.bounds[0], tl.bounds[1], tl.bounds[2], tl.bounds[3]);
+                   tl.masks, mk.depth, mk.lowered ? "icon drawn under the painter's" : "unchanged", mk.top[0], mk.top[1],
+                   mk.top[2], mk.top[3], mk.outer[0], mk.outer[1], mk.outer[2], mk.outer[3], tl.bounds[0], tl.bounds[1],
+                   tl.bounds[2], tl.bounds[3]);
         if (g_verbose) count_draw();
         return;
     }
@@ -302,32 +325,41 @@ void __fastcall glyphs_hook(uint8_t* run, void* window, float yoff) {
     g_glyphs_orig(run, window, yoff);
 }
 
-// gpui's glyph paints (ctx 0: paint_glyph, 1: paint_glyph_plain), for every glyph of every text:
-// returns at once unless a painter call with a marker has not painted a glyph yet.
-void __cdecl on_glyph(uintptr_t which, uintptr_t window, uintptr_t, uintptr_t, uintptr_t, uintptr_t rsp) {
-    if (!tl.pending) return;
-    const char* how = which ? "paint_glyph_plain" : "paint_glyph";
-    unsigned long long from = 0;
-    SEH_TRY { from = rva(*(const uintptr_t*)rsp); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
-    if ((void*)window != tl.window) {
-        if (g_path_log.ok(0x200u | (uint32_t)which)) vp_log("display name: %s on another window (ignored)", how);
-        return;
-    }
-    tl.pending = false;
-    // The run, in the painter's frame: above this call's frame, below the painter's entry.
-    const uint8_t* run = nullptr;
+// on_glyph's two guarded reads, each a function of its own so that nothing on_glyph reads after a
+// fault is written inside a guard (core/seh.h).
+// The return address at rsp, as an rva for the log; 0 on a fault.
+unsigned long long caller_rva(uintptr_t rsp) {
+    SEH_TRY { return rva(*(const uintptr_t*)rsp); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// The run, in the painter's frame: above this call's frame (rsp), below the painter's entry;
+// null if not found or on a fault.
+const uint8_t* find_run(uintptr_t rsp) {
     SEH_TRY {
         if (tl.rsp > rsp)
             for (uintptr_t a = (tl.rsp - 0x1800) & ~(uintptr_t)7; a + 0x20 <= tl.rsp; a += 8) {
                 if (a < rsp) continue;
                 const uint8_t* p = (const uint8_t*)a;
                 if (*(const uint8_t* const*)p == tl.glyphs && *(const size_t*)(p + 8) == tl.count &&
-                    *(const float*)(p + 0x10) == tl.font && *(const float*)(p + 0x14) == tl.bounds_x) {
-                    run = p;
-                    break;
-                }
+                    *(const float*)(p + 0x10) == tl.font && *(const float*)(p + 0x14) == tl.bounds_x)
+                    return p;
             }
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { run = nullptr; }
+        return nullptr;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+// gpui's glyph paints (ctx 0: paint_glyph, 1: paint_glyph_plain), for every glyph of every text:
+// returns at once unless a painter call with a marker has not painted a glyph yet.
+void __cdecl on_glyph(uintptr_t which, uintptr_t window, uintptr_t, uintptr_t, uintptr_t, uintptr_t rsp) {
+    if (!tl.pending) return;
+    const char* how = which ? "paint_glyph_plain" : "paint_glyph";
+    unsigned long long from = caller_rva(rsp);
+    if ((void*)window != tl.window) {
+        if (g_path_log.ok(0x200u | (uint32_t)which)) vp_log("display name: %s on another window (ignored)", how);
+        return;
+    }
+    tl.pending = false;
+    const uint8_t* run = find_run(rsp);
     if (g_path_log.ok(0x300u | (uint32_t)which | (run ? 4u : 0u) | (uint32_t)(from & 0xfffff) << 8)) {
         if (run)
             vp_log("display name: first glyph via %s from +%#llx, run at painter rsp-%#llx", how, from,
