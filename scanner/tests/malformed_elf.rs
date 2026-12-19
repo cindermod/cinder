@@ -290,3 +290,48 @@ fn an_inverted_range_is_an_error() {
     let r = catch_unwind(AssertUnwindSafe(|| Dis::new().disasm(&img, 0x120, 0x100).map(|v| v.len())));
     assert!(matches!(r, Ok(Err(_))), "{:?}", r.map_err(|_| "panicked"));
 }
+
+/// The indexes keep addresses in 32 bits (Phoenix's image is well under 4 GiB). An image that
+/// reaches past 4 GiB, or a function that ends there, is an error rather than a wrapped address.
+#[test]
+fn addresses_past_4_gib_are_errors() {
+    const G4: u64 = 1 << 32;
+    let mut bad = Vec::new();
+    // the whole image moved up to 4 GiB: same file, every address + 4 GiB
+    let high = |f: &mut F| {
+        f.ph(0, 16, G4);
+        for i in 1..7 { let a = u64::from_le_bytes(f.0[SH + i * 64 + 16..][..8].try_into().unwrap()); f.sh(i, 16, a + G4); }
+        f.u64(RELA, G4 + GOT as u64);
+        f.u64(RELA + 16, G4 + TEXT as u64);
+    };
+    let cases: Vec<(&str, Box<dyn Fn(&mut F)>, &str)> = vec![
+        ("image-ends-past-4-gib", Box::new(|f| f.ph(0, 40, G4 + 1)), "4 GiB"),
+        ("image-at-4-gib", Box::new(high), "4 GiB"),
+        // a size field claiming more than 4 GiB of file data in a small file
+        ("filesz-past-4-gib", Box::new(|f| { f.ph(0, 32, G4); f.ph(0, 40, G4); }), "past the end of the file"),
+        // an FDE whose function is 4 GiB long: its end does not fit in 32 bits
+        ("function-ends-past-4-gib", Box::new(|f| f.u32(EH_FRAME + 12, u32::MAX)), "4 GiB"),
+    ];
+    for (name, m, want) in &cases {
+        let mut f = F::valid();
+        m(&mut f);
+        expect_err(&mut bad, name, &f.0, want);
+    }
+    // the image exactly 4 GiB long is fine (its last address is 0xffff_ffff)
+    let mut f = F::valid();
+    f.ph(0, 40, G4);
+    if let p @ (Outcome::Err(_) | Outcome::Panic(_)) = probe("image-of-4-gib", &f.0) { bad.push(format!("image-of-4-gib: {p:?}")); }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+/// A GOT call site past 4 GiB is not one of the image's: no target, rather than the target of the
+/// site 4 GiB lower.
+#[test]
+fn a_site_past_4_gib_has_no_got_target() {
+    let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-got", std::process::id()));
+    std::fs::write(&path, F::valid().0).unwrap();
+    let img = Elf::open(path.to_str().unwrap(), 1).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(img.got_target(TEXT as u64 + 8), Some(TEXT as u64));
+    assert_eq!(img.got_target((1 << 32) + TEXT as u64 + 8), None);
+}

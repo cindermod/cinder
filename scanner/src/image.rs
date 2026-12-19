@@ -4,7 +4,8 @@
 //!
 //! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
 //! relocations write become private memory; everything else stays file-backed, shared with the page
-//! cache and dropped by the kernel under pressure. Indexes hold u32 RVAs (Phoenix is < 4 GiB).
+//! cache and dropped by the kernel under pressure. Indexes hold u32 RVAs (Phoenix is < 4 GiB):
+//! open() refuses an image that reaches past 4 GiB, so every RVA in it fits.
 use memmap2::{MmapMut, MmapOptions};
 use std::collections::HashMap;
 use std::fs::File;
@@ -197,6 +198,9 @@ fn u32le(b: &[u8], at: usize) -> u32 { u32::from_le_bytes(b[at..at + 4].try_into
 fn u64le(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) }
 fn i32le(b: &[u8], at: usize) -> i32 { i32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
 
+/// How far an image may reach: RVAs below it fit in a u32.
+const MAX_IMAGE: u64 = 1 << 32;
+
 /// `len` bytes at file offset `off`, or an error naming `what` when they run past the end of the
 /// file (or `off + len` overflows).
 fn file_range<'b>(raw: &'b [u8], off: u64, len: u64, what: &dyn Fn() -> String) -> Result<&'b [u8]> {
@@ -240,6 +244,9 @@ fn headers(raw: &[u8]) -> Result<(Vec<Load>, u64, HashMap<String, (u64, u64, u64
             }
         }
     }
+    // Every address in the image then fits in the indexes' u32 (.text and .rodata lie in a
+    // PT_LOAD, so their sites and targets do too).
+    if top > MAX_IMAGE { bail!("the image ends at {top:#x}, past 4 GiB: cinder-scan keeps addresses in 32 bits"); }
     let sh = file_range(raw, shoff, (shnum * shentsize) as u64, &|| format!("{shnum} section headers"))?;
     if shstrndx >= shnum { bail!("section name table index {shstrndx}, but {shnum} sections"); }
     // (name, addr, offset, size)
@@ -388,8 +395,12 @@ impl Elf {
             let pc = fde.checked_add(8).ok_or_else(|| Error(format!("FDE #{i} at {fde:#x} outside the file")))?;
             let b = self.bytes(pc, 8).ok_or_else(|| Error(format!("FDE #{i} at {fde:#x} outside the file")))?;
             if pc.checked_add_signed(i32le(b, 0) as i64) != Some(start) { bad += 1; }
-            let Some(end) = start.checked_add(u32le(b, 4) as u64) else { bail!("FDE #{i}: function at {start:#x} ends past the address space") };
-            pairs.push((start as u32, end as u32));
+            let end = start + u32le(b, 4) as u64;   // no overflow: start is below 2^32 + 2^31
+            // the image is under 4 GiB, a function in it too; these are not in it
+            let (Ok(s32), Ok(e32)) = (u32::try_from(start), u32::try_from(end)) else {
+                bail!("FDE #{i}: function {start:#x}..{end:#x} reaches past 4 GiB");
+            };
+            pairs.push((s32, e32));
         }
         if bad > 0 { bail!("{bad} FDEs do not use the pcrel sdata4 encoding"); }
         pairs.sort_by_key(|p| p.0); // stable, like numpy's kind="stable"
@@ -420,7 +431,7 @@ impl Elf {
                     let i = r.start + j;
                     let (rex, modrm) = (b[i], b[i + 2]);
                     if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
-                        let site = t0 + i as i64;
+                        let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
                         v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
                     }
                 }
@@ -461,6 +472,7 @@ impl Elf {
                     let slot = site + 6 + i32le(b, i + 2) as i64;
                     if slot < g0 || slot + 8 > g0 + gn { continue; }
                     let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
+                    // both in .text, so in the image: they fit in u32 (open)
                     if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, tgt as u32, b[i + 1])); }
                 }
                 v
@@ -473,7 +485,8 @@ impl Elf {
     /// Target of the GOT call/jmp at `site`.
     pub fn got_target(&self, site: u64) -> Option<u64> {
         let g = self.got_calls();
-        g.sites.binary_search(&(site as u32)).ok().map(|i| g.targets[i] as u64)
+        let site = u32::try_from(site).ok()?;   // past 4 GiB: not in the image
+        g.sites.binary_search(&site).ok().map(|i| g.targets[i] as u64)
     }
 }
 

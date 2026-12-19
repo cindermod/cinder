@@ -2,7 +2,7 @@
 //! What runtime/ui/native_page.cpp builds Cinder's settings pages from, on Linux: GPUI's Div
 //! builders and Discord's Switch, Button and Select, plus the text field parts
 //! (`_linux_native_text`). See the Python docstrings for the why of each search.
-use super::util::{par_map, bre, esc, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use super::util::{par_map, bre, esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -128,7 +128,7 @@ fn lx_rc_slot(s: &Scan, size: i64, what: &str) -> R<i64> {
     let mut c: Counter<i64> = Counter::new();
     let pat = r"[\x48\x4c]\x89[\x83\x8b\x93\x9b\xa3\xab\xb3\xbb](....)\x48\x8d\x05....\x48\x89\x83(....)";
     let mut tail = vec![0xBAu8];
-    tail.extend_from_slice(&(size as u32).to_le_bytes());
+    tail.extend_from_slice(&le32(size, what)?);
     // Fixed length (21 bytes): the captures are bytes 3..7 and the last 4; plain matches are the
     // same and much faster than captures.
     for m in bre(pat).find_iter(d) {
@@ -328,7 +328,7 @@ fn search(s: &Scan) -> R<Native> {
 
     // Switch::label/description are inlined; their setters on the inner part are called with the
     // whole Switch moved right after (`mov edx, sw_size`).
-    let size_le = (sw_size as u32).to_le_bytes();
+    let size_le = le32(sw_size, "ui_switch size")?;
     let inner_setter = |pattern: &str, extra: &dyn Fn(u64) -> bool, what: &str| -> R<u64> {
         let cands: Vec<u64> = s.lx_scan(pattern, None, Some(0x40)).into_keys().filter(|&f| extra(f)).collect();
         let score = |f: u64| s.lx_callers(f).into_iter()
@@ -440,7 +440,7 @@ fn search(s: &Scan) -> R<Native> {
     // +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
     if opt_size < 8 { miss!("ui_select_option_new_str: option size {}", pyhex(opt_size)); } // Python: OverflowError
     let mut pat = b"\x66\xc7\x83".to_vec();
-    pat.extend_from_slice(&((opt_size - 8) as u32).to_le_bytes());
+    pat.extend_from_slice(&le32(opt_size - 8, "ui_select_option_new_str: option size - 8")?);
     pat.extend_from_slice(b"\xff\xff");
     let mut so = Vec::new();
     let fs: Vec<u64> = s.lx_scan(&esc(&pat), Some(0x140), None).into_keys().collect();
