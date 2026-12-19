@@ -1165,6 +1165,8 @@ function Do-Install {
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
     End-Plan
+    $how = Patch-Source
+    if ($how) { Say $how }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder\install.ps1" -Update'
     Section 'Done'
@@ -1505,6 +1507,25 @@ function First-Build {
     Scan-End
     Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden | Out-Null
     if ($p.ExitCode -ne 0) { throw "patching this Discord version failed; Cinder is installed. Details: $($script:CinderHome)\launcher.log" }
+}
+
+# How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
+# or the release's maps folder) when one matches this exact build, else the local scan (experimental).
+function Patch-Source {
+    if ($DryRun) {
+        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder" }
+        Log "would build with $m if it is signed and matches this Discord build, else with the local scan (experimental)"
+        return $null
+    }
+    try {
+        $b = Get-ChildItem -LiteralPath $script:BuildsDir -Directory -Filter 'phoenix-*' -ErrorAction Stop |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $info = Get-Content -LiteralPath (Join-Path $b.FullName 'build.json') -Raw | ConvertFrom-Json
+    } catch { return $null }
+    if (-not $info.PSObject.Properties['status'] -or $info.status -ne 'ok') { return $null }
+    $pm = $info.PSObject.Properties['patch_map']
+    if ($pm -and $pm.Value) { return "  Cinder used the signed patch map for this Discord build ($($pm.Value.status))." }
+    return '  Cinder scanned this Discord build itself (experimental: no signed patch map for it).'
 }
 
 # Dry run: the records of a scan (CINDER_TEST_SCAN, from install/tests/make_fixtures.py) appear

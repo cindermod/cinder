@@ -40,10 +40,12 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
     - `{"kind": "strip_cert", "offset", "size", "file_size", "blob_sha256"}`: the Authenticode certificate (10,680 bytes on Discord.exe) is cut off the end of the file.
     - `{"kind": "append_section", "name": ".vpload", "rva", "offset", "raw_size", "characteristics", "body"}`: the loader stub, written at `offset` and zero-padded to `raw_size`.
   - The loader's PE header changes (NumberOfSections, SizeOfImage, CheckSum, the security directory and the new section header) and its entry tail `jmp` are ordinary byte edits with patch `entry-loader`. Header offsets equal their RVAs.
-  - `patchmap.apply_file(stock, edits)` is the reference for applying them: strip_cert first, then the byte edits (whose old bytes must match), then append_section. A test checks that it rebuilds `add_entry_loader`'s exact output from a real Discord.exe (`patcher/tests/test_entry_loader_record.py`, given `CINDER_TEST_PHOENIX`).
+  - `mapapply.apply_file(stock, edits)` (patcher/mapapply.py) is the reference for applying them: strip_cert first, then the byte edits (whose old bytes must match), then append_section. A test checks that it rebuilds `add_entry_loader`'s exact output from a real Discord.exe (`patcher/tests/test_entry_loader_record.py`, given `CINDER_TEST_PHOENIX`).
 - `symbols`: the RVA and the first 16 bytes (`head`) of each function. The runtime already refuses an address whose bytes don't match.
 - `fields`: the numbers `vp-symbols.json` carries.
-- `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `patchmap.canonical_json`). It is `null` until signed.
+- `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `mapapply.canonical_json`). It is `null` until signed.
+
+**Canonical JSON rule:** a map holds only objects with ASCII string keys, lists, ASCII strings, integers and `null`. No floats, no booleans, no non-ASCII text. With only these, any JSON library that sorts keys and drops whitespace writes the same bytes, so a signature checked in another language matches. `patchmap build` refuses a map that breaks the rule (`mapapply.check_plain`).
 
 ## `tools/discord_manifests.py`
 
@@ -83,7 +85,36 @@ python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 - **`sign`** signs the map with Ed25519.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
   - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password and the seed are never written anywhere else, in the repo or out of it.
-  - Its public half is `PUBLIC_KEY` in `tools/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
-- **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `tools/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
+  - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
+- **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
 
 `build` and `verify` are pure stdlib, with small PE and ELF section readers of their own. Only signing needs PyNaCl (`tools/requirements-maps.txt`, also pulled in by `patcher/requirements-test.txt`). Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
+
+## Installing from a map
+
+`patcher/mapapply.py` applies a map; the installers' build step uses it before scanning.
+
+- **Where a map comes from** (for now; a hosted map server comes later):
+  1. `CINDER_MAP_URL`: a URL, a map file, or a folder of maps.
+  2. The release's `maps/` folder: next to Cinder.exe on Windows, the bundle's `maps/` on Linux.
+  3. `<builds>/maps` on Windows, `<data dir>/maps` on Linux.
+
+  In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`.
+- **A map is applied only when**:
+  - its signature verifies against `patcher/map_pubkey.py`, with PyNaCl when it is installed, else with the bundled pure-Python RFC 8032 verifier (`patcher/ed25519.py`);
+  - its `discord` build, platform, arch and channel match the installed Discord. On Windows the build comes from the `phoenix-<build>` folder and the channel from the install folder's name (`Discord`, `DiscordPTB`, `DiscordCanary`). Linux binaries don't name their build or channel, so those two aren't checked there; the binary's sha256 still ties the map to it;
+  - every file it lists hashes to its `stock_sha256`, which gets patched, or to its `patched_sha256`, which means it is already patched and is left alone. The patched bytes must hash to `patched_sha256`.
+
+  Each file is written whole to a temp file and renamed, and nothing is written until every file has passed. An unverified or mismatching map is never applied.
+- **Windows** (`update.build`, run by `Cinder.exe --build-only`):
+  - It copies Discord as before, patches the copy from the map, and adds `vpcore.dll`.
+  - It writes `vp-symbols.json` from the map's `symbols` and `fields`. That is the only file the runtime reads (`runtime/core/symbols.cpp`), so the runtime is unchanged.
+  - It writes `build.json` with `"patch_map": {...}`, which the launcher takes as a current build.
+  - Maps are made without the app-access patch, so a build that asks for it (or one without the runtime) always scans.
+- **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan.
+- **If no map applies**, the local scan runs as before.
+- **What the installers report:** after their steps, both say which way was taken:
+  - "Cinder used the signed patch map for this Discord build";
+  - or "Cinder scanned this Discord build itself (experimental: no signed patch map for it)".
+
+  On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
