@@ -50,7 +50,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
-import argparse, contextlib, io, json, logging, logging.handlers, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, contextlib, io, json, logging, logging.handlers, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1008,11 +1008,12 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     install took over is looked at when its file changed since Cinder last saw it; one that starts
     stock Discord again (a target in stock_dirs) is taken over again, keeping its icon, and Discord's
     new file becomes the backup the uninstall puts back. One pointing anywhere else (the user's) is
-    left alone. Returns the paths taken back."""
+    left alone. Returns the paths taken back. A .lnk's target and the stock folders are Windows
+    paths, compared as such (ntpath) whatever runs this."""
     entries = takeover_shortcuts(record)
     if not entries:
         return []
-    dirs = [os.path.normcase(os.path.abspath(d)).rstrip("\\/") + os.sep for d in stock_dirs if d]
+    dirs = [ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in stock_dirs if d]
     seen = load_state(state_path).get("shortcuts")
     if not isinstance(seen, dict):
         seen = {}
@@ -1030,7 +1031,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
             _lnk_failed(path, digest, t)
             continue
         _LNK_RETRY.pop(path, None)
-        target = os.path.normcase(os.path.abspath(info["target"]))
+        target = ntpath.normcase(ntpath.abspath(info["target"]))
         if target and any(target.startswith(d) for d in dirs):
             try:
                 os.makedirs(os.path.dirname(backup), exist_ok=True)
