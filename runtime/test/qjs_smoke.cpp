@@ -244,6 +244,35 @@ int main(int argc, char** argv) {
     expect("js_on_stack after the calls returned", js_on_stack(ctx) ? "true" : "false", "false");
     printf("time budget interrupt: %s\n", interrupt_failed ? "FAILED" : "owner and busy plugins reset");
     failed += interrupt_failed;
+    // cinder.js failing (core/js.cpp js_off): its context is freed, with what it made before it
+    // threw, and the GC leaves the runtime nearly empty. Here the runtime is freed too: QuickJS
+    // asserts (aborts) in JS_FreeRuntime if any value were still referenced.
+    {
+        JSRuntime* rt2 = JS_NewRuntime();
+        JSContext* ctx2 = JS_NewContext(rt2);
+        JSValue s2 = JS_Eval(ctx2, kStub, strlen(kStub), "stub.js", JS_EVAL_TYPE_GLOBAL);
+        JS_FreeValue(ctx2, s2);
+        std::string bad = core + "\nPromise.reject(new Error(\"smoke: pending\"));\nthrow new Error(\"smoke: cinder.js failed\");\n";
+        JSValue r2 = JS_Eval(ctx2, bad.c_str(), bad.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+        bool threw = JS_IsException(r2);
+        if (threw) exception_text(ctx2);   // takes and frees the exception, as log_exception does
+        JS_FreeValue(ctx2, r2);
+        run_jobs(ctx2);
+        JSMemoryUsage before{}, after{};
+        JS_ComputeMemoryUsage(rt2, &before);
+        JS_FreeContext(ctx2);
+        JS_RunGC(rt2);
+        JS_ComputeMemoryUsage(rt2, &after);
+        printf("cinder.js failed: context freed, runtime memory %lld -> %lld bytes, %lld -> %lld objects\n",
+               (long long)before.memory_used_size, (long long)after.memory_used_size, (long long)before.obj_count,
+               (long long)after.obj_count);
+        expect("a failing cinder.js throws", threw ? "true" : "false", "true");
+        expect("its objects are freed with the context", after.obj_count == 0 ? "true" : "false", "true");
+        expect("most of its memory too", after.memory_used_size * 4 < before.memory_used_size ? "true" : "false", "true");
+        fflush(stdout);
+        JS_FreeRuntime(rt2);   // aborts here if anything leaked
+        printf("cinder.js failed: runtime freed cleanly\n");
+    }
     fflush(stdout);   // no JS_FreeRuntime: its leak assert would abort, and the process ends anyway
     return failed ? 1 : 0;
 }
