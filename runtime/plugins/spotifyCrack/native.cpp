@@ -28,14 +28,19 @@ poll_t g_orig = nullptr;
 
 size_t g_state = 0x330;   // field spotify_poll_state
 
-// The state byte's offset from the poll's own dispatch, `movzx eax, byte ptr [rcx + disp32]`
-// (0f b6 81) within its first instructions, or 0.
-size_t state_from_code(const uint8_t* p) {
+constexpr int64_t kStateMax = 0x4000;   // the futures seen are 0x340 and 0x400 bytes
+
+// The state byte's offset from the poll's own dispatch: `movzx eax, byte ptr [rcx + disp32]`
+// (0f b6 81) within its first instructions, then the jump table's `jmp rax` (ff e0), as the
+// patcher requires. 0 when the poll does not start that way.
+int64_t state_from_code(const uint8_t* p) {
     for (int i = 0; i < 0x40; i++)
         if (p[i] == 0x0f && p[i + 1] == 0xb6 && p[i + 2] == 0x81) {
             uint32_t d;
             memcpy(&d, p + i + 3, 4);
-            return d > 0 && d < 0x4000 ? d : 0;
+            for (int k = i + 7; k < i + 7 + 0x18; k++)
+                if (p[k] == 0xff && p[k + 1] == 0xe0) return d > 0 && d < kStateMax ? (int64_t)d : 0;
+            return 0;
         }
     return 0;
 }
@@ -55,8 +60,15 @@ void start() {
     if (!exe) return;
     uint8_t* p = cinder_symbol_opt("spotify_auto_pause_poll");
     if (!p) { vp_log("SpotifyCrack: Spotify auto-pause not found on this build"); return; }
-    int64_t st_off = cinder_field_opt("spotify_poll_state", -1);
-    if (st_off <= 0) st_off = (int64_t)state_from_code(p);
+    // The field and the poll's own dispatch must agree where both exist; either alone will do
+    // (a map from an older patcher has no field).
+    const int64_t field = cinder_field_opt("spotify_poll_state", 0), code = state_from_code(p);
+    if (field && (field < 0 || field >= kStateMax || (code && code != field))) {
+        vp_log("SpotifyCrack: the auto-pause task's state byte is unclear (field %#llx, code %#llx), plugin off",
+               (long long)field, (long long)code);
+        return;
+    }
+    const int64_t st_off = field ? field : code;
     if (st_off <= 0) { vp_log("SpotifyCrack: the auto-pause task's state byte not found on this build"); return; }
     g_state = (size_t)st_off;
     MH_STATUS st = MH_CreateHook(p, (void*)&poll_hook, (void**)&g_orig);
