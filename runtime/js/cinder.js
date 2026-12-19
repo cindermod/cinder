@@ -335,27 +335,42 @@
         // As Vencord: the checks (hidden(), disabled(), isValid()) are merged into the definitions.
         if (checks) for (const [name, check] of Object.entries(checks)) if (def[name]) Object.assign(def[name], check);
         const cache = new Map();   // key -> { raw, proxy } for object settings
+        // Values read, while settings.json is unchanged (the native settings generation, bumped by
+        // every change from anywhere): a read on a hot path (a gateway handler) is then a Map lookup
+        // after one call for the generation (a number), instead of the setting copied out as JSON
+        // and parsed again.
+        const values = new Map();
+        let valuesGen;
+        function read(key) {
+            const raw = s.pluginName && N.settingGet(s.pluginName, key);
+            const has = raw !== undefined && raw !== null && raw !== "null";
+            const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
+            if (!value || typeof value !== "object" || !s.pluginName) return value;
+            const c = cache.get(key);
+            if (c && c.raw === (has ? raw : null)) return c.proxy;
+            // A default object is a copy, saved once it is changed.
+            const obj = has ? value : JSON.parse(JSON.stringify(value));
+            const entry = { raw: has ? raw : null, proxy: null };
+            entry.proxy = savingProxy(obj, () => {
+                N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+            });
+            cache.set(key, entry);
+            return entry.proxy;
+        }
         const s = {
             def, checks, pluginName: undefined,
             // settings.store.key reads/writes plugins.<name>.key in settings.json
             store: new Proxy({}, {
                 get: (_, key) => {
                     if (typeof key !== "string") return undefined;
-                    const raw = s.pluginName && N.settingGet(s.pluginName, key);
-                    const has = raw !== undefined && raw !== null && raw !== "null";
-                    const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
-                    if (!value || typeof value !== "object" || !s.pluginName) return value;
-                    const c = cache.get(key);
-                    if (c && c.raw === (has ? raw : null)) return c.proxy;
-                    // A default object is a copy, saved once it is changed.
-                    const obj = has ? value : JSON.parse(JSON.stringify(value));
-                    const entry = { raw: has ? raw : null, proxy: null };
-                    entry.proxy = savingProxy(obj, () => {
-                        N.settingSet(s.pluginName, key, JSON.stringify(obj));
-                        entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
-                    });
-                    cache.set(key, entry);
-                    return entry.proxy;
+                    const gen = s.pluginName ? N.settingsGen?.() : undefined;
+                    if (typeof gen !== "number") return read(key);
+                    if (gen !== valuesGen) { values.clear(); valuesGen = gen; }
+                    else if (values.has(key)) return values.get(key);
+                    const v = read(key);
+                    values.set(key, v);
+                    return v;
                 },
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
