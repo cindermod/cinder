@@ -41,7 +41,7 @@ bool bool_of(const json& j, const char* key) {
     auto it = j.find(key);
     return it != j.end() && it->is_boolean() && it->get<bool>();
 }
-bool exists(const fs::path& p) {
+bool path_exists(const fs::path& p) {
     std::error_code ec;
     return !p.empty() && fs::exists(p, ec);
 }
@@ -123,7 +123,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"pagesReady", native_page_ready()},
             {"mode", mode_of(cfg)},
             {"state", read_json(h.empty() ? h : h / "update.json")},
-            {"requested", exists(h.empty() ? h : h / "update-request.json")},
+            {"requested", path_exists(h.empty() ? h : h / "update-request.json")},
         };
         std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
         return JS_NewStringLen(ctx, s.data(), s.size());
@@ -177,7 +177,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
 #ifdef _WIN32
     fs::path h = home();
     json st = read_json(h.empty() ? h : h / "update.json");
-    bool asked = exists(h.empty() ? h : h / "update-request.json") || bool_of(st, "restart");
+    bool asked = path_exists(h.empty() ? h : h / "update-request.json") || bool_of(st, "restart");
     std::string state = str_of(st, "state", "?");
     // Only with a watcher on its way: without one, Discord would close and nothing would start it.
     if (!installed() || state != "staged" || !asked || !g_watcher_started) {
