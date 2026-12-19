@@ -69,10 +69,10 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 has message_menu_entry_item
-        ("message_menu_entry_item", "w", ""),          # 2.0.101989: the builder takes its 16-byte menu entry by reference
+        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 and Linux have message_menu_entry_item
+        ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
-        ("message_menu_collect", "wm", ""),
+        ("message_menu_collect", "wlm", ""),
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -308,6 +308,18 @@ GROUPS = [
         ("client_mods_false", "w", ""),
     ]),
 ]
+
+# Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
+# (phxpatch.LINUX_SYMBOLS, linux_fields) is being retired and gets no new finders, so its maps lack
+# these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
+# (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
+LINUX_RUST_ONLY = (
+    "message_menu_entry_item",
+    "message_menu_collect",
+)
+LINUX_RUST_ONLY_FIELDS = (
+    "menu_ctx_message",
+)
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
 DECLS = [d for _, ds in GROUPS for d in ds]

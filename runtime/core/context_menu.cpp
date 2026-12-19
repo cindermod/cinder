@@ -574,13 +574,43 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     c = Click{data, donor_vt, std::make_shared<std::function<void(uint64_t)>>(std::move(fn)), message, item.id};
 }
 
+// A donor's click closure as convert() takes it over: Rc data at +0x10 and its vtable at +0x18
+// {drop, size, align, call_once, call_mut, call}, the vtable and its calls inside Phoenix's image.
+// Checked once, on the first donor (Windows' offsets, also those of the Linux builds' item
+// constructor: `mov [item + 0x10], rc; lea rax, [rip + vtable]; mov [item + 0x18], rax`); anything
+// else turns plugin items off rather than swap a pointer that is not a vtable.
+int g_donor_ok = 0;   // 0 unchecked, 1 ok, -1 off
+bool in_image(uint64_t p) { return p >= (uint64_t)g_exe_lo_cm && p < (uint64_t)g_exe_hi_cm; }
+#ifndef __APPLE__
+bool read_vtable(const uint64_t* vt, uint64_t* buf /*6*/) {
+    SEH_TRY { memcpy(buf, vt, 6 * sizeof(uint64_t)); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+#else
+bool read_vtable(const uint64_t* vt, uint64_t* buf /*6*/) { return mac_safe_read(buf, vt, 6 * sizeof(uint64_t)); }
+#endif
+bool donor_ok(const uint8_t* out) {
+    if (g_donor_ok) return g_donor_ok > 0;
+    uint64_t data = *(const uint64_t*)(out + kData), vt = *(const uint64_t*)(out + kVtable), v[6];
+    bool ok = data > 0x10000 && in_image(vt) && read_vtable((const uint64_t*)vt, v) && (!v[0] || in_image(v[0])) &&
+              v[1] < 0x10000 && v[2] && v[2] <= 64 && !(v[2] & (v[2] - 1)) && in_image(v[3]) && in_image(v[4]) &&
+              in_image(v[5]);
+    g_donor_ok = ok ? 1 : -1;
+    if (!ok) vp_log("menu: a stock item's click is not an Rc<dyn Fn> at +%#zx/+%#zx, plugin menu items off", kData, kVtable);
+    return ok;
+}
+
 bool build_donor(uint8_t* out, uint8_t* arg) {
+    if (g_donor_ok < 0) return false;
     for (const char* id : kDonors) {
         int k = 0;
         while (k < kKinds && !(g_kind_seen[k] && g_kind_id[k] == id)) k++;
         if (k == kKinds) continue;
         call_build(out, arg, (uint8_t)k, g_kind_flag[k]);
-        if (*(uint64_t*)out == 2) return true;
+        if (*(uint64_t*)out == 2) {
+            if (donor_ok(out)) return true;
+            *(uint64_t*)out = kNone;   // the item leaks once
+            return false;
+        }
         // tag 1 (row/submenu) items are not donors; leave none and try the next kind
         *(uint64_t*)out = kNone;
     }

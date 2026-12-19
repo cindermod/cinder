@@ -1,7 +1,11 @@
 # Reference symbol maps
 
 For each Phoenix build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote,
-byte for byte. `cinder-scan` has to write exactly these files. Each is named by its `version` (the
+byte for byte, followed by the symbols and fields only `cinder-scan` looks for
+(patcher/cinder_symbols.py `LINUX_RUST_ONLY`, `LINUX_RUST_ONLY_FIELDS`: last in "symbols" and in
+"fields"). Those were added from a reviewed `cinder-scan` run, each entry Python wrote kept as it
+was; `cargo test --test rust_only` with `CINDER_TEST_PHOENIX` set checks them one by one.
+`cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 
 | File | Phoenix | Binary sha256 | Python patcher |

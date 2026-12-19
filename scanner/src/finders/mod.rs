@@ -4,6 +4,7 @@
 //! One module per group of finders; each ports the Python named in its header.
 pub mod footer;
 pub mod gateway;
+pub mod menus;
 pub mod misc;
 pub mod modal;
 pub mod native;
@@ -114,6 +115,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_encode_body", "net", net::symbol),
     ("rest_future_poll", "net", net::symbol),
     ("rest_future_drop", "net", net::symbol),
+    // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
+    // after the symbols the Python scan also looks for.
+    ("message_menu_entry_item", "menus", menus::symbol),
+    ("message_menu_collect", "menus", menus::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -131,6 +136,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (misc::request_frame_force, None),              // _lx_request_frame_force
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
+    // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
+    (menus::fields, Some("menus")),           // menu_ctx_message
 ];
 
 pub struct Found {
@@ -211,6 +218,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("misc") => 200,
         Some("modal") => 130,
         Some("themes") => 100,
+        Some("menus") => 100,
         Some(_) => 20,
         // a UI site, or fields of their own: viewport and listener_fields take ~200 ms
         None => match jobs {
@@ -380,11 +388,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_89() {
+    fn symbols_are_unique_and_91() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 91);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 91);
     }
 }
