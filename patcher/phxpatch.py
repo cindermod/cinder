@@ -20,6 +20,11 @@ class PatchError(Exception):
     pass
 
 
+class FieldDefault(PatchError):
+    """A derived field that is not worked out on this build, where the runtime's own default is
+    right (fields.fields() leaves it out of the map without reporting it)."""
+
+
 class Refused(PatchError):
     """The function is there but changed in a way the runtime cannot use yet: no fallback (anchor
     rules would find the same function) may stand in for it."""
@@ -952,17 +957,29 @@ def sym_message_menu_collect(img):
     raise PatchError("message_menu_collect: message_menu_item does not take a pointer to the ctx pointer")
 
 
+def _switch_sizes(img):
+    """(inner, whole): the sizes of Switch's inner part and of the Switch, from Switch::new; the
+    2.0.101321/2.0.101652 ones (0x1e8, 0x258) where it is not found."""
+    try:
+        sw = _win_switch(img)
+        return sw["inner"], sw["size"]
+    except PatchError:
+        return 0x1e8, 0x258
+
+
 def _switch_inner_setter(img, cands, what):
-    """Of candidate setters on Switch's inner part (0x1e8 bytes at offset 0), the one whose call
-    sites most often move a whole Switch (0x258 bytes) right after: Switch::label/description
-    copy the inner part out, call the setter, put it back and move the Switch to their result
-    (2.0.101321 keeps that wrapper as a function; 2.0.101652 inlines it into each caller)."""
+    """Of candidate setters on Switch's inner part (0x1e8 bytes at offset 0; 0x1f0 on 2.0.101989),
+    the one whose call sites most often move a whole Switch (0x258 bytes; 0x260) right after:
+    Switch::label/description copy the inner part out, call the setter, put it back and move the
+    Switch to their result (2.0.101321 keeps that wrapper as a function; 2.0.101652 inlines it into
+    each caller)."""
     d = _text_bytes(img)
+    whole = _switch_sizes(img)[1].to_bytes(4, "little")
     def score(f):
         n = 0
         for site in _call_sites(img, f):
             o = site - img.text_rva
-            if b"\x58\x02\x00\x00" in d[o:o + 0xa0]:
+            if whole in d[o:o + 0xa0]:
                 n += 1
         return n
     scored = sorted(((score(f), f) for f in set(cands)), reverse=True)
@@ -994,9 +1011,11 @@ def sym_ui_switch_inner_label(img):
 def sym_ui_switch_inner_description(img):
     """fn(out: *mut Inner, self: *mut Inner, text: *const SharedString) -> out: sets the
     SharedString at +0xb0 of Switch's inner part (`lea rcx, [rdx + 0xb0]` near the start), resets
-    +0x30 to -1 and moves the 0x1e8-byte inner part to out (rep movsb or a memcpy call)."""
+    +0x30 to -1 and moves the 0x1e8-byte inner part to out (rep movsb or a memcpy call; 0x1f0
+    bytes on 2.0.101989)."""
     import re
     d = _text_bytes(img)
+    le = _switch_sizes(img)[0].to_bytes(4, "little")
     cands = []
     for m in re.finditer(re.escape(b"\x48\x8d\x8a\xb0\x00\x00\x00"), d):
         rva = img.text_rva + m.start()
@@ -1008,7 +1027,7 @@ def sym_ui_switch_inner_description(img):
             continue
         body = d[f - img.text_rva:f - img.text_rva + 0xa0]
         reset = b"\x48\x83\x48\x30\xff" in body or b"\x48\xc7\x40\x30\xff\xff\xff\xff" in body
-        size = b"\xb9\xe8\x01\x00\x00" in body or b"\x41\xb8\xe8\x01\x00\x00" in body
+        size = b"\xb9" + le in body or b"\x41\xb8" + le in body
         if reset and size:
             cands.append(f)
     return _switch_inner_setter(img, cands, "ui_switch_inner_description")
@@ -1322,6 +1341,34 @@ def sym_settings_set_page(img):
         if e - b < 0x80:
             hits.add(b)
     return _one(hits, "settings set_page")
+
+
+def _settings_prev_off(img):
+    """The previous page in HostState, which on_page_changed compares the selected page against:
+    `mov cl, byte ptr [r + page]; cmp cl, byte ptr [r + prev]` (rbx on 2.0.101321/2.0.101652, r14
+    on 2.0.101989) in the functions that name the settings panels."""
+    import re
+    page = _section_page_offset(img)
+    found = set()
+    for f, e in funcs_referencing(img, "account_paneldata_and_privacy_panel"):
+        ins = img.disasm(f, min(e, f + 0x600))
+        for k, x in enumerate(ins):
+            m = re.match(r"^cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", x.op_str)
+            if x.mnemonic != "mov" or not m or int(m.group(2), 16) != page:
+                continue
+            for y in ins[k + 1:k + 4]:
+                m2 = re.match(r"^cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", y.op_str)
+                if y.mnemonic == "cmp" and m2 and m2.group(1) == m.group(1):
+                    found.add(int(m2.group(2), 16))
+    return _one(found, "settings previous page (on_page_changed)")
+
+
+DERIVED_FIELDS.update({
+    # Read by the runtime where set_page no longer stores the page itself (2.0.101989: it stores
+    # a navigation id at +0x3e0 and the page at +0x3e8 through a conversion call).
+    "settings_page_off": _section_page_offset,
+    "settings_prev_off": _settings_prev_off,
+})
 
 
 def sym_settings_page_changed(img):
@@ -1860,7 +1907,74 @@ def sym_ui_text_input_placeholder(img):
     return found[0]
 
 
+def _win_switch(img):
+    """Switch::new(out: *mut Switch, id: *const u8, id_len: usize, checked: bool) -> out, with the
+    layout it writes: {"fn", "checked", "inner", "size", "slot"}. Switch::new has a copy per id type,
+    all at the same line of leyline's hosted.rs; this is the &'static str one: the id is stored as a
+    static SharedString (tag 0x18) straight from rdx and r8, `checked` (r9b) lands at +C, +C+3 is
+    set to 2, the on_change slot (C - 0x10) is cleared and the inner part is moved in (`mov r8d,
+    inner` before the move). 2.0.101321/2.0.101652: C 0x250, inner 0x1e8, a 0x258-byte Switch;
+    2.0.101989: C 0x258, inner 0x1f0, 0x260 bytes."""
+    import re
+    if "_win_switch" in img.__dict__:
+        if isinstance(img._win_switch, PatchError):
+            raise img._win_switch
+        return img._win_switch
+    d = _text_bytes(img)
+    found = {}
+    for m in re.finditer(b"\xc6[\x80-\x87](..)\x00\x00\x02", d, re.S):
+        two = int.from_bytes(m.group(1), "little")
+        if not 0x200 <= two < 0x400:
+            continue
+        rva = img.text_rva + m.start()
+        try:
+            f, e = img.func_of(rva)
+        except PatchError:
+            continue
+        if rva - f > 0x180 or e - f > 0x200 or f in found:
+            continue
+        head = list(img.disasm(f, f + 0x60))
+        ops = [(x.mnemonic, x.op_str) for x in head]
+        tag = any(m_ == "mov" and re.match(r"^byte ptr \[rbp \+ 0x[0-9a-f]+\], 0x18$", o) for m_, o in ops)
+        idp = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], rdx$", o) for m_, o in ops)
+        idl = any(m_ == "mov" and re.match(r"^qword ptr \[rbp \+ 0x[0-9a-f]+\], r8$", o) for m_, o in ops)
+        chk = any(m_ == "mov" and o.endswith(", r9b") for m_, o in ops)
+        if not (tag and idp and idl and chk):
+            continue
+        body = img.disasm(f, e)
+        checked, slot = two - 3, two - 3 - 0x10
+        stores = any(x.mnemonic == "mov" and re.match(rf"^byte ptr \[r\w+ \+ {checked:#x}\], \w+$", x.op_str) for x in body)
+        clears = any(x.mnemonic == "mov" and re.match(rf"^qword ptr \[r\w+ \+ {slot:#x}\], (0|r\w+)$", x.op_str) for x in body)
+        inner = [int(x.op_str.split(", ")[1], 16) for x in body
+                 if x.mnemonic == "mov" and re.match(r"^r8d, 0x1[0-9a-f]{2}$", x.op_str)]
+        if stores and clears and inner and inner[-1] <= slot:
+            found[f] = {"fn": f, "checked": checked, "inner": inner[-1], "size": (checked + 4 + 7) & ~7, "slot": slot}
+    try:
+        if len(found) > 1 and same_code(img, sorted(found)) and len({(v["checked"], v["inner"]) for v in found.values()}) == 1:
+            f = max(found, key=lambda f: len(_call_sites(img, f)))
+        elif len(found) != 1:
+            raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
+        else:
+            f = next(iter(found))
+    except PatchError as e:
+        img._win_switch = e
+        raise
+    img._win_switch = found[f]
+    return found[f]
+
+
 def sym_ui_switch_new(img):
+    """See _win_switch; the 2.0.101321 finder (a 0x258-byte Switch) where that finds none."""
+    try:
+        return _win_switch(img)["fn"]
+    except PatchError as e:
+        try:
+            return _switch_new_0x258(img)
+        except PatchError as e2:
+            raise PatchError(f"{e}; {e2}")
+
+
+def _switch_new_0x258(img):
     """fn(out: *mut Switch, id: *const u8, id_len: usize, checked: bool) -> out. Switch::new has a
     copy per id type, all at the same line of leyline's hosted.rs; this is the &'static str one:
     the id is stored as a static SharedString (tag 0x18) straight from rdx and r8, `checked` (r9b)
@@ -1889,6 +2003,265 @@ def sym_ui_switch_new(img):
     if len(found) != 1:
         raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
     return found.pop()
+
+
+def _win_type_into_any(img, type_name, what):
+    """(into_any, size): AnyElement::new::<T>, the short function that names T (its type_name) and
+    moves the T in (`mov r8d, size` before the move)."""
+    import re
+    found = set()
+    for f, e in funcs_referencing(img, type_name):
+        if e - f > 0xa0:
+            continue
+        sizes = [int(x.op_str.split(", ")[1], 16) for x in img.disasm(f, e)
+                 if x.mnemonic == "mov" and re.match(r"^r8d, 0x[0-9a-f]+$", x.op_str)]
+        if sizes:
+            found.add((f, sizes[0]))
+    if len(found) != 1:
+        raise PatchError(f"{what}: expected 1 short into_any naming {type_name}, found {len(found)}")
+    return found.pop()
+
+
+def _win_rc_slot(img, size, what):
+    """Offset of the Rc<dyn Fn> callback slot Phoenix's setters fill most often on a value of `size`
+    bytes: `mov [r + X], r; ... lea r, [rip + vtable]; ... mov [r + X + 8], r` shortly before the
+    value (`size` bytes) is moved on. 2.0.101652: Button 0x2c0 (1898 setters, the next 18), Select
+    0x398 (163 vs 15); 2.0.101989: 0x2e8 and 0x3a0."""
+    import re, collections
+    if "_rc_slots" not in img.__dict__:
+        img._rc_slots = {}
+    if size in img._rc_slots:
+        return img._rc_slots[size]
+    d = _text_bytes(img)
+    c = collections.Counter()
+    le = size.to_bytes(4, "little")
+    pat = (rb"[\x48\x49\x4c\x4d]\x89[\x80-\xbf](....)(?:.{0,24}?)\x48\x8d[\x05\x0d\x15\x1d\x35\x3d]...."
+           rb"(?:.{0,16}?)[\x48\x4c]\x89[\x80-\xbf](....)")
+    for m in re.finditer(pat, d, re.S):
+        a, b = (int.from_bytes(m.group(k), "little") for k in (1, 2))
+        if b == a + 8 and a < size and le in d[m.end():m.end() + 0x30]:
+            c[a] += 1
+    if not c:
+        raise PatchError(f"{what}: no Rc setter on a {size:#x}-byte value")
+    (slot, n), *rest = c.most_common(2)
+    if n < 20 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"{what}: slot {slot:#x} ({n} setters) is not clear" + (f" ({rest[0][0]:#x}: {rest[0][1]})" if rest else ""))
+    img._rc_slots[size] = slot
+    return slot
+
+
+def _win_button(img):
+    """Mana's Button on Windows: {"new", "into_any", "size", "slot", "icon", "scale", "variant"}.
+    Button::new(out, id, id_len, label: r9) is a leaf that starts by moving the label (`mov rax,
+    rcx; mov rcx, [r9 + 0x10]; mov [rax + L + 0x10], rcx; movups xmm0, [r9]; movups [rax + L],
+    xmm0`); of its copies the most called. Its style fields are the ones it writes first after the
+    icon (`mov word [rax + icon], 0xffff`): scale = the first byte set to 2 (cl), variant = the
+    second byte set to 0 (r8b). 2.0.101652: icon 0x312, scale 0x325, variant 0x32c in a 0x330-byte
+    Button; 2.0.101989: 0x33a, 0x350, 0x357 in 0x360 bytes."""
+    if "_win_button" not in img.__dict__:
+        try:
+            img._win_button = _win_button_find(img)
+        except PatchError as e:
+            img._win_button = e
+    if isinstance(img._win_button, PatchError):
+        raise img._win_button
+    return img._win_button
+
+
+def _win_button_find(img):
+    import re
+    into_any, size = _win_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
+    d = _text_bytes(img)
+    news = {}
+    for m in re.finditer(rb"\x48\x89\xc8\x49\x8b\x49\x10\x48\x89\x88(..)\x00\x00\x41\x0f\x10\x01\x0f\x11\x80", d, re.S):
+        news[img.text_rva + m.start()] = int.from_bytes(m.group(1), "little") - 0x10
+    if not news:
+        raise PatchError("ui_button_new: no Button::new")
+    # One Button::new, or identical copies (then the most called); its label inside the Button.
+    if len(news) > 1 and not same_code(img, sorted(news)):
+        raise PatchError(f"ui_button_new: {len(news)} different label-moving leaves: {[hex(a) for a in sorted(news)]}")
+    new = max(news, key=lambda a: (len(_call_sites(img, a)), a))
+    if news[new] + 0x18 > size:
+        raise PatchError(f"ui_button_new: label +{news[new]:#x} does not fit a {size:#x}-byte Button")
+    icon = scale = variant = None
+    zeros = 0
+    for x in img.disasm(new, new + 0x140):
+        if x.mnemonic == "ret":
+            break
+        m = re.match(r"^(byte|word) ptr \[rax \+ (0x[0-9a-f]+)\], (\w+)$", x.op_str)
+        if x.mnemonic != "mov" or not m:
+            continue
+        off = int(m.group(2), 16)
+        if icon is None:
+            if m.group(1) == "word" and m.group(3) == "dx":
+                icon = off
+            continue
+        if m.group(1) == "byte" and m.group(3) == "cl" and scale is None:
+            scale = off
+        elif m.group(1) == "byte" and m.group(3) == "r8b":
+            zeros += 1
+            if zeros == 2:
+                variant = off
+    out = {"new": new, "into_any": into_any, "size": size, "slot": _win_rc_slot(img, size, "ui_button on_click")}
+    if icon is not None and scale is not None and variant is not None and icon < scale < size and icon < variant < size:
+        out.update({"icon": icon, "scale": scale, "variant": variant})
+    return out
+
+
+def sym_ui_button_new(img):
+    """See _win_button (2.0.101989, where the label moved and the pattern no longer fits)."""
+    return _win_button(img)["new"]
+
+
+def sym_ui_child_button(img):
+    """Div::child::<Button>(out, parent, button) -> out: a short caller of Button's into_any that
+    pushes with Div::child::<AnyElement>'s own push (its second call) and moves the 0x88-byte Div;
+    of those copies the most called."""
+    into_any = _win_button(img)["into_any"]
+    push = _calls_in(img, *img.func_of(pattern_copies(img, "ui_child_any")[0]))
+    if len(push) < 2:
+        raise PatchError("ui_child_button: Div::child::<AnyElement> has no push")
+    push = push[1]
+    found = set()
+    for site in _call_sites(img, into_any):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        c = _calls_in(img, f, e)
+        if e - f < 0x100 and len(c) >= 2 and c[0] == into_any and c[1] == push and _moves_size(img, f, 0x88, e - f):
+            found.add(f)
+    if not found:
+        raise PatchError("ui_child_button: no Div::child::<Button>")
+    return max(found, key=lambda f: len(_call_sites(img, f)))
+
+
+def _win_select(img):
+    """Leyline's Select on Windows: {"new", "label", "value", "options", "option_new", "into_any",
+    "size", "slot", "option_size"}. Select::new is the most called &str constructor (see
+    _str_id_ctors) that refers to hosted/select.rs; its setters follow it within 0x2000 bytes, each
+    moving the whole Select: value (`mov al, byte ptr [r8]; ...; cmp al, 0xff`: an Option by
+    pointer), options (`imul rcx, qword ptr [r8 + 0x10], option size`) and label (`lea rcx, [rdx +
+    X]` before any r9). SelectOption::new(out, value, len, label: r9) ends the option with `mov word
+    [rsi + option size - 8], 0xffff`. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/
+    0x1f8; 2.0.101989: 0x478 bytes, +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
+    if "_win_select" not in img.__dict__:
+        try:
+            img._win_select = _win_select_find(img)
+        except PatchError as e:
+            img._win_select = e
+    if isinstance(img._win_select, PatchError):
+        raise img._win_select
+    return img._win_select
+
+
+def _win_select_find(img):
+    import re, bisect
+    into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
+    ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
+    if not ctors:
+        raise PatchError("ui_select_new: no &str constructor in hosted/select.rs")
+    # The most called; a tie leaves Select::new unknown (100 calls against 25 on 2.0.101989).
+    calls = sorted(((len(_call_sites(img, f)), f) for f in ctors), reverse=True)
+    if len(calls) > 1 and calls[0][0] == calls[1][0]:
+        raise PatchError(f"ui_select_new: {calls[0][1]:#x} and {calls[1][1]:#x} are called equally often")
+    new = calls[0][1]
+    if img._funcs is None:
+        img._build_funcs()
+    starts = img._funcs[0]
+    i = bisect.bisect_right(starts, new)
+    label = value = options = None
+    opt_size = 0
+    while i < len(starts) and starts[i] < new + 0x2000:
+        f = int(starts[i])
+        i += 1
+        e = img.func_of(f)[1]
+        if e - f > 0x200 or not _moves_size(img, f, size, e - f):
+            continue
+        ins = img.disasm(f, min(e, f + 0x80))
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        if value is None and ("mov", "al, byte ptr [r8]") in ops and ("cmp", "al, 0xff") in ops:
+            value = f
+        elif options is None and any(m == "imul" and re.match(r"^rcx, qword ptr \[r8 \+ 0x10\], 0x[0-9a-f]+$", o) for m, o in ops):
+            options = f
+            opt_size = int(next(o for m, o in ops if m == "imul").split(", ")[-1], 16)
+        elif label is None:
+            for m, o in ops[:12]:
+                if "r9" in o:
+                    break
+                if m == "lea" and re.match(r"^rcx, \[rdx \+ 0x[0-9a-f]+\]$", o):
+                    label = f
+                    break
+    if not (label and value and options) or not label < value < options:
+        raise PatchError(f"ui_select setters after {new:#x}: label {label}, value {value}, options {options}")
+    tail = (opt_size - 8).to_bytes(4, "little")
+    so = set()
+    for m in re.finditer(b"\x66\xc7[\x80-\x87]" + re.escape(tail) + b"\xff\xff", _text_bytes(img)):
+        rva = img.text_rva + m.start()
+        try:
+            f, e = img.func_of(rva)
+        except PatchError:
+            continue
+        ops = [x.op_str for x in img.disasm(f, e)]
+        if e - f < 0x100 and "qword ptr [rbp - 8], r9" in ops and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x28\], xmm0$", o) for o in ops) \
+                and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x40\], xmm0$", o) for o in ops):
+            so.add(f)
+    if not so:
+        raise PatchError("ui_select_option_new: not found")
+    out = {"new": new, "label": label, "value": value, "options": options, "into_any": into_any, "size": size,
+           "option_new": max(so, key=lambda f: len(_call_sites(img, f))), "option_size": opt_size,
+           "slot": _win_rc_slot(img, size, "ui_select on_change")}
+    return out
+
+
+def _key(get, key):
+    def f(img):
+        v = get(img).get(key)
+        if v is None:
+            raise PatchError(f"{key} not found")
+        return v
+    return f
+
+
+def _either(*finders):
+    """The first finder that succeeds (errors joined when none does)."""
+    def f(img):
+        errs = []
+        for g in finders:
+            try:
+                return g(img)
+            except PatchError as e:
+                errs.append(str(e))
+        raise PatchError("; ".join(errs))
+    return f
+
+
+def _win_widget_fields():
+    """Sizes and slots of the widgets (fields ui_*, as on Linux), read off the code on every
+    build; the runtime bounds them by its buffers. Where a widget's finder finds nothing
+    (2.0.101321's Switch and Select, its Button's style stores) the field is left out: the runtime
+    keeps its 2.0.101321 defaults only on 2.0.101321 and 2.0.101652, and turns the widgets off on
+    any other build."""
+    def quiet(fn):
+        def f(img):
+            try:
+                return fn(img)
+            except PatchError as e:
+                raise FieldDefault(str(e))
+        return f
+    return {k: quiet(v) for k, v in {
+        "ui_switch_size": lambda img: _win_switch(img)["size"],
+        "ui_switch_inner": lambda img: _win_switch(img)["inner"],
+        "ui_switch_slot": lambda img: _win_switch(img)["slot"],
+        "ui_button_size": lambda img: _win_button(img)["size"],
+        "ui_button_slot": lambda img: _win_button(img)["slot"],
+        "ui_button_icon": _key(_win_button, "icon"),
+        "ui_button_scale": _key(_win_button, "scale"),
+        "ui_button_variant": _key(_win_button, "variant"),
+        "ui_select_size": lambda img: _win_select(img)["size"],
+        "ui_select_slot": lambda img: _win_select(img)["slot"],
+        "ui_select_option_size": lambda img: _win_select(img)["option_size"],
+    }.items()}
 
 
 def _str_id_ctors(img):
@@ -1937,8 +2310,10 @@ def _is_spacing(img, f):
 def sym_ui_switch_row(img):
     """fn(out: *mut AnyElement, sw: *mut Switch) -> out: leyline's forms.rs row around a Switch.
     A short caller of Div::new (first call, by pattern) that refers to forms.rs, sets a gap from
-    the spacing scale (fourth call) and moves a 0x258-byte Switch. Identical copies: the most called."""
+    the spacing scale (fourth call) and moves a 0x258-byte Switch (0x260 on 2.0.101989). Identical
+    copies: the most called."""
     div = pattern_copies(img, "ui_div")[0]
+    whole = _switch_sizes(img)[1]
     found = set()
     for site in _call_sites(img, div):
         try:
@@ -1948,7 +2323,7 @@ def sym_ui_switch_row(img):
         if e - f > 0x200 or f in found:
             continue
         c = _calls_in(img, f, e)
-        if len(c) >= 4 and c[0] == div and _is_spacing(img, c[3]) and _moves_size(img, f, 0x258, e - f) \
+        if len(c) >= 4 and c[0] == div and _is_spacing(img, c[3]) and _moves_size(img, f, whole, e - f) \
                 and any(r.endswith("forms.rs") for r in func_refs(img, f)):
             found.add(f)
     if len(found) > 1 and same_code(img, sorted(found)):
@@ -3839,6 +4214,7 @@ def _listener_fields(img):
 
 # Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
 # Linux reads the same names from linux_fields.
+DERIVED_FIELDS.update(_win_widget_fields())
 DERIVED_FIELDS.update({
     "ui_style_box": lambda img: _style_mut(img)[1],
     "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
@@ -3869,12 +4245,17 @@ NATIVE_FALLBACKS = {
     "paint_svg": sym_paint_svg,
     "ui_div_into_any": sym_ui_div_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
-    "ui_select_label": lambda img: _select_setters(img)["label"],
-    "ui_select_value": lambda img: _select_setters(img)["value"],
-    "ui_select_options": lambda img: _select_setters(img)["options"],
+    "ui_select_label": _either(lambda img: _select_setters(img)["label"], _key(_win_select, "label")),
+    "ui_select_value": _either(lambda img: _select_setters(img)["value"], _key(_win_select, "value")),
+    "ui_select_options": _either(lambda img: _select_setters(img)["options"], _key(_win_select, "options")),
+    # 2.0.101989: Button and Select grew (0x360, 0x478 bytes) and Button's label moved
+    "ui_button_new": sym_ui_button_new,
+    "ui_child_button": sym_ui_child_button,
+    "ui_select_option_new": _key(_win_select, "option_new"),
+    "ui_select_into_any": _key(_win_select, "into_any"),
     "ui_text_input_placeholder": sym_ui_text_input_placeholder,
     "ui_switch_new": sym_ui_switch_new,
-    "ui_select_new": sym_ui_select_new,
+    "ui_select_new": _either(sym_ui_select_new, _key(_win_select, "new")),
     "ui_switch_row": sym_ui_switch_row,
     "ui_spacing": sym_ui_spacing,
     "ui_child_text_input": sym_ui_child_text_input,

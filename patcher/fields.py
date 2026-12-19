@@ -209,6 +209,8 @@ def fields(img, syms):
     for name, fn in getattr(P, "DERIVED_FIELDS", {}).items():
         try:
             out[name] = fn(img)
+        except P.FieldDefault:
+            pass   # the runtime's default is right on this build
         except P.PatchError as e:
             errors.append((name, str(e)))
     return out, errors

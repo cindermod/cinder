@@ -168,6 +168,11 @@ int64_t cinder_field(const char* name, int64_t baseline) {
     return kNoField;
 }
 
+int64_t cinder_field_opt(const char* name, int64_t absent) {
+    if (auto it = tables().fields.find(std::string_view(name)); it != tables().fields.end()) return it->second;
+    return absent;
+}
+
 bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* target = cinder_symbol(name);
     if (!target) { cinder_health("hook", name, false, "its function was not found"); return false; }

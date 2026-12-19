@@ -164,15 +164,34 @@ own check before they ship.
   rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
 - The message context menu builder now takes a 16-byte menu entry by reference, the item ids sit
   in a separate leaf and items are 0x220 bytes. The runtime cannot use that yet: the finder
-  refuses it (`Refused`, no anchor fallback) and plugin message menu items are off. The user,
-  channel and server menus' items grew too (0x220, server 0x4b0); nav_menus.cpp knows only
-  0x210/0x218 and 0x488/0x498, so those menus stay off.
+  refuses it (`Refused`, no anchor fallback) and plugin message menu items are off. The user menu
+  builder was restructured too (no builders.rs function pushes items with the list's grow_one any
+  more), so user menu items stay off. The channel, group DM and server menus' items grew (0x220,
+  server 0x4b0): the item template only grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18,
+  server id +0x1a0 and label +0x1b8 as before, and each item is read back off the baseline), so
+  nav_menus.cpp takes those sizes, and ContextMenuApi.openContextMenu (the same items) works. The
+  disabled flag of a 0x220 item is +0x203 (the template's `mov word [item+0x1e3], 0`, 8 bytes on
+  from 2.0.101652's); a server record's is not known on this build (disabled items there keep the
+  normal style and never run).
 - The settings host was refactored: no `sidebar.nitro.offer-badge` string, and set_page stores the
-  page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`) instead of
-  `88 91 disp32`. The sidebar, page list, icons, visibility, header and title resolve, but
-  settings_set_page does not, so the Cinder settings category stays off. The Switch, Select and
-  Button builders changed with gpui and were not ported, so settings pages and plugin modals stay
-  off too (native_page.cpp `g_widgets`).
+  page through a conversion call (`mov [state+0x3e0], rax; mov [state+0x3e8], dl`: a navigation
+  id, then the page) instead of `88 91 disp32`. The sidebar, page list, icons, visibility, header
+  and title resolve; settings_set_page does not, so the patcher writes the page and previous-page
+  offsets as fields (`settings_page_off` 0x3e8 from the body dispatcher, `settings_prev_off` 0x1e0
+  from on_page_changed's `mov cl, [r14 + page]; cmp cl, [r14 + prev]`), as on Linux and macOS.
+  The body dispatcher's empty case (Account) now returns on its own instead of jumping to a shared
+  tail; the runtime accepts it as the case several pages share.
+- The Switch, Button and Select grew: Switch 0x260 bytes (inner part 0x1f0, checked +0x258,
+  on_change +0x248), Button 0x360 (label +0x1e0, on_click +0x2e8, icon/scale/variant +0x33a/
+  +0x350/+0x357), Select 0x478 (label/value/options setters +0x300/+0x2a0/+0x1f8, on_change
+  +0x3a0; SelectOption still 0x138). The patcher finds the builders by shape (Switch::new by its
+  stores, Button::new by its label move, Select::new as the most called &str constructor of
+  hosted/select.rs with its setters after it, Button's and Select's into_any by their type names)
+  and writes the sizes and slots as fields (`ui_switch_size` ... `ui_select_option_size`,
+  `ui_button_icon/scale/variant`), read on every build: 2.0.101652 gives the constants the
+  runtime had (0x258/0x1e8/0x240, 0x330/0x2c0, 0x470/0x398, 0x138). With the widgets and
+  Div::child::<TextInput> found, the settings pages, text fields and plugin modals (whose backing
+  entity is a FieldState) are on again.
 - Plugin elements (chat bar buttons, the other ui_inject slots) need only the Div builders. Before
   2.0.101989 they started with the settings entry; now vpcore starts them on their own. gpui moved
   Interactivity's boxed style from +0x410 to +0x448 (field `ui_style_box`, from Div's style()); the

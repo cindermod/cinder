@@ -1146,12 +1146,19 @@ enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
 #ifdef _WIN32
-// Windows has no style fields in the map: the offsets Button::new writes on 2.0.101321 and
-// 2.0.101652 (`mov word [rax+0x312], 0xffff` no icon, `mov [rax+0x325], 2` medium,
-// `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652, where the call sites were checked).
-// Used only when a fresh Button shows exactly those defaults there; otherwise text buttons, as before.
+// The offsets Button::new writes on 2.0.101321 and 2.0.101652 (`mov word [rax+0x312], 0xffff` no
+// icon, `mov [rax+0x325], 2` medium, `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652,
+// where the call sites were checked), or the ones the patcher read off Button::new (fields
+// ui_button_icon/scale/variant; 0x33a, 0x350, 0x357 on 2.0.101989). Used only when a fresh Button
+// shows exactly those defaults there; otherwise text buttons, as before.
 void probe_button_styles() {
-    const int64_t variant = 0x32c, scale = 0x325, icon = 0x312;
+    const int64_t variant = cinder_field_opt("ui_button_variant", 0x32c), scale = cinder_field_opt("ui_button_scale", 0x325),
+                  icon = cinder_field_opt("ui_button_icon", 0x312);
+    if (variant <= 0 || scale <= 0 || icon <= 0 || (size_t)scale + 2 > kButton || (size_t)icon + 2 > kButton) return;
+    // The defaults belong to 2.0.101321's 0x330-byte Button: not for a Button of another size.
+    const bool from_map = cinder_field_opt("ui_button_variant", 0) && cinder_field_opt("ui_button_scale", 0) &&
+                          cinder_field_opt("ui_button_icon", 0);
+    if (!from_map && kButton != 0x330) return;
     if ((size_t)variant + 2 > kButton) return;
     ButtonBuf b;
     memset(b.b, 0xcc, sizeof b.b);
@@ -2667,6 +2674,11 @@ bool lx_dims() {
         }
         *d.v = (size_t)v;
     }
+    if (missing) {
+        vp_log("native page: %s not found for %s, settings pages and plugin modals off", missing,
+               *cinder_build() ? cinder_build() : "this build");
+        g_widgets = false;
+    }
     if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
         kSelectSlot + 16 > kSelect) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
@@ -2708,6 +2720,43 @@ bool win_dims() {
     }
     kStyleBox = (size_t)box;
     if (kStyleBox != 0x410) kElementId = 0;
+    // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
+    // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
+    // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
+    // Switch and Select have no finder). On any other build a missing field turns the widgets
+    // off, since Phoenix would write a larger widget into a buffer sized by the default.
+    const bool defaults_ok = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
+    const char* missing = nullptr;
+    struct Dim { const char* name; size_t* v; size_t max; };
+    const Dim dims[] = {
+        {"ui_switch_size", &kSwitch, sizeof(SwitchBuf)},
+        {"ui_switch_inner", &kSwitchInner, 0x200},
+        {"ui_switch_slot", &kSwitchSlot, sizeof(SwitchBuf)},
+        {"ui_button_size", &kButton, sizeof(ButtonBuf)},
+        {"ui_button_slot", &kButtonSlot, sizeof(ButtonBuf)},
+        {"ui_select_size", &kSelect, sizeof(SelectBuf)},
+        {"ui_select_slot", &kSelectSlot, sizeof(SelectBuf)},
+        {"ui_select_option_size", &kSelOpt, 0x1000},
+    };
+    for (const Dim& d : dims) {
+        int64_t v = cinder_field_opt(d.name, 0);
+        if (!v) {   // not in the map: the default, on the builds it is right for
+            if (!defaults_ok && !missing) missing = d.name;
+            continue;
+        }
+        if (v < 0 || (size_t)v > d.max) {
+            vp_log("native page: %s %lld not usable on this build, settings pages and plugin modals off", d.name, (long long)v);
+            g_widgets = false;
+            continue;
+        }
+        *d.v = (size_t)v;
+    }
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect) {
+        vp_log("native page: widget sizes and slots disagree, settings pages and plugin modals off");
+        g_widgets = false;
+    }
+    vp_log("native page: widgets Switch %#zx (inner %#zx, slot %#zx), Button %#zx (slot %#zx), Select %#zx (slot %#zx, option %#zx)",
+           kSwitch, kSwitchInner, kSwitchSlot, kButton, kButtonSlot, kSelect, kSelectSlot, kSelOpt);
     return true;
 }
 }  // namespace
