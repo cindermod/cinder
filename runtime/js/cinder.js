@@ -945,17 +945,25 @@
     // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
     // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
     // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
+    // An icon that can't be drawn (no icons in text on this build, or every icon slot used) is
+    // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
         const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
+        let marker = "";
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            return /^[A-Za-z0-9]+$/.test(name) ? N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "" : "";
+            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "";
+        } else {
+            const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
+            const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
+            marker = N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size, tip) ?? "";
         }
-        const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
-        const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-        return N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size, tip) ?? "";
+        if (marker) return marker;
+        const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
+        const label = p["aria-label"];
+        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).

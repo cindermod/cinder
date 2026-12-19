@@ -139,9 +139,17 @@ constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size agai
 //     normal path, +0xf0 ImageId (the sprite atlas key), +0xf8 frame count (SmallVec, inline when 1),
 //     +0x100 Frame (0x38): Vec<u8> {cap, ptr, len} of BGRA pixels (straight alpha), u32 width,
 //     u32 height, then 0x10d01 and Ratio {0, 1} as Phoenix's decoder leaves them.
+//   RenderImage::new (inlined, 2.0.101652 0xa5e7f00) also sets +0x50 (byte) 2, +0xe4 (u32) -1 and
+//     +0x138 (f32) 1.0; Cinder sets them too when the patcher has read that constructor.
+//   2.0.101989: every field sits 8 bytes later (field render_image_shift = 8): RenderImage starts
+//     with a new field, an Arc of nothing (counts 1 and 1, 0x10 bytes) that the constructor always
+//     sets. paint_image takes its address, so Cinder gives its images one of its own (never freed).
 using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
                              size_t frame, uint8_t grayscale);
 PaintImage g_paint_image = nullptr;
+// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor (an
+// older symbol map: Cinder's first layout, shift 0, without the constructor's other fields).
+int64_t g_ri_shift = -1;
 
 struct ImgSlot {
     std::string key, url;
@@ -343,6 +351,11 @@ bool inline_icons_init(uint8_t* exe) {
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
     uint8_t* pi = cinder_symbol_opt("paint_image");
+    g_ri_shift = cinder_field_opt("render_image_shift", -1);
+    if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
+        vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
+        pi = nullptr;
+    }
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
 #ifdef __linux__
@@ -730,14 +743,29 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
         if (!px) break;
         if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
-        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150);
+        size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
         if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
         *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
         *(uint64_t*)(a + 0x08) = 1;            // weak
         uint8_t* d = a + 0x10;
-        *(uint64_t*)(d + 0xf0) = id;
-        *(uint64_t*)(d + 0xf8) = 1;
-        uint8_t* fm = d + 0x100;
+        if (sh) {   // the first field: an Arc of nothing, never freed either
+            static uint64_t* unit = [] {
+                uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
+                if (u) { u[0] = 1ull << 40; u[1] = 1; }
+                return u;
+            }();
+            if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); break; }
+            *(uint64_t**)d = unit;
+        }
+        if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
+            *(uint8_t*)(d + 0x50 + sh) = 2;
+            *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
+            *(float*)(d + 0x138 + sh) = 1.0f;
+        }
+        *(uint64_t*)(d + 0xf0 + sh) = id;
+        *(uint64_t*)(d + 0xf8 + sh) = 1;
+        uint8_t* fm = d + 0x100 + sh;
         *(uint64_t*)(fm + 0x00) = len;
         *(uint8_t**)(fm + 0x08) = px;
         *(uint64_t*)(fm + 0x10) = len;
