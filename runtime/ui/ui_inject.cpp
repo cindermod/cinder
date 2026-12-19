@@ -252,10 +252,13 @@ SetTextFn g_set_text = nullptr;
 HandleCloneFn g_handle_clone = nullptr;
 WeakDropFn g_weak_drop = nullptr;
 const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
-// An append, or (replace) the whole text, applied only while the box still holds `expected`.
-struct PendingText { std::string text; ULONGLONG at; bool replace = false; std::string expected; };
-std::vector<PendingText> g_pending;   // under g_draft_mu; applied in order, dropped after 2 s
+struct PendingText { std::string text; ULONGLONG at; };
+std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
 constexpr ULONGLONG kPendingTtlMs = 2000;
+// replaceDraftText's queue (kept apart from g_pending): the whole text, written only while the box
+// still holds `expected`.
+struct PendingReplace { std::string expected, text; ULONGLONG at; };
+std::vector<PendingReplace> g_pending_replace;   // under g_draft_mu; applied in order, dropped after 2 s
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
 void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
@@ -277,13 +280,39 @@ bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// Applies the queued appends and replacements to the live text of the pane being built.
+// Appends the queued texts to the live text of the pane being built.
 void write_pending(void* pane, uint64_t cx) {
-    std::vector<PendingText> todo;
+    std::string add;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending.empty()) return;
-        todo.swap(g_pending);
+        ULONGLONG now = GetTickCount64();
+        for (auto& p : g_pending) if (now - p.at <= kPendingTtlMs) add += p.text;
+        g_pending.clear();
+    }
+    if (add.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!read_draft_raw(pane, cx, &p, &n)) return;
+    std::string text(n, '\0');
+    if (!copy_guarded(text.data(), p, n)) return;
+    text += add;
+    uint8_t done = 0;
+    SetTextEnv env{&text, (uint8_t*)pane + g_pane_composer, &done};
+    void* app = *(void**)cx;
+    if (!set_text_guarded(app, env.handle, &env) || !done) {
+        g_set_text = nullptr;
+        vp_log("ui: writing the message box failed, insertTextIntoChatInputBox falls back to the clipboard");
+    }
+}
+
+// Applies the queued replacements to the live text of the pane being built (after write_pending).
+void write_pending_replace(void* pane, uint64_t cx) {
+    std::vector<PendingReplace> todo;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (g_pending_replace.empty()) return;
+        todo.swap(g_pending_replace);
     }
     if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
@@ -293,10 +322,9 @@ void write_pending(void* pane, uint64_t cx) {
     if (!copy_guarded(text.data(), p, n)) return;
     const std::string before = text;
     ULONGLONG now = GetTickCount64();
-    for (auto& t : todo) {
-        if (now - t.at > kPendingTtlMs) continue;
-        if (!t.replace) text += t.text;
-        else if (text == t.expected) text = t.text;
+    for (auto& r : todo) {
+        if (now - r.at > kPendingTtlMs) continue;
+        if (text == r.expected) text = r.text;
         else vp_log("ui: the message box changed before a plugin's replaceDraftText, left as it is");
     }
     if (text == before) return;
@@ -388,6 +416,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (K == 0) {
         t_chat_placed = false;
         write_pending(a1, s0);
+        write_pending_replace(a1, s0);
         read_draft(a1, s0);
         read_channel((const uint8_t*)a1);
 #ifdef __linux__
@@ -640,7 +669,7 @@ void ui_inject_append_draft(const std::string& text) {
 void ui_inject_replace_draft(const std::string& expected, const std::string& text) {
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending.push_back({text, GetTickCount64(), true, expected});
+        g_pending_replace.push_back({expected, text, GetTickCount64()});
     }
     native_page_request_redraw();
 }
