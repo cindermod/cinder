@@ -1,8 +1,8 @@
 # Cinder installer for Windows (plugins for Discord's native desktop app, "Phoenix").
 #
-#   irm https://cinder.example/dl/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://cinder.example/dl/install.ps1))) -Mode Alongside
-#   & ([scriptblock]::Create((irm https://cinder.example/dl/install.ps1))) -Uninstall
+#   irm https://cinder.inimi.dev/dl/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://cinder.inimi.dev/dl/install.ps1))) -Mode Alongside
+#   & ([scriptblock]::Create((irm https://cinder.inimi.dev/dl/install.ps1))) -Uninstall
 #
 # Installs Cinder for the current user the way CinderInstaller.exe does: %LOCALAPPDATA%\Cinder\app
 # (Cinder.exe + vpcore.dll), the Start Menu shortcut, the Apps & Features entry, the sign-in watcher
@@ -50,7 +50,7 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
-$CinderDefaultBase = 'https://cinder.example/dl'
+$CinderDefaultBase = 'https://cinder.inimi.dev/dl'
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
 # Local release files stand in for https: with -DryRun, or (testing) CINDER_ALLOW_LOCAL=1.

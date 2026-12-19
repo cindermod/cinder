@@ -5,11 +5,11 @@ PowerShell 7) install Cinder from a release on a web server. They show what they
 questions (or take the defaults), then run the install as a live step list.
 
 ```
-curl -fsSL https://cinder.example/dl/install.sh | sh
-irm https://cinder.example/dl/install.ps1 | iex
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
+irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-`https://cinder.example/dl` is a placeholder. The base URL is one variable: `CINDER_BASE_URL` at the
+`https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
@@ -51,7 +51,7 @@ exists yet.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
-| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
+| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
 | linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, patcher/*.py, VERSION) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ with venv on the machine (the scanner) |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
@@ -254,16 +254,96 @@ API when it should be offered as the pin), set `unlisted` to `try` to let unknow
 
 ### Publishing a release
 
-1. Build the payloads (Windows: `runtime\build.cmd` then `python installer\build.py`, which needs
-   `pip install pyinstaller pillow numpy pefile capstone brotli` and stops when brotli is missing or
-   not frozen into Cinder.exe; macOS: `installer/mac/build.sh`; Linux:
-   `runtime/build.sh`).
-2. `python install/make_manifest.py --collect dist/` on each build machine; copy the files into one
-   `dist/`.
-3. Update `install/compat.json` with the Discord builds tested against this release.
-4. `python install/make_manifest.py --dist dist/ --out out/ --compat install/compat.json`.
-5. Upload `out/` to the base URL as is (the scripts at the root, files under `<version>/`).
-   HTTPS only; files are unsigned and checked by SHA-256 only.
+See [Releasing](#releasing): `tools/release.py` runs make_manifest.py and makes the GitHub release
+assets from the same files.
+
+## Releasing
+
+`tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
+https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
+the draft and the `/dl` upload are published by hand.
+
+1. **Build** every payload from the same commit on main (the version comes from the commit
+   titles, so builds of different commits carry different versions). On each machine,
+   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
+   - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
+     `pip install pyinstaller pillow numpy pefile capstone brotli`; it stops when brotli is missing or
+     not frozen into Cinder.exe). Gives `cinder-windows-x86_64.zip`, `vpcore-windows-x86_64.dll` and
+     `CinderInstaller-windows-x86_64.exe`.
+   - macOS (on a Mac): `bash runtime/platform/mac/build.sh`, then `installer/mac/build.sh`. Gives
+     `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
+     `.dmg` is not a release asset).
+   - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
+     floor; `--collect` refuses a `libcinder.so` that needs more). Gives `cinder-linux-x86_64.tar.gz`.
+
+   Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
+   a draft needs a clean tree). A file can also be added as it is with
+   `--asset PATH`, or renamed on the way with `--asset PATH=NAME`
+   (`--asset CinderInstaller.zip=CinderInstaller-macos-arm64.zip`). Only the names in the table under
+   [What each system gets today](#what-each-system-gets-today) are taken; release.py reads them from
+   there.
+2. **Compat**: add the Discord builds tested against this release to `install/compat.json`.
+3. **Dry run** (the default, no network):
+
+   ```
+   python tools/release.py --dist ../rel/dist --out ../rel/dry --dl-out ../rel/dl
+   ```
+
+   It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
+   and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
+   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
+   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
+   `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
+4. **Check** before the draft:
+   - no MISSING line and no Warnings. Every asset that records its build must say
+     `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
+     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
+     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
+     uncommitted changes has to be built again;
+   - the notes read well (edit them on the draft if needed);
+   - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
+     (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
+     it with `CINDER_ALLOW_LOCAL=1` (see below).
+5. **Draft**, from a clean worktree of main (the everyday checkout has untracked files, which stop a
+   draft), into a new out folder:
+
+   ```
+   git worktree add ../cinder-release origin/main && cd ../cinder-release
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
+   ```
+
+   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   never printed and only sent to api.github.com and uploads.github.com. First it runs
+   `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
+   before anything is created when:
+   - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
+     comes from the commit titles), or the version is 0.0.0;
+   - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
+     files excepted) or cannot run;
+   - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
+     github.com/InimicalPart/cinder;
+   - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
+   - the tag exists here or on GitHub, or any release or draft (every page) has it;
+   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
+
+   Then it creates a DRAFT
+   release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
+   one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
+   GitHub and run it again.
+6. **Publish, by hand**:
+   - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
+     tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
+     The website's download buttons use `releases/latest/download/<asset>` and follow it.
+   - The one-line installers and Cinder's updater read only the `/dl` tree
+     (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
+     GitHub's `releases/latest/download` links is not supported, so a release is not out for
+     existing installs until the `/dl` tree is uploaded.
+   - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
+     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+   - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
+     version, and a one-line install on a test machine goes through.
 
 ## Tests (no system changes)
 
