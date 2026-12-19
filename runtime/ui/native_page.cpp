@@ -139,7 +139,9 @@ void* g_fn[F_COUNT] = {};
 std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
-uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of 0x405)
+uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of g_redraw_msg)
+// GPUI's "force update window" message (WM_USER + 5, WM_USER + 4 on 2.0.101989; field ui_redraw_msg)
+uint32_t g_redraw_msg = 0x405;
 
 // Sizes (bytes) of the values the builders move; buffers get slack on top.
 constexpr size_t kDiv = 0x88, kAny = 0x20;
@@ -2841,8 +2843,21 @@ bool native_page_init(uint8_t* exe) {
 #ifdef _WIN32
     if (g_widgets) probe_button_styles();
 #endif
-    g_token_off = g_fn[F_WNDPROC] ? find_token_offset((const uint8_t*)g_fn[F_WNDPROC]) : 0;
-    vp_log("native page: ready (redraw token at +%#x)", g_token_off);
+    // The patcher reads both off the window procedure (fields ui_redraw_msg, ui_redraw_token).
+    // Without them only the baseline is scanned here: posting a WM_USER message GPUI numbers
+    // differently could do something else to the window, so other builds then get no redraws
+    // (a scrolled modal body moves on the next frame Phoenix draws anyway).
+    int64_t msg = cinder_field_opt("ui_redraw_msg", -1), tok = cinder_field_opt("ui_redraw_token", -1);
+    if (msg > 0x400 && msg <= 0x414 && tok >= 0x1000 && tok < 0x10000) {
+        g_redraw_msg = (uint32_t)msg;
+        g_token_off = (uint32_t)tok;
+    } else if (cinder_is_baseline()) {
+        g_token_off = g_fn[F_WNDPROC] ? find_token_offset((const uint8_t*)g_fn[F_WNDPROC]) : 0;
+    } else {
+        g_token_off = 0;
+        vp_log("native page: the window redraw message is unknown on this build, scrolled modals redraw late");
+    }
+    vp_log("native page: ready (redraw message %#x, token at +%#x)", g_redraw_msg, g_token_off);
     g_ready = true;
     return true;
 }
@@ -3182,7 +3197,7 @@ static BOOL CALLBACK redraw_one(HWND h, LPARAM) {
         if (!p) return TRUE;
         uintptr_t rc = *(uintptr_t*)p;
         if (!rc || rc == ~(uintptr_t)0 || *(size_t*)rc == 0) return TRUE;
-        PostMessageW(h, 0x405, (WPARAM)*(uint64_t*)(rc + g_token_off), 0);
+        PostMessageW(h, g_redraw_msg, (WPARAM)*(uint64_t*)(rc + g_token_off), 0);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return TRUE;
 }
