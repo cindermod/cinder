@@ -82,7 +82,8 @@ python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 
 - **`sign`** signs the map with Ed25519.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
-  - The real key hasn't been made yet. To make one: `python -c "import base64, nacl.signing as s; k = s.SigningKey.generate(); print(base64.b64encode(bytes(k)).decode(), base64.b64encode(bytes(k.verify_key)).decode())"` prints the private and the public key.
-- **`verify-signature`** checks the signature against `--pubkey` or `PUBLIC_KEY` in `tools/map_pubkey.py`, which stays empty until the key exists. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
+  - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password and the seed are never written anywhere else, in the repo or out of it.
+  - Its public half is `PUBLIC_KEY` in `tools/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
+- **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `tools/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
 
 `build` and `verify` are pure stdlib, with small PE and ELF section readers of their own. Only signing needs PyNaCl (`tools/requirements-maps.txt`, also pulled in by `patcher/requirements-test.txt`). Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
