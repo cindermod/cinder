@@ -60,7 +60,11 @@ const profile = (id, badges = [{ id: "hypesquad", description: "HypeSquad", icon
 };
 
 C.sync();
-check("no emoji ids yet: no badges", profile("2").length, 1);
+const shipped = { ...BADGE_EMOJI };
+check("every platform and status has an emoji id", Object.entries(shipped).filter(([, id]) => !/^\d{17,20}$/.test(id)).map(([k]) => k), []);
+check("20 emoji ids, all different", new Set(Object.values(shipped)).size, 20);
+for (const k of Object.keys(BADGE_EMOJI)) BADGE_EMOJI[k] = "";
+check("no emoji ids: no badges", profile("2").length, 1);
 
 Object.assign(BADGE_EMOJI, { desktop_dnd: "111", web_online: "222", desktop_idle: "333", mobile_online: "444" });
 const b = profile("2");
