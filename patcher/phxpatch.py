@@ -4466,6 +4466,63 @@ def _typing_dots_check_anim(img, anim):
         raise PatchError("typing_dots: the driver's no-animation exit is not `call drop; xor eax, eax`")
 
 
+# "[" {} "](" {} ")": rustc's format template for format!("[{}]({})"), one constant shared by every
+# such format! in the binary (the same bytes on 2.0.101321 to 2.0.101989).
+_MASKED_LINK_TEMPLATE = bytes.fromhex("015bc0025d28c0012900")
+
+
+def _masked_link_paste(img):
+    """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
+    and the other rich text fields) install it as a trait object; its method masked(out, selection,
+    pasted) -> Option<String> (0xaed23c0 on 2.0.101321, 0xe2e4320 on 2.0.101652, 0x115e20a0 on
+    2.0.101989, behind a one-call vtable thunk) parses the pasted text as a link (`call parse`,
+    `cmp [..], -1`: None when it is not one) and answers None, so the paste goes in as it is; when
+    the selected text is a link too it answers the pasted link; otherwise format!("[{}]({})",
+    selection, link), the masked link. It is the one function that uses the template above and has
+    that shape: rsi = out from rcx, two calls to the same parser each checked for None, None
+    written as `mov qword ptr [rsi], -1`, and `mov rax, rsi` before its ret. Its only direct
+    caller is the thunk, which is called through the vtable (no direct callers). Returns its RVA."""
+    cache = img.__dict__.setdefault("_masked_link_paste", {})
+    if "v" in cache:
+        return cache["v"]
+    users = set()
+    for name in (".rdata",):
+        s = img.secs[name]
+        raw = bytes(img.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+        at = raw.find(_MASKED_LINK_TEMPLATE)
+        while at >= 0:
+            for site in img.refs(s.VirtualAddress + at):
+                try:
+                    users.add(img.func_of(site)[0])
+                except PatchError:
+                    pass
+            at = raw.find(_MASKED_LINK_TEMPLATE, at + 1)
+
+    def shaped(f):
+        beg, end = img.func_of(f)
+        ins = list(img.disasm(beg, end))
+        ops = [(i.mnemonic, i.op_str) for i in ins]
+        if ("mov", "rsi, rcx") not in ops[:12] or ("mov", "qword ptr [rsi], 0xffffffffffffffff") not in ops:
+            return False
+        rets = [k for k, (m, _) in enumerate(ops) if m == "ret"]
+        if len(rets) != 1 or ("mov", "rax, rsi") not in ops[max(0, rets[0] - 8):rets[0]]:
+            return False
+        checked = {}
+        for k, (m, o) in enumerate(ops):
+            if m == "call" and o.startswith("0x") and any(
+                    mm == "cmp" and oo.startswith("qword ptr [rbp") and oo.endswith(", -1") for mm, oo in ops[k + 1:k + 4]):
+                checked[o] = checked.get(o, 0) + 1
+        return sorted(checked.values()) == [2]
+
+    fn = _one([f for f in users if shaped(f)], "masked_link_paste: the paste-a-link hook (format!(\"[{}]({})\"))")
+    thunks = _callers(img, fn)
+    if len(thunks) != 1 or _callers(img, next(iter(thunks))):
+        raise PatchError(f"masked_link_paste: expected one caller, a thunk with no direct callers, "
+                         f"found {[hex(t) for t in thunks]}")
+    cache["v"] = fn
+    return fn
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -5055,6 +5112,8 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
+SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 
 
 def _workspace_hooks(img):
