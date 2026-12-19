@@ -4393,7 +4393,41 @@ def sym_emoji_search(img):
         elif returned and (re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", src)
                            or (i.mnemonic not in ("mov", "lea") and re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", dst))):
             raise PatchError("emoji_search: emoji_query reads the search's return value")
+    _emoji_search_limit(img, search)
     return search
+
+
+def _emoji_search_limit(img, search):
+    """The search's 10th argument is the row limit (the autocomplete's 10): its only use is as rdx
+    of the call that sorts the matches and truncates them to it, `truncate(&matches, limit)`, which
+    skips the truncate for 0. NoServerEmojis passes 0 and truncates after filtering, so a build
+    where the argument is anything else is refused. The argument sits at entry rsp + 0x50, read
+    through rbp (`lea rbp, [rsp + K]` after the pushes and `sub rsp, N`)."""
+    import re
+    b, e = img.func_of(search)
+    ins = list(img.disasm(b, e))
+    pushes, sub, k = 0, None, None
+    for i in ins[:20]:
+        if i.mnemonic == "push":
+            pushes += 1
+        elif i.mnemonic == "sub" and i.op_str.startswith("rsp, "):
+            sub = int(i.op_str.split(", ")[1], 16)
+        elif i.mnemonic == "lea" and (m := re.fullmatch(r"rbp, \[rsp \+ (0x[0-9a-f]+)\]", i.op_str)):
+            k = int(m.group(1), 16)
+            break
+    if sub is None or k is None:
+        raise PatchError("emoji_search: no rbp frame to find the row limit in")
+    slot = f"[rbp + {hex(0x50 + 8 * pushes + sub - k)}]"
+    uses = [n for n, i in enumerate(ins) if slot in i.op_str]
+    if len(uses) != 1 or ins[uses[0]].op_str != f"rdx, qword ptr {slot}" or ins[uses[0] + 1].mnemonic != "call":
+        raise PatchError("emoji_search: the row limit is not only the truncate's count")
+    call = ins[uses[0] + 1]
+    tb, te = img.func_of(int(call.op_str, 16))
+    body = list(img.disasm(tb, min(te, tb + 0x80)))
+    reg = next((i.op_str.split(",")[0] for i in body[:12] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), "rdx")
+    if not any(i.mnemonic == "test" and i.op_str == f"{reg}, {reg}" and body[n + 1].mnemonic == "je"
+               for n, i in enumerate(body[:-1])):
+        raise PatchError("emoji_search: the truncate does not skip a limit of 0")
 
 
 def sym_emoji_rows_drop(img):
@@ -4402,17 +4436,28 @@ def sym_emoji_rows_drop(img):
     `imul rcx, rax, 0x130; add rcx, ptr; ...; call drop` (rdx = len - new_len). Its body is the
     loop `call drop_row; add rcx, 0x130` over rdx rows. 2.0.101321's callers do not truncate, so it
     is not found there (the plugin stays off on that build)."""
+    import re
     q = _symbol_any(img, "emoji_query")
     hits = set()
     for site in _call_sites(img, q):
         b, e = img.func_of(site)
         ins = list(img.disasm(b, e))
+        at = next(k for k, i in enumerate(ins) if i.address == site)
+        # Only a truncate of emoji_query's own out Vec: the caller passes `lea rcx, [rbp + X]`
+        # and later steps from that Vec's ptr, `add rcx, qword ptr [rbp + X+8]`.
+        lea = next((i for i in reversed(ins[max(0, at - 8):at]) if i.op_str.split(",")[0] == "rcx"), None)
+        m = re.fullmatch(r"rcx, \[rbp \+ (0x[0-9a-f]+)\]", lea.op_str) if lea is not None and lea.mnemonic == "lea" else None
+        if not m:
+            continue
+        ptr = f"rcx, qword ptr [rbp + {hex(int(m.group(1), 16) + 8)}]"
         for k, i in enumerate(ins):
             if i.mnemonic == "imul" and i.op_str.startswith("rcx, ") and i.op_str.endswith(", 0x130"):
+                if not any(j.mnemonic == "add" and j.op_str == ptr for j in ins[k + 1:k + 3]):
+                    continue
                 call = next((j for j in ins[k + 1:k + 5] if j.mnemonic == "call"), None)
                 if call is not None and call.op_str.startswith("0x"):
                     hits.add(int(call.op_str, 16))
-    drop = _one(hits, "emoji_rows_drop: emoji_query's callers' truncate")
+    drop = _one(hits, "emoji_rows_drop: the truncate of emoji_query's own out Vec")
     b, e = img.func_of(drop)
     if b != drop or e - b > 0x100:
         raise PatchError("emoji_rows_drop: not a small function start")
