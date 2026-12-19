@@ -31,8 +31,9 @@
 // the byte to 1 (`mov byte ptr [r14 + T], al` with al = 1 at 0x1201811a, gif_tab_view_store) and
 // loads the favourites again with analytics on. The favourites a tab loads are kept whatever it
 // shows, so a tab new() left at 0xff gets 1, as with GifPicker. The expression picker builds a
-// GifTab each time it switches to the GIF tab and drops it when it switches away; a picker kept
-// open on the GIF tab keeps what it showed. The patcher checked the 0xff start, that new() returns
+// GifTab when it switches to the GIF tab (0x11ff16be -> 0x11ff1e3d -> new, traced statically;
+// whether a reopened picker builds a new one is for the live check). A tab that is not rebuilt
+// keeps what it showed: nothing else is switched. The patcher checked the 0xff start, that new() returns
 // the tab through its first argument, and that the tile's store is on the tab it loads.
 #include <windows.h>
 #include <intrin.h>

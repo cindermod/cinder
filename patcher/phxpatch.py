@@ -4244,8 +4244,8 @@ def _gif_tab(img):
       (`mov qword ptr [rdx + 8], 1`). The symbol view_store is that store: the runtime reads V
       from it. A tab that new left at 0xff gets 1.
 
-    The expression picker builds a GifTab when it switches to the GIF tab (and drops it when it
-    switches away). 0x11fe47f1 / 0x1201811a (V = 0x480) on 2.0.101989; 2.0.101321 and 2.0.101652
+    The expression picker builds a GifTab when it switches to the GIF tab (0x11ff16be ->
+    0x11ff1e3d -> new, traced statically). 0x11fe47f1 / 0x1201811a (V = 0x480) on 2.0.101989; 2.0.101321 and 2.0.101652
     have no GifTab."""
     cache = img.__dict__.setdefault("_gif_picker_cache", {})
     if "tab" in cache:
