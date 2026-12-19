@@ -58,7 +58,7 @@ check("no natives", view(null), ["The updater is not available in this Cinder bu
 check("not Windows", view(mk({}, { supported: false }))[1], null);
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder is up to date.", "check", false]);
-check("placeholder base: cannot check yet", view(mk({ state: "idle", error: "no release location yet (the base URL is a placeholder)" })), ["Cinder cannot check for updates yet.", "check", false]);
+check("no release location: cannot check yet", view(mk({ state: "idle", error: "no release location is configured for this build" })), ["Cinder cannot check for updates yet.", "check", false]);
 check("checking", view(mk({ state: "checking" })), ["Checking for updates...", null, true]);
 check("a request waiting counts as checking", view(mk({ state: "idle" }, { requested: true })), ["Checking for updates...", null, true]);
 check("available, notify mode: Update now", view(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" })), ["Cinder 0.5.0 is available.", "install", false]);
