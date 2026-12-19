@@ -3,6 +3,8 @@
 // fails until `node tools/progress-counts.mjs --write` recounts them. Also checks the tool itself on
 // small samples.
 // Run: node runtime/test/progress_counts_test.mjs
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -62,6 +64,22 @@ check("counts line recounted (todo X counts as todo)", q.text.split("\n")[0], "C
 check("'Also in the table' counts and names", q.text.split("\n").slice(1, 3), ["Also in the table, ported from `vencord-triage.md` (2): done 1, partial 1", "(Yak, Zed)."]);
 check("a fixed file is up to date", T.fixPriority(q.text, list).stale, []);
 check("a listed plugin without a row is reported", T.fixPriority(priority, list + "D\n").stale.some(s => s.includes("no row for D")), true);
+
+// The same files with CRLF line endings (a Windows checkout): counted alike, written back as CRLF.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "progress-counts-"));
+try {
+    fs.mkdirSync(path.join(tmp, "docs"));
+    const crlf = s => s.replace(/\n/g, "\r\n");
+    fs.writeFileSync(path.join(tmp, "PROGRESS.md"), crlf(p.text));
+    fs.writeFileSync(path.join(tmp, "docs", "priority-status.md"), crlf(priority));
+    fs.writeFileSync(path.join(tmp, "docs", "priority-plugins.txt"), crlf(list));
+    check("CRLF files: the same stale lines as with LF", T.run(false, tmp), T.fixPriority(priority, list).stale);
+    T.run(true, tmp);
+    const fixed = fs.readFileSync(path.join(tmp, "docs", "priority-status.md"), "utf8");
+    check("CRLF files: written back as CRLF, up to date", [fixed === crlf(q.text), T.run(false, tmp)], [true, []]);
+} finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 process.exit(bad ? 1 : 0);
