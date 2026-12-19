@@ -89,7 +89,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
-    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB ({} MiB private)",
+    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
         found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
         status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024);
     Ok(())
