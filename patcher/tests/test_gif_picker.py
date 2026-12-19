@@ -17,7 +17,6 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
 NEW, HANDLER, OTHER, HANDLER2, LOAD, MEMCPY = 0x1000, 0x2000, 0x3000, 0x4000, 0x8000, 0x9000
-RENDER, PAGE = 0x5000, 0x6000
 
 
 def call(at, target):
@@ -41,28 +40,17 @@ def new(loads=True, arg=0xb8, keep=True, size=0x4e0, returns=True):
     return bytes(code + b"\xc3")
 
 
-def handler(base, view=0x4d7, store=True, sub=1, track=True, self_reg="rdi", query=True):
+def handler(base, view=0x4d7, store=True, sub=1, track=True, self_reg="rdi"):
     """mov byte ptr [rdi + view], 4; mov al, sub; mov byte ptr [rdi + view + 1], al;
-    mov qword ptr [rbp + 8], 1 (the empty query's dangling pointer); mov r8b, track;
-    mov rcx, self_reg; call LOAD; ret."""
+    mov r8b, track; mov rcx, self_reg; call LOAD; ret."""
     code = bytearray()
     if store:
         code += bytes.fromhex("c687") + struct.pack("<i", view) + b"\x04"
     code += b"\xb0" + bytes([sub])
     code += bytes.fromhex("8887") + struct.pack("<i", view + 1)
-    code += bytes.fromhex("48c7450801000000" if query else "48c7450802000000")
     code += bytes.fromhex("41b0") + bytes([1 if track else 0])
     code += bytes.fromhex({"rdi": "4889f9", "rbx": "4889d9"}[self_reg])
     code += call(base + len(code), LOAD)
-    return bytes(code + b"\xc3")
-
-
-def render(view=0x4d7, reads=True):
-    """The render: mov r15, rdx; cmp byte ptr [r15 + view], 0; call PAGE; ret. The page
-    builder (PAGE) also names "gif-picker-page"."""
-    code = bytearray(bytes.fromhex("4989d7"))
-    code += bytes.fromhex("41803f00" if not reads else "4180bf") + (struct.pack("<i", view) + b"\x00" if reads else b"")
-    code += call(RENDER + len(code), PAGE)
     return bytes(code + b"\xc3")
 
 
@@ -98,16 +86,14 @@ class FakeImage:
 
 
 def _find(code):
-    code = {LOAD: b"\xc3", MEMCPY: b"\xc3", PAGE: b"\xc3", **code}
-    code.setdefault(RENDER, render())
-    saved = P._gif_task_callers, P._call_sites, P.funcs_referencing
+    code = {LOAD: b"\xc3", MEMCPY: b"\xc3", **code}
+    saved = P._gif_task_callers, P._call_sites
     P._gif_task_callers = lambda img, task: [(0, LOAD if task == "load_favorites" else NEW)]
     P._call_sites = lambda img, target: img.calls(target)
-    P.funcs_referencing = lambda img, text: {img.func_of(RENDER), img.func_of(PAGE)} if text == "gif-picker-page" else set()
     try:
         return P._gif_picker(FakeImage(code))
     finally:
-        P._gif_task_callers, P._call_sites, P.funcs_referencing = saved
+        P._gif_task_callers, P._call_sites = saved
 
 
 def _refused(code):
@@ -123,8 +109,8 @@ def good(**kw):
 
 
 def test_found():
-    assert _find(good()) == {"new": NEW, "view_store": HANDLER, "view": 0x4d7, "load": LOAD, "render": RENDER}
-    assert _find({**good(view=0x48e), RENDER: render(view=0x48e)})["view"] == 0x48e
+    assert _find(good()) == {"new": NEW, "view_store": HANDLER, "view": 0x4d7}
+    assert _find(good(view=0x48e))["view"] == 0x48e
 
 
 def test_refusals():
@@ -140,19 +126,14 @@ def test_refusals():
     assert "does not return its first argument" in _refused({**good(), NEW: new(returns=False)})
     assert "less than the view" in _refused({**good(), NEW: new(size=0x4d8)})
     assert _find({**good(), NEW: new(size=0x4d9)})["new"] == NEW
-    assert "not given an empty query" in _refused(good(query=False))
-    assert "does not read the view off self" in _refused({**good(), RENDER: render(reads=False)})
-    assert "does not read the view off self" in _refused({**good(), RENDER: render(view=0x4d8)})
 
 
-# Read by hand on each build (new, the Favorites tile's view store, the view's offset,
-# load_favorites, the render).
+# Read by hand on each build (new, the Favorites tile's view store, the view's offset).
 REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
-    "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x365d0ab, 0x365fd37, 0x48e, 0x3659aa7, 0x3662399),
-    "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x3867213, 0x386a787, 0x48e, 0x386323c, 0x387da1d),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x2f2e4f7, 0x2f31a1b, 0x4d7,
-               0x2f2a0f4, 0x2f3e55e),
+    "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x365d0ab, 0x365fd37, 0x48e),
+    "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x3867213, 0x386a787, 0x48e),
+    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x2f2e4f7, 0x2f31a1b, 0x4d7),
 }
 
 
@@ -168,13 +149,13 @@ def _named():
 
 def test_real_builds():
     named = _named()
-    for build, (default, new_fn, store, view, load, render_fn) in BUILDS.items():
+    for build, (default, new_fn, store, view) in BUILDS.items():
         exe = os.environ.get(f"PHX_EXE_{build}") or named.get(build) or default
         if not os.path.isfile(exe):
             print(f"skip  {build}: no {exe}")
             continue
         img = P.Image(exe)
-        assert P._gif_picker(img) == {"new": new_fn, "view_store": store, "view": view, "load": load, "render": render_fn}, build
+        assert P._gif_picker(img) == {"new": new_fn, "view_store": store, "view": view}, build
         # the runtime reads the view from the store's bytes: C6 87 <disp32> 04
         raw = bytes(img.data[img.rva_to_off(store):img.rva_to_off(store) + 7])
         assert raw[:2] == b"\xc6\x87" and raw[6] == 4 and struct.unpack("<i", raw[2:6])[0] == view, build

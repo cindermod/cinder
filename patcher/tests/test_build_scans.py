@@ -34,10 +34,10 @@ EXPECTED = {
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
             "gif_picker_new": 0x365d0ab, "gif_picker_view_store": 0x365fd37,
-            "gif_picker_render": 0x3662399, "gif_picker_load_favorites": 0x3659aa7,
         },
         # the user menu of item kinds is 2.0.101989's
-        "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members"],
+        "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+                   "gif_tab_new", "gif_tab_view_store"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
@@ -57,12 +57,12 @@ EXPECTED = {
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
             "menu_user_collect": 0x179c243, "menu_profile_actions_build": 0x178aa00,
             "gif_picker_new": 0x3867213, "gif_picker_view_store": 0x386a787,
-            "gif_picker_render": 0x387da1d, "gif_picker_load_favorites": 0x386323c,
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
         "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
-                   "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc"],
+                   "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
+                   "gif_tab_new", "gif_tab_view_store"],
         "derived": {
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
@@ -81,7 +81,7 @@ EXPECTED = {
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
             "gif_picker_new": 0x2f2e4f7, "gif_picker_view_store": 0x2f31a1b,
-            "gif_picker_render": 0x2f3e55e, "gif_picker_load_favorites": 0x2f2a0f4,
+            "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,

@@ -24,16 +24,16 @@
 // rcx, copies the built struct, larger than the view, to it, and returns it in rax) and that the
 // tile handler's store is on the picker it hands load_favorites.
 //
-// A picker is built once and kept: the live check on 2.0.101989 saw no new() call at all, on any
-// open, after the hook was installed (the pickers had been built before it). So the picker is
-// also switched when it is shown: render(out, self, window, cx) (0x2f3e55e, gif_picker_render)
-// runs while the picker is on screen. A render after more than 1.5 s without one is taken as the
-// picker being opened. If it is on the front page then, it gets the two view bytes and
-// load_favorites(self, "", false, cx) (0x2f2a0f4), what the Favorites tile does minus the
-// analytics flag, before Phoenix renders it. A front page the user went back to is kept: the
-// switch needs the picker's last render to have shown something else (or to be its first). So
-// Back, then closing and reopening, shows the tiles; a picker reopened from Favorites (or a
-// search or category Phoenix reset on close) opens on Favorites.
+// 2.0.101989's expression picker (the refresh) has a GIF tab of its own, GifTab, and never builds a
+// GifPicker (live: no new() call on any open). GifTab::new (0x11fe47f1, gif_tab_new)(out, ...)
+// builds it with its view byte at out + T (0x480) set to 0xff, the front page, and starts loading
+// the front page and the favourites (no query, no analytics). The Favorites tile's message sets
+// the byte to 1 (`mov byte ptr [r14 + T], al` with al = 1 at 0x1201811a, gif_tab_view_store) and
+// loads the favourites again with analytics on. The favourites a tab loads are kept whatever it
+// shows, so a tab new() left at 0xff gets 1, as with GifPicker. The expression picker builds a
+// GifTab each time it switches to the GIF tab and drops it when it switches away; a picker kept
+// open on the GIF tab keeps what it showed. The patcher checked the 0xff start, that new() returns
+// the tab through its first argument, and that the tile's store is on the tab it loads.
 #include <windows.h>
 #include <intrin.h>
 #include "core/seh.h"
@@ -72,64 +72,10 @@ bool open_favorites(uint8_t* picker) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool enabled() {   // the UI thread only; read at most once a second
-    static ULONGLONG last = 0;
-    static bool on = false;
-    ULONGLONG now = GetTickCount64();
-    if (!last || now - last > 1000) {
-        last = now;
-        on = cinder_plugin_enabled("BetterGifPicker", false);
-    }
-    return on;
-}
-
-// ---- render: the picker being shown
-struct RustString { u64 cap, ptr, len; };   // String::new(): {0, dangling 1, 0}
-using render_t = u64(__fastcall*)(u64 out, u64 self, u64 window, u64 cx);
-using load_t = void(__fastcall*)(u64 self, RustString* query, bool track, u64 cx);
-render_t g_render_orig = nullptr;
-load_t g_load = nullptr;
-constexpr ULONGLONG kHiddenMs = 1500;
-
-struct Seen { u64 self; ULONGLONG last; uint8_t view; };
-Seen g_seen[4] = {};   // the pickers rendered lately (the UI thread only)
-
-u64 __fastcall render_hook(u64 out, u64 self, u64 window, u64 cx) {
-    if (self && g_load && enabled()) {
-        ULONGLONG now = GetTickCount64();
-        Seen* s = nullptr;
-        for (Seen& e : g_seen) if (e.self == self) s = &e;
-        bool opened = !s || now - s->last > kHiddenMs;
-        uint8_t view = 0xff, sub = 0xff;
-        if (read_bytes((const uint8_t*)self, &view, &sub)) {
-            bool set = false;
-            if (opened && view == kFrontPage && (!s || s->view != kFrontPage) && open_favorites((uint8_t*)self)) {
-                RustString empty{0, 1, 0};   // moved into load_favorites; nothing to free
-                g_load(self, &empty, false, cx);
-                set = true;
-            }
-            if (!s) {   // replace the one rendered longest ago
-                s = &g_seen[0];
-                for (Seen& e : g_seen) if (e.last < s->last) s = &e;
-                s->self = self;
-            }
-            s->last = now;
-            read_bytes((const uint8_t*)self, &s->view, &sub);
-            static int logged = 0;
-            if (opened && logged < 4) {
-                logged++;
-                vp_log("BetterGifPicker: picker shown: view %u -> %u%s", view, s->view,
-                       set ? ", opened on Favorites" : view == kFrontPage ? " (kept: the front page was shown last)" : "");
-            }
-        }
-    }
-    return g_render_orig(out, self, window, cx);
-}
-
 u64 __fastcall new_hook(u64 out, u64 a2, u64 init, u64 window, u64 cx) {
     uintptr_t from = (uintptr_t)_ReturnAddress();
     u64 r = g_orig(out, a2, init, window, cx);
-    bool on = enabled();
+    bool on = cinder_plugin_enabled("BetterGifPicker", false);
     uint8_t view = 0xff, sub = 0xff, view2 = 0xff, sub2 = 0xff;
     bool read = out && read_bytes((const uint8_t*)out, &view, &sub);
     bool set = read && on && open_favorites((uint8_t*)out);
@@ -145,6 +91,64 @@ u64 __fastcall new_hook(u64 out, u64 a2, u64 init, u64 window, u64 cx) {
                view, sub, view2, sub2, set ? ", opened on Favorites" : read ? "" : ", picker not readable");
     }
     return r;
+}
+
+// ---- GifTab (2.0.101989 on)
+constexpr uint8_t kTabFrontPage = 0xff, kTabFavorites = 1;
+uint32_t g_tab_view = 0;   // from gif_tab_view_store
+using tab_new_t = u64(__fastcall*)(u64 out, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6);
+tab_new_t g_tab_orig = nullptr;
+
+bool tab_open_favorites(uint8_t* tab, uint8_t* before) {
+    SEH_TRY {
+        *before = tab[g_tab_view];
+        if (*before != kTabFrontPage) return false;
+        tab[g_tab_view] = kTabFavorites;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Stack arguments past the fourth are passed on as they are (new() reads none on 2.0.101989).
+u64 __fastcall tab_new_hook(u64 out, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
+    u64 r = g_tab_orig(out, a2, a3, a4, a5, a6);
+    bool on = cinder_plugin_enabled("BetterGifPicker", false);
+    uint8_t before = 0;
+    bool set = on && out && tab_open_favorites((uint8_t*)out, &before);
+    static int logged = 0;   // the UI thread only
+    if (logged < 4) {
+        logged++;
+        vp_log("BetterGifPicker: GIF tab built (plugin %s): view %#x%s", on ? "on" : "off", before,
+               set ? ", opened on Favorites" : "");
+    }
+    return r;
+}
+
+// `mov byte ptr [reg + disp32], al`: optional REX (0x40-0x4f, no REX.R), 88, ModRM mod 10 / reg 000
+// (al) / rm not 100 (no SIB). The patcher checked that al is 1 there.
+bool read_tab_view(const uint8_t* p, uint32_t* view) {
+    SEH_TRY {
+        if ((p[0] & 0xF0) == 0x40) {
+            if (p[0] & 0x04) return false;   // REX.R: not al
+            ++p;
+        }
+        if (p[0] != 0x88 || (p[1] & 0xF8) != 0x80 || (p[1] & 7) == 4) return false;
+        int32_t d;
+        memcpy(&d, p + 2, 4);
+        if (d < 0x100 || d > 0x2000) return false;
+        *view = (uint32_t)d;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void start_tab(uint8_t* exe) {
+    uint8_t* fn = cinder_symbol_opt("gif_tab_new");
+    uint8_t* store = cinder_symbol_opt("gif_tab_view_store");
+    if (!fn || !store) { vp_log("BetterGifPicker: no GIF tab on this build"); return; }
+    if (!read_tab_view(store, &g_tab_view)) { vp_log("BetterGifPicker: GIF tab view not recognised on this build"); return; }
+    MH_STATUS st = MH_CreateHook(fn, (void*)&tab_new_hook, (void**)&g_tab_orig);
+    if (st == MH_OK) st = MH_EnableHook(fn);
+    vp_log("BetterGifPicker: GIF tab hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_tab_view,
+           MH_StatusToString(st));
 }
 
 // `mov byte ptr [reg + disp32], 4`: C6, ModRM mod 10 / reg 000 / rm not 100 (no SIB), with an
@@ -164,6 +168,7 @@ bool read_view(const uint8_t* p, uint32_t* view) {
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
+    start_tab(exe);
     uint8_t* fn = cinder_symbol_opt("gif_picker_new");
     uint8_t* store = cinder_symbol_opt("gif_picker_view_store");
     if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return; }
@@ -172,14 +177,6 @@ void start() {
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("BetterGifPicker: GIF picker hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_view,
            MH_StatusToString(st));
-    // The render hook switches pickers built before the hook above.
-    uint8_t* render = cinder_symbol_opt("gif_picker_render");
-    uint8_t* load = cinder_symbol_opt("gif_picker_load_favorites");
-    if (!render || !load) { vp_log("BetterGifPicker: GIF picker render not found on this build, only new pickers open on Favorites"); return; }
-    g_load = (load_t)load;
-    st = MH_CreateHook(render, (void*)&render_hook, (void**)&g_render_orig);
-    if (st == MH_OK) st = MH_EnableHook(render);
-    vp_log("BetterGifPicker: GIF picker render hook @ +%#llx: %s", (unsigned long long)(render - exe), MH_StatusToString(st));
 }
 
 }  // namespace

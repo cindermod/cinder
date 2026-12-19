@@ -26,26 +26,28 @@ for (const sym of ["gif_picker_new", "gif_picker_view_store"])
 // The original runs first; only a picker it left on the front page (0) becomes Favorites (4, 1),
 // the two bytes the Favorites tile sets.
 check("original first, then the view",
-    /u64 r = g_orig\(out, a2, init, window, cx\);\s+bool on = enabled\(\);[\s\S]*?bool set = read && on && open_favorites\(\(uint8_t\*\)out\);/.test(native), true);
+    /u64 r = g_orig\(out, a2, init, window, cx\);\s+bool on = cinder_plugin_enabled\("BetterGifPicker", false\);[\s\S]*?bool set = read && on && open_favorites\(\(uint8_t\*\)out\);/.test(native), true);
 // The first pickers of a session are logged: caller, plugin state, view bytes before and after.
 check("first pickers logged", /if \(logged < 4\) \{[\s\S]*?picker built \(call from \+%#llx, plugin %s\): view %u\/%u -> %u\/%u/.test(native), true);
+// 2.0.101989's expression picker: GifTab, its own view byte (front page 0xff, Favorites 1), read
+// from the tile's `mov byte ptr [reg + disp32], al`; switched after its new() returns.
+for (const sym of ["gif_tab_new", "gif_tab_view_store"])
+    check(`${sym}: looked up by the plugin and declared for the patcher`,
+        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w", ""\\)`).test(decls)], [true, true]);
+check("GIF tab: original first, front page only",
+    [/u64 r = g_tab_orig\(out, a2, a3, a4, a5, a6\);\s+bool on = cinder_plugin_enabled\("BetterGifPicker", false\);/.test(native),
+     /kTabFrontPage = 0xff, kTabFavorites = 1/.test(native),
+     /if \(\*before != kTabFrontPage\) return false;\s+tab\[g_tab_view\] = kTabFavorites;/.test(native),
+     /GIF tab built \(plugin %s\): view %#x%s/.test(native)],
+    [true, true, true, true]);
+check("GIF tab view read from the store instruction",
+    /if \(p\[0\] != 0x88 \|\| \(p\[1\] & 0xF8\) != 0x80 \|\| \(p\[1\] & 7\) == 4\) return false;/.test(native), true);
 check("only from the front page", /if \(picker\[g_view\] != kFrontPage\) return false;/.test(native), true);
 check("Favorites as the tile sets it",
     [/kFrontPage = 0, kFavorites = 4, kFavoritesSub = 1/.test(native),
      /picker\[g_view\] = kFavorites;\s+picker\[g_view \+ 1\] = kFavoritesSub;/.test(native)],
     [true, true]);
 check("the writes are guarded", /SEH_TRY \{\s+if \(picker\[g_view\]/.test(native), true);
-// Pickers built before the hook: switched when shown (a render after 1.5 s without one), from the
-// front page only when the last render showed something else, with the tile's favourites load.
-check("render switches a shown picker",
-    [/for \(const sym of \["gif_picker_render", "gif_picker_load_favorites"\]\)/.test(native) ||
-     (native.includes('cinder_symbol_opt("gif_picker_render")') && native.includes('cinder_symbol_opt("gif_picker_load_favorites")')),
-     /bool opened = !s \|\| now - s->last > kHiddenMs;/.test(native),
-     /if \(opened && view == kFrontPage && \(!s \|\| s->view != kFrontPage\) && open_favorites\(\(uint8_t\*\)self\)\) \{\s+RustString empty\{0, 1, 0\};[^\n]*\n\s+g_load\(self, &empty, false, cx\);/.test(native),
-     /return g_render_orig\(out, self, window, cx\);\s+\}/.test(native)],
-    [true, true, true, true]);
-for (const sym of ["gif_picker_render", "gif_picker_load_favorites"])
-    check(`${sym}: declared for the patcher`, new RegExp(`\\("${sym}", "w", ""\\)`).test(decls), true);
 // The view's offset comes from the tile handler's `mov byte ptr [reg + disp32], 4`.
 check("view read from the store instruction",
     [/p\[0\] != 0xC6 \|\| \(p\[1\] & 0xF8\) != 0x80 \|\| \(p\[1\] & 7\) == 4 \|\| p\[6\] != kFavorites/.test(native),
