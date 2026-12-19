@@ -28,19 +28,23 @@ sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking 
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
-  - one question window: "Install Cinder <release>?", what Cinder will do, the access-gate note, and
-    which Cinder Setup installs which release;
-  - a progress window with each step, the download progress and the scan's live "Locating <function>
-    (n of N)";
+  - a small "Checking for the newest Cinder..." window while the release list is fetched;
+  - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
+    it downloads, if any), the access-gate note, and which Cinder Setup installs which release;
+  - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
+    step it shows the download progress or the scan's live "Locating <function> (n of N)";
   - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
   - Any error shows a window with the message and the log's path.
+  - One installer at a time: a second click while it runs only says "Cinder is already being
+    installed" (a `flock` on `$XDG_RUNTIME_DIR/cinder-setup.lock`).
 - **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
 - In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
   the entry goes back to installing it.
 
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
-under `C.UTF-8`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
+under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
+refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
 exists yet.
 
 ## What each system gets today
