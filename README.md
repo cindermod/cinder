@@ -28,10 +28,11 @@ They show what they found (system, Phoenix install and version, Cinder), ask how
 to Discord (**Replace Discord**, the default: opening Discord opens Cinder; or **Install alongside**),
 download the release and check every file's SHA-256, and install it the way Cinder installs on that
 system. With no Phoenix installed they offer Discord's own build (the tested one, or the latest per
-channel) from Discord's servers. Options: `--update`, `--repair`, `--uninstall`, `--check-update`,
-`--mode replace|alongside`, `--phoenix PATH`, `--channel stable|ptb|canary`, `--yes`, `--verbose`,
-`--dry-run` (`-Update`, `-Mode Alongside`, ... on Windows; pass them with
-`curl ... | sh -s -- --mode alongside` or `& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`).
+channel) from Discord's servers. Options: `--update`, `--repair`, `--uninstall` (with `--purge` to
+remove settings too, `--keep-phoenix` to keep a Phoenix it downloaded), `--check-update`,
+`--mode replace|alongside`, `--phoenix PATH`, `--channel stable|ptb|canary`, `--dir DIR` (where a
+downloaded Phoenix goes), `--yes`, `--verbose`, `--dry-run` (`-Update`, `-Mode Alongside`, ... on
+Windows; pass them with `curl ... | sh -s -- --mode alongside` or `& ([scriptblock]::Create((irm .../install.ps1))) -Mode Alongside`).
 Details, the release manifest and how to publish one: [docs/install.md](docs/install.md).
 
 ## Quick start
@@ -77,7 +78,7 @@ cinder [ARGS...]      start Discord with Cinder (ARGS, e.g. a discord:// link, g
 cinder --status       version, paths, Discord build, what the last scan found
 cinder --doctor       helper programs Cinder uses (notify-send, wl-copy/xclip, zenity/kdialog, xdg-open, libcurl) and how to install missing ones
 cinder --rescan       scan Discord again (normally automatic)
-cinder --update       git pull the checkout it was installed from and reinstall
+cinder --update       update Cinder: a release install reruns the one-line installer with --update; a checkout install git-pulls the checkout and reinstalls
 cinder --uninstall    remove Cinder, keep settings, themes and user plugins (--purge removes those too)
 ```
 It execs Phoenix straight away while Phoenix and the runtime are unchanged; after either changes it rescans the binary first (2 to 3 minutes once per Discord build, with a notification; cached by hash in `~/.local/share/cinder/symbols-cache.json`). If the scan fails, Discord starts without Cinder and `cinder --status` says why (`launcher.log`). Only the main process loads Cinder (`CINDER_TARGET`); helpers stay unmodded. Phoenix points the `discord://` handler back at itself on start; Cinder restores it while it runs. Data and `vpcore.log` go to `$CINDER_DATA_DIR` (default `~/.local/share/cinder`); `CINDER_DIAG=1` logs how often the gateway hooks fire and what they cost.
