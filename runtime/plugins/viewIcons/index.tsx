@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ViewIcons (Devs.Ven, TheKodeToad, Nuckyz, nyx).
  * The View Avatar / Server Avatar / Avatar Decoration, server View Icon / Banner and group DM
  * View Icon menu items, opening the image as Vencord's openImage does (format and size settings,

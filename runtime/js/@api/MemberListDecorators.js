@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/MemberListDecorators.tsx. On Phoenix a decorator is shown after the name in a
 // server member list row: strings, numbers, the text inside returned elements and <svg> icons (no
 // tooltips; the text takes the name's colour). A plugin can also define

@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's FakeProfileThemes (Devs.Alyxia, Remty).
  * Profile theme colours hidden in a bio as invisible "3y3" text (Unicode tag characters), shown
  * as the profile's theme: same encoding, decoding and "Nitro colors first" setting as Vencord.
