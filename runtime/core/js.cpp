@@ -133,13 +133,48 @@ void log_exception(const char* where) {
     JS_FreeValue(g_ctx, e);
 }
 
-void run_jobs() {
+// Promises rejected with no handler (an async start(), menu action or timer that threw, ...).
+// QuickJS reports one the moment it rejects, also when a handler is attached right after (a
+// .catch() on the promise a call returned), so they wait here until the jobs have run and only
+// those still unhandled are logged. JS thread only.
+std::vector<std::pair<JSValue, JSValue>> g_rejected;   // promise, reason (held)
+
+// A queued rejection that is handled after all (or reported by its caller): not logged.
+void forget_rejection(JSValueConst promise) {
+    for (size_t i = 0; i < g_rejected.size(); i++) {
+        if (JS_VALUE_GET_PTR(g_rejected[i].first) != JS_VALUE_GET_PTR(promise)) continue;
+        JS_FreeValue(g_ctx, g_rejected[i].first);
+        JS_FreeValue(g_ctx, g_rejected[i].second);
+        g_rejected.erase(g_rejected.begin() + i);
+        return;
+    }
+}
+
+void on_rejection(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool handled, void*) {
+    if (handled) return forget_rejection(promise);
+    if (g_rejected.size() < 64) g_rejected.push_back({JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)});
+}
+
+void report_rejections() {
+    std::vector<std::pair<JSValue, JSValue>> list;
+    list.swap(g_rejected);
+    for (auto& [promise, reason] : list) {
+        JS_Throw(g_ctx, reason);   // log_exception takes (and frees) the pending exception
+        log_exception("unhandled promise rejection");
+        JS_FreeValue(g_ctx, promise);
+    }
+}
+
+// report: whether rejections still unhandled are logged after (not inside a JS call that runs the
+// jobs itself, __native.runJobs, whose caller may still attach a handler).
+void run_jobs(bool report = true) {
     JSContext* c;
     for (int i = 0; i < 10000; i++) {
         int r = JS_ExecutePendingJob(g_rt, &c);
         if (r == 0) break;
         if (r < 0) log_exception("promise job");
     }
+    if (report && !g_rejected.empty()) report_rejections();
 }
 
 // Enter/leave QuickJS from the current thread with a time budget.
@@ -210,7 +245,7 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
-JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(); return JS_UNDEFINED; }
+JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(false); return JS_UNDEFINED; }
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
 // Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
 // here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
@@ -229,7 +264,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         work.swap(jsq().jobs);
     }
     for (auto& fn : work) fn();
-    run_jobs();
+    run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)plat::now_ms()); }
@@ -754,7 +789,9 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
 bool eval_entry(const std::string& name, const std::string& src) {
     JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
     if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
-    run_jobs();
+    run_jobs(false);
+    forget_rejection(v);   // a module that failed to load is logged below, under its name
+    report_rejections();
     bool ok = true;
     if (JS_PromiseState(g_ctx, v) == JS_PROMISE_REJECTED) {
         JSValue r = JS_PromiseResult(g_ctx, v);
@@ -1004,6 +1041,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JS_SetMaxStackSize(g_rt, 256 * 1024);
     JS_SetMemoryLimit(g_rt, 256u * 1024 * 1024);
     JS_SetInterruptHandler(g_rt, (JSInterruptHandler*)interrupt_handler, nullptr);
+    JS_SetHostPromiseRejectionTracker(g_rt, on_rejection, nullptr);
     JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);
     g_ctx = JS_NewContext(g_rt);
     if (!g_ctx) return false;
