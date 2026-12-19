@@ -246,7 +246,12 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
         // --profile: the shared indexes built first, each timed, so the finder times are the
         // finders' own. Not otherwise: built by the first finder needing each, beside the other
         // chains, the scan is ~15% faster (1.08 vs 1.27 s at 4 threads).
-        let mut time = |n: &str, f: &dyn Fn()| { let t = std::time::Instant::now(); f(); times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64())); };
+        // Guarded like the finders: a failure here is reported by the first finder that needs the index.
+        let mut time = |n: &str, f: &dyn Fn()| {
+            let t = std::time::Instant::now();
+            let _ = guarded(n, || { f(); Ok(()) });
+            times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64()));
+        };
         time("funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
         time("rip-relative lea/mov", &|| { img.rip_index(); });
         time("GOT calls", &|| { img.got_calls(); });
