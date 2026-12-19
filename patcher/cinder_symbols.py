@@ -286,6 +286,7 @@ GROUPS = [
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_trusted", "w", ""),              # alwaysTrust
+        ("masked_link_trusted_ret", "w", ""),          # a return address, not a function
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
     ]),
     ("Detections (patcher only): must stay a constant false", [
