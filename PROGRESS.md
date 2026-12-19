@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 27 · 🚧 0 · ⌛ 17 · ❌ 26 · 🏠 5 · 🚫 30 · ➖ 5
+✅ 77 · 🧩 9 · ⚠️ 28 · 🚧 0 · ⌛ 17 · ❌ 25 · 🏠 5 · 🚫 30 · ➖ 5
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -47,7 +47,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BetterGifPicker | ❌ |  | Makes the gif picker open the favourite category by default | Triage: needs a GIF picker hook |
 | BetterRoleContext | ⚠️ | ⭐ | Adds options to copy role color / edit role / view role icon when right clicking roles in the user profile or in the member list | Copy Role Color, View Role Icon; no Edit Role; needs Developer Mode |
 | BetterRoleDot | ❌ |  | Copy role colour on RoleDot (accessibility setting) click. Also allows using both RoleDot and coloured names simultaneously | Triage: needs a render hook for the role dot |
-| BetterSearch | ❌ |  | Allows you to use channel message search options that aren't normally available | Triage: needs a search autocomplete hook |
+| BetterSearch | ⚠️ |  | Allows you to use channel message search options that aren't normally available | `runtime/plugins/betterSearch`: Vencord's filters (`includeNsfw:true`, `repliedToUserId:<id>`, `slop:<n>`, ...) typed as text in the search box are taken out of the search request and sent as Discord's parameters (`@api/Http` "url" handlers, Windows only). No autocomplete entries for them (Phoenix's search box can't be patched). Checked in node (`test/betterSearch_test.mjs`), not live |
 | BetterSessions | ✅ | ⭐ | Enhances the sessions (devices) menu. Allows you to view exact timestamps, give each session a custom name, and receive notifications about new sessions. | New-session notifications; no renaming or exact timestamps |
 | BetterSettings | ❌ |  | Enhances your settings-menu-opening experience | Triage: settings UI changes, needs render hooks |
 | BetterSubstitutions | 🚫 | ⭐ | Replaces words or patterns in your messages as you send them | Not in Vencord, Equicord or BetterDiscord; skipped |
