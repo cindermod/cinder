@@ -22,15 +22,35 @@ pub fn sweep<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + S
 
 /// `sweep`, with at least `min` items per thread (fewer items, fewer threads).
 pub fn sweep_by<T: Send>(n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(n / min.max(1) + 1);
-    if k == 1 { return f(0..n); }
-    let step = n.div_ceil(k);
+    let ps = pieces(n, min, SWEEP_THREADS.load(Ordering::Relaxed));
+    if ps.len() == 1 { return f(0..n); }
     let parts: Vec<Vec<T>> = std::thread::scope(|sc| {
-        let hs: Vec<_> = (0..k).map(|j| { let f = &f; sc.spawn(move || f(j * step..((j + 1) * step).min(n))) }).collect();
+        let hs: Vec<_> = ps.into_iter().map(|r| { let f = &f; sc.spawn(move || f(r)) }).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
     });
     let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
     for p in parts { out.extend(p); }
+    out
+}
+
+/// How 0..n is split over `threads`: contiguous ranges in order, together exactly 0..n, at most
+/// `threads` (and 64) of them, each at least `min` long when there are two or more. Every split
+/// of work over threads (sweep_by, par_map, the parallel sorts) takes its ranges from here.
+/// (Ranges of a fixed `ceil(n / k)` step went past n for the last ones when k(k-1) > n:
+/// n = 305 over 19 threads gave 306..305.)
+pub fn pieces(n: usize, min: usize, threads: usize) -> Vec<std::ops::Range<usize>> {
+    let k = threads.clamp(1, 64).min((n / min.max(1)).max(1));
+    (0..k).map(|j| j * n / k..(j + 1) * n / k).collect()
+}
+
+/// `v` cut at the ends of `ps` (pieces of 0..v.len()), one slice per piece.
+fn split_at_pieces<'v, T>(mut v: &'v mut [T], ps: &[std::ops::Range<usize>]) -> Vec<&'v mut [T]> {
+    let mut out = Vec::with_capacity(ps.len());
+    for r in ps {
+        let (a, b) = std::mem::take(&mut v).split_at_mut(r.len());
+        out.push(a);
+        v = b;
+    }
     out
 }
 
@@ -305,13 +325,12 @@ fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
 /// A stable sort of `v` by `key` on the sweep threads: chunks sorted at once, then merged pairwise
 /// with ties taken from the earlier chunk, so the order is exactly `v.sort_by_key(key)`'s.
 pub fn par_sort_by_key<T: Send + Copy, K: Ord>(v: &mut Vec<T>, key: impl Fn(&T) -> K + Sync) {
-    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(v.len() / (1 << 16) + 1);
-    if k == 1 { v.sort_by_key(|x| key(x)); return; }
-    let step = v.len().div_ceil(k);
+    let ps = pieces(v.len(), 1 << 16, SWEEP_THREADS.load(Ordering::Relaxed));
+    if ps.len() == 1 { v.sort_by_key(|x| key(x)); return; }
     std::thread::scope(|sc| {
-        for c in v.chunks_mut(step) { let key = &key; sc.spawn(move || c.sort_by_key(|x| key(x))); }
+        for c in split_at_pieces(v, &ps) { let key = &key; sc.spawn(move || c.sort_by_key(|x| key(x))); }
     });
-    let mut runs: Vec<Vec<T>> = v.chunks(step).map(<[T]>::to_vec).collect();
+    let mut runs: Vec<Vec<T>> = ps.iter().map(|r| v[r.clone()].to_vec()).collect();
     let merge = |a: Vec<T>, b: Vec<T>| -> Vec<T> {
         let mut out = Vec::with_capacity(a.len() + b.len());
         let (mut i, mut j) = (0, 0);
@@ -368,16 +387,48 @@ pub fn sort_by_target(mut v: Vec<(i64, u32)>, text: Span, split: usize) -> (Vec<
 
 /// Sorts `v`, whose items are all different (so any sort gives the one order), on the sweep threads.
 pub fn par_sort_unique<T: Send + Copy + Ord>(v: &mut Vec<T>) {
-    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(v.len() / (1 << 16) + 1);
-    if k == 1 { v.sort_unstable(); return; }
-    let step = v.len().div_ceil(k);
-    std::thread::scope(|sc| { for c in v.chunks_mut(step) { sc.spawn(move || c.sort_unstable()); } });
-    par_sort_by_key(v, |x| *x);   // the chunks are sorted: only the merges are left
+    let ps = pieces(v.len(), 1 << 16, SWEEP_THREADS.load(Ordering::Relaxed));
+    if ps.len() == 1 { v.sort_unstable(); return; }
+    std::thread::scope(|sc| { for c in split_at_pieces(v, &ps) { sc.spawn(move || c.sort_unstable()); } });
+    par_sort_by_key(v, |x| *x);   // the same pieces are sorted: only the merges are left
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every split par_map can make (min 16, up to 64 threads, up to 5000 items), mapped piece by
+    /// piece, must give the sequential map. Lists each thread count that fails and its first n.
+    #[test]
+    fn every_split_maps_like_one_thread() {
+        let f = |x: &u32| x.wrapping_mul(2654435761) ^ 0x5bd1;
+        let items: Vec<u32> = (0..5000).collect();
+        let want: Vec<u32> = items.iter().map(f).collect();
+        let mut bad = Vec::new();
+        for k in 1..=64 {
+            let (mut fails, mut first) = (0, None);
+            for n in 0..5000 {
+                let ps = pieces(n, 16, k);
+                let ok = ps.len() <= k && ps.iter().all(|r| r.start <= r.end) && ps.first().is_some_and(|r| r.start == 0)
+                    && ps.windows(2).all(|w| w[0].end == w[1].start) && ps.last().is_some_and(|r| r.end == n)
+                    && { let mut got = Vec::with_capacity(n); for r in &ps { got.extend(items[r.clone()].iter().map(f)); } got == want[..n] };
+                if !ok { fails += 1; first.get_or_insert(n); }
+            }
+            if fails > 0 { bad.push(format!("{k} threads: {fails} of 5000 counts fail, first n={}", first.unwrap())); }
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn pieces_hold_min_items() {
+        for (n, min) in [(0, 16), (15, 16), (305, 16), (4999, 16), (5 << 20, 1 << 20), ((1 << 20) - 1, 1 << 20)] {
+            for k in 1..=70 {
+                let ps = pieces(n, min, k);
+                assert!(ps.len() <= k.min(64), "n={n} k={k}: {} pieces", ps.len());
+                assert!(ps.len() == 1 || ps.iter().all(|r| r.len() >= min), "n={n} k={k}: {ps:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_split_sweep_joins_in_order() {
