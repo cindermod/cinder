@@ -385,11 +385,24 @@ def test_a_newer_release_is_not_held_off_by_a_failed_one():
     now = time.time()
     assert h.tick(w, now=now) == "exit"
     assert updater.apply_update(h.paths, "0.15.0", run=lambda cmd: 1, start=h.start, procs={}, discord_build="2.0.7") == 1
-    assert h.state()["retry_after"]["version"] == "0.15.0"
+    assert h.state()["retry_for"] == "0.15.0"
     assert h.tick(w, now=now + 60) is None                                     # 0.15.0 waits
-    h.request("check")
-    assert h.tick(Web("0.15.1"), now=now + 120) == "exit"                       # 0.15.1 does not
-    assert h.state()["latest"] == "0.15.1" and h.state()["retry_after"]["version"] == "0.15.1"
+    st = h.state()
+    st["checked_at"] = now - updater.CHECK_EVERY                               # the regular check is due
+    updater.save_state(h.paths, st)
+    assert h.tick(Web("0.15.1"), now=now + 120) == "exit"                       # no request: 0.15.1 goes in
+    assert h.state()["latest"] == "0.15.1" and h.state()["retry_for"] == "0.15.1"
+
+
+def test_an_older_watcher_reads_the_retry_window():
+    """main's tick before retry_for: `float(st.get("retry_after") or 0) > now`. A watcher of an older
+    release (or one put back by a rollback) must still read what this one writes."""
+    h, w = _staged_home()
+    now = time.time()
+    assert h.tick(w, now=now) == "exit"
+    updater.apply_update(h.paths, "0.15.0", run=lambda cmd: 1, start=h.start, procs={}, discord_build="2.0.7")
+    st = h.state()
+    assert isinstance(st["retry_after"], (int, float)) and float(st.get("retry_after") or 0) > now
 
 
 def test_a_release_given_up_leaves_no_retry_window():
@@ -397,12 +410,13 @@ def test_a_release_given_up_leaves_no_retry_window():
     assert updater.apply_update(h.paths, "0.15.0", run=lambda cmd: updater.EXIT_REPORTED, start=h.start, procs={},
                                 discord_build="2.0.7") == 1
     st = h.state()
-    assert st["last"]["result"] == "rolled-back" and "retry_after" not in st and "attempts" not in st
+    assert st["last"]["result"] == "rolled-back" and not {"retry_after", "retry_for", "attempts"} & set(st)
 
 
 def test_an_unscoped_retry_after_still_holds_off():
-    st = {"retry_after": 2000.0}
-    assert updater.held_off(st, "0.15.0", 1000) and not updater.held_off(st, "0.15.0", 3000)
+    st = {"retry_after": 2000.0}                                               # no retry_for: any release
+    assert updater.held_off(st, "0.15.0", 1000) and updater.held_off(st, "0.15.1", 1000)
+    assert not updater.held_off(st, "0.15.0", 3000)
     updater.hold_off(st, "0.15.0", 1000)
     assert updater.held_off(st, "0.15.0", 1000 + 60) and not updater.held_off(st, "0.15.1", 1000 + 60)
     assert not updater.held_off(st, "0.15.0", 1000 + updater.RETRY_EVERY + 1)
