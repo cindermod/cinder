@@ -235,7 +235,11 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   download leaves it paused.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
-     `"paused": "<build>"`, Linux/macOS `paused` in the Cinder data folder. Entry points stay with
+     `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
+     build; on Linux line 2 the binary's `stat -Lc '%s %Y %i'`). That file is the only record of a
+     pause: the launchers read it at every start, and install.sh reads it too. Scripts before it was
+     the only record also wrote a `paused=` line to `install.conf`. That line is ignored (without
+     the file the launcher never paused) and dropped at the next write. Entry points stay with
      Cinder; the launchers start stock Discord for the paused build. The next check after a release
      supports it clears the pause and patches.
   2. **Skip this Discord update for now**: a Phoenix the script installed stays where it is. For
@@ -243,7 +247,7 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
   3. **Update Discord and uninstall Cinder**.
 
-State: `install.conf` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
+State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
 
 On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on

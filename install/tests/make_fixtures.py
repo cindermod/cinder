@@ -240,18 +240,21 @@ def installed_homes(out):
     write(os.path.join(h, ".local", "bin", "cinder"), "#!/bin/sh\n", 0o755)
     write(os.path.join(h, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n", 0o755)
     # Linux: Cinder 0.8.1 paused for the user's own Phoenix, whose build this release supports: the
-    # update check installs the release, and the pause goes only with that install
-    h = os.path.join(out, "home-linux-paused").replace("\\", "/")
-    px = h + "/Applications/discord-phoenix"
-    for name, (data_, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
-        if name == "bin/discord-phoenix":
-            data_ = ELF_X64 + f"\0discord-desktop-phoenix@{PAUSED_BUILD}+gabcdef0\0".encode()
-        write(os.path.join(px, name), data_, mode)
-    data = os.path.join(h, ".local", "share", "cinder")
-    write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
-        ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", px + "/bin/discord-phoenix"),
-        ("paused", PAUSED_BUILD), ("discord_build", PAUSED_BUILD))))
-    write(os.path.join(data, "paused"), f"{PAUSED_BUILD}\n1 2 3\n")
+    # update check installs the release, and the pause goes only with that install. The pause is the
+    # data folder's `paused` file; home-linux-paused also has the install.conf line older scripts
+    # wrote next to it, home-linux-paused-file only the file
+    for name_, legacy in (("home-linux-paused", True), ("home-linux-paused-file", False)):
+        h = os.path.join(out, name_).replace("\\", "/")
+        px = h + "/Applications/discord-phoenix"
+        for name, (data_, mode) in phoenix_files("linux-x86_64", "2.0.101321").items():
+            if name == "bin/discord-phoenix":
+                data_ = ELF_X64 + f"\0discord-desktop-phoenix@{PAUSED_BUILD}+gabcdef0\0".encode()
+            write(os.path.join(px, name), data_, mode)
+        data = os.path.join(h, ".local", "share", "cinder")
+        write(os.path.join(data, "install.conf"), "".join(f"{k}={v}\n" for k, v in (
+            ("version", "0.8.1+old"), ("mode", "replace"), ("phoenix", px + "/bin/discord-phoenix"))
+            + ((("paused", PAUSED_BUILD),) if legacy else ()) + (("discord_build", PAUSED_BUILD),)))
+        write(os.path.join(data, "paused"), f"{PAUSED_BUILD}\n1 2 3\n")
     # Linux: this release installed by the script, then a checkout installed over it (install-linux.sh;
     # linux.json names the checkout): install.conf is still there, but it is not what is installed
     h = os.path.join(out, "home-linux-checkout").replace("\\", "/")

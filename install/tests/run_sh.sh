@@ -126,7 +126,37 @@ lacks linux-runtime-exe "download Discord's new desktop app"
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
 before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
-before linux-paused-check "would save" "install.conf: paused "
+# The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
+# carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
+lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose
+has linux-paused-file "paused for     Discord 2.0.20261218000000"
+has linux-paused-file "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
+before linux-paused-file "would save" "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
+for pf_run in linux-paused-check linux-paused-file; do
+   if grep "would set in" "$out/$pf_run.sh.txt" | grep -q " paused "; then
+      printf 'FAIL  %-26s writes paused into install.conf\n' "$pf_run"; fail=$((fail + 1))
+   else printf 'ok    %-26s no paused in install.conf\n' "$pf_run"; fi
+done
+# For real (the script's functions, sourced): pausing writes the file only, lifting the pause removes
+# it, and the next install.conf write drops the line older scripts kept there. A line with no file
+# (a checkout install removed the file) is not a pause, as the launcher never saw one.
+if [ "$(uname -s)" = Linux ]; then
+   pu="$out/unit-paused"; rm -rf "$pu"; mkdir -p "$pu/work"
+   sed '$d' "$script" >"$out/install-lib.sh"
+   printf 'version=0.8.1\npaused=2.0.1\n' >"$pu/install.conf"
+   pu_got=$(sh -c '
+      . "$1"
+      os=linux dry_run= verbose= work=$2/work log=$2/work/log state_dir=$2 conf=$2/install.conf phx=
+      read_paused; printf "legacy only: [%s]\n" "$paused_build"
+      pause_for 2.0.7; read_paused; printf "paused: [%s] conf: [%s]\n" "$paused_build" "$(grep -c "^paused=" "$conf")"
+      unpause; read_paused; printf "unpaused: [%s] file: [%s]\n" "$paused_build" "$(ls "$2" | grep -c "^paused$")"
+   ' sh "$out/install-lib.sh" "$pu" 2>&1)
+   pu_want='legacy only: []
+paused: [2.0.7] conf: [0]
+unpaused: [] file: [0]'
+   if [ "$pu_got" = "$pu_want" ]; then printf 'ok    %-26s one place: the paused file\n' unit-paused
+   else printf 'FAIL  %-26s got: %s\n' unit-paused "$pu_got"; fail=$((fail + 1)); fi
+fi
 
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
