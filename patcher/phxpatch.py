@@ -3829,10 +3829,12 @@ def sym_rtc_panel_text(img):
     """CallTimer: the voice panel's status line (voice/rtc_panel_text.rs). The one function with a
     panic Location in rtc_panel_text.rs that calls rtc_status_label (out String, u8 status,
     locale) and is called by the voice panel (voice/panel.rs; the overlay has its own copy):
-    0x82506fe on 2.0.101321, 0x8f0a58d on 2.0.101652 (frame 0x78 -> 0x98)."""
+    0x82506fe on 2.0.101321, 0x8f0a58d on 2.0.101652 (frame 0x78 -> 0x98), 0xa2da2d9 on
+    2.0.101989, where the panel moved to its own crate (discord-desktop-voice-view/src/voice_panel.rs)."""
     label = {_symbol_any(img, "rtc_status_label")}
     path = _DESKTOP + "discord-desktop-app-api/src\\voice\\rtc_panel_text.rs"
-    panel = _location_funcs_any(img, _DESKTOP + "discord-desktop-voice/src\\voice\\panel.rs")
+    panel = _location_funcs_any(img, _DESKTOP + "discord-desktop-voice/src\\voice\\panel.rs") | \
+        _location_funcs_any(img, _DESKTOP + "discord-desktop-voice-view/src\\voice_panel.rs")
 
     def from_panel(f):
         for site in _call_sites(img, f):
@@ -3894,18 +3896,36 @@ def _char_count_host_callers(img, path=None):
 
 
 def sym_char_counter_render(img):
-    """CharacterCounter: counter_render(props), the composer counter's number. The one function
-    referencing "SlateCharacterCount" that a "char-count-host" builder calls: 0x670234f on
-    2.0.101321, 0x6bb2d3b on 2.0.101652 (0x70f -> 0xa42 bytes)."""
-    hosts = {b for b, _ in funcs_referencing(img, "char-count-host")}
+    """CharacterCounter: counter_render(props, ...), the composer counter's number. The function
+    referencing "SlateCharacterCount" that the "char-count-host" builders reach: each one's
+    nearest such callee (a direct call on 2.0.101321 and 2.0.101652; on 2.0.101989 through the
+    "char-count" builder and a small wrapper, two or three calls down), and they must all agree.
+    0x670234f on 2.0.101321, 0x6bb2d3b on 2.0.101652 (0x70f -> 0xa42 bytes), 0x11f3ca32 on
+    2.0.101989 (which has six copies of the render, one per composer kind; the others are the
+    forum, topic and sibling editors)."""
+    renders = {b for b, _ in funcs_referencing(img, "SlateCharacterCount")}
     hits = set()
-    for b, _ in funcs_referencing(img, "SlateCharacterCount"):
-        for site in _call_sites(img, b):
-            try:
-                if img.func_of(site)[0] in hosts:
-                    hits.add(b)
-            except PatchError:
-                pass
+    for host, _ in funcs_referencing(img, "char-count-host"):
+        level, seen, found = {host}, {host}, set()
+        for _depth in range(4):
+            if len(level) > 256:   # a wide fan-out is not the builder's chain: give up on this host
+                break
+            nxt = set()
+            for f in level:
+                try:
+                    b, e = img.func_of(f)
+                except PatchError:
+                    continue
+                for c in _calls_in(img, b, e):
+                    if c in renders:
+                        found.add(c)
+                    elif c not in seen:
+                        seen.add(c)
+                        nxt.add(c)
+            if found or not nxt:
+                break
+            level = nxt
+        hits |= found
     if len(hits) != 1:
         raise PatchError(f"char_counter_render: expected 1 counter render under char-count-host, found {[hex(h) for h in sorted(hits)]}")
     return hits.pop()
@@ -3979,6 +3999,83 @@ def _dm_order(img):
         raise PatchError(f"dm_sort_key: expected 1 key builder in the dm_order.rs helper, found {[hex(k) for k in sorted(keys)]}")
     cache.update(rebuild=rebuild, key=keys.pop())
     return cache
+
+
+def sym_dm_order_update(img):
+    """PinDMs: dm_order_update(out, order, state, change), when its pattern no longer fits
+    (2.0.101989: frame 0x198 -> 0x1b8). The update calls the dm_order.rs helper that sorts the
+    channels (state-core's dm_order.rs names only that one function, and only the update calls it)
+    and reports a change as the runtime does: `mov byte ptr [r], 0xff; mov byte ptr [r + K], 8`
+    (fields.py dm_update_changed). 0xaac8790 on 2.0.101321, 0xb98b4e0 on 2.0.101652, 0xbe12da0 on
+    2.0.101989."""
+    import re
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/state-core/src\\dm_order.rs"
+    funcs = set()
+    for h in _location_funcs_any(img, path):
+        for site in _call_sites(img, h):
+            try:
+                funcs.add(img.func_of(site))
+            except PatchError:
+                pass
+    hits = []
+    for b, e in sorted(funcs):
+        ins = list(img.disasm(b, e))
+        for x, y in zip(ins, ins[1:]):
+            m = re.fullmatch(r"byte ptr \[(r\w+)\], 0xff", x.op_str) if x.mnemonic == "mov" else None
+            if m and y.mnemonic == "mov" and re.fullmatch(rf"byte ptr \[{m.group(1)} \+ 0x[0-9a-f]+\], 8", y.op_str):
+                hits.append(b)
+                break
+    if len(hits) != 1:
+        raise PatchError(f"dm_order_update: expected 1 caller of the dm_order.rs helper reporting a change, "
+                         f"found {[hex(h) for h in hits]} of {[hex(b) for b, _ in sorted(funcs)]}")
+    return hits[0]
+
+
+def sym_profile_roles_section(img):
+    """AlwaysExpandRoles: the profile card's roles section, when its pattern no longer fits
+    (2.0.101989: frame 0x6f8 -> 0x4c8). The card calls the role-count helper and right after it
+    the section, which keys its rows "pb-roles-last-{}-{}"; the expanded byte is still the
+    helper's 6th argument and the toggle the section's 10th. 0x12033fd on 2.0.101321, 0x13e9601
+    on 2.0.101652, 0x116921c on 2.0.101989."""
+    count = _symbol_any(img, "profile_roles_count")
+    sections = {b for b, _ in funcs_referencing(img, "pb-roles-last-")}
+    hits = set()
+    for site in _call_sites(img, count):
+        for x in img.disasm(site + 5, site + 0x200):
+            if x.mnemonic == "call" and x.op_str.startswith("0x") and int(x.op_str, 16) in sections:
+                hits.add(int(x.op_str, 16))
+                break
+            if x.mnemonic in ("ret", "jmp") and not x.op_str.startswith("0x"):
+                break
+    if len(hits) != 1:
+        raise PatchError(f"profile_roles_section: expected 1 roles section after the count helper, found {[hex(h) for h in sorted(hits)]}")
+    return hits.pop()
+
+
+def _spotify_poll(img):
+    """SpotifyCrack: (the auto-pause task's poll, its state byte). The one function naming
+    "spotify: auto pause" and PUT /me/player/pause whose head dispatches on the future's state:
+    `movzx eax, byte ptr [rcx + S]` then a jump table. 0xf8c0c20 (+0x330) on 2.0.101321,
+    0x1125bc30 (+0x330) on 2.0.101652, 0x11d3e4e0 (+0x3f0) on 2.0.101989."""
+    import re
+    cache = img.__dict__.setdefault("_spotify_poll_cache", [])
+    if cache:
+        return cache[0]
+    pause = {b for b, _ in funcs_referencing(img, "/me/player/pause")}
+    hits = []
+    for b, e in funcs_referencing(img, "spotify: auto pause"):
+        if b not in pause:
+            continue
+        head = list(img.disasm(b, min(e, b + 0x60)))
+        for i, x in enumerate(head[:16]):
+            m = re.fullmatch(r"eax, byte ptr \[rcx \+ (0x[0-9a-f]+)\]", x.op_str) if x.mnemonic == "movzx" else None
+            if m and any(y.mnemonic == "jmp" and y.op_str == "rax" for y in head[i + 1:i + 6]):
+                hits.append((b, int(m.group(1), 16)))
+                break
+    if len(hits) != 1:
+        raise PatchError(f"spotify_auto_pause_poll: expected 1 auto-pause poll, found {[(hex(b), hex(o)) for b, o in hits]}")
+    cache.append(hits[0])
+    return hits[0]
 
 
 def sym_composer_plus_clicked(img):
@@ -4341,6 +4438,7 @@ DERIVED_FIELDS.update({
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
+    "spotify_poll_state": lambda img: _spotify_poll(img)[1],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
 })
@@ -4404,6 +4502,9 @@ NATIVE_FALLBACKS = {
     "rtc_panel_text": sym_rtc_panel_text,
     "hover_bar_render": sym_hover_bar_render,
     "char_counter_render": sym_char_counter_render,
+    "dm_order_update": sym_dm_order_update,
+    "profile_roles_section": sym_profile_roles_section,
+    "spotify_auto_pause_poll": lambda img: _spotify_poll(img)[0],
     "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
     "dm_sort_key": lambda img: _dm_order(img)["key"],
     "composer_plus_clicked": sym_composer_plus_clicked,
