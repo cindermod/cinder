@@ -17,7 +17,12 @@ pub static SWEEP_THREADS: AtomicUsize = AtomicUsize::new(1);
 /// Runs `f` over 0..n split into one contiguous range per thread and joins the results in range
 /// order, so the output is exactly what `f(0..n)` gives on one thread.
 pub fn sweep<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
-    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(n / (1 << 20) + 1);
+    sweep_by(n, 1 << 20, f)
+}
+
+/// `sweep`, with at least `min` items per thread (fewer items, fewer threads).
+pub fn sweep_by<T: Send>(n: usize, min: usize, f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync) -> Vec<T> {
+    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(n / min.max(1) + 1);
     if k == 1 { return f(0..n); }
     let step = n.div_ceil(k);
     let parts: Vec<Vec<T>> = std::thread::scope(|sc| {
@@ -230,19 +235,21 @@ impl Elf {
         self.rip.get_or_init(|| {
             let b = self.text_bytes();
             let t0 = self.text.0 as i64;
-            let mut v: Vec<(i64, u32)> = sweep(b.len().saturating_sub(7), |r| {
+            let v: Vec<(i64, u32)> = sweep(b.len().saturating_sub(7), |r| {
                 let mut v = Vec::new();
-                for i in r {
-                    let (rex, op, modrm) = (b[i], b[i + 1], b[i + 2]);
-                    if rex & 0xF8 == 0x48 && (op == 0x8D || op == 0x8B) && modrm & 0xC7 == 0x05 {
+                // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
+                for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
+                    let i = r.start + j;
+                    let (rex, modrm) = (b[i], b[i + 2]);
+                    if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
                         let site = t0 + i as i64;
                         v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
                     }
                 }
                 v
             });
-            v.sort_by_key(|p| p.0);
-            v.into_iter().unzip()
+            let n = v.len();
+            sort_by_target(v, self.text, n)
         })
     }
 
@@ -261,8 +268,16 @@ impl Elf {
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
             let hits: Vec<(u32, u32, u8)> = sweep(b.len().saturating_sub(6), |r| {
                 let mut v = Vec::new();
-                for i in r {
-                    if b[i] != 0xFF || (b[i + 1] != 0x15 && b[i + 1] != 0x25) { continue; }
+                // `ff 15` and `ff 25` found by memmem (vectorised), merged back into site order
+                let w = &b[r.start..r.end + 1];
+                let mut calls = memchr::memmem::find_iter(w, b"\xff\x15").peekable();
+                let mut jumps = memchr::memmem::find_iter(w, b"\xff\x25").peekable();
+                while let Some(j) = match (calls.peek(), jumps.peek()) {
+                    (Some(&c), Some(&g)) => if c < g { calls.next() } else { jumps.next() },
+                    (Some(_), None) => calls.next(),
+                    (None, _) => jumps.next(),
+                } {
+                    let i = r.start + j;
                     let site = t0 + i as i64;
                     let slot = site + 6 + i32le(b, i + 2) as i64;
                     if slot < g0 || slot + 8 > g0 + gn { continue; }
@@ -287,6 +302,79 @@ fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
     loads.iter().find(|l| va >= l.vaddr && va + len <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
 }
 
+/// A stable sort of `v` by `key` on the sweep threads: chunks sorted at once, then merged pairwise
+/// with ties taken from the earlier chunk, so the order is exactly `v.sort_by_key(key)`'s.
+pub fn par_sort_by_key<T: Send + Copy, K: Ord>(v: &mut Vec<T>, key: impl Fn(&T) -> K + Sync) {
+    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(v.len() / (1 << 16) + 1);
+    if k == 1 { v.sort_by_key(|x| key(x)); return; }
+    let step = v.len().div_ceil(k);
+    std::thread::scope(|sc| {
+        for c in v.chunks_mut(step) { let key = &key; sc.spawn(move || c.sort_by_key(|x| key(x))); }
+    });
+    let mut runs: Vec<Vec<T>> = v.chunks(step).map(<[T]>::to_vec).collect();
+    let merge = |a: Vec<T>, b: Vec<T>| -> Vec<T> {
+        let mut out = Vec::with_capacity(a.len() + b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            if key(&b[j]) < key(&a[i]) { out.push(b[j]); j += 1; } else { out.push(a[i]); i += 1; }
+        }
+        out.extend_from_slice(&a[i..]);
+        out.extend_from_slice(&b[j..]);
+        out
+    };
+    while runs.len() > 1 {
+        let mut it = runs.into_iter();
+        let mut pairs = Vec::new();
+        while let Some(a) = it.next() { pairs.push((a, it.next())); }
+        runs = std::thread::scope(|sc| {
+            let hs: Vec<_> = pairs.into_iter().map(|(a, b)| { let merge = &merge; sc.spawn(move || match b {
+                Some(b) => merge(a, b),
+                None => a,
+            }) }).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+        });
+    }
+    *v = runs.pop().unwrap_or_default();
+}
+
+/// (target, site) pairs sorted by target, exactly as a stable sort would: `v` holds runs of sites
+/// in rising order (one run, or two: the calls `split` starts are the GOT calls appended to the
+/// rel32 ones). Each pair packs into a u64 ordered as (target, run, site), all unique, so an
+/// unstable sort gives the stable order, several times faster. A `v` that does not fit (sites not
+/// rising, a target or site too far from .text) takes the stable sort.
+pub fn sort_by_target(mut v: Vec<(i64, u32)>, text: Span, split: usize) -> (Vec<i64>, Vec<u32>) {
+    let t0 = text.0 as i64;
+    let sbits = 64 - text.1.max(1).leading_zeros();          // bits for site - t0
+    let base = t0 - (1i64 << 31);                          // the lowest target a rel32 reaches
+    let tbits = 64 - sbits - 1;                            // bits left for target - base
+    let fits = sbits <= 30 && v.iter().enumerate().all(|(i, p)| {
+        let s = p.1 as i64 - t0;
+        let t = p.0 - base;
+        let rising = i == 0 || i == split || v[i - 1].1 < p.1;
+        rising && (0..text.1 as i64).contains(&s) && t >= 0 && (t as u64) >> tbits == 0
+    });
+    if !fits {
+        par_sort_by_key(&mut v, |p| p.0);
+        return v.into_iter().unzip();
+    }
+    let mut k: Vec<u64> = v.iter().enumerate()
+        .map(|(i, p)| ((p.0 - base) as u64) << (sbits + 1) | ((i >= split) as u64) << sbits | (p.1 as i64 - t0) as u64)
+        .collect();
+    drop(v);
+    par_sort_unique(&mut k);
+    let mask = (1u64 << sbits) - 1;
+    k.iter().map(|&x| (((x >> (sbits + 1)) as i64) + base, ((x & mask) as i64 + t0) as u32)).unzip()
+}
+
+/// Sorts `v`, whose items are all different (so any sort gives the one order), on the sweep threads.
+pub fn par_sort_unique<T: Send + Copy + Ord>(v: &mut Vec<T>) {
+    let k = SWEEP_THREADS.load(Ordering::Relaxed).clamp(1, 64).min(v.len() / (1 << 16) + 1);
+    if k == 1 { v.sort_unstable(); return; }
+    let step = v.len().div_ceil(k);
+    std::thread::scope(|sc| { for c in v.chunks_mut(step) { sc.spawn(move || c.sort_unstable()); } });
+    par_sort_by_key(v, |x| *x);   // the chunks are sorted: only the merges are left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +388,49 @@ mod tests {
         for k in [2, 3, 4, 8] {
             SWEEP_THREADS.store(k, Ordering::Relaxed);
             assert_eq!(sweep(n, f), one, "{k} threads");
+        }
+        SWEEP_THREADS.store(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_parallel_sort_is_stable_like_sort_by_key() {
+        // many equal keys, so stability shows: (key, original position)
+        let v: Vec<(u32, u32)> = (0..1_000_003u32).map(|i| (i.wrapping_mul(2654435761) % 1000, i)).collect();
+        let mut want = v.clone();
+        want.sort_by_key(|p| p.0);
+        for k in [2, 3, 4, 7] {
+            SWEEP_THREADS.store(k, Ordering::Relaxed);
+            let mut got = v.clone();
+            par_sort_by_key(&mut got, |p| p.0);
+            assert!(got == want, "{k} threads");
+        }
+        SWEEP_THREADS.store(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn sort_by_target_gives_the_stable_order() {
+        let text: Span = (0x40_0000, 0x0fe0_0000);
+        let t0 = text.0 as i64;
+        // rel32-like calls (sites rising, few targets so ties abound), then GOT-like ones
+        let mut v: Vec<(i64, u32)> = (0..400_000i64)
+            .map(|i| (t0 + (i * 7919 % 5000) * 64 - 0x1000, (t0 + i * 37) as u32)).collect();
+        let split = v.len();
+        v.extend((0..50_000i64).map(|i| (t0 + (i * 104_729 % 5000) * 64, (t0 + 5 + i * 300) as u32)));
+        let mut cases = vec![(v.clone(), split), (v[..split].to_vec(), split)];
+        let mut far = v.clone();
+        far[10].0 = 0x7fff_ffff_ffff;            // out of rel32 reach: the stable fallback
+        cases.push((far, split));
+        let mut unsorted = v.clone();
+        unsorted.swap(3, 4);                     // sites not rising: the stable fallback
+        cases.push((unsorted, split));
+        for (c, split) in cases {
+            let mut want = c.clone();
+            want.sort_by_key(|p| p.0);
+            let want: (Vec<i64>, Vec<u32>) = want.into_iter().unzip();
+            for k in [1, 4] {
+                SWEEP_THREADS.store(k, Ordering::Relaxed);
+                assert!(sort_by_target(c.clone(), text, split) == want, "{k} threads");
+            }
         }
         SWEEP_THREADS.store(1, Ordering::Relaxed);
     }
