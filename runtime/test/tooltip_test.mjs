@@ -91,10 +91,12 @@ check("drawn well after the last input: shown with its first redraw, else checke
     [/g_state = g_target\.seen > g_dirty_at \+ kSettleMs \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
 check("warm only after a bubble the mouse rested for", [/if \(shown && g_rested\) g_warm_until/.test(cpp), /start_show\(true\)/.test(cpp), /start_show\(false\)/.test(cpp)], [true, true, true]);
 // M3: what a full redraw did not draw expires.
-check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /return r\.seen < at; \}/.test(cpp), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) g_state = State::IDLE;/.test(cpp)], [true, true, true]);
+check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /return r\.seen < at; \}/.test(cpp), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) \{[^}]*g_state = State::IDLE;\s*\}/.test(cpp)], [true, true, true]);
 // M4: menus.
+check("a hover that shows nothing logs where it stopped (the first steps)",
+    [/kLogSteps = 16/.test(cpp), (cpp.match(/TIP_STEP\(/g) ?? []).length >= 7], [true, true]);
 check("no bubble while a context menu is open",
-    [/g_menu_open\.load\(std::memory_order_relaxed\)\) \{ g_state = State::IDLE; return false; \}/.test(cpp),
+    [/if \(g_menu_open\.load\(std::memory_order_relaxed\)\) \{\s*TIP_STEP\([^;]*\);\s*g_state = State::IDLE;\s*return false;\s*\}/.test(cpp),
      /if \(menu\) tooltip_note_menu\(\);/.test(fs.readFileSync(path.join(R, "ui/nav_menus.cpp"), "utf8"))],
     [true, true]);
 // L2: the account panel's wrap is SEH-guarded, with no lock or JSON built inside it.

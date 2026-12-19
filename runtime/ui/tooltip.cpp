@@ -113,6 +113,12 @@ bool g_inited = false;
 // For the log (a few lines, once): the first regions, host renders and moves, and a host that
 // stopped being built (Home scrolled out of a server list that only builds what is visible).
 int g_log_regions = 0, g_log_hosts = 0, g_log_moves = 0;
+// What a hover went through (the target, its show or check, the bubble's renders, why it went):
+// the first kLogSteps steps of the session, so a hover that shows nothing says where it stopped.
+int g_log_steps = 0, g_log_bubbles = 0;
+bool g_log_other_window = false;
+constexpr int kLogSteps = 16, kLogBubbles = 3;
+#define TIP_STEP(...) do { if (g_log_steps < kLogSteps) { g_log_steps++; vp_log("tooltips: " __VA_ARGS__); } } while (0)
 std::atomic<uint64_t> g_skipped{0};   // server list items built that are not Home
 ULONGLONG g_host_at = 0, g_no_host_logged_at = 0;
 constexpr int kLogFirst = 2;
@@ -207,9 +213,16 @@ bool drop_target() {
 bool start_show(bool rested) {
     stop_dwell();
     g_rested = rested;
-    if (g_menu_open.load(std::memory_order_relaxed)) { g_state = State::IDLE; return false; }
+    if (g_menu_open.load(std::memory_order_relaxed)) {
+        TIP_STEP("not shown: a context menu is open");
+        g_state = State::IDLE;
+        return false;
+    }
     g_state = g_target.seen > g_dirty_at + kSettleMs ? State::SHOWN : State::CHECK;
     g_asked_at = GetTickCount64();
+    TIP_STEP("%s (drawn %llu ms ago, the last click, key or release %llu ms ago)",
+             g_state == State::SHOWN ? "show: the next redraw puts the bubble in" : "check: a redraw first, to see the icon is still drawn",
+             (unsigned long long)(g_asked_at - g_target.seen), (unsigned long long)(g_asked_at - g_dirty_at));
     ensure_watch();
     return true;
 }
@@ -240,10 +253,19 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
             g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
             g_expire_at = 0;
         }
-        if (g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs) g_state = State::IDLE;   // not drawn: gone
-        if (g_target_set && g_state == State::SHOWN &&
-            (!window_ok() || g_menu_open.load(std::memory_order_relaxed) || (t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at)))
-            hide = drop_target();
+        if (g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs) {   // not drawn: gone
+            TIP_STEP("not shown: the redraw did not draw the icon again (%zu region(s) left)", g_regions.size());
+            g_state = State::IDLE;
+        }
+        if (g_target_set && g_state == State::SHOWN) {
+            bool win = window_ok(), menu = g_menu_open.load(std::memory_order_relaxed);
+            bool gone = t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at;
+            if (!win || menu || gone) {
+                TIP_STEP("hidden: %s", !win ? "Phoenix's window is not in front or the mouse left it"
+                                       : menu ? "a context menu opened" : "the redraw that showed it did not draw its icon");
+                hide = drop_target();
+            }
+        }
         bool busy = g_expire_at || (g_target_set && (g_state == State::CHECK || g_state == State::SHOWN));
         if (!busy) {
             KillTimer(nullptr, id);
@@ -335,12 +357,21 @@ Redraw target_changed(const float* pos, const float* hb, int hovered, const void
     g_host_known = true;
     const Region* hit = nullptr;
     for (size_t i = g_regions.size(); i-- > 0;) if (g_regions[i].window == window && inside(g_regions[i].b, pos, 0)) { hit = &g_regions[i]; break; }
+    if (!hit && !g_log_other_window)
+        for (const Region& g : g_regions)
+            if (inside(g.b, pos, 0)) {
+                g_log_other_window = true;
+                vp_log("tooltips: the mouse is over a region drawn in another window (%p, this move's %p); not shown", g.window, window);
+                break;
+            }
     bool changed = hit ? !g_target_set || !same(*hit, g_target) : g_target_set;
     if (!changed) return Redraw::NONE;
     bool was_shown = g_target_set && drop_target();
     if (!hit) return was_shown ? Redraw::LATER : Redraw::NONE;
     g_target = *hit;
     g_target_set = true;
+    TIP_STEP("target: the icon at %.1f,%.1f %.1fx%.1f (mouse %.1f,%.1f)%s", hit->b[0], hit->b[1], hit->b[2], hit->b[3], pos[0], pos[1],
+             was_shown || GetTickCount64() < g_warm_until ? ", right after another bubble" : ", waiting for the mouse to rest");
     if (was_shown || GetTickCount64() < g_warm_until) {
         // Straight from one bubble to the next (or soon after one): shown with the redraw that
         // hides the other.
@@ -447,6 +478,7 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
                 if (g_menu_open.load(std::memory_order_relaxed)) {
                     g_state = State::IDLE;
                 } else {
+                    TIP_STEP("check: the redraw drew the icon again, the next one puts the bubble in");
                     g_state = State::SHOWN;
                     g_asked_at = r.seen;
                     show = true;
@@ -479,6 +511,9 @@ bool tooltip_host(void* sret) {
     if (w > 0) g_host_at = GetTickCount64();
     if (g_log_hosts < kLogFirst && w != 0)
         vp_log("tooltips: host %d: the Home button %s%s", ++g_log_hosts, w > 0 ? "wrapped" : "not wrapped", has ? ", with the bubble" : "");
+    else if (has && g_log_bubbles < kLogBubbles)   // the first bubbles, whenever they come
+        vp_log("tooltips: bubble %d: the Home button %s, with the bubble at %.1f,%.1f from the host (host at %.1f,%.1f)", ++g_log_bubbles,
+               w > 0 ? "wrapped" : "not wrapped", g_target.b[0] + g_target.b[2] / 2 - g_host[0], g_target.b[1] - g_host[1], g_host[0], g_host[1]);
     if (w == -2) turn_off("wrapping the server list's Home button faulted");
     else if (w == -1) turn_off("the host's marker can't be styled on this build");
     else if (g_no_listener.load(std::memory_order_relaxed)) turn_off("no mouse-move listeners on this build");
