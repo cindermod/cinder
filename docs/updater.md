@@ -138,7 +138,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
   "rollback_tries": 1,
   "rollback_after": 1797645660,
   "confirm": true,
-  "last": {"version": "0.15.0", "discord": "2.0.7", "result": "ok|retry|rolled-back", "why": "...", "at": "..."}
+  "last": {"version": "0.15.0", "discord": "2.0.7", "result": "ok|retry|rolled-back|not-installed", "why": "...", "at": "..."}
 }
 ```
 
@@ -175,8 +175,10 @@ happens next depends on why it failed:
   `last.result` is `retry`, the release stays staged and is tried again after 30 minutes. After 3
   tries it is given up like the case above.
 - The applier copy dying at once (antivirus, a broken download): the watcher keeps running (it
-  exits only if the copy is still alive after 10 s) and tries again after 30 minutes; after 3 tries
-  the release is given up, and if the user had chosen Restart, Discord is started again.
+  exits only if the copy is still alive after 10 s) and tries again after 30 minutes, also after a
+  Restart (Discord is started again at once, the update goes in at a later close). After 3 tries
+  the release is given up for that Discord build with `last.result` `not-installed` (it never got
+  in, so the page does not say it could not patch Discord).
 
 **Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
 `notify` (default until releases are signed: check every 6 hours and tell, install on request;
@@ -220,7 +222,13 @@ The order is fixed, and each step can fail without leaving the user without Disc
 7. **Interrupted**: the applier holds `update.lock` and records `applying` (with whether the swap
    happened) before it swaps. A watcher that finds `applying` or `rollback-pending` with nobody
    holding the lock (the applier was killed, the power went) starts the staged copy with
-   `--roll-back`, which puts the previous release back and keeps the update staged.
+   `--roll-back`, which puts the previous release back and keeps the update staged. When `app`
+   already holds the release the install started from (`applying.from`: killed after the
+   rollback, before it was recorded), it is recorded as rolled back without another try; a swap
+   not yet recorded as such (`app.prev` there, `app` not the old release) is rolled back. While
+   either state is recorded, nothing is checked, staged or installed, and requests are dropped. If
+   the stage was deleted meanwhile, the state stays `rollback-pending` with an error saying to run
+   the installer (the watcher runs from `app` and cannot put `app.prev` back itself).
 
 `app.prev` and the previous build are deleted only after the new release has started Discord
 successfully once.
@@ -292,7 +300,9 @@ stock while it has to.
   it never installs Cinder. When a release supports the new Discord build: if the installed Cinder
   supports it too, `paused` / the pin are cleared; if only the new release does, Cinder stays
   paused for that build (unless a pin keeps an older build) and `update-request.json` asks the
-  launcher's updater to install the release, which lifts the pause once it is in. It records the
+  launcher's updater to install the release, which lifts the pause once it is in (with updates
+  `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
+  hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
   patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
   `update.json`, `update.json.lock`, `update-request.json` and `update.lock`, and closes an applier
