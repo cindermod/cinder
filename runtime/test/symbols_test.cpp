@@ -20,6 +20,14 @@
 void vp_log(const char* fmt, ...) { (void)fmt; }
 static uint8_t* g_image_end = nullptr;   // nullptr: end unknown, not checked
 uint8_t* cinder_exe_hi() { return g_image_end; }
+// Linux: the image's readable segments, here [0, 0x40) and [0x80, end) of g_image with an unmapped
+// gap between them, as a real image has (platform/linux/win32.cpp). End unknown: all readable.
+static uint8_t g_image[0x100];
+bool cinder_exe_readable(const void* p, size_t n) {
+    if (!g_image_end) return true;
+    const uint8_t *a = (const uint8_t*)p, *b = a + n;
+    return (a >= g_image && b <= g_image + 0x40) || (a >= g_image + 0x80 && b <= g_image_end);
+}
 // health.cpp's writer: no data folder, so nothing is written.
 plat::fs::path plat::data_dir() { return {}; }
 bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*) { return false; }
@@ -63,8 +71,7 @@ static bool old_field(const std::string& json, const char* name, int64_t& out) {
     return true;
 }
 
-// A fake image: lookups only add the rva to it; the head check reads the bytes there.
-static uint8_t g_image[0x100];
+// A fake image (g_image, above): lookups only add the rva to it; the head check reads the bytes there.
 
 static void differential(const char* path) {
     std::ifstream f(path);
@@ -185,6 +192,16 @@ int main(int argc, char** argv) {
     CHECK(cinder_symbol_unchecked("last") == g_image + 0xfe);
     CHECK(cinder_symbol_unchecked("past") == nullptr);
     CHECK(cinder_symbol_head("past") == "55");
+    // An rva in the gap between two segments (inside the image's range, but not mapped) is refused
+    // too, and so is a head that runs off the end of a segment into the gap.
+    memcpy(g_image + 0x50, "\x55\x48", 2);
+    memcpy(g_image + 0x3f, "\x55\x48", 2);
+    cinder_symbols_load(R"({"symbols": {"last": {"rva": 254, "head": "5548"}, "gap": {"rva": 80, "head": "5548"},
+        "runs_off": {"rva": 63, "head": "5548"}}})", g_image);
+    CHECK(cinder_symbol("last") == g_image + 0xfe);
+    CHECK(cinder_symbol("gap") == nullptr);
+    CHECK(cinder_symbol_unchecked("gap") == nullptr);
+    CHECK(cinder_symbol("runs_off") == nullptr);
     g_image_end = nullptr;
 #endif
 

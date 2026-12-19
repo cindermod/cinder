@@ -3,6 +3,7 @@
 // with MinHook, macOS with platform/mac/minhook_arm64.cpp (same API).
 #include "core/symbols.h"
 #include <MinHook.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -73,6 +74,7 @@ uint8_t* cinder_exe_end() {
 static uint8_t* builtin_symbol(const char*) { return nullptr; }
 #elif defined(__linux__)
 uint8_t* cinder_exe_hi();   // platform/linux/win32.cpp: end of Phoenix's mapped image
+bool cinder_exe_readable(const void* p, size_t n);   // platform/linux/win32.cpp: inside one PT_LOAD segment
 uint8_t* cinder_exe_end() { return g_exe ? cinder_exe_hi() : nullptr; }
 // Linux Phoenix allocates with glibc's malloc/aligned_alloc (no custom global allocator), so
 // __rust_dealloc(ptr, size, align) is free(ptr): Cinder provides it on every build, no finder.
@@ -87,10 +89,15 @@ static uint8_t* builtin_symbol(const char*) { return nullptr; }
 
 // Whether the symbol's head lies inside Phoenix's image. A map from another build (a stale cache, a
 // hand-copied file) can name an rva past its end, and the head check must not read unmapped memory:
-// on Linux it runs from the constructor, before main and before any fault guard is installed.
-// Unknown end (macOS): not checked.
+// on Linux it runs from the constructor, before main and before any fault guard is installed. On
+// Linux the image is several mappings with unmapped gaps between them, so the head must lie inside
+// one of its segments. Unknown end (macOS): not checked.
 static bool in_image(const Symbol& s) {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(__linux__)
+    size_t n = s.head.size() / 2;
+    if (s.rva > UINTPTR_MAX - (uintptr_t)g_exe - n) return false;
+    return cinder_exe_readable(g_exe + s.rva, n);
+#elif defined(_WIN32)
     const uint8_t* end = cinder_exe_end();
     if (!end) return true;
     uintptr_t size = (uintptr_t)(end - g_exe);
