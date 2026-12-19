@@ -58,7 +58,8 @@ From nothing to a plugin running in Discord, with a test:
    `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
    Change the generated test to check what your plugin does (see "Testing" below).
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
-   TypeScript/JSX errors); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
+   syntax errors and imports that don't resolve; esbuild strips types without checking them, so a
+   type error only shows when the code runs); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
    Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
@@ -107,6 +108,16 @@ the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and 
 `runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
 are what Vencord's plugin gives for the same input.
 
+`runtime/test/harness.mjs` has the shared parts, so a test is only its fakes and its checks:
+`bootCinder` (the fake native side plus `js/cinder.js`), `bundle` (bundles and imports a plugin as
+the build does, its `async`/`await` lowered with `tools/plugin_syntax.mjs`), `check` / `ok` and
+`done` (the pass/fail lines and the exit code) and `fakeNative`; the test `new-plugin.mjs` writes
+uses them. Its fake native side throws when something calls a
+`__native` function `core/js.cpp` doesn't have, and an error logged (a plugin's start, stop or
+handler threw) fails the test unless the test expects it (`allowErrors`).
+`runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
+listeners, interceptors, intervals or keybinds behind, or logs an error.
+
 Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
 exit code is 1 if any test fails.
@@ -152,10 +163,10 @@ Imports use Vencord's paths. What exists:
 |---|---|
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting) |
-| `@api/ContextMenu` | `addContextMenuPatch`, `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
-| `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`) |
+| `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`; a file that cannot be read is renamed to `datastore.json.bad-<time>` and logged before anything is saved) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks a Windows notification or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for Windows notifications |
 | `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. The message is shown as plain text |
 | `@api/MessageAccessories` | `addMessageAccessory(id, props => element, position?)` / `removeMessageAccessory`, or `renderMessageAccessory(props)` in `definePlugin`: elements under a message, lined up with its text (props: `{ message, channel }`). Drawn for the open channel's newest 80 messages |
@@ -163,8 +174,9 @@ Imports use Vencord's paths. What exists:
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
-| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "query", "METHOD /route", fn)` (Cinder only, see below) |
-| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet |
+| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
+| `@api/LoadingQuotes` | `setLoadingQuotes(id, quotes, { discord })` / `removeLoadingQuotes(id)` / `loadingQuotesSupported()` / `loadingQuotesPlatformSupported()` (Cinder only, Windows only: the last says whether this platform can show them at all): the quotes Phoenix's connecting screen shows in its "Did you know" tip. Every source's quotes go in one pool (plus Discord's own tips when a source passes `discord: true`); a pick stays the same for the whole screen. Use your plugin's name as `id`: the pool is saved in settings.json and shown at the next start before plugins run, then only for sources whose plugin is on. Plain text, up to 1000 quotes of 1000 bytes. `setLoadingQuotes` returns false on a build without the hook |
+| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet. `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@api/Badges` | `addProfileBadge(badge)`, `removeProfileBadge(badge)`, `BadgePosition` (profile badges: `description`, `iconSrc`, `link`, `position`, `shouldShow({ userId, guildId })`, `getBadges(...)`; `name`, `rarity` (`BadgeRarity`) and `largeIconSrc` are used in "Your badges", the list that opens when you click a badge on your own profile). `iconSrc` must be on `cdn.discordapp.com` or be a Discord badge icon hash; `component` and `onClick` are not supported. `guildId` is the open server (Phoenix fetches profiles without one). Badges show when Phoenix next fetches the profile |
@@ -204,6 +216,61 @@ Messages are sent through Discord's API, so a file a plugin sends is uploaded th
 own client does it (an attachment slot from `POST /channels/:id/attachments`, then the file is
 `PUT` to the storage URL Discord returns). `RestAPI` cannot GET a single message for user
 accounts (403, that route is for bots): use `fetchMessage`, which asks for the history around it.
+
+### Timers belong to their plugin
+
+A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. When the plugin is
+turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
+`stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
+itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `vpcore.log`
+names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
+Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
+a safety net.
+
+Code counts as the plugin's when Cinder runs it for the plugin:
+- `start()` and `stop()`;
+- the `flux`, `gateway`, `gatewaySend` and `http*` handlers;
+- context menu patches and their items' actions;
+- `onMessageClick`, `onKeyDown`, commands, settings `onChange`, and the render hooks
+  (`renderMessageDecoration`, `userColor`, ...);
+- the callbacks a plugin hands to Cinder's APIs: `FluxDispatcher.subscribe`,
+  `addGatewayInterceptor`, `addHttpInterceptor`, the message listeners, a store's
+  `addChangeListener`, chat bar buttons, accessories, decorations, slot renderers and the
+  `onClick`/`onChange` handlers of their elements, `useEffect`, notices, notifications and modals.
+
+A timer's callback runs as the timer's plugin. So do `.then`, `.catch` and `.finally` callbacks
+added while the plugin's code runs, and the code after an `await`. For `await`,
+`tools/build_plugins.mjs` compiles the plugins' `async` functions to generators driven by `.then`
+(the esbuild `supported` options in `tools/plugin_syntax.mjs`).
+`sleep()` from `@utils/misc` is the caller's timer: a plugin turned off while it sleeps does not wake
+up again.
+
+A plugin that is off sets no timers. Its code may still run after `stop()`: an `async start()`
+that is still waiting, a `fetch` answer that arrives later, or a listener it forgot to remove. A
+`setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
+there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
+that `stop()` set runs, but it cannot set another.
+
+Settings code (`onChange`, `hidden()`, `disabled()`, a `COMPONENT` setting) also runs while the
+plugin is off. It counts as the plugin's only while the plugin is on; otherwise its timers belong to
+no plugin, and a debounced save on the settings page still happens.
+
+Timers made in these places belong to no plugin and are not cleared, so clear them in `stop()`:
+- code that runs at import time, outside `start()`, and callbacks registered there;
+- code after a native `await`, which `.then` never sees. This applies to user plugins loaded as plain
+  JS from the `userplugins` folder, which are not run through `build_plugins.mjs`. It also applies
+  inside Cinder's own `js/` modules, which keep native `async`. The test harness's `bundle()`
+  compiles plugin code the way `build_plugins.mjs` does (files under `runtime/plugins/` and a test's
+  own `{ ts }` plugins, with `tools/plugin_syntax.mjs`) and leaves the `js/` modules native, so a
+  node test sees the same owners as Discord; `runtime/test/plugintimers_test.mjs` checks them.
+
+Cinder's own modules (`js/cinder/*`, `js/@api/*`, `js/@utils/*`) are kept out of this. Their timers
+come from `cinder/timers` and belong to no plugin. A store's debounce or a DataStore save that a
+plugin's call happened to start is therefore not cleared when that plugin stops. Code under
+`runtime/js/` imports `setTimeout` and the others from `cinder/timers`, and keeps each plugin
+callback it stores with `__cinder.claim(fn)`, calling it with `__cinder.callOwned(fn, ...)`. Plugins
+use the global timers.
 
 ### Elements in Phoenix's UI
 
@@ -256,7 +323,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
   (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
   `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
-- `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup).
+- `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup). After `stop()`
+  the plugin's timers are cleared (see "Timers belong to their plugin").
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
   (`MESSAGE_CREATE` gets `{ channelId, guildId, message, optimistic }`, `MESSAGE_DELETE` gets
   `{ id, channelId, guildId }`, others get the payload with camelCase keys). Handlers observe;
@@ -311,8 +379,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   user, in that server when `guildId` is given (as the user menu's "Profile" item does).
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
-  sends it). Return a changed object to change what Phoenix sees, `null` to drop the event, or
-  nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
+  sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
+  event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
@@ -326,14 +394,23 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
-- `httpQuery: { "GET /channels/:id/messages"(query, req) { return { limit: "100" }; } }` (Cinder
-  only): change values of a GET's query before it is sent. `query` is its query as an object of
-  strings, `req` is `{ method, path, route }`. Return the values to change; only keys the request
-  already has are written, and each value must be 1-64 printable ASCII characters without `&` or
-  `=` (others are dropped). When `limit` is raised, Cinder cuts a JSON array response back to the
-  limit Phoenix asked for (its first items), even if your `httpResponse` handler doesn't run in
-  time, so Phoenix never gets more than it asked for. The log shows
-  `http: <route> query limit=100 (1 value changed)` the first times a value is written.
+- `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` (Cinder only,
+  Windows only, GET requests only): a request's URL before it is sent, `"/path?k=v"` relative to
+  the API root, with the query Phoenix built. Return a new `"/path?query"` to send instead, or
+  nothing to leave it. The new query replaces Phoenix's own parameters. The method and host stay:
+  only an API path (one leading `/`, no `..`) and URL characters are accepted (build the query with
+  `URLSearchParams`); a refused URL is reported and that handler is skipped. Handlers run one after
+  another, each getting the URL the one before left. `req` is `{ method, path, route }`.
+  Two more refusals happen natively, after all handlers ran, and drop their whole result (path
+  too), with a line in the log: a GET sent without a query cannot gain one (Phoenix's options
+  may not have it send a query at all), and where Phoenix's query could not be read (the URL
+  shown has none) a result with a query is not sent.
+  `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
+  URL as `path`. Phoenix waits for the handler, so no I/O in it.
+  A raised `limit` (NoBlockedMessages asks for older messages at twice the size) is undone on the
+  way back: Cinder cuts a JSON array response to the limit Phoenix asked for (its first items),
+  even when your `httpResponse` handler times out or its plugin stops mid-request, so Phoenix never
+  gets more than it asked for (logged as `http: <route> page cut back to limit=N`).
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local

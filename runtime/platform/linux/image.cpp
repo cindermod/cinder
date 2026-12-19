@@ -24,9 +24,11 @@
 #define STB_IMAGE_IMPLEMENTATION
 // GCC warns that stbi_load_from_memory may return a local address: stbi__gif_load_next returns the
 // context itself as its "end of animation" marker, which stbi__gif_load turns into null. A false
-// positive, silenced for this include only.
+// positive, silenced for this include only. STB_IMAGE_STATIC leaves the loaders this file doesn't
+// call unused (-Wunused-function).
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wreturn-local-addr"
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "third_party/stb/stb_image.h"
 #pragma GCC diagnostic pop
 

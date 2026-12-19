@@ -15,10 +15,10 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
 
-  cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder)
+  cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
-  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py) + VERSION
+  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py, requirements-scan.txt) + VERSION
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
@@ -28,10 +28,12 @@ an os-arch without files is listed as missing and the installers say "not availa
 Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
 listed with its size and SHA-256; the installers refuse anything that does not match.
 """
-import argparse, datetime, glob, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "patcher"))
+from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -46,14 +48,6 @@ ROLES = {
 SCRIPTS = ("install.sh", "install.ps1")
 DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def cinder_version():
@@ -133,13 +127,19 @@ def collect(dist):
 
     pyi = os.path.join(REPO, "installer", "out", "pyi", "dist", "Cinder")
     if os.path.isfile(os.path.join(pyi, "Cinder.exe")):
+        # the version installer/build.py stamped in the same run that froze Cinder.exe, else this checkout's
+        stamp = os.path.join(REPO, "installer", "out", "version.txt")
+        full = open(stamp, encoding="utf-8").read().strip() if os.path.isfile(stamp) else cinder_version()[1]
         with zipfile.ZipFile(os.path.join(dist, "cinder-windows-x86_64.zip"), "w", zipfile.ZIP_DEFLATED) as z:
             for root, _, files in os.walk(pyi):
                 for f in sorted(files):
                     if f.lower() == "vpcore.dll":
                         continue   # shipped on its own
-                    full = os.path.join(root, f)
-                    z.write(full, os.path.relpath(full, pyi).replace("\\", "/"))
+                    full_path = os.path.join(root, f)
+                    z.write(full_path, os.path.relpath(full_path, pyi).replace("\\", "/"))
+            # the build it is (X.Y.Z+hash, -dirty when built from uncommitted changes), checked by
+            # tools/release.py like the Linux bundle's VERSION
+            z.writestr("VERSION", full + "\n")
         note("cinder-windows-x86_64.zip")
     for src, name in ((os.path.join(REPO, "runtime", "out", "vpcore.dll"), "vpcore-windows-x86_64.dll"),
                       (os.path.join(REPO, "installer", "out", "CinderInstaller.exe"), "CinderInstaller-windows-x86_64.exe"),
@@ -160,8 +160,9 @@ def collect(dist):
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
-            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
-                t.add(py, "patcher/" + os.path.basename(py))
+            # linux.py reads its scanner packages from requirements-scan.txt
+            for f in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))) + [os.path.join(REPO, "patcher", "requirements-scan.txt")]:
+                t.add(f, "patcher/" + os.path.basename(f))
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
@@ -173,8 +174,11 @@ def collect(dist):
     return done
 
 
-def make(dist, out, compat_path, version=None, build=None, now=None):
+def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None):
     """Writes the release into out. Returns the manifest dict."""
+    if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
+        # launchers read it with parse_version: anything else would be ignored, silently
+        raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
     if version is None:
         version, build = cinder_version()
     build = build or version
@@ -206,6 +210,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None):
         "missing": [k for k in OS_ARCHES if k not in have],
         "discord": compat,
     }
+    if min_updater:   # older launchers only tell about this release (launcher/updater.py)
+        manifest["min_updater"] = min_updater
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
@@ -255,13 +261,14 @@ def main(argv=None):
     ap.add_argument("--compat", default=os.path.join(HERE, "compat.json"), help="default: install/compat.json")
     ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
+    ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
     a = ap.parse_args(argv)
     if a.collect:
         collect(a.collect)
         return 0
     if not (a.dist and a.out):
         ap.error("--dist and --out are needed (or --collect DIST)")
-    m = make(a.dist, a.out, a.compat, a.version, a.build)
+    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")

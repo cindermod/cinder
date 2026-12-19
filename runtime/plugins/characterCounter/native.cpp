@@ -16,6 +16,8 @@
 // writes only kind 2 when there is no counter. There the props hook fills the counter after it,
 // counting the units the same way. The props' offsets come from fields.py (char_counter_*: where
 // counter_render reads them, the upsell byte where counter_props writes it; the same on both builds).
+// 2.0.101989: counter_props 0x11f5ea03 is unchanged; counter_render 0x11f3ca32 is one of six copies
+// (the composer's) and takes (props, ..., cx), still with the number as its first SmolStr::new.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -29,8 +31,7 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 
 namespace {
 
@@ -71,15 +72,16 @@ u64 __fastcall state_hook(ARGS8) {
 // continuation byte 0, any other byte 1.
 bool utf16_units(const uint8_t* p, u64 n, u64* out) {
     if (!p || n > (64u << 20)) return false;
-    u64 units = 0;
+    // The count lives inside the guard (core/seh.h): it is not valid after a fault.
     SEH_TRY {
+        u64 units = 0;
         for (u64 i = 0; i < n; i++) {
             uint8_t b = p[i];
             units += b < 0x80 ? 1 : b < 0xc0 ? 0 : b < 0xf0 ? 1 : 2;
         }
+        *out = units;
+        return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    *out = units;
-    return true;
 }
 
 u64 __fastcall props_hook(ARGS8) {
