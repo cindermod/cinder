@@ -24,6 +24,12 @@ if (only) {
     }
 } else rmSync(outRoot, { recursive: true, force: true });
 
+// Cinder's API modules are the js/@* entries (folders, and @webpack.js); only they and cinder/*
+// stay imports. Any other import, a scoped npm package included, is bundled, or fails the build
+// when it isn't installed, instead of becoming an import nothing provides at runtime.
+const external = ["cinder/*"];
+for (const e of readdirSync(join(root, "js"))) if (e.startsWith("@")) external.push(e.replace(/\.js$/, ""), `${e.replace(/\.js$/, "")}/*`);
+
 let n = 0, failed = 0;
 for (const name of only ?? readdirSync(join(root, "plugins"))) {
     const entry = ["index.tsx", "index.ts", "index.jsx", "index.js"].map(f => join(root, "plugins", name, f)).find(existsSync);
@@ -36,7 +42,7 @@ for (const name of only ?? readdirSync(join(root, "plugins"))) {
             format: "esm",
             target: "es2023",
             platform: "neutral",
-            external: ["@*", "cinder/*"],
+            external,
             nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
             mainFields: ["module", "main"],
             jsx: "transform",

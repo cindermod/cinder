@@ -58,7 +58,8 @@ From nothing to a plugin running in Discord, with a test:
    `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
    Change the generated test to check what your plugin does (see "Testing" below).
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
-   TypeScript/JSX errors); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
+   syntax errors and imports that don't resolve; esbuild strips types without checking them, so a
+   type error only shows when the code runs); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
    Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
