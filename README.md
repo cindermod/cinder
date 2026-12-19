@@ -2,7 +2,7 @@
 
 Client mod runtime for Discord's native desktop client (Phoenix, the Rust/GPUI rewrite).
 
-Private, work in progress. Where every plugin and part stands: [PROGRESS.md](PROGRESS.md).
+Cinder is free software under the GNU GPL v3 or later (GPL-3.0-or-later, see [LICENSE](LICENSE)). It is based on [Vencord](https://github.com/Vendicated/Vencord) and ports many of its plugins; third-party code and its licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Where every plugin and part stands: [PROGRESS.md](PROGRESS.md).
 
 ## Layout
 - `launcher/` – `cinder.py` day-to-day launcher: picks the current Phoenix install, rebuilds the patched copy when it is missing, failed or stale, starts it. `Cinder.cmd` runs it without a console.
@@ -82,4 +82,4 @@ cinder --uninstall    remove Cinder, keep settings, themes and user plugins (--p
 ```
 It execs Phoenix straight away while Phoenix and the runtime are unchanged; after either changes it rescans the binary first (2 to 3 minutes once per Discord build, with a notification; cached by hash in `~/.local/share/cinder/symbols-cache.json`). If the scan fails, Discord starts without Cinder and `cinder --status` says why (`launcher.log`). Only the main process loads Cinder (`CINDER_TARGET`); helpers stay unmodded. Phoenix points the `discord://` handler back at itself on start; Cinder restores it while it runs. Data and `vpcore.log` go to `$CINDER_DATA_DIR` (default `~/.local/share/cinder`); `CINDER_DIAG=1` logs how often the gateway hooks fire and what they cost.
 
-Working: the runtime, JS plugins, the gateway (incoming events and rewrites, via `from_utf8`'s GOT slot), the Cinder settings pages inside Discord's settings (Cinder, Plugins, Themes, plugin settings modals) and themes. Not yet on Linux (`vpcore.log` lists each as off): REST, instant event delivery, outgoing rewrites, message decorations and other rendering hooks, context-menu items, composer and chat-bar hooks, toasts. Win32 calls go through `runtime/platform/linux/` (a small `windows.h` shim, a MinHook-compatible hooker and desktop helpers: `notify-send`, `xdg-open`, `zenity`/`kdialog`, `wl-copy`/`xclip`).
+Working: the runtime, JS plugins, the gateway (incoming events and rewrites, via `from_utf8`'s GOT slot), REST and outgoing gateway hooks (RestAPI, HTTP hooks, gateway-send rewrites), the open channel read from the chat pane, plugin chat-bar buttons, the Cinder settings pages inside Discord's settings (Cinder, Plugins, Themes, plugin settings modals) and themes. Not yet on Linux (`vpcore.log` lists each as off, and `cinder --status` lists them): instant event delivery, message decorations and other rendering hooks, context-menu items, composer hooks (slash commands), toasts. Win32 calls go through `runtime/platform/linux/` (a small `windows.h` shim, a MinHook-compatible hooker and desktop helpers: `notify-send`, `xdg-open`, `zenity`/`kdialog`, `wl-copy`/`xclip`).

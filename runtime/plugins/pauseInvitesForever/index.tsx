@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's PauseInvitesForever (Devs.Dolfies, Devs.amia).
  *
  * Phoenix has no Security Actions modal for Cinder to add the "Pause Indefinitely." link to, so it

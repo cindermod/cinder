@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's AnonymiseFileNames (Devs.fawn).
  * Vencord renames the upload objects; Cinder renames the files in the requests that upload them:
  * the upload-slot request (POST /channels/:id/attachments) and the message that sends them.

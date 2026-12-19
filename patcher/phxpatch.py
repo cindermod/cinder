@@ -20,6 +20,11 @@ class PatchError(Exception):
     pass
 
 
+class Refused(PatchError):
+    """The function is there but changed in a way the runtime cannot use yet: no fallback (anchor
+    rules would find the same function) may stand in for it."""
+
+
 class _Sec:
     """The parts of pefile's section object the finders use, for an ELF section."""
     def __init__(self, name, vaddr, size):
@@ -290,7 +295,7 @@ class Image:
     def write(self, rva, raw):
         off = self.rva_to_off(rva)
         self.data[off:off + len(raw)] = raw
-        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache"):   # scans see the patched bytes
+        for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache", "_lx_text_align_cache"):   # scans see the patched bytes
             self.__dict__.pop(k, None)
 
 
@@ -538,14 +543,25 @@ def sym_gateway_poll(img):
     return funcs.pop()
 
 
-def sym_gateway_ws_next(img):
-    """fn(out, stream, cx): the gateway websocket's Stream::poll_next, called from gateway_poll.
-    The one call in gateway_poll whose result tag is compared with -2 (Poll::Pending) and then
-    dispatched through a jump table on tag - 0x17 (the Message variants)."""
+def _gateway_ws(img):
+    """gateway_ws_next and the tag of its Ready(Message) result.
+
+    gateway_ws_next(out, stream, cx) is the gateway websocket's Stream::poll_next, called from
+    gateway_poll: the one call there whose result tag is compared with -2 (Poll::Pending) and then
+    dispatched through a jump table on tag - N (`mov rax, <tag>; sub rax, N; mov ecx, K`: K stream
+    item kinds, anything else is the default case). N is 0x17 with 7 kinds on 2.0.101321 and
+    2.0.101652, 0x18 with 8 on 2.0.101989 (the stream item enum grew). The Message kind is the case
+    whose code goes on to gateway_decode_text (tag 26 on 2.0.101321 and 2.0.101652, 27 on
+    2.0.101989); the runtime makes that result when it injects (field ws_message_tag)."""
+    import re
+    cache = img.__dict__.setdefault("_gateway_ws", {})
+    if cache:
+        return cache
     poll = sym_gateway_poll(img)
+    decode_text = sym_gateway_decode_text(img)
     b, e = img.func_of(poll)
     ins = list(img.disasm(b, e))
-    out = set()
+    out = {}
     for k, i in enumerate(ins):
         if i.mnemonic != "call" or not i.op_str.startswith("0x"):
             continue
@@ -553,15 +569,81 @@ def sym_gateway_ws_next(img):
         reg = next((x.op_str.split(",")[0] for x in tail if x.mnemonic == "cmp" and x.op_str.endswith(", -2")), None)
         if reg is None or " " in reg:
             continue
-        # Message dispatch: mov rax, <tag reg>; sub rax, 0x17; mov ecx, 7 (Text..Frame, else Err)
-        body = [(x.mnemonic, x.op_str) for x in ins[k + 1:k + 60]]
-        for j in range(len(body) - 2):
-            if body[j] == ("mov", f"rax, {reg}") and body[j + 1] == ("sub", "rax, 0x17") and body[j + 2] == ("mov", "ecx, 7"):
-                out.add(int(i.op_str, 16))
-                break
+        body = ins[k + 1:k + 60]
+        for j in range(len(body) - 3):
+            if not (body[j].mnemonic == "mov" and body[j].op_str == f"rax, {reg}" and body[j + 1].mnemonic == "sub"
+                    and body[j + 2].mnemonic == "mov"):
+                continue
+            m1 = re.fullmatch(r"rax, (0x[0-9a-f]+)", body[j + 1].op_str)
+            m2 = re.fullmatch(r"ecx, (\d+)", body[j + 2].op_str)
+            if not m1 or not m2 or not 0x10 <= int(m1.group(1), 16) <= 0x40 or not 5 <= int(m2.group(1)) <= 12:
+                continue
+            base, kinds = int(m1.group(1), 16), int(m2.group(1))
+            lea = next((x for x in body[j + 3:j + 8] if x.mnemonic == "lea" and "rip" in x.op_str), None)
+            if lea is None:
+                continue
+            table = rip_target(lea)
+            off = img.rva_to_off(table)
+            msg = []
+            for case in range(kinds):
+                at = table + int.from_bytes(img.data[off + 4 * case:off + 4 * case + 4], "little", signed=True)
+                # the case's own code: up to its first direct jmp or ret (a case that only jumps
+                # elsewhere is a shared tail, not the Message case)
+                calls = set()
+                for x in img.disasm(at, min(e, at + 0x400)):
+                    if x.mnemonic == "ret" or (x.mnemonic == "jmp" and x.op_str.startswith("0x")):
+                        break
+                    if x.mnemonic == "call" and x.op_str.startswith("0x"):
+                        calls.add(int(x.op_str, 16))
+                if decode_text in calls:
+                    msg.append(case)
+            out[int(i.op_str, 16)] = (base, kinds, msg)
+            break
     if len(out) != 1:
         raise PatchError(f"gateway_ws_next: expected 1 websocket poll_next in gateway_poll, found {len(out)}")
-    return out.pop()
+    (fn, (base, kinds, msg)), = out.items()
+    if len(msg) != 1:
+        raise PatchError(f"gateway_ws_next: expected 1 Message case (code reaching gateway_decode_text) of the "
+                         f"{kinds} at tag - {base:#x}, found {msg}")
+    cache.update({"next": fn, "message_tag": base + msg[0]})
+    return cache
+
+
+def sym_gateway_ws_next(img):
+    """fn(out, stream, cx): the gateway websocket's Stream::poll_next, called from gateway_poll
+    (see _gateway_ws)."""
+    return _gateway_ws(img)["next"]
+
+
+def _rest_opts_size(img):
+    """sizeof(RequestOpts), the struct Cinder's own REST requests build (core/rest.cpp): routes copy
+    theirs into their future just before calling rest_request (`mov r8d, size; mov rcx, rbx; call
+    memcpy; mov [rsp+0x28], rbx` = arg 6). Read at every caller that does, and they must agree:
+    0x2a0 on 2.0.101321/2.0.101652, 0x2b8 on 2.0.101989 (a new field at +0x210)."""
+    sizes = set()
+    for site in _call_sites(img, sym_rest_request(img)):
+        ins = img.disasm(max(site - 0x60, 0), site + 5)
+        ins = [i for i in ins if i.address <= site]
+        if not ins or ins[-1].address != site:
+            continue
+        arg6 = next((i.op_str.split(", ")[1] for i in reversed(ins)
+                     if i.mnemonic == "mov" and i.op_str.startswith("qword ptr [rsp + 0x28], ")), None)
+        for k in range(len(ins) - 2):
+            a, b, c = ins[k], ins[k + 1], ins[k + 2]
+            if (arg6 and a.mnemonic == "mov" and a.op_str.startswith("r8d, 0x") and b.mnemonic == "mov"
+                    and b.op_str == f"rcx, {arg6}" and c.mnemonic == "call"
+                    and 0x100 <= int(a.op_str.split(", ")[1], 16) < 0x1000):   # not a 50001-byte buffer
+                sizes.add(int(a.op_str.split(", ")[1], 16))
+    if len(sizes) != 1:
+        raise PatchError(f"rest_opts_size: callers of rest_request copy RequestOpts of sizes {sorted(map(hex, sizes))}")
+    return sizes.pop()
+
+
+# Fields (vp-symbols.json "fields") worked out from code by a finder; fields.fields() adds them.
+# ws_message_tag: the gateway stream's Ready(Message) tag, which the runtime writes when it injects.
+# rest_opts_size: sizeof(RequestOpts); core/rest.cpp knows the 0x2a0 and 0x2b8 layouts.
+DERIVED_FIELDS = {"ws_message_tag": lambda img: _gateway_ws(img)["message_tag"],
+                  "rest_opts_size": _rest_opts_size}
 
 
 def sym_gateway_decode_text(img):
@@ -582,15 +664,39 @@ def sym_gateway_decode_text(img):
     return out[0]
 
 
+# Source folders Phoenix renamed between builds: (old, new). 2.0.101989 vendors gpui as
+# vendor/gpui (vendor/gpui-pre before; Linux builds already said vendor/gpui). A path is looked up
+# under every name, and references are compared under the old one (canon_src_path), so patterns
+# and anchor rules made on older builds keep matching.
+SRC_RENAMES = (("/vendor/gpui-pre/src", "/vendor/gpui/src"),)
+
+
+def src_path_variants(path):
+    """`path` and the same file under each renamed folder."""
+    out = [path]
+    for old, new in SRC_RENAMES:
+        for a, b in ((old, new), (new, old)):
+            if a in path and path.replace(a, b) not in out:
+                out.append(path.replace(a, b))
+    return out
+
+
+def canon_src_path(path):
+    """`path` with every renamed folder under its old name (how refs are compared)."""
+    for old, new in SRC_RENAMES:
+        path = path.replace(new, old)
+    return path
+
+
 def _location_funcs(img, path, line):
     """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
     out = set()
-    for srva in img.strings(path):
+    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
         want = np.uint64(img.base + srva)
         for sec_rva, q in _qwords(img):
             for i in np.nonzero(q == want)[0]:
                 slot = sec_rva + int(i) * 8
-                if int(q[i + 1]) != len(path) or i + 2 >= len(q):
+                if i + 2 >= len(q) or int(q[i + 1]) != len(path):
                     continue
                 if int(q[i + 2]) & 0xFFFFFFFF != line:
                     continue
@@ -609,33 +715,86 @@ GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdisco
 def sym_text_paint(img):
     """gpui TextLayout paint: walks the hard lines of a laid-out text block and paints each.
 
-    Anchors: the only function with panic Locations at elements/text.rs lines 857 and 878.
-    Shape check: iterates 0x38-byte line entries (imul 0x38) holding 0x5c-byte decoration
-    runs (imul 0x5c). Cinder recolors those runs on entry (deleted / edited message lines).
+    Anchors: the one function with panic Locations in elements/text.rs (lines 857, 878 and 889 on
+    2.0.101321 and 2.0.101652; 947, 968 and 979 on 2.0.101989, whose gpui moved them) that
+    iterates 0x38-byte line entries (imul 0x38) holding 0x5c-byte decoration runs (imul 0x5c).
+    Cinder recolors those runs on entry (deleted / edited message lines).
     """
-    a = _location_funcs(img, GPUI_TEXT_RS, 857)
-    b = _location_funcs(img, GPUI_TEXT_RS, 878)
-    both = a & b
-    if len(both) != 1:
-        raise PatchError(f"text_paint: expected 1 function at text.rs:857+878, found {len(both)}")
-    beg, end = both.pop()
-    body = img.disasm(beg, end)
-    if not any(x.mnemonic == "imul" and x.op_str.endswith("0x38") for x in body) or \
-       not any(x.mnemonic == "imul" and x.op_str.endswith("0x5c") for x in body):
-        raise PatchError("text_paint: line/run strides (0x38/0x5c) not found")
-    return beg
+    hits = []
+    for beg in sorted(_location_funcs_any(img, GPUI_TEXT_RS)):
+        body = img.disasm(beg, img.func_of(beg)[1])
+        if any(x.mnemonic == "imul" and x.op_str.endswith("0x38") for x in body) and \
+           any(x.mnemonic == "imul" and x.op_str.endswith("0x5c") for x in body):
+            hits.append(beg)
+    if len(hits) != 1:
+        raise PatchError(f"text_paint: expected 1 text.rs function with the line/run strides (0x38/0x5c), "
+                         f"found {[hex(h) for h in hits]}")
+    return hits[0]
 
 
-GPUI_LINE_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
-                "vendor/gpui-pre/src\\text_system\\line.rs")
+def _small_caller_caps(img, func, limit=0x400):
+    """The `cmp rcx, N` operands N in the small functions (at most `limit` bytes) calling func."""
+    caps = set()
+    for c in _call_sites(img, func):
+        try:
+            beg, end = img.func_of(c)
+        except PatchError:
+            continue
+        if end - beg <= limit:
+            caps |= {x.op_str[5:] for x in img.disasm(beg, end) if x.mnemonic == "cmp" and x.op_str.startswith("rcx, ")}
+    return caps
 
 
 def _paint_line(img):
-    """gpui text_system/line.rs paint_line: draws one laid-out line from its decoration runs."""
-    a = _location_funcs(img, GPUI_LINE_RS, 834) & _location_funcs(img, GPUI_LINE_RS, 835)
-    if len(a) != 1:
-        raise PatchError(f"paint_line: expected 1 function at line.rs:834+835, found {len(a)}")
-    return a.pop()[0]
+    """gpui paint_line: draws one laid-out line from its decoration runs. text_paint calls it, and
+    so do the small WrappedLine::paint (its runs a SmallVec<[_; 1]>: `cmp rcx, 2`) and
+    ShapedLine::paint (SmallVec<[_; 32]>: `cmp rcx, 0x21`). It had text_system/line.rs:834+835
+    Locations until 2.0.101652; 2.0.101989 moved it to Discord's line_layout/discord_bidi.rs."""
+    tp = sym_text_paint(img)
+    hits = []
+    for f in dict.fromkeys(_calls_in(img, *img.func_of(tp))):
+        try:
+            if img.func_of(f)[0] != f:
+                continue
+        except PatchError:
+            continue
+        if len(_call_sites(img, f)) <= 16 and {"2", "0x21"} <= _small_caller_caps(img, f):
+            hits.append(f)   # (4 callers on 2.0.101652 and 2.0.101989; memcpy-like helpers have thousands)
+    if len(hits) != 1:
+        raise PatchError(f"paint_line: expected 1 callee of text_paint that the line wrappers (cmp rcx, 2 / 0x21) "
+                         f"call, found {[hex(h) for h in hits]}")
+    return hits[0]
+
+
+def _text_run_size(img):
+    """sizeof(ShapedRun) in a LineLayout's runs (Vec at +8/+0x10; glyphs {ptr +8, len +0x10}, 0x18
+    bytes each), which core/inline_icons.cpp walks: paint_line's first `mov r, [L + 8];
+    mov n, [L + 0x10]; shl n, K` (the runs' end). 0x20 on 2.0.101321 and 2.0.101652; 0x40 on
+    2.0.101989 (its font id moved from +0x18 to +0x38, the glyphs stayed)."""
+    import re
+    ins = img.disasm(*img.func_of(_paint_line(img)))
+    for k in range(2, len(ins)):
+        a, b, c = ins[k - 2], ins[k - 1], ins[k]
+        ma = re.match(r"^(r\w+), qword ptr \[(r\w+) \+ 8\]$", a.op_str)
+        mb = re.match(r"^(r\w+), qword ptr \[(r\w+) \+ 0x10\]$", b.op_str)
+        if a.mnemonic == b.mnemonic == "mov" and ma and mb and ma.group(2) == mb.group(2) \
+                and c.mnemonic == "shl" and c.op_str.startswith(mb.group(1) + ", "):
+            size = 1 << int(c.op_str.split(", ")[1], 0)
+            if 0x20 <= size <= 0x80:
+                return size
+    raise PatchError("text_run_size: paint_line's runs loop not found")
+
+
+def _text_paint_app(img):
+    """1 if TextLayout::paint(state, pass, window, app) still takes the App (r9, kept before its
+    first call), 0 if not: 2.0.101989 dropped it (paint(state, pass, window)), and its r9 is
+    whatever the caller left there. core/inline_icons.cpp then uses the App it captured itself."""
+    for x in img.disasm(*img.func_of(sym_text_paint(img)))[:48]:
+        if x.mnemonic == "call":
+            break
+        if x.mnemonic == "mov" and x.op_str.endswith(", r9"):
+            return 1
+    return 0
 
 
 def _line_paint_wrapper(img, inline_cap_cmp):
@@ -704,11 +863,32 @@ def sym_rich_text_glyph_runs(img):
 def sym_message_menu_item(img):
     """fn(out, ctx, kind: u8, flag) -> out: builds one message context menu item (out tag -1 = none).
     The only function referencing the concatenated item-id blob "add-reactionreactions..." (followed
-    by "reply" on 2.0.101321, "editreply" on 2.0.101652: the runtime learns the kinds from built items)."""
-    funcs = {img.func_of(r)[0] for s in img.strings("add-reactionreactions") for r in img.refs(s)}
+    by "reply" on 2.0.101321, "editreply" on 2.0.101652: the runtime learns the kinds from built items).
+
+    2.0.101989 moved the id lookup into a leaf (kind -> &str) and changed the builder: it takes its
+    menu entry by reference, (out, &ctx, &entry) with 16-byte entries (kind at +0, flag at +1;
+    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. The runtime's
+    hooks pass (kind, flag) by value, so that builder is refused here (the menu patches stay off)."""
+    sites = [r for s in img.strings("add-reactionreactions") for r in img.refs(s)]
+    funcs = set()
+    for r in sites:
+        try:
+            funcs.add(img.func_of(r)[0])
+        except PatchError:
+            funcs.add(None)   # in a leaf function without unwind info (2.0.101989)
     if len(funcs) != 1:
         raise PatchError(f"message_menu_item: expected 1 function using the menu item ids, found {len(funcs)}")
-    return funcs.pop()
+    f = funcs.pop()
+    if f is None:
+        raise Refused("message_menu_item: the item ids are in a leaf (kind -> id) and the builder takes its "
+                         "16-byte menu entry by reference (2.0.101989), which the runtime does not support yet")
+    for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
+        if x.mnemonic == "jmp":
+            break
+        if x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]"):
+            raise Refused("message_menu_item: the builder takes its menu entry by reference, which the runtime "
+                             "does not support yet")
+    return f
 
 
 def _message_menu_loops(img):
@@ -1027,7 +1207,10 @@ def _settings(img):
     if img.path in _settings_cache:
         return _settings_cache[img.path]
     key = "USER_SETTINGS_USER_SECTION"
-    nitro = {f for f, _ in funcs_referencing(img, "sidebar.nitro.offer-badge")}
+    # The sidebar: of the functions using the category table, the one that references the Nitro
+    # offer badge (2.0.101321, 2.0.101652) or calls the page title function (all three; 2.0.101989
+    # has no "sidebar.nitro.offer-badge").
+    title = _settings_title_fn(img)
     tables = []
     for srva in img.strings(key):
         for sec_rva, q in _qwords(img):
@@ -1042,8 +1225,9 @@ def _settings(img):
                 users.add(img.func_of(r)[0])
             except PatchError:
                 pass
-        if users & nitro:
-            used.append((t, users & nitro))
+        sidebars = {u for u in users if title in _calls_in(img, *img.func_of(u))}
+        if sidebars:
+            used.append((t, sidebars))
     if len(used) != 1 or len(used[0][1]) != 1:
         raise PatchError(f"settings sidebar: expected 1 category table used by the sidebar, found {len(used)}")
     table, sidebar = used[0][0], next(iter(used[0][1]))
@@ -1066,11 +1250,15 @@ def _settings(img):
     return _settings_cache[img.path]
 
 
+def _settings_title_fn(img):
+    return _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
+                & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+
+
 def sym_settings_page_title(img):
     """title(out: *SmolStr, page: u8): 31-case jump table. Also checks that the Developer Options
     case is the page id Cinder borrows."""
-    title = _one({f for f, _ in funcs_referencing(img, "DESKTOP_PHOENIX_DEV")}
-                 & {f for f, _ in funcs_referencing(img, "USER_SETTINGS_PROFILES")}, "settings page title")
+    title = _settings_title_fn(img)
     if title not in _settings(img)["calls"]:
         raise PatchError("settings page title: not called by the sidebar")
     ins = img.disasm(*img.func_of(title))
@@ -1371,7 +1559,7 @@ def func_refs(img, func):
             # are shared by thousands of functions.
             if path.endswith(b".rs") and all(32 <= c < 127 for c in path) and b"desktop" in path \
                     and not path.startswith(b"/rustc/") and b"crates.io" not in path:
-                out.add("L:" + (win_src_path(path.decode()) if img.is_elf else path.decode()))
+                out.add("L:" + canon_src_path(win_src_path(path.decode()) if img.is_elf else path.decode()))
     cache[func] = out
     return out
 
@@ -1571,7 +1759,11 @@ def pattern_copies(img, name):
             # A prologue can fit an unrelated function on a new build: the hit must still
             # reference one of the source files or strings the function referenced when the
             # pattern was made.
+            # gpui's own source files name thousands of functions: when the function referenced
+            # anything of Discord's, a hit must share that (on 2.0.101989 a message row pattern
+            # also fits an unrelated function that shares only gpui's app.rs).
             want = set(spec["refs"])
+            want = {r for r in want if "/vendor/gpui-pre/src" not in r} or want
             hits = [h for h in hits if func_refs(img, h) & want]
         if not hits or (len(hits) > 1 and (spec.get("leaf") or not same_code(img, hits))):
             raise PatchError(f"pattern matched {len(hits)} functions")
@@ -2196,6 +2388,31 @@ def sym_workspace_lookup(img):
     return ranked[0][1]
 
 
+def sym_deep_link_open(img):
+    """Phoenix's handler for a discord:// link the OS hands it (runtime/ui/navigate.cpp):
+    open(const u8* url, usize len, App*). It resolves the active window from App and passes the link
+    to the dispatcher, the one function logging "deep link: nothing in the app". The launch handler
+    (the function with "a background launch: the app stays") and the open-URLs callback call it once
+    per URL. Found as the dispatcher's caller that the launch handler calls (one on 2.0.101989)."""
+    disp = _string_funcs(img, "deep link: nothing in the app")
+    if len(disp) != 1:
+        raise PatchError(f"deep link dispatcher: {len(disp)} functions")
+    disp = next(iter(disp))
+    launch = _string_funcs(img, "a background launch: the app stays")
+    if not launch:
+        raise PatchError("deep link: no launch handler")
+    called = set()
+    for b in launch:
+        called.update(_calls_in(img, b, img.func_of(b)[1]))
+    hits = sorted(c for c in _callers(img, disp) if c in called)
+    if len(hits) != 1:
+        raise PatchError(f"deep link open: {[hex(h) for h in hits]}")
+    b, e = img.func_of(hits[0])
+    if e - b > 0x200 or disp not in _calls_in(img, b, e):
+        raise PatchError(f"deep link open: {b:#x} ({e - b:#x} bytes) is not the dispatcher's wrapper")
+    return b
+
+
 def sym_ui_field_state_new(img):
     """App::new::<FieldState> with FieldState::new(window, cx) as its closure: (out, app, window),
     returns Entity<FieldState> (native text fields, modal backing entities). Every App::new::<FieldState>
@@ -2449,6 +2666,15 @@ def _composer_clear(img):
                 continue
             if len(_call_sites(img, t)) == 1:
                 found.add((b, t))
+    if len(found) > 1:
+        # 2.0.101989 has three such closures; the composer's is the one ChatPaneView's reset_composer
+        # builds, which first looks at the pane's Option<ChannelId> (`cmp dword ptr [rcx], 1`: the
+        # tag at +0 that ui_inject.cpp reads too) and reads no entity of another type (the other
+        # builders also reference a "read" + discord_desktop_shared type name).
+        def pane_builder(f):
+            head = " ; ".join(f"{x.mnemonic} {x.op_str}" for x in img.disasm(f, f + 0x40))
+            return "cmp dword ptr [rcx], 1" in head and not any(r.startswith("S:read") for r in func_refs(img, f))
+        found = {(c, t) for c, t in found if any(pane_builder(f) for f in _closure_builders(img, c))}
     if len(found) != 1:
         raise PatchError(f"composer clear closure: {len(found)} candidates "
                          + " ".join(f"{c:#x}->{t:#x}" for c, t in sorted(found)))
@@ -2463,8 +2689,15 @@ def sym_rich_text_set_text(img):
 def sym_reset_composer(img):
     """ChatPaneView's reset_composer: the function that builds the clear closure's vtable
     ({drop, size, align, call_once, call_mut = the closure}) and runs it on the composer entity."""
+    out = _closure_builders(img, _composer_clear(img)[0])
+    if len(out) != 1:
+        raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
+    return out.pop()
+
+
+def _closure_builders(img, closure):
+    """The functions that reference a closure vtable whose call_mut slot (+0x20) is `closure`."""
     import struct
-    closure = _composer_clear(img)[0]
     needle = struct.pack("<Q", img.base + closure)
     sec = img.secs[".rdata"]
     blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
@@ -2476,9 +2709,7 @@ def sym_reset_composer(img):
             except PatchError:
                 pass
         i = blob.find(needle, i + 1)
-    if len(out) != 1:
-        raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
-    return out.pop()
+    return out
 
 
 def _member_rows(img):
@@ -2538,7 +2769,7 @@ def sym_channel_list_item(img):
 def _location_funcs_any(img, path):
     """Functions that reference a panic Location for `path`, any line."""
     out = set()
-    for srva in img.strings(path):
+    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
         want = np.uint64(img.base + srva)
         for sec_rva, q in _qwords(img):
             for i in np.nonzero(q == want)[0]:
@@ -3420,6 +3651,198 @@ def _dominant_copy(name, ratio=10):
     return find
 
 
+def _style_mut(img):
+    """gpui's Styled::style() for Div (&mut StyleRefinement): the one callee of ui_items_center,
+    `mov rax, [rcx]; ...; mov rax, [rcx + 8]; mov rax, [rax + BOX]` (the Div's Interactivity at
+    +8, its boxed base style at BOX). Returns (function, BOX). The same on 2.0.101321 and
+    2.0.101652 (BOX 0x410); 2.0.101989's gpui moved the box to 0x448."""
+    import re
+    cache = img.__dict__.setdefault("_style_mut", {})
+    if "v" in cache:
+        return cache["v"]
+    ic = pattern_copies(img, "ui_items_center")[0]
+    calls = [int(x.op_str, 16) for x in img.disasm(*img.func_of(ic)) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+    if len(calls) < 1:
+        raise PatchError("style_mut: ui_items_center calls nothing")
+    f = calls[0]
+    ins = img.disasm(f, f + 0x40)[:12]
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    box = None
+    for k in range(len(ops) - 1):
+        if ops[k] == ("mov", "rax, qword ptr [rcx + 8]"):
+            m = re.match(r"^rax, qword ptr \[rax \+ (0x[0-9a-f]+)\]$", ops[k + 1][1])
+            if ops[k + 1][0] == "mov" and m:
+                box = int(m.group(1), 16)
+            break
+    if box is None or not 0x100 <= box < 0x1000 or ("mov", "rax, qword ptr [rcx]") not in ops[:3]:
+        raise PatchError(f"style_mut: {f:#x} is not Div's style() ({ops[:8]})")
+    cache["v"] = (f, box)
+    return cache["v"]
+
+
+def sym_ui_flex(img):
+    """Div::flex(self) (display: Some(Flex), StyleRefinement +0x277 = 1) where the arena-checked
+    copy the 2.0.101321 pattern describes is gone (2.0.101989): the small function that calls
+    style() and stores that byte before moving the 0x88-byte Div out. StyleRefinement itself is
+    unchanged there (every style() caller writes the same set of offsets on 2.0.101652 and
+    2.0.101989, display 0x277 and flex direction 0x278 with the same values)."""
+    helper = _style_mut(img)[0]
+    hits = set()
+    for c in _call_sites(img, helper):
+        ins = img.disasm(c, c + 0x18)
+        if len(ins) >= 4 and ins[1].mnemonic == "nop" and ins[2].mnemonic == "mov" \
+                and ins[2].op_str == "byte ptr [rax + 0x277], 1" and ins[3].op_str == "r8d, 0x88":
+            b, e = img.func_of(c)
+            if e - b <= 0x60:
+                hits.add(b)
+    if not hits:
+        raise PatchError("ui_flex: no style() caller stores display flex")
+    # identical copies (one per caller crate) do the same: the most called one
+    return max(sorted(hits), key=lambda f: len(_call_sites(img, f)))
+
+
+def sym_rust_alloc(img):
+    """__rust_alloc(size, align): what Div::new calls to box its Interactivity (`mov ecx, SIZE;
+    mov edx, 8; call`). The runtime wraps it into alloc_or_oom's (align, size) where that wrapper
+    is gone (2.0.101989)."""
+    div = pattern_copies(img, "ui_div")[0]
+    ins = img.disasm(*img.func_of(div))
+    for k in range(2, len(ins)):
+        if ins[k].mnemonic == "call" and ins[k - 1].op_str == "edx, 8" and ins[k - 2].op_str.startswith("ecx, 0x") \
+                and ins[k].op_str.startswith("0x"):
+            return int(ins[k].op_str, 16)
+    raise PatchError("rust_alloc: Div::new's allocation not found")
+
+
+def sym_click_hitbox_is_hovered(img):
+    """Hitbox::is_hovered(&Hitbox: rcx, &Window: rdx) -> bool: `mov rcx, [rcx]`, the hitbox id
+    looked up in the Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp r8, 9`), with
+    `cmp rcx, [r9 + r10]` in a loop. Of the functions with that shape, the most called (the same
+    code on 2.0.101652 and 2.0.101989, only the Window offsets moved)."""
+    import re
+    sec = img.secs[".text"]
+    data = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    cands = {}
+    for m in re.finditer(rb"\x49\x83\xf8\x09", data):
+        try:
+            b, e = img.func_of(sec.VirtualAddress + m.start())
+        except PatchError:
+            continue
+        if e - b > 0xc0 or b in cands:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        if ("mov", "rcx, qword ptr [rcx]") in ops[:4] and \
+                any(o == "cmp" and re.match(r"^rcx, qword ptr \[r\w+ \+ r\w+\]$", a) for o, a in ops):
+            cands[b] = len(_call_sites(img, b))
+    ranked = sorted(((n, f) for f, n in cands.items()), reverse=True)
+    if not ranked or ranked[0][0] < 50 or (len(ranked) > 1 and ranked[1][0] * 2 > ranked[0][0]):
+        raise PatchError(f"click_hitbox_is_hovered: {[(hex(f), n) for n, f in ranked[:3]]}")
+    return ranked[0][1]
+
+
+def sym_paint_svg(img):
+    """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x4xxx]`). 2.0.101989's
+    gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
+    small caller that stores the -1), so the runtime's call is the same on every build."""
+    import re, collections
+    calls = collections.Counter()
+    for f in _location_funcs_any(img, _DESKTOP + "vendor/gpui-pre/src\\elements\\svg.rs"):
+        b, e = img.func_of(f)
+        calls.update(int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x"))
+    inner = set()
+    for t, n in calls.items():
+        try:
+            b, e = img.func_of(t)
+        except PatchError:
+            continue
+        if b != t:
+            continue
+        ins = img.disasm(b, e)
+        if any(re.search(r"\[rcx \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
+            inner.add(b)
+    inner = _one(inner, "paint_svg")
+    ins = img.disasm(*img.func_of(inner))
+    if not any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins):
+        return inner   # 8 arguments (2.0.101321, 2.0.101652)
+    wrap = set()
+    for c in _call_sites(img, inner):
+        b, e = img.func_of(c)
+        body = img.disasm(b, e)
+        if e - b <= 0x80 and any(x.mnemonic == "mov" and x.op_str.endswith("], 0xffffffff") for x in body) \
+                and sum(x.mnemonic == "call" for x in body) == 1:
+            wrap.add(b)
+    return _one(wrap, "paint_svg (8-argument wrapper)")
+
+
+def _listener_fields(img):
+    """gpui Interactivity's mouse-down listeners (a Vec {cap, ptr, len} of Box<dyn Fn>) and App's
+    propagate_event byte, from code (as phxpatch _lx_listener_fields on Linux):
+      app_propagate         `mov byte [app + P], 0` (stop propagation) in the listeners that call
+                            Hitbox::is_hovered
+      listeners_mouse_down  the inline Vec pushes (`mov r, [rX + V + 0x10]; cmp r, [rX + V]`) whose
+                            closure (the vtable `lea` after it) reads the event's button
+                            (`[rdx + 0x10]`) go to two Vecs, mouse-down and mouse-up; down is the lower.
+    2.0.101652: 0x198 and 0x5f0 (the runtime's constants); 2.0.101989: 0x198 and 0x5f8."""
+    import re, collections
+    cache = img.__dict__.setdefault("_listener_fields", {})
+    if "v" in cache:
+        return cache["v"]
+    H = sym_click_hitbox_is_hovered(img)
+    stop = collections.Counter()
+    for f in {img.func_of(c)[0] for c in _call_sites(img, H)}:
+        b, e = img.func_of(f)
+        if e - b > 0x400:
+            continue
+        for x in img.disasm(b, e):
+            m = re.match(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m and 0x400 <= int(m.group(2), 16) < 0x1000:
+                stop[int(m.group(2), 16)] += 1
+    if not stop:
+        raise PatchError("listener fields: no stop_propagation store")
+    (prop, n), *rest = stop.most_common(2)
+    if n < 20 or (rest and rest[0][1] * 4 > n):
+        raise PatchError(f"listener fields: propagate {stop.most_common(3)}")
+    sec = img.secs[".text"]
+    d = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    pat = re.compile(rb"[\x48\x4c]\x8b[\x80-\xbf](....)[\x48\x4c]\x3b[\x80-\xbf](....)", re.S)
+    vecs = collections.Counter()
+    for m in pat.finditer(d):
+        a, b2 = int.from_bytes(m.group(1), "little"), int.from_bytes(m.group(2), "little")
+        if a != b2 + 0x10 or not 0x100 <= b2 <= 0x400:
+            continue
+        site = sec.VirtualAddress + m.start()
+        for x in img.disasm(site, site + 0x60):
+            if x.mnemonic != "lea" or "rip +" not in x.op_str:
+                continue
+            v = rip_target(x)
+            try:
+                q = struct.unpack_from("<6Q", img.data, img.rva_to_off(v))
+                fe = img.func_of(q[3] - img.base) if q[2] in (1, 2, 4, 8, 16) else None
+            except (PatchError, struct.error, ValueError):
+                fe = None
+            if fe and any("byte ptr [rdx + 0x10]" in y.op_str for y in img.disasm(fe[0], min(fe[1], fe[0] + 0x300))[:40]):
+                vecs[b2] += 1
+            break
+    offs = sorted(o for o, k in vecs.items() if k >= 5)
+    if len(offs) != 2 or offs[1] - offs[0] != 0x18:
+        raise PatchError(f"listener fields: button Vecs {[(hex(o), k) for o, k in vecs.most_common(4)]}")
+    cache["v"] = {"listeners_mouse_down": offs[0], "app_propagate": prop}
+    return cache["v"]
+
+
+# Windows fields for the element trees and plugin clicks (ui/native_page.cpp, ui/click_actions.cpp);
+# Linux reads the same names from linux_fields.
+DERIVED_FIELDS.update({
+    "ui_style_box": lambda img: _style_mut(img)[1],
+    "listeners_mouse_down": lambda img: _listener_fields(img)["listeners_mouse_down"],
+    "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
+    "text_run_size": _text_run_size,
+    "text_paint_app": _text_paint_app,
+})
+
+
 NATIVE_FALLBACKS = {
     "shown_notice_clear": sym_shown_notice_clear,
     "shown_notice_render_ret": sym_shown_notice_render_ret,
@@ -3436,6 +3859,9 @@ NATIVE_FALLBACKS = {
     "smolstr_new": _dominant_copy("smolstr_new"),
     "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
+    "ui_flex": sym_ui_flex,
+    "click_hitbox_is_hovered": sym_click_hitbox_is_hovered,
+    "paint_svg": sym_paint_svg,
     "ui_div_into_any": sym_ui_div_into_any,
     "ui_gpui_wndproc": sym_ui_gpui_wndproc,
     "ui_select_label": lambda img: _select_setters(img)["label"],
@@ -3548,6 +3974,8 @@ SYMBOLS.append(("click_msg_edit_handler", lambda img: _click_handlers(img)["edit
 SYMBOLS.append(("click_msg_reply_handler", lambda img: _click_handlers(img)["reply"], "discord.exe"))
 # Only a field anchor (fields.py pane_composer): the function that clears the message box.
 SYMBOLS.append(("reset_composer", sym_reset_composer, "discord.exe"))
+# Opening a channel or message through Phoenix's discord:// handler (NavigationRouter, ui/navigate.cpp).
+SYMBOLS.append(("deep_link_open", sym_deep_link_open, "discord.exe"))
 # Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
 # under the message (MessageAccessories).
 SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))
@@ -3558,6 +3986,8 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
+# Phoenix's allocator, for alloc_or_oom where that wrapper is gone (2.0.101989).
+SYMBOLS.append(("rust_alloc", sym_rust_alloc, "discord.exe"))
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
@@ -5034,14 +5464,14 @@ def _lx_paint_line(img):
     """gpui text_system/line.rs paint_line(rdi = Window*, rsi = &Args) on Linux, where Discord's
     newer gpui passes the line in one struct (Windows: separate arguments) and WrappedLine::paint is
     inlined into its callers, so every line of text reaches the screen here (core/inline_icons.cpp).
-    The line.rs function that reads the decoration runs' length from the struct and scales it by
-    their 0x5c-byte size (`imul r, [r + 0x18], 0x5c`); paint_background reads them at +8."""
+    The one function in .text that reads the decoration runs' length from the struct and scales it by
+    their 0x5c-byte size (`imul r, [r + 0x18], 0x5c`); paint_background reads them at +8. Searched in
+    all of .text: from 2.0.101989 it no longer refers to a line.rs panic location."""
     import re
     hits = set()
-    for f in _location_funcs_any(img, _LX_GPUI + "text_system/line.rs"):
-        b, e = img.func_of(f)
+    for f in _lx_scan(img, rb"[\x48-\x4f]\x6b[\x40-\x7f]\x18\x5c"):
         if any(x.mnemonic == "imul" and re.match(r"^\w+, qword ptr \[\w+ \+ 0x18\], 0x5c$", x.op_str)
-               for x in img.disasm(b, e)):
+               for x in _lx_body(img, f)):
             hits.add(f)
     f = _one(hits, "paint_line")
     if len({img.func_of(c)[0] for c in _call_sites(img, f)}) < 2:
@@ -5053,20 +5483,45 @@ def _lx_text_align_x(img):
     """gpui's aligned_origin_x(align: u8, &LineLayout, text, len, Option<&WrapBoundary>, origin_x,
     align_width, row_start_x) -> f32 on Linux: where paint_line starts a row of centred or
     right-aligned text. Discord's gpui leaves trailing whitespace out of the row's width, so Cinder
-    calls it rather than redo it. The call target of paint_line that divides by the 0x28-byte
-    shaped run (`movabs r, 0xcccccccccccccccd`) and tests characters for whitespace (`cmp r, 0x85`)."""
+    calls it rather than redo it. The call target of paint_line that walks the shaped runs backwards
+    (`mov r, -SIZE` ... `add r, -SIZE`), divides by their size (a reciprocal: 0xcccccccccccccccd
+    for 0x28 bytes up to 2.0.101686, 0xaaaaaaaaaaaaaaab for 0x30 from 2.0.101989) and tests characters
+    for whitespace (`cmp r, 0x85`)."""
+    return _lx_text_align(img)[0]
+
+
+def _lx_text_align(img):
+    """(aligned_origin_x, the shaped run's size in bytes): see _lx_text_align_x."""
+    import re
+    cache = img.__dict__.setdefault("_lx_text_align_cache", [])
+    if cache:
+        return cache[0]
     b, e = img.func_of(_lx_paint_line(img))
-    hits = set()
+    recip = {"0xcccccccccccccccd": 5, "0xaaaaaaaaaaaaaaab": 3}
+    hits = {}
     for t in {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}:
         try:
             tb, te = img.func_of(t)
         except PatchError:
             continue
         body = img.disasm(tb, te)
-        if (any(x.mnemonic == "movabs" and x.op_str.endswith("0xcccccccccccccccd") for x in body) and
-                any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body)):
-            hits.add(tb)
-    return _one(hits, "text_align_x")
+        divs = {recip[x.op_str.split(", ")[-1]] for x in body
+                if x.mnemonic == "movabs" and x.op_str.split(", ")[-1] in recip}
+        if len(divs) != 1 or not any(x.mnemonic == "cmp" and x.op_str.endswith(", 0x85") for x in body):
+            continue
+        moved = {2**64 - v for x in body if x.mnemonic == "mov"
+                 for m in [re.match(r"^\w+, (0xffffffffffff[0-9a-f]{4})$", x.op_str)] if m
+                 for v in [int(m.group(1), 16)]}
+        added = {int(m.group(1), 16) for x in body if x.mnemonic == "add"
+                 for m in [re.match(r"^\w+, -(0x[0-9a-f]+)$", x.op_str)] if m}
+        d = divs.pop()
+        sizes = {n for n in moved & added if 0x20 <= n <= 0x60 and n % 8 == 0 and n % d == 0
+                 and (n // d) & (n // d - 1) == 0}
+        if len(sizes) == 1:
+            hits[tb] = sizes.pop()
+    f = _one(set(hits), "text_align_x")
+    cache.append((f, hits[f]))
+    return cache[0]
 
 
 def _lx_rich_text_glyph_runs(img):
@@ -5208,21 +5663,26 @@ def _lx_request_frame_force(img):
     """The force_render byte of GPUI's RequestFrameOptions on Linux (field request_frame_force), as
     patcher/mac_ui_symbols.py finds it on macOS: the per-frame closure (window_request_frame) keeps
     the options pointer, and while the App is borrowed it remembers the byte in its env
-    (`movzx eA, byte ptr [rO + F]; or byte ptr [rE + L], aL`); the draw decision reads the remembered
+    (`movzx eA, byte ptr [rO + F]; ...; or byte ptr [rE + L], aL`); the draw decision reads the remembered
     byte again and clears it (`mov byte ptr [rE + L], 0`). F is the option byte (0x11 on
     2.0.101686, as on macOS). The runtime sets it to force a draw (native_page_request_redraw)."""
     import re
     f = _linux_modal(img)["window_request_frame"]
     ins = _lx_body(img, f, 0x800)
+    # The env pointer is reloaded between the two, so only the env offset L is compared, and on
+    # 2.0.101989 one instruction sits between the movzx and the or.
     cleared = {m.group(1) for x in ins if x.mnemonic == "mov"
-               for m in [re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], 0$", x.op_str)] if m}
+               for m in [re.match(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], 0$", x.op_str)] if m}
     hits = set()
-    for a, b in zip(ins, ins[1:]):
+    for k, a in enumerate(ins):
         ma = re.match(r"^e(\w+), byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", a.op_str)
-        mb = re.match(r"^byte ptr \[(r\w+ \+ 0x[0-9a-f]+)\], (\w+)$", b.op_str)
-        if a.mnemonic == "movzx" and b.mnemonic == "or" and ma and mb and mb.group(1) in cleared \
-                and mb.group(2) in (ma.group(1)[0] + "l", ma.group(1) + "b"):
-            hits.add(int(ma.group(2), 16))
+        if a.mnemonic != "movzx" or not ma:
+            continue
+        for b in ins[k + 1:k + 4]:
+            mb = re.match(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], (\w+)$", b.op_str)
+            if b.mnemonic == "or" and mb and mb.group(1) in cleared \
+                    and mb.group(2) in (ma.group(1)[0] + "l", ma.group(1) + "b"):
+                hits.add(int(ma.group(2), 16))
     off = _one(hits, "request_frame_force")
     if not 0x10 <= off < 0x18:
         raise PatchError(f"request_frame_force: {off:#x} is outside the options' flag bytes")
@@ -5306,6 +5766,7 @@ def linux_fields(img):
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
                lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
                lambda: _lx_request_frame_force(img),
+               lambda: {"text_run_size": _lx_text_align(img)[1]},
                lambda: {"rest_future_size": _rest_future(img)["size"]}):
         try:
             out.update(fn())
@@ -5347,13 +5808,17 @@ def symbols(img, progress=None, found=None):
                 errors.append((name, str(err)))
         return out, errors
     here = os.path.basename(img.path).lower()
-    out, errors = {}, []
+    out, errors, refused = {}, [], set()
     todo = [s for s in SYMBOLS if s[2] == here]
     for i, (name, fn, file) in enumerate(todo):
         if progress:
             progress(i, len(todo), name)
         try:
             rva = fn(img)
+        except Refused as err:
+            errors.append((name, str(err)))
+            refused.add(name)
+            continue
         except PatchError as err:
             # The finder (scan or byte pattern) no longer fits: find the function by the source
             # files and strings it references instead (anchor_rules.py; checked on every build
@@ -5368,7 +5833,7 @@ def symbols(img, progress=None, found=None):
             found(name, rva)
     # Helpers with no strings of their own: through the call windows of callers found above (or
     # found by their own reference rules), until nothing more turns up.
-    todo = {n for n, _ in errors if n in VIA}
+    todo = {n for n, _ in errors if n in VIA and n not in refused}
     progress = True
     while todo and progress:
         progress = False
@@ -5385,7 +5850,37 @@ def symbols(img, progress=None, found=None):
                 todo.discard(name)
                 progress = True
     errors = [(n, e) for n, e in errors if n not in out]
+    # Functions found whose structs the runtime builds itself: dropped where the layout moved.
+    for name, check in LAYOUT_CHECKS.items():
+        if name in out:
+            try:
+                check(img, out[name]["rva"])
+            except PatchError as err:
+                del out[name]
+                errors.append((name, str(err)))
     return out, errors
+
+
+def _check_paint_image(img, rva):
+    """core/inline_icons.cpp builds the Arc<RenderImage> it hands to paint_image itself: RenderImage
+    (at ArcInner+0x10) with its ImageId at +0xf0, frame count at +0xf8 and Frame at +0x100.
+    paint_image reads RenderImage at +0xf0/+0xf4/+0xf8/+0x100 on 2.0.101321 and 2.0.101652; on
+    2.0.101989 every field it reads sits 8 bytes later (+0xf8/+0xfc/+0x100/+0x108), so Cinder's
+    image would be misread: refuse the function there."""
+    import re
+    begin, end = img.func_of(rva)
+    seen = {}
+    for ins in img.disasm(begin, end):
+        m = re.search(r"(dword|byte|qword) ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", ins.op_str)
+        if m and ins.mnemonic in ("mov", "movzx", "movss") and not ins.op_str.startswith(m.group(1)):
+            seen.setdefault(m.group(2), set()).add((m.group(1), int(m.group(3), 16)))
+    want = {("dword", 0xf4), ("byte", 0xf8), ("qword", 0x100)}
+    if not any(want <= fields for fields in seen.values()):
+        raise PatchError("paint_image: RenderImage is not read at the offsets Cinder builds it with "
+                         "(ImageId +0xf0, frames +0xf8, Frame +0x100), images in text off")
+
+
+LAYOUT_CHECKS = {"paint_image": _check_paint_image}
 
 
 def _load_anchors():

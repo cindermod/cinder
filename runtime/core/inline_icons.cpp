@@ -134,12 +134,19 @@ struct ImgSlot {
 };
 ImgSlot* g_imgs[kSlots];
 std::atomic<int> g_img_count{0};
+// sizeof(ShapedRun) in a LineLayout (field text_run_size; Windows: 0x20 on 2.0.101321 and
+// 2.0.101652, 0x40 on 2.0.101989; Linux: 0x28 up to 2.0.101686, 0x30 on 2.0.101989): only its
+// glyphs {ptr +8, len +0x10} are read. Linux sets it in paint_line_install.
+size_t g_run_size = 0x20;
+// TextLayout::paint(state, pass, window, app) passes the App on Windows until 2.0.101652;
+// 2.0.101989 dropped it (field text_paint_app 0), so the App Cinder captured is used there.
+bool g_text_paint_app = true;
 
 // One line of laid-out text, as the paint hooks find it.
 struct LineView {
     const uint8_t* t; size_t n;   // the text
     uint8_t* ll;                  // LineLayout (in the Arc, past its counts)
-    size_t run_size;              // its shaped runs: 0x20 bytes on Windows, 0x28 on Linux
+    size_t run_size;              // its shaped runs: g_run_size (field text_run_size)
     const uint64_t* wraps;        // wrap boundaries {run, glyph}
     size_t nwraps;
     uint8_t* druns;               // decoration runs (0x5c each: +0x48 byte length, +0x4c Hsla)
@@ -273,7 +280,7 @@ int collect(uint8_t* st, Draw* out, int cap) {
                 LineView v{};
                 if (smolstr(line + 0x18, &v.t, &v.n)) {
                     v.ll = *(uint8_t**)(wl + 0x18) + 0x10;
-                    v.run_size = 0x20;
+                    v.run_size = g_run_size;
                     size_t wcap = *(size_t*)(wl + 0x30);
                     v.wraps = wcap < 2 ? (const uint64_t*)(wl + 0x20) : *(const uint64_t**)(wl + 0x20);
                     v.nwraps = wcap < 2 ? wcap : *(size_t*)(wl + 0x28);
@@ -303,6 +310,16 @@ void paint_line_install();
 
 bool inline_icons_init(uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt("paint_svg");
+#ifdef _WIN32
+    int64_t rs = cinder_field("text_run_size", 0x20);
+    if (rs < 0x20 || rs > 0x80 || rs % 8) {
+        vp_log("inline icons: the text runs' size is unknown on this build, icons and images in text off");
+        return false;
+    }
+    g_run_size = (size_t)rs;
+    g_text_paint_app = cinder_field("text_paint_app", 1) == 1;
+    if (!g_text_paint_app) vp_log("inline icons: text paint has no App argument on this build, using the captured App");
+#endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
     uint8_t* pi = cinder_symbol_opt("paint_image");
@@ -398,7 +415,8 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
 //     +0x30 &{x, y} origin (top-left of the first row)
 //     +0x38 &Option<f32> align width ({u8 tag, f32}; None: the layout's width)
 //     +0x40 &u8 TextAlign           +0x48 text ptr, +0x50 its length (a plain &str)
-//   LineLayout: runs 0x28 bytes on Linux ({cap, glyphs ptr, len, ..., font id}), glyphs 0x18.
+//   LineLayout: runs {cap, glyphs ptr, len, ...} of field text_run_size bytes on Linux (0x28 up to
+//   2.0.101686, 0x30 from 2.0.101989), glyphs 0x18.
 // Rows of centred or right-aligned text start where gpui's aligned_origin_x puts them (symbol
 // text_align_x); without it, only left-aligned lines get their icons.
 struct LineArgs { float origin_x, align_width; uint8_t align; };
@@ -470,7 +488,7 @@ void paint_line_icons(void* window, const uint8_t* a) {
         if (!lhp || !org || !aw || !al || !v.ll) return;
         float lh = *lhp;
         if (!(lh > 1 && lh < 500)) return;
-        v.run_size = 0x28;
+        v.run_size = g_run_size;
         v.druns = *(uint8_t* const*)(a + 0x10);
         v.ndruns = *(const size_t*)(a + 0x18);
         v.wraps = *(const uint64_t* const*)(a + 0x20);
@@ -518,10 +536,13 @@ Ret2 paint_line_hook(void* window, const uint8_t* args) {
 
 void paint_line_install() {
     uint8_t* at = cinder_symbol_opt("paint_line");
-    if (!at || !g_paint) {
-        vp_log("inline icons: %s, icons in text are left blank", at ? "no paint_svg" : "paint_line not found on this build");
+    int64_t rs = cinder_field("text_run_size", kNoField);
+    if (!at || !g_paint || rs < 0x18 || rs > 0x60 || rs % 8) {
+        vp_log("inline icons: %s, icons in text are left blank",
+               !at ? "paint_line not found on this build" : !g_paint ? "no paint_svg" : "text_run_size not found");
         return;
     }
+    g_run_size = (size_t)rs;
     g_align_x = (AlignX)cinder_symbol_opt("text_align_x");
     const char* diag = getenv("CINDER_DIAG");
     g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
@@ -541,6 +562,7 @@ void paint_line_install() {
 }  // namespace
 
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
+    if (!g_text_paint_app) app = modal_app();   // its 4th register is not an App there
     if (pass == 1 || !window || !app) return;
     if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
     Draw draws[32];

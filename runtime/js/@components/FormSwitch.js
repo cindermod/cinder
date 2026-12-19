@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2025 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/components/FormSwitch.tsx. The title and the switch share a row; the description
 // goes under them (Phoenix's text does not shrink beside a fixed-size box, so a long description
 // next to the switch would push it out).

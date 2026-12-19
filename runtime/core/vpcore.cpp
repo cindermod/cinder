@@ -214,7 +214,10 @@ using ws_next_t = void*(__fastcall*)(void* out, void* stream, void* cx);
 static ws_next_t g_ws_next_orig = nullptr;
 static uint8_t* g_gw_poll = nullptr;              // gateway_poll start: ws_next's caller check
 static const uint8_t kEmptyMessage[1] = {0};      // dangling-but-valid pointer of the empty message
-constexpr int64_t kWsPending = -2, kWsMessage = 26, kMsgBinary = 3;
+constexpr int64_t kWsPending = -2, kMsgBinary = 3;
+// The stream's Ready(Message) tag: 26 on 2.0.101321 and 2.0.101652, 27 on 2.0.101989, whose stream item
+// enum grew (the patcher reads it from gateway_poll's dispatch: field ws_message_tag).
+static int64_t g_ws_message = 26;
 static std::atomic<bool> g_empty_sent{false};
 static std::atomic<ULONGLONG> g_empty_at{0};
 static uint8_t* g_exe_lo = nullptr; static uint8_t* g_exe_hi = nullptr;
@@ -282,7 +285,7 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
     int64_t* q = (int64_t*)out;
     if (q[0] != kWsPending || !inject_pending()) return r;
     if (g_empty_sent && GetTickCount64() - g_empty_at < 5000) return r;          // one in flight
-    q[0] = kWsMessage; q[1] = kMsgBinary;                     // Ready(message: Binary(Vec { cap, ptr, len }))
+    q[0] = g_ws_message; q[1] = kMsgBinary;                     // Ready(message: Binary(Vec { cap, ptr, len }))
     q[2] = 0; q[3] = (int64_t)(uintptr_t)kEmptyMessage; q[4] = 0; q[5] = 0;      // cap 0: never freed
     g_empty_sent = true; g_empty_at = GetTickCount64();
     return r;
@@ -459,8 +462,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }).detach();
     }
     // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
-    // (Pending -2, Message 26, Binary 3) and on_message's None are the same on 2.0.101321 and
-    // 2.0.101652 (only the transport's own fields moved, which we pass through untouched).
+    // (Pending -2, Binary 3) and on_message's None are the same on 2.0.101321, 2.0.101652 and
+    // 2.0.101989 (only the transport's own fields moved, which we pass through untouched); the
+    // Message tag comes from the map (26, 27 on 2.0.101989).
     {
         if (uint8_t* decode_text = cinder_symbol_opt("gateway_decode_text")) {
             if (cinder_hook("gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
@@ -468,7 +472,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                if (!g_gw_poll || !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
+                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
+                if (tag != kNoField) g_ws_message = tag;
+                if (tag == kNoField ||
+                    !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
                     vp_log("inject: no instant delivery, injected events wait for the next gateway message");
             }
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
@@ -542,6 +550,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Plugin element sites (chat bar, server list, account panel, typing row) and DraftStore: every
     // function comes from the symbol map and every struct offset from its fields (or the baseline),
     // each part turning itself off when one is missing.
+#ifdef _WIN32
+    // Plugin elements need only the Div builders: start them where the settings entry did not
+    // (2.0.101989 has no settings_set_page; native_page_init does nothing the second time).
+    { extern bool native_page_init(uint8_t*); native_page_init(exe); }
+#endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
 #ifdef _WIN32
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
