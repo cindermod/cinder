@@ -1,7 +1,9 @@
 // Node test: ClientTheme. Every grey token of the dark theme keeps its lightness relative to the
 // chat background and takes the chosen colour's hue and saturation (Vencord's neutral variables);
-// colours, see-through, white and black tokens stay. Start applies, a new colour applies again,
-// stop clears; it waits for Cinder's themes when they aren't ready.
+// colours, see-through, white and black tokens stay. The light theme gets the same from its own
+// colours, white included. Start applies, a new colour applies again, stop clears; it waits for
+// Cinder's themes when they aren't ready, and adds light once Phoenix's light table is read.
+// The contrast warning follows the theme on screen, as Vencord's.
 // Run: node runtime/test/clienttheme_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +16,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-clienttheme-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, tint, hexToHSL, hslToRGB, settings } from ${JSON.stringify(path.join(R, "plugins/clientTheme/index.tsx"))};\n`);
+fs.writeFileSync(entry, `export { default as Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings } from ${JSON.stringify(path.join(R, "plugins/clientTheme/index.tsx"))};\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -26,17 +28,18 @@ await build({
 // Phoenix's dark theme, a few tokens (sorted, as Phoenix's table).
 const names = ["background-base-low", "background-base-lower", "background-base-lowest", "brand-500", "overlay", "text-default", "text-strong", "black"];
 const dark = [0x36373eff, 0x323339ff, 0x2c2d32ff, 0x5865f2ff, 0x00000000, 0xdbdee1ff, 0xffffffff, 0x000000ff];
+const light = [0xf2f3f5ff, 0xffffffff, 0xe3e5e8ff, 0x5865f2ff, 0x00000000, 0x313338ff, 0x060607ff, 0x000000ff];
 const stored = new Map(), sets = [];
-let tokensReady = true, now = 1000;
+let tokensReady = true, lightReady = true, now = 1000;
 globalThis.__native = new Proxy({
     now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    themeTokens: () => tokensReady ? JSON.stringify({ names, dark }) : "",
-    themePluginColors: (plugin, json) => { sets.push([plugin, JSON.parse(json)]); return Object.keys(JSON.parse(json)).length; },
+    themeTokens: () => tokensReady ? JSON.stringify({ names, dark, ...(lightReady ? { light, current: "dark" } : {}) }) : "",
+    themePluginColors: (plugin, json) => { const j = JSON.parse(json); sets.push([plugin, j]); return Object.keys(j.dark ?? {}).length + Object.keys(j.light ?? {}).length; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, tint, hexToHSL, hslToRGB, settings } = await import(pathToFileURL(bundle).href);
+const { Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -62,12 +65,24 @@ check("and keep their lightness relative to the background", ["background-base-l
 check("alpha kept", t["text-default"] & 255, 255);
 check("a bad colour falls back to Vencord's default", hex(tint("zzz", names, dark)["background-base-lower"]), "#313338ff");
 
+// The light theme: white backgrounds and dark text are tinted too, relative to its own background.
+const tl = tint("e8e4f4", names, light, true);
+check("light: greys of every lightness, colours and see-through left", Object.keys(tl), ["background-base-low", "background-base-lower", "background-base-lowest", "text-default", "text-strong", "black"]);
+check("light: its white background becomes the colour", hex(tl["background-base-lower"]), "#e8e4f4ff");
+const offL = k => Math.round(lightness(tl[k]) - lightness(tl["background-base-lower"]));
+const wasL = k => Math.round(lightness(light[names.indexOf(k)]) - lightness(light[1]));
+check("light: lightness kept relative to the background", ["background-base-low", "background-base-lowest", "text-default"].map(offL), ["background-base-low", "background-base-lowest", "text-default"].map(wasL));
+
+check("warning, dark theme: too light a colour", [contrastWarning("313338", "dark"), contrastWarning("88aab3", "dark"), contrastWarning("88aab3", "midnight")], [false, true, true]);
+check("warning, light theme: too dark or too light", [contrastWarning("313338", "light"), contrastWarning("d3c77d", "light"), contrastWarning("ffffff", "light")], [true, false, true]);
+
 // ---- the plugin
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" } } }));
 Plugin.start();
-check("start: the default colour applied", [sets.at(-1)?.[0], hex(sets.at(-1)?.[1]["background-base-lower"] ?? 0)], ["ClientTheme", "#313338ff"]);
+check("start: the default colour applied", [sets.at(-1)?.[0], hex(sets.at(-1)?.[1].dark["background-base-lower"] ?? 0)], ["ClientTheme", "#313338ff"]);
+check("start: the light theme too", hex(sets.at(-1)?.[1].light["background-base-lower"] ?? 0), "#313338ff");
 settings.store.color = "1c1c28";
-check("a new colour applies again", hex(sets.at(-1)[1]["background-base-lower"]), "#1c1c28ff");
+check("a new colour applies again", hex(sets.at(-1)[1].dark["background-base-lower"]), "#1c1c28ff");
 Plugin.stop();
 check("stop clears the plugin's colours", sets.at(-1), ["ClientTheme", {}]);
 const before = sets.length;
@@ -80,7 +95,21 @@ check("themes not ready: nothing yet", sets.length, before);
 tokensReady = true;
 now += 2100; C.tick?.();
 await new Promise(r => setImmediate(r));
-check("then applied once they are", hex(sets.at(-1)?.[1]?.["background-base-lower"] ?? 0), "#402d2dff");
+check("then applied once they are", hex(sets.at(-1)?.[1]?.dark?.["background-base-lower"] ?? 0), "#402d2dff");
+Plugin.stop();
+
+// Phoenix's light table not read yet: dark now, light added on a later try.
+lightReady = false;
+Plugin.start();
+check("light not read yet: dark applied, light empty", [hex(sets.at(-1)[1].dark["background-base-lower"]), sets.at(-1)[1].light], ["#402d2dff", {}]);
+lightReady = true;
+now += 2100; C.tick?.();
+await new Promise(r => setImmediate(r));
+check("then light added", hex(sets.at(-1)[1].light?.["background-base-lower"] ?? 0), "#402d2dff");
+const after = sets.length;
+now += 2100; C.tick?.();
+await new Promise(r => setImmediate(r));
+check("and no more retries after that", sets.length, after);
 Plugin.stop();
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);

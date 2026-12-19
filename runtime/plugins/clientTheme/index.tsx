@@ -7,10 +7,13 @@
  * variables: each keeps its lightness relative to the dark theme's base and takes the hue and
  * saturation of your colour, the base becoming your colour's lightness. Phoenix keeps its colours
  * in a table of theme tokens (Cinder's themes), so the same is done to every grey token of the dark
- * theme (backgrounds, borders, text; white, black and see-through ones left out), relative to its
- * chat background (background-base-lower). They apply to the dark, midnight and darker themes; the
- * light theme stays as it is (Vencord warns against light themes with most colours). Theme files
- * win over these. Settings: a hex field and Vencord's presets instead of Discord's colour picker.
+ * theme (backgrounds, borders, text; see-through ones left out, and in the dark themes white and
+ * black too), relative to its chat background (background-base-lower), as Vencord does relative to
+ * --neutral-69. The dark colours go to the dark, midnight and darker themes; the light theme gets the
+ * same done to its own colours (Phoenix's built-in light table, read at runtime), relative to its
+ * chat background, as Vencord's --neutral-2. Theme files win over these. Settings: a hex field and
+ * Vencord's presets instead of Discord's colour picker, and Vencord's contrast warning for the theme
+ * on screen, without its "Switch to Light/Dark mode" button (Cinder can't switch Phoenix's theme).
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -73,8 +76,10 @@ export function relativeLuminance(hexCode: string) {
 
 export const validHex = (s: string) => /^[0-9a-f]{6}$/i.test(s);
 
-// Vencord's generateNewColorVars over Phoenix's tokens: {token: 0xRRGGBBAA} for every grey one.
-export function tint(color: string, names: string[], dark: number[]) {
+// Vencord's generateNewColorVars over Phoenix's tokens: {token: 0xRRGGBBAA} for every grey one of a
+// theme's defaults. Dark themes keep white and black (text stays readable); the light theme's
+// backgrounds are white, so there they are tinted too.
+export function tint(color: string, names: string[], dark: number[], light = false) {
     const theme = hexToHSL(validHex(color) ? color : DEFAULT);
     const parts = (rgba: number) => [rgba >>> 24 & 255, rgba >>> 16 & 255, rgba >>> 8 & 255, rgba & 255];
     const lightnessOf = (rgba: number) => { const [r, g, b] = parts(rgba); return rgbToHSL(r / 255, g / 255, b / 255).lightness; };
@@ -85,7 +90,7 @@ export function tint(color: string, names: string[], dark: number[]) {
         const [r, g, b, a] = parts(dark[i] ?? 0);
         if (!a || Math.max(r, g, b) - Math.min(r, g, b) > 12) return;   // see-through, or not a grey
         const l = lightnessOf(dark[i]);
-        if (l >= 99 || l <= 1) return;   // white and black stay
+        if (!light && (l >= 99 || l <= 1)) return;   // white and black stay
         const nl = Math.max(0, Math.min(100, theme.lightness + (l - base)));
         const [nr, ng, nb] = hslToRGB(theme.hue, theme.saturation, nl);
         out[name] = ((nr << 24) | (ng << 16) | (nb << 8) | a) >>> 0;
@@ -104,16 +109,29 @@ function apply(color: string, tries = 0) {
         else logger.warn("Cinder's themes are off on this Discord build: no client theme");
         return;
     }
-    const { names, dark } = JSON.parse(raw);
-    const colours = tint(color, names, dark);
+    const { names, dark, light } = JSON.parse(raw);
+    const colours = { dark: tint(color, names, dark), light: light ? tint(color, names, light, true) : {} };
     const n = N.themePluginColors("ClientTheme", JSON.stringify(colours));
-    logger.info(`#${color}: ${n} theme colours`);
+    logger.info(`#${color}: ${n} theme colours${light ? "" : " (dark themes only: light not read yet)"}`);
+    // Phoenix's light table is read once it has made its themes: catch up then.
+    if (!light && tries < 10) retry = setTimeout(() => running && apply(settings.store.color, tries + 1), 2000);
+}
+
+// The theme on screen, as Cinder last saw Phoenix resolve it ("dark" until it has).
+function currentTheme() {
+    try { return JSON.parse(N.themeTokens?.() || "{}").current ?? "dark"; } catch { return "dark"; }
+}
+
+// Vencord's contrast rules: dark themes want a dark colour, light ones a light one, not too light.
+export function contrastWarning(color: string, theme: string) {
+    const l = relativeLuminance(color);
+    return theme === "light" ? l < 0.26 || l > 0.65 : l > 0.12;
 }
 
 function clear() {
     running = false;
     clearTimeout(retry);
-    N.themePluginColors?.("ClientTheme", "{}");
+    N.themePluginColors?.("ClientTheme", "{}");   // clears both
 }
 
 function pick(hex: string) {
@@ -125,8 +143,7 @@ function pick(hex: string) {
 function ThemeSettings() {
     const [text, setText] = useState(settings.store.color);
     const color = settings.store.color;
-    // Vencord's warning, for the dark themes this colours.
-    const poorContrast = relativeLuminance(color) > 0.12;
+    const poorContrast = contrastWarning(color, currentTheme());
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: 16 }}>Theme Color</span>

@@ -51,7 +51,10 @@ std::unordered_map<std::string, int> g_token_idx;  // name -> index
 std::vector<uint32_t> g_dark;                      // index -> default colour of the dark theme
 std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA): plugins', then files'
 std::vector<std::pair<int, uint32_t>> g_file_over[kBases];     // from the enabled theme files
-std::map<std::string, std::vector<std::pair<int, uint32_t>>> g_plugin_over;   // plugin -> dark-family overrides
+// plugin -> overrides for the dark family (dark, midnight, darker) [0] and for light [1]
+std::map<std::string, std::vector<std::pair<int, uint32_t>>[2]> g_plugin_over;
+std::vector<uint32_t> g_light;   // index -> default colour of the light theme, read from Phoenix's once
+int g_last_base = -1;            // base of the theme Phoenix resolved last (the one on screen)
 std::vector<ThemeInfo> g_themes;
 
 // Every colour table we have written: its base and the values it had before.
@@ -434,12 +437,12 @@ std::vector<std::string> enabled_list() {
     return out;
 }
 
-// g_over from plugins' colours (dark, midnight and darker: a plugin's colours are made from the dark
-// theme's) and the enabled theme files after them, so a theme file wins (g_mu held).
+// g_over from plugins' colours (their dark ones for dark, midnight and darker, their light ones for
+// light) and the enabled theme files after them, so a theme file wins (g_mu held).
 void compose() {
     for (int b = 0; b < kBases; b++) {
         g_over[b].clear();
-        if (b != 1) for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over.begin(), over.end());
+        for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over[b == 1].begin(), over[b == 1].end());
         g_over[b].insert(g_over[b].end(), g_file_over[b].begin(), g_file_over[b].end());
     }
 }
@@ -557,6 +560,7 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!g_builtins_done) { g_builtins_done = true; patch_builtins(); }
     if (!r) return r;
     int base = base_of_theme(theme);
+    g_last_base = base;
     uint64_t tag = r[0];
     uint8_t* p = (uint8_t*)r[1];
     uint32_t* t = table_of(tag, p, false);
@@ -678,32 +682,64 @@ void themes_set_enabled(const std::string& file, bool on) {
 
 // Token names and the dark theme's default colours (0xRRGGBBAA), as JSON {names, dark}; "" before
 // themes are ready.
+// The light theme's default colours: Phoenix's built-in light table, with what Cinder wrote into it
+// put back (its saved originals, newest first). Only once Phoenix has made its themes (the first
+// resolve); empty until then or on a fault (g_mu held).
+const std::vector<uint32_t>& light_defaults() {
+    if (!g_light.empty() || !g_builtins_done) return g_light;
+    size_t n = g_tokens.size();
+    uint8_t* def = nullptr;
+    SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(1); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
+    if (!def) return g_light;
+    uint32_t* t = (uint32_t*)(def + kTableOff);
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(t, &mi, sizeof mi) || mi.State != MEM_COMMIT || (uint8_t*)(t + n) > (uint8_t*)mi.BaseAddress + mi.RegionSize) return g_light;
+    std::vector<uint32_t> v(n);
+    bool ok = true;
+    SEH_TRY { memcpy(v.data(), t, n * 4); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    if (!ok) return g_light;
+    auto it = g_tables.find(t);
+    if (it != g_tables.end())
+        for (auto r = it->second.old.rbegin(); r != it->second.old.rend(); ++r) v[r->first] = r->second;
+    g_light = std::move(v);
+    vp_log("themes: light theme defaults read (%zu colours)", n);
+    return g_light;
+}
+
 std::string themes_defaults_json() {
     if (!g_ready) return std::string();
+    std::lock_guard<std::mutex> lk(g_mu);
     nlohmann::json j;
     j["names"] = g_tokens;
     j["dark"] = g_dark;
+    const auto& light = light_defaults();
+    if (!light.empty()) j["light"] = light;
+    if (g_last_base >= 0) j["current"] = kBaseNames[g_last_base];
     return j.dump();
 }
 
-// A plugin's colours ({token: 0xRRGGBBAA}, empty to clear) for the dark-family themes. They go into
+// A plugin's colours ({token: 0xRRGGBBAA}; both empty to clear) for the dark-family themes and for
+// light. They go into
 // every colour table Cinder knows right away (tables are plain u32s Phoenix reads while drawing) and
 // into each one Phoenix resolves later; the full repaint runs on the UI thread when Cinder can get
 // there, else views pick the colours up as they are drawn again. Unknown tokens are skipped.
-int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& colours) {
+int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& dark,
+                             const std::vector<std::pair<std::string, uint32_t>>& light) {
     if (!g_ready) return -1;
     int n = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        std::vector<std::pair<int, uint32_t>> over;
-        for (auto& [name, rgba] : colours) {
-            auto it = g_token_idx.find(name);
-            if (it == g_token_idx.end()) continue;
-            over.emplace_back(it->second, rgba);
-            n++;
-        }
-        if (over.empty()) g_plugin_over.erase(plugin);
-        else g_plugin_over[plugin] = std::move(over);
+        std::vector<std::pair<int, uint32_t>> over[2];
+        const std::vector<std::pair<std::string, uint32_t>>* in[2] = {&dark, &light};
+        for (int k = 0; k < 2; k++)
+            for (auto& [name, rgba] : *in[k]) {
+                auto it = g_token_idx.find(name);
+                if (it == g_token_idx.end()) continue;
+                over[k].emplace_back(it->second, rgba);
+                n++;
+            }
+        if (over[0].empty() && over[1].empty()) g_plugin_over.erase(plugin);
+        else { g_plugin_over[plugin][0] = std::move(over[0]); g_plugin_over[plugin][1] = std::move(over[1]); }
         compose();
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);

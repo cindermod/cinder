@@ -300,10 +300,12 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 // toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
-// themeTokens(): Phoenix's theme token names and the dark theme's defaults, JSON {names, dark}
-// (0xRRGGBBAA numbers), "" before themes are ready.
-// themePluginColors(plugin, json): the plugin's {token: 0xRRGGBBAA} for the dark-family themes, "{}"
-// to clear; returns how many tokens were known, -1 when themes are off (ui/themes.cpp).
+// themeTokens(): Phoenix's theme token names and default colours, JSON {names, dark, light?,
+// current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
+// are ready.
+// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...}}
+// (dark for dark, midnight and darker), "{}" to clear; returns how many tokens were known, -1 when
+// themes are off (ui/themes.cpp).
 JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
     return JS_NewStringLen(ctx, s.data(), s.size());
@@ -313,10 +315,15 @@ JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueCon
     std::string plugin = arg_str(ctx, argv[0]);
     json j = json::parse(arg_str(ctx, argv[1]), nullptr, false);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
-    std::vector<std::pair<std::string, uint32_t>> colours;
-    for (auto& [k, v] : j.items())
-        if (v.is_number_unsigned() || v.is_number_integer()) colours.emplace_back(k, (uint32_t)v.get<int64_t>());
-    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours));
+    std::vector<std::pair<std::string, uint32_t>> colours[2];
+    const char* keys[2] = {"dark", "light"};
+    for (int k = 0; k < 2; k++) {
+        auto it = j.find(keys[k]);
+        if (it == j.end() || !it->is_object()) continue;
+        for (auto& [name, v] : it->items())
+            if (v.is_number_unsigned() || v.is_number_integer()) colours[k].emplace_back(name, (uint32_t)v.get<int64_t>());
+    }
+    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1]));
 }
 JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !toast_available()) return JS_FALSE;
