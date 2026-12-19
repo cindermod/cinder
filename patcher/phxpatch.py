@@ -4478,6 +4478,13 @@ def _typing_dots_check_anim(img, anim):
 _MASKED_LINK_TEMPLATE = bytes.fromhex("015bc0025d28c0012900")
 
 
+_MASKED_LINK_THUNK = [
+    ("push", "rsi"), ("sub", "rsp, 0x30"), ("mov", "rax, r9"), ("mov", "rdx, r8"), ("mov", "rsi, rcx"),
+    ("mov", "r9, qword ptr [rsp + 0x60]"), ("mov", "rcx, qword ptr [rsp + 0x68]"),
+    ("mov", "qword ptr [rsp + 0x20], rcx"), ("mov", "rcx, rsi"), ("mov", "r8, rax"), ("call", ""),
+    ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
+
+
 def _masked_link_paste(img):
     """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
     and the other rich text fields) install it as a trait object; its method masked(out, selection,
@@ -4526,6 +4533,14 @@ def _masked_link_paste(img):
     if len(thunks) != 1 or _callers(img, next(iter(thunks))):
         raise PatchError(f"masked_link_paste: expected one caller, a thunk with no direct callers, "
                          f"found {[hex(t) for t in thunks]}")
+    # The thunk pins the argument count the runtime's hook passes through: it drops its self (rdx)
+    # and passes out, selection (ptr, len) and pasted (ptr, len): four registers and one stack
+    # argument. The same 14 instructions on 2.0.101321 to 2.0.101989.
+    beg, end = img.func_of(next(iter(thunks)))
+    got = [(i.mnemonic, i.op_str if i.mnemonic != "call" else hex(fn)) for i in img.disasm(beg, end)]
+    if got != [(m, o if m != "call" else hex(fn)) for m, o in _MASKED_LINK_THUNK]:
+        raise PatchError(f"masked_link_paste: the thunk at {beg:#x} does not pass (out, selection, pasted) "
+                         f"as five arguments: {got}")
     cache["v"] = fn
     return fn
 

@@ -8,7 +8,7 @@ directly), and what it refuses. On the Discord builds, when they are on this mac
 by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_masked_link_paste.py`.
 """
-import os, struct, sys
+import os, struct, sys, warnings
 from types import SimpleNamespace
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +20,16 @@ MASKED, OTHER, PARSE, THUNK, EDITOR = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000
 RDATA, TEMPLATE_AT = 0x10000, 0x10040
 NONE_AT_OUT = bytes.fromhex("48c706ffffffff")    # mov qword ptr [rsi], -1
 CHECKS = (bytes.fromhex("48837dd0ff"), bytes.fromhex("48837d10ff"))   # cmp qword ptr [rbp -0x30 / +0x10], -1
+
+
+def thunk(at=None, extra=b""):
+    """The vtable thunk: drops its self (rdx), passes (out, sel ptr, sel len, pasted ptr, pasted len) on; `extra`
+    goes before the call (another stack argument, say)."""
+    at = THUNK if at is None else at
+    code = bytearray(bytes.fromhex("56" "4883ec30" "4c89c8" "4c89c2" "4889ce" "4c8b4c2460" "488b4c2468" "48894c2420"
+                                   "4889f1" "4989c0") + extra)
+    code += b"\xe8" + struct.pack("<i", MASKED - (at + len(code) + 5))
+    return bytes(code + bytes.fromhex("4889f0" "4883c430" "5e" "c3"))
 
 
 def masked(at, parses=2, none=NONE_AT_OUT, out=bytes.fromhex("4889f0")):
@@ -80,7 +90,7 @@ CALLERS = {MASKED: [THUNK]}   # the thunk is reached through the vtable only
 
 
 def _funcs(**over):
-    funcs = {MASKED: masked(MASKED), OTHER: bytes.fromhex("55" "4889ce" "c3"), PARSE: b"\xc3", THUNK: b"\xc3"}
+    funcs = {MASKED: masked(MASKED), OTHER: bytes.fromhex("55" "4889ce" "c3"), PARSE: b"\xc3", THUNK: thunk()}
     funcs.update(over)
     return funcs
 
@@ -104,6 +114,7 @@ def test_caller_refusals():
     assert "caller" in _refused(_funcs(), users, {})                                    # nothing calls it
     assert "caller" in _refused(_funcs(), users, {MASKED: [THUNK, EDITOR]})             # two callers
     assert "caller" in _refused(_funcs(), users, CALLERS | {THUNK: [EDITOR]})           # a direct call, not a vtable
+    assert "five arguments" in _refused(_funcs() | {THUNK: thunk(extra=bytes.fromhex("48894c2428"))}, users, CALLERS)  # a 6th
 
 
 # Read by hand on each build (its one caller, the vtable thunk: 0x11f54510 on 2.0.101989); the finder must agree.
@@ -119,7 +130,8 @@ def test_real_builds():
     for build, (default, fn) in BUILDS.items():
         exe = os.environ.get(f"PHX_EXE_{build}", default)
         if not os.path.isfile(exe):
-            print(f"skip  {build}: no {exe}")
+            print(f"skip  {build}: no {exe} (set PHX_EXE_{build})")
+            warnings.warn(f"masked_link_paste on {build} not checked: no {exe} (set PHX_EXE_{build})")
             continue
         assert P._masked_link_paste(P.Image(exe)) == fn, build
 
