@@ -100,12 +100,13 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
 
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
-// session: it may wait as long as it may run. A type a plugin may drop or rewrite waits as long as
-// its rewrite may run (a frame that goes on unchanged shows a blocked message, or a change that stays
-// wrong until reconnect); a type that is only watched (the stores' typing interceptors) waits briefly.
+// session: it waits without a bound, also while the plugins start one by one at startup. A type a
+// plugin may drop or rewrite waits as long as its rewrite may run (a frame that goes on unchanged
+// shows a blocked message, or a change that stays wrong until reconnect); a type that is only watched
+// (the stores' typing interceptors) waits briefly.
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
-    return ready ? kGatewayReadyBudgetMs : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+    return ready ? JsLock::kNoLimit : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
 }

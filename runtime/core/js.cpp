@@ -1245,7 +1245,12 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    sync_plugins(false);
+    // Under one hold of the lock: a READY that arrives meanwhile waits for every plugin to start,
+    // rather than being rewritten by the few started so far.
+    {
+        std::lock_guard<JsLock> lk(g_mu);
+        sync_plugins(false);
+    }
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1491,7 +1496,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
-// unchanged. CINDER_DIAG reports the waits; READY's are kept apart.
+// unchanged. READY waits without a bound, as it did before the wait was bounded. CINDER_DIAG reports
+// the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
 static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
     uint32_t us = 0;
