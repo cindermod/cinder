@@ -734,6 +734,10 @@ detect_system() {
    conf_get discord_build seen_build
    # Installed some other way (the GUI installer, install-linux.sh): its version, and say so.
    other_install=''
+   # A checkout installed over this script's install (linux.py --install from it names it in
+   # linux.json's "source"; an install from this script drops that): install.conf is not what is
+   # installed, so it is neither "up to date" nor this script's to check.
+   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version=; fi
    if [ -z "$installed_version" ]; then
       if [ "$os" = macos ] && [ -f "$home/Applications/Cinder.app/Contents/Info.plist" ]; then
          installed_version=$(plist_version "$home/Applications/Cinder.app")
@@ -1838,6 +1842,7 @@ remove_installer_files() {
 # The state (paused, skipped, last seen build) is in install.conf; running it again is safe.
 do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
+   [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
    load_manifest
    find_phoenix

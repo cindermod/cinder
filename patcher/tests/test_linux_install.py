@@ -1,0 +1,91 @@
+"""linux.py's install records, launcher and uninstall, in a temp home (nothing of the real install is
+touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper program runs).
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
+"""
+import contextlib, json, os, subprocess, sys, tempfile, types
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import linux  # noqa: E402
+
+ELF = b"\x7fELF" + b"\0" * 60
+
+
+@contextlib.contextmanager
+def temp_home():
+    """A temp home with Cinder's data folder; the environment and linux.REPO come back after."""
+    saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
+    with tempfile.TemporaryDirectory() as t:
+        os.environ["HOME"] = t
+        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER"):
+            os.environ.pop(k, None)
+        root = os.path.join(t, ".local", "share", "cinder")
+        os.environ["CINDER_DATA_DIR"] = root
+        os.makedirs(root)
+        calls = []
+        subprocess.call = lambda cmd, *a, **k: calls.append(cmd) or 0   # no scan, no xdg-mime
+        try:
+            yield types.SimpleNamespace(home=t, root=root, calls=calls)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+            linux.REPO, subprocess.call = saved_repo, saved_call
+
+
+def write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb" if isinstance(text, bytes) else "w") as f:
+        f.write(text)
+    if mode:
+        os.chmod(path, mode)
+    return path
+
+
+def fake_install(h, checkout):
+    """linux.install() from a checkout (install-linux.sh next to it) or a release bundle."""
+    repo = os.path.join(h.home, "src" if checkout else "bundle")
+    write(os.path.join(repo, "VERSION"), "0.9.0+test\n")
+    if checkout:
+        write(os.path.join(repo, "install-linux.sh"), "#!/bin/sh\n")
+    linux.REPO = repo
+    phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
+    write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
+    runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
+    saved = linux.ensure_scan_python
+    linux.ensure_scan_python = lambda root: sys.executable
+    try:
+        a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+        assert linux.install(a, h.root) == 0
+    finally:
+        linux.ensure_scan_python = saved
+
+
+def test_checkout_install_takes_over_from_the_one_line_installer():
+    """A source install over a script install: the saved install.sh would make the launcher check
+    for (and install) a release at the next Discord update, and the pause would keep Cinder off."""
+    with temp_home() as h:
+        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
+        write(os.path.join(h.root, "install.conf"), "version=0.8.0\nphoenix_owned=/x\n")
+        fake_install(h, checkout=True)
+        assert not os.path.exists(os.path.join(h.root, "install.sh"))
+        assert not os.path.exists(os.path.join(h.root, "paused"))
+        # kept: the only record of a Phoenix the installer downloaded (its --uninstall offers it)
+        assert os.path.exists(os.path.join(h.root, "install.conf"))
+        assert linux.load_conf(h.root)["source"] == linux.REPO
+
+
+def test_release_install_drops_the_checkout_it_replaced():
+    """A script install over a checkout install: `cinder --update` must not git-pull the old checkout."""
+    with temp_home() as h:
+        linux.save_conf(h.root, {"source": "/old/checkout", "version": "0.8.0 (dev)"})
+        fake_install(h, checkout=False)
+        assert "source" not in linux.load_conf(h.root)
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

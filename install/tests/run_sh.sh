@@ -102,6 +102,14 @@ before linux-repair-log "linux.py --install" "would run: rm -f $out/home-linux-i
 lrun linux-repair-along   linux x86_64  home-linux-installed  0 --repair --yes --mode alongside
 has linux-repair-along "--desktop-id none"
 
+# A checkout installed over the script's install (linux.json names it): not "Up to date" by the
+# old install.conf; --update installs the release over it, and --check-update leaves it alone.
+lrun linux-checkout-update linux x86_64 home-linux-checkout   0 --update
+lacks linux-checkout-update "Up to date"
+has linux-checkout-update "0.9.1+abc (dev) (not installed by this script)"
+run linux-checkout-check  linux x86_64  home-linux-checkout   0 --check-update
+has linux-checkout-check "not installed by this script"
+
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
 has macos-gui "0.8.0 (not installed by this script)"
