@@ -18,12 +18,16 @@ import phxpatch as P  # noqa: E402
 RENDER, ANIM = 0x1000, 0x8000
 
 
-def render(props=b"\x07", sete=True, calls=1):
-    """push rbp; mov rdi, rdx; then `calls` times: call ANIM; mov [rbp+0x40], eax; test eax, eax;
+def render(props=b"\x07", sete=True, calls=1, stores=5):
+    """push rbp; mov rdi, rdx; then `calls` times: the spec (`stores` 16-byte stores to
+    [rbp + 0x10 + 0x10 * i]; lea rdx, [rbp + 0x10]); call ANIM; mov [rbp+0x40], eax; test eax, eax;
     sete al; and al, [props]; ret. Returns (code, return address of the first call)."""
     code = bytearray(bytes.fromhex("55" "4889d7"))
     first = None
     for _ in range(calls):
+        for i in range(stores):
+            code += bytes.fromhex("0f2945") + bytes([0x10 + 0x10 * i])    # movaps [rbp + 0x10 + 0x10 * i], xmm0
+        code += bytes.fromhex("488d5510")                                  # lea rdx, [rbp + 0x10]
         at = RENDER + len(code)
         code += b"\xe8" + struct.pack("<i", ANIM - (at + 5))
         first = first or at + 5
@@ -94,6 +98,8 @@ def test_render_refusals():
     assert "found 0" in _refused(render(sete=False)[0])          # setne: not "not running"
     assert "found 2" in _refused(render(calls=2)[0])
     assert "render" in _refused(render()[0], renders={RENDER, 0x9000})
+    assert "0x50 bytes" in _refused(render(stores=4)[0])        # a 0x40-byte spec
+    assert "0x50 bytes" in _refused(render(stores=6)[0])        # a 0x60-byte spec
 
 
 def test_driver_layout_refusals():
