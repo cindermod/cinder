@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -51,8 +52,8 @@ const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+globalThis.__native = fakeNative({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     pluginSettings: p => {
         const o = {};
@@ -63,7 +64,7 @@ globalThis.__native = new Proxy({
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+}, { allowErrors: /executing command "greet" user is required/ });   // a command run without its required option
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
 

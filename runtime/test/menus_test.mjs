@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -31,11 +32,11 @@ await build({
 
 const opened = [];
 let clock = 1000;   // Cinder's timers run off N.now() when the JS loop calls __cinder.tick()
-globalThis.__native = new Proxy({
+globalThis.__native = fakeNative({
     now: () => clock,
     contextMenuOpen: navId => { opened.push(navId); return true; },
-    pluginEnabled: () => true, log: () => { },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+    pluginEnabled: () => true, 
+});
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
 const { APSP, AlbumContextMenu, SpotifyStore, common } = await import(pathToFileURL(bundle).href);

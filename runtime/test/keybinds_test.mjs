@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -31,10 +32,10 @@ await build({ entryPoints: [src], bundle: true, format: "esm", outfile: bundle, 
 
 let enabled = true;
 const wants = new Map(), logs = [];
-globalThis.__native = new Proxy({
+globalThis.__native = fakeNative({
     now: () => 1000, pluginEnabled: () => enabled, log: (lvl, msg) => logs.push(String(msg)),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+}, { allowErrors: /unknown key "Nope"/ });   // the bad key the test declares
 const origErr = console.error; const errs = [];
 console.error = (...a) => errs.push(a.join(" "));
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();

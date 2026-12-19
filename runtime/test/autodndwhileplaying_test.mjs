@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -23,7 +24,7 @@ const stored = new Map();
 let now = 1000;
 const patches = [], logs = [];
 let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
-globalThis.__native = new Proxy({
+globalThis.__native = fakeNative({
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
@@ -32,7 +33,7 @@ globalThis.__native = new Proxy({
         setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(res), ""));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+});
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
 const { Plugin, statusOf, encodeStatus } = await import(pathToFileURL(bundle).href);

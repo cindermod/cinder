@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeNative } from "./harness.mjs";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 
@@ -32,8 +33,8 @@ const rests = [], fetches = [], toasts = [];
 let answer = () => [200, "{}", ""];
 let fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => Date.now(), pluginEnabled: () => true, log: () => { }, toast: msg => { toasts.push(msg); },
+globalThis.__native = fakeNative({
+    now: () => Date.now(), pluginEnabled: () => true, toast: msg => { toasts.push(msg); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body, contentType) => {
         rests.push({ method, url, body, contentType });
@@ -48,7 +49,7 @@ globalThis.__native = new Proxy({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, String(st), "", raw, b));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
+});
 // QuickJS has no Blob, File or FormData: cinder.js brings its own.
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
