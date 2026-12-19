@@ -173,7 +173,7 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : "Download new Cinder releases in the background; they install when you close Discord. Off: Cinder asks first."}
+                        : "Download new Cinder releases in the background; they install when you close Discord. Off (the default until releases are signed): Cinder asks first."}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {

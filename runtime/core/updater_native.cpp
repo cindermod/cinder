@@ -46,8 +46,8 @@ bool path_exists(const fs::path& p) {
     return !p.empty() && fs::exists(p, ec);
 }
 std::string mode_of(const json& cfg) {
-    std::string m = str_of(cfg, "updates", "auto");
-    return m == "notify" || m == "off" ? m : "auto";   // as launcher/updater.py's mode_of
+    std::string m = str_of(cfg, "updates", "notify");
+    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
 }
 bool g_watcher_started = false;   // updateRequest started (or confirmed) a watcher this session
 
