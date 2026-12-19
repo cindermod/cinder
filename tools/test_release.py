@@ -2,8 +2,8 @@
 
 Fake assets (shaped like install/tests/make_fixtures.py's), a real run of release.py --dry-run
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
-import contextlib, filecmp, hashlib, http.server, io, json, os, re, subprocess, sys, tarfile, tempfile, threading
-import types, zipfile
+import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
+import tempfile, threading, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -13,17 +13,47 @@ import release  # noqa: E402
 import make_manifest  # noqa: E402  (release.py put install/ on the path)
 import make_fixtures  # noqa: E402
 
+TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
 NAMES = ["cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
          "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
+HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fake_dist(root, names=NAMES, version=VERSION):
-    """Release assets like make_fixtures.py writes them (smaller, no Phoenix packages)."""
+def fake_pe(rcdata2):
+    """A minimal PE32+ file whose only resource is RT_RCDATA 2 (installer/build.py's version.txt)."""
+    data = rcdata2
+    rsrc = bytearray(0x58)
+    struct.pack_into("<HH", rsrc, 12, 0, 1)                         # root: one id entry
+    struct.pack_into("<II", rsrc, 16, 10, 0x80000000 | 0x18)        # RT_RCDATA -> type dir
+    struct.pack_into("<HH", rsrc, 0x18 + 12, 0, 1)
+    struct.pack_into("<II", rsrc, 0x18 + 16, 2, 0x80000000 | 0x30)  # id 2 -> language dir
+    struct.pack_into("<HH", rsrc, 0x30 + 12, 0, 1)
+    struct.pack_into("<II", rsrc, 0x30 + 16, 0x409, 0x48)           # en-US -> data entry
+    struct.pack_into("<II", rsrc, 0x48, 0x1000 + 0x58, len(data))
+    rsrc += data
+    head = bytearray(0x200)
+    head[:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, 0x40)
+    head[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", head, 0x44, 0x8664, 1, 0, 0, 0, 240, 0x22)
+    struct.pack_into("<H", head, 0x58, 0x20B)                       # PE32+ optional header
+    struct.pack_into("<II", head, 0x58 + 112 + 16, 0x1000, len(rsrc))   # data directory 2: resources
+    sec = 0x58 + 240
+    head[sec:sec + 8] = b".rsrc\0\0\0"
+    struct.pack_into("<IIII", head, sec + 8, len(rsrc), 0x1000, len(rsrc), 0x200)
+    return bytes(head + rsrc)
+
+
+def fake_dist(root, names=NAMES, built=None):
+    """Release assets like make_fixtures.py writes them (smaller, no Phoenix packages), each saying
+    it is `built` (default: this release from this commit)."""
+    built = BUILT if built is None else built
     dist = os.path.join(root, "dist")
     os.makedirs(dist, exist_ok=True)
     for name in names:
@@ -32,17 +62,20 @@ def fake_dist(root, names=NAMES, version=VERSION):
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("Cinder.exe", b"MZ fake Cinder launcher")
                 z.writestr("_internal/base_library.zip", b"fake")
+                z.writestr("VERSION", built + "\n")
         elif name == "cinder-linux-x86_64.tar.gz":
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
                 for n, data in (("libcinder.so", make_fixtures.ELF_X64), ("patcher/linux.py", b"# fake\n"),
-                                ("VERSION", f"{version}+fake\n".encode())):
+                                ("VERSION", f"{built}\n".encode())):
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
                     t.addfile(info, io.BytesIO(data))
         elif name == "CinderInstaller-macos-arm64.zip":
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
-                z.writestr("Cinder Installer.app/Contents/Info.plist", make_fixtures.PLIST.format(v=f"{version}+fake"))
+                z.writestr("Cinder Installer.app/Contents/Info.plist", make_fixtures.PLIST.format(v=built))
+        elif name == "CinderInstaller-windows-x86_64.exe":
+            buf.write(fake_pe(built.encode()))
         else:
             buf.write(b"MZ fake " + name.encode())
         with open(os.path.join(dist, name), "wb") as f:
@@ -54,8 +87,10 @@ def fake_dist(root, names=NAMES, version=VERSION):
     return dist, compat
 
 
-def run_release(*args):
-    env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+def run_release(*args, token=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "CINDER_VERSION", "CINDER_BUILD_HASH")}
+    if token:
+        env["GITHUB_TOKEN"] = token
     return subprocess.run([sys.executable, os.path.join(HERE, "release.py"), *args],
                           capture_output=True, text=True, env=env, timeout=300)
 
@@ -167,10 +202,36 @@ def test_missing_and_wrong_names(tmp_path):
                     "--out", os.path.join(root, "out-c"), "--version", VERSION)
     assert r.returncode == 0, r.stderr
     assert os.path.isfile(os.path.join(root, "out-c", "assets", NAMES[4]))
-    # a build that says it is another version is warned about (and stops --draft)
-    old, _ = fake_dist(os.path.join(root, "old"), names=[NAMES[3]], version="0.8.0")
-    r = run_release("--dist", old, "--compat", compat, "--out", os.path.join(root, "out-d"), "--version", VERSION)
-    assert r.returncode == 0 and "says it is Cinder 0.8.0+fake, the release is 0.9.0" in r.stdout, r.stdout
+
+
+def test_embedded_versions(tmp_path):
+    root = str(tmp_path)
+    good, _ = fake_dist(os.path.join(root, "good"))
+    found = {n: os.path.join(good, n) for n in NAMES}
+    for n in NAMES:
+        want = None if n.startswith("vpcore") else BUILT
+        assert release.embedded_version(found[n], n) == want, n
+    assert release.version_warnings(found, VERSION, HEAD) == []
+
+    def warns(built, names=NAMES, head=HEAD, version=VERSION):
+        d, _ = fake_dist(os.path.join(root, re.sub(r"\W", "_", built) or "empty"), names=names, built=built)
+        return release.version_warnings({n: os.path.join(d, n) for n in names}, version, head)
+
+    w = warns(f"0.8.0+{HEAD[:7]}")   # another version
+    assert len(w) == 4 and all("says it is Cinder 0.8.0+" in x for x in w), w
+    w = warns(f"{VERSION}+{HEAD[:7]}-dirty")   # uncommitted changes
+    assert len(w) == 4 and all("was built from uncommitted changes" in x for x in w), w
+    w = warns(f"{VERSION}+deadbee")   # another commit
+    assert len(w) == 4 and all("was built from commit deadbee" in x for x in w), w
+    w = warns(VERSION)   # no commit at all
+    assert len(w) == 4 and all("without the commit" in x for x in w), w
+    # an older Windows zip (no VERSION) does not get through
+    d = os.path.join(root, "old-zip")
+    os.makedirs(d)
+    with zipfile.ZipFile(os.path.join(d, NAMES[0]), "w") as z:
+        z.writestr("Cinder.exe", b"MZ")
+    w = release.version_warnings({NAMES[0]: os.path.join(d, NAMES[0])}, VERSION, HEAD)
+    assert len(w) == 1 and "does not say which Cinder build" in w[0], w
 
 
 def test_draft_needs_token(tmp_path):
@@ -180,9 +241,10 @@ def test_draft_needs_token(tmp_path):
     assert r.returncode == 2 and "GITHUB_TOKEN" in r.stderr
     r = run_release("--dist", dist, "--dry-run", "--draft")
     assert r.returncode == 2 and "not allowed with" in r.stderr
-
-
-TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
+    # a draft takes its version from the commit titles: overrides stop it before any network
+    r = run_release("--dist", dist, "--compat", compat, "--version", VERSION, "--draft", token=TOKEN)
+    assert r.returncode == 1 and "--version / --build are for dry runs" in r.stderr, r.stderr
+    assert TOKEN not in r.stdout + r.stderr
 
 
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
@@ -209,8 +271,12 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         s, base = self.state, f"http://127.0.0.1:{self.server.server_port}"
         if self.path.startswith("/repos/o/r/commits/"):
             return self._json(200 if self.path.endswith(s["head"]) else 422, {"message": "No commit found"})
-        if self.path.startswith("/repos/o/r/releases?"):
-            return self._json(200, s["existing"])
+        m = re.fullmatch(r"/repos/o/r/releases\?per_page=100&page=(\d+)", self.path)
+        if m:
+            page = int(m[1])
+            return self._json(200, s["existing"][(page - 1) * 100:page * 100])
+        if self.path.startswith("/repos/o/r/git/ref/tags/"):
+            return self._json(200 if self.path.endswith("/" + s.get("tag", "")) else 404, {"message": "Not Found"})
         m = re.fullmatch(r"/repos/o/r/releases/assets/(\d+)", self.path)
         if m:
             assert self.headers.get("Accept") == "application/octet-stream"
@@ -277,8 +343,6 @@ def test_draft_against_fake_github(tmp_path):
     with fake_github(head=plan["head"]) as (st, api):
         gh = release.GitHub("o/r", TOKEN, api=api)
         out = io.StringIO()
-        assert release.draft_problems(dict(plan, dirty=False), args, gh) in ([], [
-            "the tree has uncommitted changes (the version and tag would not match a commit)"])
         rel, bad = release.make_draft(plan, args, gh, out=out)
         assert bad == [], bad
         assert st["release"] == {"tag_name": "v0.9.0", "target_commitish": "a" * 40, "name": "Cinder 0.9.0",
@@ -303,24 +367,112 @@ def test_draft_against_fake_github(tmp_path):
         assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
 
 
-def test_draft_refuses(tmp_path):
-    plan, args = _plan(str(tmp_path), names=NAMES[:3])
-    plan["head"] = "b" * 40
-    existing = [{"tag_name": "v0.9.0", "draft": True, "html_url": "https://github.example/o/r/releases/9"}]
-    with fake_github(head="c" * 40, existing=existing) as (st, api):
-        problems = release.draft_problems(plan, args, release.GitHub("o/r", TOKEN, api=api))
-    text = "\n".join(problems)
-    assert "missing assets: cinder-linux-x86_64.tar.gz, CinderInstaller-macos-arm64.zip" in text
-    assert "is not on GitHub yet: push it first" in text
-    assert "already has a draft for v0.9.0" in text
-    assert "release" not in st and TOKEN not in text
-    args.allow_missing = True
-    with fake_github(head=plan["head"]) as (st, api):
-        problems = release.draft_problems(dict(plan, dirty=False), args, release.GitHub("o/r", TOKEN, api=api))
-    assert not [p for p in problems if "missing" in p or "GitHub" in p], problems
+@contextlib.contextmanager
+def scratch_repo(root):
+    """A small git repo standing in for this checkout (release.REPO): two commits, origin/main at
+    the second. Yields (git, first, second)."""
+    repo = os.path.join(root, "repo")
+    os.makedirs(repo)
+    git = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+    git("init", "-q", "-b", "main")
+    for k, v in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false"), ("tag.gpgsign", "false")):
+        git("config", k, v)
+    git("remote", "add", "origin", "https://github.com/o/r.git")
+    git("commit", "-q", "--allow-empty", "--no-verify", "-m", "feat: one")
+    first = git("rev-parse", "HEAD")
+    git("commit", "-q", "--allow-empty", "--no-verify", "-m", "fix: two")
+    second = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", second)
+    saved = release.REPO, {k: os.environ.pop(k, None) for k in ("CINDER_VERSION", "CINDER_BUILD_HASH")}
+    release.REPO = repo
+    try:
+        yield git, first, second
+    finally:
+        release.REPO = saved[0]
+        for k, v in saved[1].items():
+            if v is not None:
+                os.environ[k] = v
 
 
-def test_errors_do_not_print_the_token(tmp_path):
+def _clean_plan(plan, head, out):
+    return dict(plan, head=head, version_source="git", dirty=False, out=out, warnings=[], missing=[])
+
+
+def test_draft_refuses_locally(tmp_path):
+    root = str(tmp_path)
+    plan, args = _plan(root, names=NAMES[:3])
+    with scratch_repo(root) as (git, first, second):
+        out = os.path.join(release.REPO, "rel")   # an out folder inside the repo is not a change
+        os.makedirs(out)
+        open(os.path.join(out, "notes.md"), "w").write("x")
+        args.version = args.build = None
+        clean = _clean_plan(plan, second, out)
+        assert release.local_problems(clean, args) == []
+
+        def problems(**change):
+            return "\n".join(release.local_problems(dict(clean, **change), args))
+
+        assert "missing assets: cinder-linux-x86_64.tar.gz" in problems(missing=plan["missing"])
+        assert "was built from commit deadbee" in problems(warnings=["x.zip was built from commit deadbee, ..."])
+        assert "comes from --version" in problems(version_source="--version")
+        assert "the version is 0.0.0" in problems(version="0.0.0", tag="v0.0.0")
+        args.version = VERSION
+        assert "--version / --build are for dry runs" in problems()
+        args.version = None
+        os.environ["CINDER_BUILD_HASH"] = "abc"
+        try:
+            assert "CINDER_BUILD_HASH is set" in problems()
+        finally:
+            del os.environ["CINDER_BUILD_HASH"]
+        # a dirty tree: an untracked file, then a changed tracked one
+        open(os.path.join(release.REPO, "stray.txt"), "w").write("x")
+        assert "uncommitted changes (stray.txt)" in problems()
+        git("add", "stray.txt")
+        assert "uncommitted changes (stray.txt)" in problems()
+        git("rm", "-q", "--cached", "stray.txt")
+        os.remove(os.path.join(release.REPO, "stray.txt"))
+        # a tag that exists here (a bare tag, no release)
+        git("tag", "v0.9.0", first)
+        assert "the tag v0.9.0 already exists here" in problems()
+        git("tag", "-d", "v0.9.0")
+        assert release.local_problems(clean, args) == []
+        # git that cannot run fails closed
+        release.REPO = os.path.join(root, "not-a-repo")
+        os.makedirs(release.REPO)
+        p = problems()
+        assert "could not run git status" in p and "could not check for a local tag" in p, p
+
+
+def test_draft_refuses_on_github(tmp_path):
+    root = str(tmp_path)
+    plan, args = _plan(root)
+    with scratch_repo(root) as (git, first, second):
+        clean = _clean_plan(plan, second, plan["out"])
+        with fake_github(head=second) as (st, api):
+            assert release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main") == []
+        # a published release, on the second page of releases
+        existing = [{"tag_name": f"v0.0.{i}", "draft": False} for i in range(150)]
+        existing[120] = {"tag_name": "v0.9.0", "draft": False, "html_url": "https://github.example/o/r/releases/120"}
+        with fake_github(head=second, existing=existing) as (st, api):
+            p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
+        assert p == ["o/r already has a release for v0.9.0: https://github.example/o/r/releases/120"], p
+        # a bare tag on GitHub (no release)
+        with fake_github(head=second, tag="v0.9.0") as (st, api):
+            p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
+        assert p == ["o/r already has a tag v0.9.0"], p
+        # pushed, but not on the default branch
+        git("update-ref", "refs/remotes/origin/main", first)
+        with fake_github(head=second) as (st, api):
+            p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
+        assert p == [f"commit {second[:12]} is not on main: release from main"], p
+        # not on GitHub at all
+        with fake_github(head="c" * 40) as (st, api):
+            p = "\n".join(release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main"))
+        assert "is not on GitHub yet: push it first" in p and TOKEN not in p
+        assert "release" not in st
+
+
+def test_token_and_network_errors(tmp_path):
     with fake_github() as (st, api):
         gh = release.GitHub("o/r", TOKEN, api=api)
         try:
@@ -328,6 +480,24 @@ def test_errors_do_not_print_the_token(tmp_path):
             raise AssertionError("no error")
         except release.GitHubError as e:
             assert "HTTP 404 Not Found" in str(e) and TOKEN not in str(e) and TOKEN not in repr(e)
+        n = len(st["auth"])
+        for url in ("https://evil.example/repos/o/r", "http://uploads.github.com/x", api.replace("127.0.0.1", "localhost") + "/x"):
+            try:
+                gh.request("GET", url)
+                raise AssertionError(url)
+            except release.GitHubError as e:
+                assert "not sending the token" in str(e), e
+        assert len(st["auth"]) == n   # nothing was sent
+    real = release.GitHub("o/r", TOKEN)
+    assert real.token_ok_for("https://api.github.com/repos/o/r") and real.token_ok_for("https://uploads.github.com/x")
+    assert not real.token_ok_for("http://api.github.com/repos/o/r") and not real.token_ok_for("https://api.github.com.evil/x")
+    # a connection that fails is a GitHubError (reported, no traceback)
+    dead = release.GitHub("o/r", TOKEN, api=api)   # that server is gone now
+    try:
+        dead.request("GET", "/repos/o/r")
+        raise AssertionError("no error")
+    except release.GitHubError as e:
+        assert TOKEN not in str(e)
 
 
 if __name__ == "__main__":   # without pytest
