@@ -49,7 +49,7 @@ std::string mode_of(const json& cfg) {
     std::string m = str_of(cfg, "updates", "notify");
     return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
 }
-bool g_watcher_started = false;   // updateRequest started (or confirmed) a watcher this session
+bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
 json read_json(const fs::path& p) {
     std::string s;
@@ -72,21 +72,56 @@ bool installed() {
     return kSupported && !exe.empty() && fs::is_regular_file(exe, ec);
 }
 
+#ifdef _WIN32
+// A watcher runs while watch.lock's first byte is locked (launcher/cinder.py single_instance, msvcrt).
+bool watcher_running() {
+    fs::path h = home();
+    if (h.empty()) return false;
+    HANDLE f = CreateFileW((h / "watch.lock").wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    OVERLAPPED ov{};
+    bool held = !LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov);
+    if (!held) UnlockFileEx(f, 0, 1, 0, &ov);
+    CloseHandle(f);
+    return held;
+}
+
+// Discord in a job object that kills everything in it when it closes would take a watcher we
+// started with it, unless that watcher left the job (CREATE_BREAKAWAY_FROM_JOB).
+bool job_kills_on_close() {
+    BOOL in = FALSE;
+    if (!IsProcessInJob(GetCurrentProcess(), nullptr, &in) || !in) return false;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    if (!QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &info, sizeof info, nullptr)) return true;
+    return (info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) != 0;
+}
+#endif
+
 // The sign-in watcher reads requests. If it is not running (killed, signed in before the install),
 // start one: a second watcher exits at once (it holds watch.lock), so this is always safe.
 void ensure_watcher() {
 #ifdef _WIN32
+    if (watcher_running()) return;
     std::wstring exe = launcher_exe().wstring();
     std::wstring cmd = L"\"" + exe + L"\" --watch";
     std::wstring dir = launcher_exe().parent_path().wstring();
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
-    if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-                       nullptr, dir.c_str(), &si, &pi)) {
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    bool ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB,
+                             nullptr, dir.c_str(), &si, &pi);
+    if (!ok) {   // a job that allows no breakaway (or none at all on some systems): start it inside
+        ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, dir.c_str(), &si, &pi);
+        if (ok) {
+            BOOL in = FALSE;
+            g_watcher_in_our_job = IsProcessInJob(pi.hProcess, nullptr, &in) && in;
+        }
+    }
+    if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        g_watcher_started = true;
     } else {
         vp_log("updater ui: could not start the watcher (%lu)", GetLastError());
     }
@@ -158,7 +193,12 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     fs::path p = home() / "launcher.json";
     std::string text;
     json cfg = json::object();
-    if (plat::read_file(p, text)) {
+    bool read = plat::read_file(p, text);
+    if (!read && path_exists(p)) {   // there but unreadable (locked, no access): writing would drop the rest
+        vp_log("updater ui: launcher.json could not be read; updates setting not changed");
+        return JS_FALSE;
+    }
+    if (read) {
         cfg = json::parse(text, nullptr, false, true);
         if (!cfg.is_object()) {   // never overwrite a file we cannot read with only our key
             vp_log("updater ui: launcher.json is not readable JSON; updates setting not changed");
@@ -179,10 +219,13 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     json st = read_json(h.empty() ? h : h / "update.json");
     bool asked = path_exists(h.empty() ? h : h / "update-request.json") || bool_of(st, "restart");
     std::string state = str_of(st, "state", "?");
-    // Only with a watcher on its way: without one, Discord would close and nothing would start it.
-    if (!installed() || state != "staged" || !asked || !g_watcher_started) {
+    // Only with a watcher running (it holds watch.lock) that outlives Discord: without one, Discord
+    // would close and nothing would install the update or start Discord again.
+    bool watcher = watcher_running();
+    bool doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
+    if (!installed() || state != "staged" || !asked || !watcher || doomed) {
         vp_log("updater ui: restart refused (state %s, request %s, watcher %s)", state.c_str(),
-               asked ? "in" : "missing", g_watcher_started ? "started" : "not started");
+               asked ? "in" : "missing", !watcher ? "not running" : doomed ? "in Discord's kill-on-close job" : "running");
         return JS_FALSE;
     }
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
