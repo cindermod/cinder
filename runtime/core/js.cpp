@@ -664,6 +664,8 @@ JSValue n_key_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+JSValue n_gateway_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 
 // openFile(id, title): the system "Open" dialog on a worker thread, then
 // __cinder.fileDone(id, name, error, bytes) on the JS thread (name "" when cancelled).
@@ -685,7 +687,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -773,18 +775,29 @@ std::vector<JsPlugin> g_js_plugins;
 
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
-std::vector<std::string> g_flux_names;   // event types subscribed at run time (FluxDispatcher.subscribe, stores)
+// Event types wanted at run time, each with how many want it: a want (FluxDispatcher.subscribe,
+// the stores) counts up, an unwant (unsubscribe) down, and at 0 the type is no longer copied.
+using Wants = std::vector<std::pair<std::string, int>>;
+Wants g_flux_names;   // under g_flux_mu
 
-// FluxDispatcher.subscribe(type): forward that event type to JS from now on.
 std::atomic<bool> g_icpt_any{false};
-std::vector<std::string> g_icpt_names;   // types intercepted at run time (addGatewayInterceptor); under g_flux_mu
+Wants g_icpt_names;   // types intercepted at run time (addGatewayInterceptor, addHttpInterceptor); under g_flux_mu
+
+void want_locked(Wants& w, const std::string& t) {
+    for (auto& [f, n] : w) if (f == t) { n++; return; }
+    w.push_back({t, 1});
+}
+void unwant_locked(Wants& w, const std::string& t) {
+    for (size_t i = 0; i < w.size(); i++)
+        if (w[i].first == t) { if (--w[i].second <= 0) w.erase(w.begin() + i); return; }
+}
 
 // Whether a frame of this type has to go to JS: a run-time subscription, or a plugin that declares
 // the type (`flux:` / `gateway:` in definePlugin) and is enabled. Disabled plugins cost nothing:
 // a gateway interceptor runs on Phoenix's gateway thread and copies the whole frame into JS (megabytes
 // for READY), and a flux hand-off copies it too. Under g_flux_mu.
 bool wanted_locked(const std::string& type, bool gateway) {
-    for (const std::string& f : gateway ? g_icpt_names : g_flux_names) if (f == type) return true;
+    for (const auto& f : gateway ? g_icpt_names : g_flux_names) if (f.first == type) return true;
     for (const JsPlugin& p : g_js_plugins) {
         const std::vector<std::string>& v = gateway ? p.gateway : p.flux;
         for (const std::string& f : v)
@@ -800,9 +813,15 @@ JSValue n_gateway_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    for (const std::string& f : g_icpt_names) if (f == t) return JS_UNDEFINED;
-    g_icpt_names.push_back(t);
+    want_locked(g_icpt_names, t);
     g_icpt_any = true;
+    return JS_UNDEFINED;
+}
+JSValue n_gateway_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    unwant_locked(g_icpt_names, t);
     return JS_UNDEFINED;
 }
 
@@ -810,9 +829,15 @@ JSValue n_flux_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     if (argc < 1) return JS_UNDEFINED;
     std::string t = arg_str(ctx, argv[0]);
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    for (const std::string& f : g_flux_names) if (f == t) return JS_UNDEFINED;
-    g_flux_names.push_back(t);
+    want_locked(g_flux_names, t);
     g_flux_any = true;
+    return JS_UNDEFINED;
+}
+JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    std::string t = arg_str(ctx, argv[0]);
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    unwant_locked(g_flux_names, t);
     return JS_UNDEFINED;
 }
 
