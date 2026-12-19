@@ -178,7 +178,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ServerListAPI | 🧩 | ⭐ | Api required for plugins that modify the server list | `@api/ServerList` slots below the Home button |
 | ServerListIndicators | ✅ | ⭐ | Add online friend count or server count in the server list | Ported |
 | Settings | 🧩 | ⭐ | Adds Settings UI and debug info | Cinder's own settings pages, plus the Cinder version row in the footer |
-| ShikiCodeblocks | ⚠️ | ⭐ | Brings vscode-style codeblocks into Discord, powered by Shiki | Theme colours on Phoenix's tokens; no light themes or language icons |
+| ShikiCodeblocks | ⚠️ | ⭐ | Brings vscode-style codeblocks into Discord, powered by Shiki | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too; no language icons |
 | ShowAllMessageButtons | ✅ | ⭐ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
 | ShowConnections | ✅ | ⭐ | Show connected accounts in user popouts and the DM sidebar | Ported |
 | ShowHiddenChannels | ✅ | ⭐ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites; no lock screen, changes show after a restart |
