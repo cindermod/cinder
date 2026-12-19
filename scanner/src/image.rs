@@ -649,6 +649,31 @@ mod tests {
         }
     }
 
+    /// A place that comes free mid-sweep joins it: the only spare place is held when the sweep
+    /// starts and given back while its first piece runs, and a second thread then takes pieces.
+    #[test]
+    fn a_sweep_takes_a_thread_that_comes_free() {
+        let pool = Pool::new(2);
+        let held = std::sync::Mutex::new(Some(pool.lease(1)));
+        assert_eq!(held.lock().unwrap().as_ref().unwrap().len(), 1);
+        let caller = std::thread::current().id();
+        let others = AtomicUsize::new(0);
+        let got = sweep_by(&pool, 8, 1, |r| {
+            // the first piece gives the place back; the caller's pieces are slow, so a helper
+            // started before the next one has pieces left to take
+            if r.start == 0 { held.lock().unwrap().take(); }
+            if std::thread::current().id() == caller {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            } else {
+                others.fetch_add(1, Ordering::SeqCst);
+            }
+            r.collect::<Vec<_>>()
+        });
+        assert_eq!(got, (0..8).collect::<Vec<_>>());
+        assert!(others.load(Ordering::SeqCst) > 0, "no thread joined the sweep");
+        assert_eq!(pool.spare.load(Ordering::SeqCst), 1);
+    }
+
     /// A thread waiting for a cell lends its place (to `threads` at most) and takes it back.
     #[test]
     fn lent_places_come_back() {

@@ -282,7 +282,9 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
     let s = Scan::new(img);
     let todo: Vec<(&str, &str, Finder)> = SYMBOLS.iter().copied()
         .filter(|(n, _, _)| only.is_none_or(|o| o.iter().any(|x| x == n))).collect();
-    let chains = chains(&todo, only.is_none());
+    let mut chains = chains(&todo, only.is_none());
+    // --profile builds the indexes first (below): their jobs would find them done
+    if index_first { chains.retain(|c| !matches!(c[..], [Job::Index(_)])); }
     let mut times = Vec::new();
     if index_first {
         // --profile: the shared indexes built first, each timed, so the finder times are the

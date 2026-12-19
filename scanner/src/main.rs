@@ -163,8 +163,8 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
         let st = cinder_scan::finders::util::SCAN_STATS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (re, tot): (f64, f64) = st.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2));
-        eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
-        for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
+        eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the byte search, {tot:.3} s in all", st.len());
+        for (p, r, t, n) in &st { eprintln!("    {r:6.3} s search {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
     }
     eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
         found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
