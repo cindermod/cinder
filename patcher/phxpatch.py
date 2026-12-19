@@ -872,8 +872,8 @@ def sym_message_menu_item(img):
 
     2.0.101989 moved the id lookup into a leaf (kind -> &str) and changed the builder: it takes its
     menu entry by reference, (out, &ctx, &entry) with 16-byte entries (kind at +0, flag at +1;
-    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. The runtime's
-    hooks pass (kind, flag) by value, so that builder is refused here (the menu patches stay off)."""
+    `movzx eax, byte ptr [r8]` before its jump table), and builds 0x220-byte items. That builder is
+    refused here (this name means the by-value one) and found as message_menu_entry_item."""
     sites = [r for s in img.strings("add-reactionreactions") for r in img.refs(s)]
     funcs = set()
     for r in sites:
@@ -886,14 +886,88 @@ def sym_message_menu_item(img):
     f = funcs.pop()
     if f is None:
         raise Refused("message_menu_item: the item ids are in a leaf (kind -> id) and the builder takes its "
-                         "16-byte menu entry by reference (2.0.101989), which the runtime does not support yet")
+                         "16-byte menu entry by reference (2.0.101989): see message_menu_entry_item")
     for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
         if x.mnemonic == "jmp":
             break
         if x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]"):
-            raise Refused("message_menu_item: the builder takes its menu entry by reference, which the runtime "
-                             "does not support yet")
+            raise Refused("message_menu_item: the builder takes its menu entry by reference: see "
+                             "message_menu_entry_item")
     return f
+
+
+def sym_message_menu_entry_item(img):
+    """fn(out, &ctx, &entry) -> out: 2.0.101989's message menu item builder. The menu is a list of
+    16-byte entries (kind at +0, flag at +1, a payload at +8 for some kinds), and the builder gets a
+    pointer to one (`movzx eax, byte ptr [r8]` before its jump table) and &ctx (`mov r, [rdx]`). The
+    item ids are in a leaf `id(&entry) -> &str` (`movzx eax, byte ptr [rcx]; lea rdx, [rip + table]`
+    just before the "add-reactionreactions..." blob it uses); the builder is the one function that
+    calls that leaf. Builds that pass (kind, flag) by value have message_menu_item instead."""
+    import re
+    if "_msg_entry_item" in img.__dict__:
+        if isinstance(img._msg_entry_item, PatchError):
+            raise img._msg_entry_item
+        return img._msg_entry_item
+    try:
+        leaves = set()
+        for st in img.strings("add-reactionreactions"):
+            for r in img.refs(st):
+                lo = img.rva_to_off(r - 0x80)
+                chunk = bytes(img.data[lo:lo + 0x80])
+                i = chunk.rfind(b"\x0f\xb6\x01\x48\x8d\x15")
+                if i >= 0:
+                    leaves.add(r - 0x80 + i)
+        if len(leaves) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 kind -> id leaf, found {len(leaves)}")
+        leaf = leaves.pop()
+        funcs = set()
+        for c in _call_sites(img, leaf):
+            try:
+                funcs.add(img.func_of(c)[0])
+            except PatchError:
+                pass
+        if len(funcs) != 1:
+            raise PatchError(f"message_menu_entry_item: expected 1 function calling the id leaf {leaf:#x}, found {len(funcs)}")
+        f = funcs.pop()
+        ctx = kind = False
+        for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
+            if x.mnemonic == "jmp":
+                break
+            ctx |= x.mnemonic == "mov" and bool(re.match(r"^r\w+, qword ptr \[rdx\]$", x.op_str))
+            kind |= x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]")
+        if not (ctx and kind):
+            raise PatchError("message_menu_entry_item: the builder does not take (&ctx, &entry)")
+    except PatchError as e:
+        img._msg_entry_item = e
+        raise
+    img._msg_entry_item = f
+    return f
+
+
+def _message_menu_collect_entries(img):
+    """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
+    message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20, and the empty case writes
+    Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    import re
+    item = sym_message_menu_entry_item(img)
+    out = set()
+    for c in _call_sites(img, item):
+        try:
+            b, e = img.func_of(c)
+        except PatchError:
+            continue
+        if e - b > 0x200:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
+        if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
+                and has("lea", r"^r\w+, \[rdx \+ 0x20\]$") and has("add", r"^r\w+, 0x10$")
+                and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
+            out.add(b)
+    if len(out) != 1:
+        raise PatchError(f"message_menu_collect: expected 1 Vec::from_iter over message_menu_entry_item, found {len(out)}")
+    return out.pop()
 
 
 def _message_menu_loops(img):
@@ -935,6 +1009,15 @@ def sym_message_menu_next(img):
 
 
 def sym_message_menu_collect(img):
+    """See _message_menu_collect_pairs; on 2.0.101989 (the builder takes its entry by reference)
+    _message_menu_collect_entries."""
+    try:
+        return _message_menu_collect_pairs(img)
+    except Refused:
+        return _message_menu_collect_entries(img)
+
+
+def _message_menu_collect_pairs(img):
     """fn(out: *mut Vec<Item>, iter) -> out: collects one menu group (2.0.101652). Checked here, so
     the runtime can rely on it: the pairs are at [iter + 8] up to [iter + 0x18], &ctx is iter + 0x20,
     the empty case writes Vec { 0, dangling 8, 0 }, and message_menu_item takes a pointer to the ctx
@@ -1543,6 +1626,7 @@ SYMBOLS = [
     ("gateway_poll", sym_gateway_poll, "discord.exe"),
     ("gateway_ws_next", sym_gateway_ws_next, "discord.exe"),
     ("message_menu_item", sym_message_menu_item, "discord.exe"),
+    ("message_menu_entry_item", sym_message_menu_entry_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
     ("ui_switch_inner_label", sym_ui_switch_inner_label, "discord.exe"),
