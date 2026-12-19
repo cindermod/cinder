@@ -171,10 +171,22 @@ own check before they ship.
   2.0.101652 (`add r, 0x10` per entry), and the context is read as there (`menu_ctx_message`
   +0x40, through fields.py FUNC_ALIASES). core/context_menu.cpp hooks the pair with 16-byte
   entries: Phoenix's entries pass on as they are, Cinder's and the donors' as {kind, flag, 0...}.
-- The user menu builder was restructured: a function called through a pointer (0x1265530) walks a
-  list of 0x28-byte item kinds, builds each kind's items with 0x1260b26 into a Vec and hands the
-  whole list to 0xa0587cd(out, &Vec). Its arguments are not those of 2.0.101652's (out, user,
-  Option<guild>), so user menu items stay off until a live run shows where the user id is.
+- The user menu is built from a list of 0x28-byte item kinds. menu_user_build (0x1264bc0) keeps
+  2.0.101652's arguments (out, user, Option<guild> as tag and id, &options of 0xb8 bytes, ...): it
+  builds its context, has the list builder (0x1264771) make the items, kind by kind with the
+  per-kind builder (0x1260b26), and hands the Vec to the collector 0xa0587cd(out, &Vec), the
+  menu_user_collect hook. With no server and a DM it takes a shortcut, dm_menu.rs (0x125d5f9), which
+  collects with the same function. The per-kind builder also collects its submenus with it, so
+  nav_menus.cpp counts the per-kind builder's depth (`menu_user_kind_build`) and adds plugin items
+  only at depth 0. Two more builders loop over the kinds themselves, (out, user, guild, ...):
+  `menu_user_build_guild` (0x1265530, registered with menu_user_build; its context is {Some, guild})
+  and `menu_user_build_members` (0x1265cd2, the guild settings members page); both are hooked as
+  the user menu. The patcher finds all of them from the per-kind builder (builders.rs, "Mark As
+  Read"), which calls the list builder and is called back by it. menu_item_new_u64,
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+- menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
+  naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
+  Vec of 0x220-byte items) are as there.
 - The channel, group DM and server menus' items grew (0x220, server 0x4b0): the item template only
   grew at its end (label +0xb0, id +0xc8, click +0x10/+0x18, server id +0x1a0 and label +0x1b8 as
   before, and each item is read back off the baseline), so nav_menus.cpp takes those sizes, and

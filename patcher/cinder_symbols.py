@@ -220,6 +220,9 @@ GROUPS = [
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wm", ""),
         ("menu_user_collect", "w", ""),
+        ("menu_user_kind_build", "w", ""),             # 2.0.101989: the user menu's per-kind builder
+        ("menu_user_build_guild", "w", ""),
+        ("menu_user_build_members", "w", ""),
         ("menu_channel_build", "wm", ""),
         ("menu_gdm_build", "wm", ""),
         ("menu_finish", "w", ""),
