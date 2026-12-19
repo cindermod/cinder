@@ -3600,6 +3600,53 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _typing_dots(img):
+    """NoTypingAnimation: Phoenix's typing indicator dots (leyline typing_dots_native.rs). Their
+    render (0x9335ef0 on 2.0.101321, 0x9e84d50 on 2.0.101652, 0xaac2430 on 2.0.101989) is the one
+    function with a panic Location in that file that also references "pulse" (its animation's id).
+    It takes the props in rdx and only pulses the three dots when
+        test eax, eax; sete al; and al, byte ptr [props]; ...; cmp al, 1; jne static
+        ...; call focused; ...; test al, al; je static
+    i.e. the animation is running, the props say animated, and `focused` (0x95e2b40 / 0xa1558e0 /
+    0xb3d87e0, 3 callers on each) says yes; otherwise both of the dots' opacity bounds stay 1.0.
+    Vencord's NoTypingAnimation forces Discord's `focused` to false; the plugin makes that one call
+    answer false, recognised by its return address. Returns {"focused", "focused_ret"}."""
+    cache = img.__dict__.setdefault("_typing_dots", {})
+    if "v" in cache:
+        return cache["v"]
+    funcs = _location_funcs_any(img, _DESKTOP + "leyline/src\\typing_dots_native.rs")
+    render = _one(funcs & _string_funcs(img, "pulse"), "typing_dots render")
+    beg, end = img.func_of(render)
+    ins = list(img.disasm(beg, end))
+    props = next((i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+    if props is None:
+        raise PatchError("typing_dots: the render does not keep rdx (its props)")
+    hits = []
+    for k, i in enumerate(ins):
+        if not (i.mnemonic == "and" and i.op_str == f"al, byte ptr [{props}]"):
+            continue
+        if ins[k - 1].mnemonic != "sete" or ins[k - 1].op_str != "al":
+            continue
+        rest = ins[k + 1:k + 14]
+        gate = next((j for j, x in enumerate(rest) if x.mnemonic == "cmp" and x.op_str == "al, 1"), None)
+        if gate is None or rest[gate + 1].mnemonic != "jne":
+            continue
+        call = next((j for j in range(gate + 2, len(rest)) if rest[j].mnemonic == "call"), None)
+        if call is None or not rest[call].op_str.startswith("0x"):
+            continue
+        tail = [x for x in rest[call + 1:call + 5] if x.mnemonic not in ("nop", "movaps")]
+        if len(tail) >= 2 and tail[0].mnemonic == "test" and tail[0].op_str == "al, al" and tail[1].mnemonic == "je":
+            hits.append((int(rest[call].op_str, 16), rest[call].address + rest[call].size))
+    if len(hits) != 1:
+        raise PatchError(f"typing_dots: expected 1 animated-and-focused gate in the render, found {len(hits)}")
+    focused, ret = hits[0]
+    n = len(_call_sites(img, focused))
+    if not 1 <= n <= 16:
+        raise PatchError(f"typing_dots: the focused check has {n} call sites, expected a few")
+    cache["v"] = {"focused": focused, "focused_ret": ret}
+    return cache["v"]
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -4000,6 +4047,9 @@ SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["pain
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+# NoTypingAnimation: the typing dots' "focused" check, and the return address of the dots' call
+SYMBOLS.append(("typing_dots_focused", lambda img: _typing_dots(img)["focused"], "discord.exe"))
+SYMBOLS.append(("typing_dots_focused_ret", lambda img: _typing_dots(img)["focused_ret"], "discord.exe"))
 
 
 def _workspace_hooks(img):
