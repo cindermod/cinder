@@ -1348,6 +1348,18 @@
         runCommand() { return false; },
         hasCommand() { return false; },
 
+        // Any text sent from the message box (ui/composer.cpp), before commands: a plugin's
+        // refuseSend(channelId, text) returning true keeps it from being sent (Phoenix clears the box).
+        refuseSend(text, channelId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.refuseSend !== "function") continue;
+                try {
+                    if (runAs(p.name, p.refuseSend, p, channelId, text) === true) return true;
+                } catch (e) { report(`${p.name} refuseSend`, e); }
+            }
+            return false;
+        },
+
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;

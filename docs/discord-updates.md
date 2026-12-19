@@ -322,6 +322,17 @@ own check before they ship.
   whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).
   Without it the native page logged "deferred not found, zIndex ignored" and hover tooltips stayed
   off ("no layers").
+- The guild being viewed comes as INITIAL_GUILD before READY, and READY then carries it without
+  its channels. A gateway handler that needs who you are (UserStore.getCurrentUser) has no user
+  yet for it, and Phoenix keeps what that frame carries: a channel update after READY doesn't
+  change it (live, 0.35.3). ShowHiddenChannels changes the frame itself as the account of the last
+  login (kept in its settings) when the guild's members include it, and otherwise hands that
+  guild's hidden channels over from the stores once READY is through (showhiddenchannels_test.mjs
+  covers both). Discord sends hidden channels obfuscated (channel flag 1 << 17). With the
+  overwrite alone (0.35.5) they stayed out of Phoenix's list, through READY too, so Phoenix
+  probably leaves obfuscated channels out whatever their overwrites say: ShowHiddenChannels passes
+  them on without the flag (live, 0.35.6: the channel shows). With two accounts signed in, each
+  sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
 ## Discord's own updates
 
