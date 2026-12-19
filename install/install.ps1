@@ -1644,7 +1644,12 @@ function Do-CheckUpdate {
             if ($Gui) {
                 if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }   # a new folder; the watcher patches it
                 if ($script:InstalledVersion -ne $script:ReleaseBuild) {
-                    if ($script:LCfg['updates'] -eq 'off') { Say "Cinder $($script:Release) is out, but updates are off (launcher.json `"updates`"): run install.ps1 -Update to install it." }
+                    if ($script:LCfg['updates'] -eq 'off') {
+                        # the watcher runs this hidden: the reason Discord stays without Cinder goes in a window
+                        $t = "Discord $target needs Cinder $($script:Release), but Cinder updates are off, so Cinder stays paused.`n`nRun the Cinder installer (or install.ps1 -Update) to install it, or turn updates on in launcher.json (`"updates`")."
+                        if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
+                        else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
+                    }
                     else { Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")." }
                 }
                 return
@@ -1720,6 +1725,11 @@ function Update-OwnedPhoenix {
 }
 
 # Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
+function Gui-Note([string]$Text) {
+    if ($DryRun) { Log "would show in a window: $Text"; return }
+    try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'Cinder') } catch { Log "could not show a window: $_" }
+}
+
 function Gui-Choice([string]$Text) {
     if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall); taking Pause"; return 1 }
     try {

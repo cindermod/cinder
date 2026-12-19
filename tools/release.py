@@ -297,7 +297,8 @@ def build(args):
     os.makedirs(stage)
     for name, path in found.items():
         shutil.copy2(path, os.path.join(stage, name))
-    manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released)
+    manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
+                                  min_updater=getattr(args, "min_updater", None))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -667,6 +668,8 @@ def main(argv=None):
     ap.add_argument("--compat", default=os.path.join(REPO, "install", "compat.json"), help="default: install/compat.json")
     ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
+    ap.add_argument("--min-updater", metavar="X.Y.Z",
+                    help="installed launchers older than this only report the release (docs/updater.md)")
     ap.add_argument("--released", help=argparse.SUPPRESS)   # fixed manifest time, for tests
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")

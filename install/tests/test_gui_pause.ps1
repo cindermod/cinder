@@ -26,7 +26,9 @@ foreach ($c in $cases) {
 }
 # the -Gui branch uses it to keep "paused" and to ask for the install
 $text = Get-Content -LiteralPath $script -Raw
-foreach ($want in "if (`$Gui -and (Needs-NewCinder `$script:InstalledVersion `$c.cinder))", "@{ action = 'install'") {
+# and, with updates off, shows why in a window (the watcher runs it hidden)
+foreach ($want in "if (`$Gui -and (Needs-NewCinder `$script:InstalledVersion `$c.cinder))", "@{ action = 'install'",
+                  "if (Needs-NewCinder `$script:InstalledVersion `$c.cinder) { Say `$t; Gui-Note `$t }") {
     if ($text.Contains($want)) { "PASS: install.ps1 has $want" } else { "FAIL: install.ps1 lacks $want"; $fail++ }
 }
 exit $fail
