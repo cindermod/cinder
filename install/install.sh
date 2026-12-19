@@ -1835,7 +1835,7 @@ linux_install() {
 # (experimental). linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the bundle's maps folder} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle} if it is signed and matches this Discord build, else the local scan (experimental)"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
