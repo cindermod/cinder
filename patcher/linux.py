@@ -42,7 +42,7 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -389,8 +389,11 @@ def run_scanner(scanner, phoenix, exe_sha, report):
     with tempfile.TemporaryDirectory(prefix="cinder-scan-") as tmp:
         out, errs = os.path.join(tmp, "map.json"), os.path.join(tmp, "errors.json")
         names, started = [], False
-        p = subprocess.Popen([scanner, "scan", phoenix, "--out", out, "--errors", errs, "--progress",
-                              "--sha256", exe_sha], stdout=subprocess.PIPE, text=True)
+        try:
+            p = subprocess.Popen([scanner, "scan", phoenix, "--out", out, "--errors", errs, "--progress",
+                                  "--sha256", exe_sha], stdout=subprocess.PIPE, text=True)
+        except OSError as e:   # not a program for this system (ENOEXEC), not allowed to run (EACCES)
+            sys.exit(f"cinder: could not run {scanner} ({e.strerror or e}); Discord starts without Cinder")
         # A watchdog, not p.wait(timeout): reading the progress lines blocks until the scanner ends.
         hung = threading.Event()
         watchdog = threading.Timer(SCAN_TIMEOUT, lambda: (hung.set(), p.kill()))
@@ -398,18 +401,18 @@ def run_scanner(scanner, phoenix, exe_sha, report):
         watchdog.start()
         try:
             for line in p.stdout:
-                try:
+                try:   # a line that is not one of these is skipped: the files below are what counts
                     ev = json.loads(line)
-                except ValueError:
+                    if "names" in ev:
+                        names = [str(n) for n in ev["names"]]
+                        report.start(names)
+                        started = True
+                    elif "look" in ev and started:
+                        report.look(*ev["look"])
+                    elif "hit" in ev and started:
+                        report.hit(ev["hit"][0], int(ev["hit"][1]))
+                except (ValueError, TypeError, KeyError, IndexError):
                     continue
-                if "names" in ev:
-                    names = ev["names"]
-                    report.start(names)
-                    started = True
-                elif "look" in ev and started:
-                    report.look(*ev["look"])
-                elif "hit" in ev and started:
-                    report.hit(ev["hit"][0], int(ev["hit"][1]))
             rc = p.wait()
         finally:
             watchdog.cancel()
@@ -417,12 +420,35 @@ def run_scanner(scanner, phoenix, exe_sha, report):
             sys.exit(f"cinder: the scan took over {SCAN_TIMEOUT} s and was stopped ({SCANNER} hung); "
                      "Discord starts without Cinder")
         if rc != 0 or not os.path.isfile(out):
-            sys.exit(f"cinder: the scan failed ({SCANNER} exited with {rc}); Discord starts without Cinder")
-        with open(out) as f:
-            m = json.load(f)
-        with open(errs) as f:
-            errors = [list(e) for e in json.load(f)]
+            how = f"exited with {rc}"
+            if rc < 0:
+                try:
+                    how = f"was killed by {signal.Signals(-rc).name}"
+                except ValueError:
+                    how = f"was killed by signal {-rc}"
+            sys.exit(f"cinder: the scan failed ({SCANNER} {how}); Discord starts without Cinder")
+        try:
+            m, errors = read_scan(out, errs)
+        except (OSError, ValueError) as e:
+            sys.exit(f"cinder: the scan's output is unreadable ({e}); Discord starts without Cinder")
     return m, errors, names
+
+
+def read_scan(out, errs):
+    """The map and the errors cinder-scan wrote, checked for the shape the rest of this file reads:
+    {"version": str, "symbols": {name: {"rva": int, ...}}, "fields": {...}} and [[name, why], ...]."""
+    with open(out) as f:
+        m = json.load(f)
+    with open(errs) as f:
+        errors = json.load(f)
+    if not (isinstance(m, dict) and isinstance(m.get("version"), str) and isinstance(m.get("fields"), dict)
+            and isinstance(m.get("symbols"), dict)
+            and all(isinstance(v, dict) and isinstance(v.get("rva"), int) for v in m["symbols"].values())):
+        raise ValueError(f"{out} is not a symbol map")
+    if not (isinstance(errors, list)
+            and all(isinstance(e, list) and len(e) == 2 and all(isinstance(x, str) for x in e) for e in errors)):
+        raise ValueError(f"{errs} is not a list of [name, reason]")
+    return m, errors
 
 
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
