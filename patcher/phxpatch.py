@@ -4488,7 +4488,8 @@ _IMAGE_LINK_R32 = {"al": "eax", "bl": "ebx", "cl": "ecx", "dl": "edx", "sil": "e
 def sym_msg_image_link_reply(img):
     """ImageLink: the reply quote's copy of the image link check, inlined into a function of its
     own (0xf2cf1c0 on 2.0.101321, 0xbf9d280 on 2.0.101652, 0xe83e830 on 2.0.101989, 0x239 bytes),
-    reached from the reply quote (REPLY_QUOTE_MESSAGE_*) through two callers that test al. It takes
+    reached from the reply quote (REPLY_QUOTE_MESSAGE_*) through two callers that test al; one of
+    them (0xe83e340 on 2.0.101989) is also reached from a surface not identified yet. It takes
     the message in rcx, picks its content and embeds (the forward snapshot's for a forward), parses
     the content, and answers the same question as msg_image_link_hide:
         cmp r14, 1; jne FALSE                        (exactly one embed)

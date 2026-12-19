@@ -10,7 +10,9 @@
 //   row (MessageRenderedContent) shows its stand-in for a message without text.
 // - msg_image_link_reply (0xf2cf1c0 / 0xbf9d280 / 0xe83e830), the reply quote's inlined copy of the
 //   same test, check(message) -> bool (al): it picks the message's (or forward snapshot's) content
-//   and embeds itself. When true, the quote shows its stand-in instead of the link.
+//   and embeds itself. When true, the quote shows its stand-in instead of the link. One of its two
+//   callers is also reached from a surface not identified yet (0xe83a070 on 2.0.101989), which the
+//   hook changes the same way.
 // The patcher (phxpatch.sym_msg_image_link_hide / sym_msg_image_link_reply) finds both by shape;
 // each is optional, and a build without one keeps Phoenix's behaviour there. While the plugin is
 // on, the link is drawn as any other text in the message, in replies to it and in message requests.
