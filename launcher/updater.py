@@ -395,6 +395,24 @@ def attempts(st, version):
     return int(a.get("count") or 0) if isinstance(a, dict) and a.get("version") == version else 0
 
 
+def hold_off(st, version, now=None):
+    """After a failed or cut-short install: this release not again before RETRY_EVERY. Scoped to
+    the release ({"version", "at"}, like "attempts"), so a newer one staged meanwhile goes in at once."""
+    st["retry_after"] = {"version": version, "at": (time.time() if now is None else now) + RETRY_EVERY}
+
+
+def held_off(st, version, now):
+    """True while version waits out its hold_off. A plain number (written before releases were
+    scoped) holds off whichever release is staged, as it did then."""
+    r = st.get("retry_after")
+    if isinstance(r, dict):
+        return r.get("version") == version and float(r.get("at") or 0) > now
+    try:
+        return float(r or 0) > now
+    except (TypeError, ValueError):
+        return False
+
+
 def take_request(paths):
     """The runtime's request ("check", "install", "restart"), removed once read; None if none."""
     req = read_json(paths.request)
@@ -612,7 +630,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     version = st.get("latest")
     if st.get("state") != "staged" or not version or not staged(paths, version) or not want:
         return None
-    if float(st.get("retry_after") or 0) > now and not st.get("restart"):
+    if held_off(st, version, now) and not st.get("restart"):
         return None   # a transient failure: try again later (or now, when the user asks to restart)
     if busy(paths, procs, ignore={my_pid}):
         return None   # Discord with Cinder is open: it goes in once it closes
@@ -625,7 +643,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
             start(os.path.join(paths.app, "Cinder.exe"), [])
         return None
     st["attempts"] = {"version": version, "count": n + 1}
-    st["retry_after"] = now + RETRY_EVERY   # if the copy dies at once: not again before this
+    hold_off(st, version, now)   # if the copy dies at once: not again before this
     save_state(paths, st)
     exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     args = ["--apply-update", version, "--wait-pid", str(my_pid)] + (["--restart"] if st.get("restart") else [])
@@ -919,8 +937,8 @@ def _apply(paths, version, run, procs, discord_build):
         swap_in(paths, version)
     except OSError as e:
         st.pop("applying", None)
-        st.update(state="staged", error=f"could not swap the app folder ({e}); trying again later",
-                  retry_after=time.time() + RETRY_EVERY)
+        st.update(state="staged", error=f"could not swap the app folder ({e}); trying again later")
+        hold_off(st, version)
         st.pop("restart", None)
         save_state(paths, st)
         return 1, False
@@ -969,13 +987,14 @@ def _apply(paths, version, run, procs, discord_build):
                    if reported else f"Cinder {version} could not patch Discord after {tries} tries (exit {rc}); see launcher.log")
             last.update(result="rolled-back", why=why)
             st.update(state="idle", current=installed_build(paths), error=why, last=last)
-            st.pop("attempts", None)
+            for k in ("attempts", "retry_after"):
+                st.pop(k, None)
         else:
             final = False
             why = f"Cinder {version} could not patch Discord this time (exit {rc}); trying again later"
             last.update(result="retry", why=why)
-            st.update(state="staged", current=installed_build(paths), error=why, last=last,
-                      retry_after=time.time() + RETRY_EVERY)
+            st.update(state="staged", current=installed_build(paths), error=why, last=last)
+            hold_off(st, version)
         _warn("%s: the previous release is back", why)
     st.pop("applying", None)
     st.pop("restart", None)
@@ -1018,8 +1037,8 @@ def rolled_back(paths, st, version, a):
     repause(paths, a.get("paused"))
     why = f"installing Cinder {version} was cut short; the previous release is back"
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
-              retry_after=time.time() + RETRY_EVERY,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
+    hold_off(st, version)
     for k in ("applying", "rollback_tries", "rollback_after"):
         st.pop(k, None)
     save_state(paths, st)

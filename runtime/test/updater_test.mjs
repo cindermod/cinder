@@ -180,6 +180,14 @@ calls.length = 0;
 U.notificationClick("restart", true);
 check("notification click, ready, pages: only says where", calls, []);
 
+// Updates off by hand while an older notice still offers Restart now: refused here, Discord stays.
+info = mk({ state: "staged", latest: "0.5.0" }, { mode: "off" });
+calls.length = 0;
+check("off: Restart now is refused and does not close Discord", [U.request("restart"), calls], ["off", []]);
+U.notificationClick("restart", false);
+check("off: a notification click asks for nothing", calls, []);
+check("off: Check for Updates is still asked", [U.request("check"), calls], ["sent", [["request", "check"]]]);
+
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);

@@ -2858,6 +2858,7 @@ bool native_page_init(uint8_t* exe) {
 #endif
 
 bool native_page_ready() { return g_ready; }
+bool native_page_widgets() { return g_ready && g_widgets; }
 
 void native_page_set_themes_inline(bool inline_) { g_themes_inline = inline_; }
 void native_page_set_staff_visible(bool visible) { g_staff_visible = visible; }
