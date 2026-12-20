@@ -432,7 +432,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
     // arguments to the running client and exits. The lock goes with the process.
     {
-        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
             vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
             close(fd);

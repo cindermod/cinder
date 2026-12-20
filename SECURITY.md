@@ -79,6 +79,8 @@ If anything below is not true, that is a vulnerability: please report it.
   (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
   (Cinder then scans locally) or serve an older validly signed map for the same build, but cannot
   get an unsigned or altered map applied.
+- **Linux data privacy** uses an owner-only data directory. Existing custom directories must
+  be owned by the current user with mode 0700. New settings and logs use mode 0600.
 - **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,

@@ -407,3 +407,24 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_private_directory_and_settings():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        os.chmod(h.root, 0o755)
+        linux.private_root(h.root)
+        linux.save_conf(h.root, {})
+        assert os.stat(h.root).st_mode & 0o777 == 0o700
+        assert os.stat(os.path.join(h.root, "linux.json")).st_mode & 0o777 == 0o600
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        try:
+            linux.private_root(custom)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("accepted a shared override")
+        assert os.stat(custom).st_mode & 0o777 == 0o755

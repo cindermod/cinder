@@ -187,7 +187,7 @@ keep_run_log() {
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
-   mkdir -p "$state_dir" 2>/dev/null || return 0
+   (umask 077 && mkdir -p "$state_dir") 2>/dev/null || return 0
    kept=$state_dir/install.log
    if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
@@ -782,7 +782,7 @@ pause_for() {
    pf_b=
    [ "$os" = linux ] && [ -n "$phx" ] && pf_b=$(stat -Lc '%s %Y %i' "$phx" 2>/dev/null)
    if [ -n "$dry_run" ]; then vlog "would write $state_dir/paused: $1"
-   else mkdir -p "$state_dir" && printf '%s\n%s\n' "$1" "$pf_b" >"$state_dir/paused"; fi
+   else (umask 077 && mkdir -p "$state_dir") && printf '%s\n%s\n' "$1" "$pf_b" >"$state_dir/paused"; fi
    conf_set discord_build "$1"
    paused_build=$1
 }
@@ -800,7 +800,7 @@ conf_get() {
 # conf_set KEY VALUE ... : rewrites install.conf with these keys changed (dry run: only says so).
 conf_set() {
    if [ -n "$dry_run" ]; then vlog "would set in $conf: $*"; return 0; fi
-   mkdir -p "$state_dir"
+   (umask 077 && mkdir -p "$state_dir")
    # (without the `paused=` line older scripts kept: the pause is the paused file, see read_paused)
    grep -v '^paused=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
    while [ $# -ge 2 ]; do
@@ -1895,7 +1895,7 @@ write_file() {
 
 add_undo() {
    if [ -n "$dry_run" ]; then vlog "would note in installer-undo: $1"; return 0; fi
-   mkdir -p "$state_dir"
+   (umask 077 && mkdir -p "$state_dir")
    grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null || printf '%s\n' "$1" >>"$state_dir/installer-undo"
 }
 
@@ -1978,7 +1978,7 @@ mac_install() {
 save_record() {
    if [ -n "$dry_run" ]; then vlog "would save $work/install.sh.new as $state_dir/install.sh"
    else
-      mkdir -p "$state_dir"
+      (umask 077 && mkdir -p "$state_dir")
       cp "$work/install.sh.new" "$state_dir/install.sh.tmp" && mv "$state_dir/install.sh.tmp" "$state_dir/install.sh"
    fi
    b=$(discord_build_now)

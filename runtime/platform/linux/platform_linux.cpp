@@ -24,14 +24,23 @@ uint64_t now_ms() {
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
 // profile).
 fs::path data_dir() {
-    fs::path d;
-    if (const char* o = getenv("CINDER_DATA_DIR"); o && *o) d = o;
-    else if (const char* x = getenv("XDG_DATA_HOME"); x && *x) d = fs::path(x) / "cinder";
-    else if (const char* h = getenv("HOME"); h && *h) d = fs::path(h) / ".local/share/cinder";
-    else return {};
+    fs::path standard;
+    if (const char* x = getenv("XDG_DATA_HOME"); x && *x) standard = fs::path(x) / "cinder";
+    else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
+    const char* o = getenv("CINDER_DATA_DIR");
+    fs::path d = o && *o ? fs::path(o) : standard;
+    if (d.empty()) return {};
     std::error_code ec;
-    fs::create_directories(d, ec);
-    return fs::is_directory(d, ec) ? d : fs::path();
+    if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
+    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
+    int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return {};
+    struct stat st{};
+    // Only migrate the default folder. An override may point at an unrelated directory.
+    bool ok = fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
+              (!(st.st_mode & 0077) || (d == standard && fchmod(fd, 0700) == 0));
+    close(fd);
+    return ok ? d : fs::path();
 }
 
 bool read_file(const fs::path& path, std::string& out) {
@@ -46,10 +55,10 @@ bool read_file(const fs::path& path, std::string& out) {
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
-    std::string tmp = path.string() + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    std::string tmp = path.string() + ".tmp.XXXXXX";
+    int fd = mkstemp(tmp.data());
     if (fd < 0) return false;
-    bool ok = true;
+    bool ok = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
     for (size_t off = 0; ok && off < data.size();) {
         ssize_t w = write(fd, data.data() + off, data.size() - off);
         if (w < 0 && errno == EINTR) continue;

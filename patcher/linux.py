@@ -42,6 +42,7 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
+import tempfile
 import argparse, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,9 +62,10 @@ EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoen
 
 
 def data_dir():
-    d = os.environ.get("CINDER_DATA_DIR")
-    if d:
-        return d
+    return os.environ.get("CINDER_DATA_DIR") or default_data_dir()
+
+
+def default_data_dir():
     xdg = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(xdg, "cinder")
 
@@ -107,12 +109,31 @@ def load_conf(root):
         return {}
 
 
+def private_root(root):
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    if os.name != "posix":  # portable installer tests
+        return
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid() or (st.st_mode & 0o077 and root != default_data_dir()):
+            raise PermissionError(f"Use a dedicated directory owned by you with mode 0700 for CINDER_DATA_DIR ({root})")
+        if st.st_mode & 0o077:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def save_conf(root, conf):
-    os.makedirs(root, exist_ok=True)
-    tmp = os.path.join(root, "linux.json.new")
-    with open(tmp, "w") as f:
-        json.dump(conf, f, indent=2)
-    os.replace(tmp, os.path.join(root, "linux.json"))
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    f = tempfile.NamedTemporaryFile("w", dir=root, delete=False)
+    try:
+        with f:
+            json.dump(conf, f, indent=2)
+        os.replace(f.name, os.path.join(root, "linux.json"))
+    except BaseException:
+        os.unlink(f.name)
+        raise
 
 
 # ------------------------------------------------------------------ finding Phoenix
@@ -953,6 +974,7 @@ def install(a, root):
         scanner = require_scanner()
     if not is_elf(scanner):
         sys.exit(f"cinder: {scanner} is not a Linux program (an incomplete download or build?)")
+    private_root(root)
     python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
     conf = load_conf(root)
     old_desktop = desktop_files(conf)
@@ -1345,6 +1367,7 @@ def main():
     if a.update:
         return update(root)
 
+    private_root(root)
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
     runtime = a.runtime or conf.get("runtime") or default_runtime()

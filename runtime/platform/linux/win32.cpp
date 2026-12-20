@@ -328,7 +328,18 @@ static std::string upath(const wchar_t* p) {
     return s;
 }
 FILE* _wfopen(const wchar_t* path, const wchar_t* mode) { return fopen(upath(path).c_str(), cinder_utf8(mode).c_str()); }
-FILE* _wfsopen(const wchar_t* path, const wchar_t* mode, int) { return _wfopen(path, mode); }
+FILE* _wfsopen(const wchar_t* path, const wchar_t* mode, int) {
+    if (*mode != L'a') return _wfopen(path, mode);
+    int fd = open(upath(path).c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    if (fd < 0) return nullptr;
+    struct stat st{};
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+        st.st_nlink == 1 && fchmod(fd, 0600) == 0) {
+        if (FILE* f = fdopen(fd, "a")) return f;
+    }
+    close(fd);
+    return nullptr;
+}
 BOOL CreateDirectoryW(LPCWSTR path, void*) {
     if (mkdir(upath(path).c_str(), 0755) == 0) return TRUE;
     t_last_error = errno == EEXIST ? ERROR_ALREADY_EXISTS : (DWORD)errno;
