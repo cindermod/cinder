@@ -81,10 +81,14 @@ std::string lang_tag(const wchar_t* attr) {
 
 // The narrator thread: COM and the ISpVoice live there; requests run there in order. Its queue is
 // never freed: the detached thread still waits on the condition variable at exit (see deferred.cpp).
+struct Job {
+    std::function<void(ISpVoice*)> run;
+    bool speech = false;   // an utterance: stop() drops it before it reaches SAPI
+};
 struct Queue {
     std::mutex mu;
     std::condition_variable cv;
-    std::deque<std::function<void(ISpVoice*)>> jobs;
+    std::deque<Job> jobs;
     bool started = false;
 };
 Queue& q() {
@@ -101,7 +105,7 @@ void worker() {
         hr = CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void**)&voice);
     if (!voice) vp_log("VcNarrator: no speech engine (SAPI: %#lx), nothing will be said", (unsigned long)hr);
     for (;;) {
-        std::function<void(ISpVoice*)> job;
+        Job job;
         {
             std::unique_lock<std::mutex> lk(q().mu);
             q().cv.wait(lk, [] { return !q().jobs.empty(); });
@@ -109,20 +113,20 @@ void worker() {
             q().jobs.pop_front();
         }
         try {
-            job(voice);   // voice may be null: the job answers without it
+            job.run(voice);   // voice may be null: the job answers without it
         } catch (const std::exception& e) {
             vp_log("VcNarrator: %s", e.what());
         }
     }
 }
 
-void post(std::function<void(ISpVoice*)> job) {
+void post(std::function<void(ISpVoice*)> run, bool speech = false) {
     std::lock_guard<std::mutex> lk(q().mu);
     if (!q().started) {
         q().started = true;
         std::thread(worker).detach();
     }
-    if (q().jobs.size() < 64) q().jobs.push_back(std::move(job));
+    if (q().jobs.size() < 64) q().jobs.push_back({std::move(run), speech});
     q().cv.notify_one();
 }
 
@@ -212,13 +216,21 @@ json speak(const json& args) {
         if (rate != g_rate && SUCCEEDED(v->SetRate(rate))) g_rate = rate;
         HRESULT hr = v->Speak(text.c_str(), SPF_ASYNC | SPF_IS_NOT_XML, nullptr);
         if (FAILED(hr)) vp_log("VcNarrator: Speak failed (%#lx)", (unsigned long)hr);
-    });
+    }, true);
     return true;
 }
 
-// The plugin stopped: SAPI drops what it is saying and what is queued.
+// The plugin stopped: utterances still queued here are dropped, and SAPI drops what it is saying
+// and what it has queued. Never started: nothing was said, so SAPI isn't started just for this.
+// The purge goes past the 64 cap (the queue is full exactly when SAPI is behind). A voices() job
+// stays: its caller is waiting for the answer.
 json stop(const json&) {
-    post([](ISpVoice* v) { if (v) v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr); });
+    std::lock_guard<std::mutex> lk(q().mu);
+    if (!q().started) return true;
+    auto& jobs = q().jobs;
+    jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.speech; }), jobs.end());
+    jobs.push_back({[](ISpVoice* v) { if (v) v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr); }, false});
+    q().cv.notify_one();
     return true;
 }
 
@@ -227,15 +239,22 @@ json stop(const json&) {
 // speech-dispatcher (what Chromium's speechSynthesis uses on Linux), over its SSIP socket: one
 // connection on the narrator thread, kept open, so an announcement costs a few lines on a socket
 // instead of a process, at "message" priority so announcements queue instead of cancelling each
-// other. No socket: speechd (SPEECHD_CMD, else speech-dispatcher) is started once with --spawn on
-// that socket (what spd-say's autospawn does) and the socket tried again for a few seconds; a
-// speechd that took the connection but didn't answer is not spawned over. Still none: that message goes
+// other.
+// No socket: speechd (SPEECHD_CMD, else speech-dispatcher) is started once with the arguments
+// libspeechd's autospawn passes (spawn_server: --spawn --communication-method unix_socket
+// --socket-path PATH). With --spawn, speechd doesn't bind PATH: it only checks it against its own
+// config and listens where that says (default: $XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock,
+// whose folder it always creates). The socket is then tried again for a few seconds; a speechd
+// that took the connection but didn't answer is not spawned over. Still none: that message goes
 // through spd-say (some distros set speechd up differently), and the socket is tried again on the
-// next one. A kept connection that fails gets one fresh one (speechd restarted). speechd reached
-// but refusing or not answering (2 s): the message is dropped (spd-say would wait on the same
-// speechd), logged once; once speechd has taken the text it is never sent again (no repeats).
-// stop() drops the queue and sends CANCEL SELF. The JS thread only queues: a stalled speechd fills the queue (64), and
-// what does not fit is dropped and logged once.
+// next one.
+// A kept connection that fails gets one fresh one (speechd restarted). speechd reached but refusing
+// or not answering (2 s): the message is dropped (spd-say would wait on the same speechd), logged
+// once. Once speechd has accepted SPEAK the text is never sent again: if the connection drops
+// after that, the announcement may be lost (we can't tell whether speechd queued it), and a missed
+// announcement beats one said twice.
+// stop() drops the queue and sends CANCEL SELF. The JS thread only queues: a stalled speechd fills
+// the queue (64), and what does not fit is dropped and logged once.
 constexpr size_t kMaxQueue = 64;
 constexpr int kTimeoutMs = 2000;
 
@@ -362,7 +381,7 @@ bool ensure_connected() {
     // speechd is there but didn't answer: starting another one won't help (and would cost seconds).
     if (g_reached || g_spawned || !have_speechd()) return false;
     g_spawned = true;   // once per run, as spd-say's autospawn
-    // On the socket looked for (SPEECHD_ADDRESS may name another than speechd's default).
+    // As libspeechd's autospawn: the path is only checked against speechd's config (see the top).
     const char* argv[] = {speechd_cmd(), "--spawn", "--communication-method", "unix_socket", "--socket-path", path.c_str(), nullptr};
     if (!os_spawn(argv)) return false;
     for (int i = 0; i < 30; i++) {
@@ -412,7 +431,8 @@ Result speak_ssip(const Job& j) {
     if (!ensure_connected()) return connect_result();
     Once r = speak_once(j);
     if (r == DONE) return SPOKEN;
-    // Only a failure before speechd took the text is tried again: after, it would say it twice.
+    // Only a failure before speechd took the text is tried again: after, it might say it twice.
+    // So a drop after SPEAK was accepted loses this one announcement (the trade-off above).
     if (r == SENT || !kept) return FAILED;
     if (!ensure_connected()) return connect_result();
     return speak_once(j) == DONE ? SPOKEN : FAILED;
