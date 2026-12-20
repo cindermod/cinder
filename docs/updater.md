@@ -145,8 +145,12 @@ notice and the Updater page, and by `cinder --status` on Linux:
 - `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
 - `wanted`: the user asked for this release (the Updater page, or the watcher's question while
   Cinder is paused); in `notify` mode nothing is downloaded or installed without it.
-- `asked`: the release the watcher last asked about while Cinder is paused for the installed
-  Discord build (one question per release, also when the answer was no).
+- `wanted_for`: what a yes to the watcher's question was for: `{"version", "build", "discord"}`.
+  While Cinder is paused for the installed Discord build (notify mode), `wanted` counts only when
+  this matches the release found and the Discord build; a wish without it (left by an older
+  Cinder) or for another release or build is dropped and the user is asked again.
+- `asked`: what the watcher last asked about while paused, in the same shape (one question per
+  release, build and Discord build, also when the answer was no).
 - `restart`: the user chose Restart; the watcher installs as soon as Discord closes and starts
   it again. Dropped when nothing is staged or updates are `off`.
 - `attempts`, `retry_after`: tries of one release, and when the next may start.
@@ -185,8 +189,9 @@ happens next depends on why it failed:
 **Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
 `notify` (default until releases are signed: check every 6 hours and tell, install on request.
 When Cinder is paused for the installed Discord build, stock Discord has no Updater page, so the
-watcher asks in a window, once per release that supports the build; Yes is an `install` request,
-No leaves Cinder paused. Until the release manifest is signed nothing installs without a yes;
+watcher asks in a window, once per release that supports the build; Yes is an `install` request
+naming that release (version and build) and Discord build, and counts only for them; No leaves
+Cinder paused. Until the release manifest is signed nothing installs without a yes;
 TODO: relax this once `manifest.json.sig` is verified), `auto` (check, download, install when
 Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
 request from the page is still answered, `install` and `restart` are ignored; `-Update` still

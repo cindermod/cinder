@@ -939,17 +939,22 @@ def idle(seconds, step=5):
     return None
 
 
-def ask_paused_update(version, discord_build):
+def ask_paused_update(approval):
     """updater.tick's ask(): while Cinder is paused for this Discord build, stock Discord runs and
     has no Updater page, so a window asks whether to install the release that supports it. On its
-    own thread, so the watcher keeps going; Yes writes the "install" request the Updater page would.
+    own thread, so the watcher keeps going. Yes writes an "install" request naming the release
+    (version and build) and the Discord build that were shown: tick counts it only for those.
     (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    version, discord_build = approval["version"], approval["discord"]
+
     def run():
         text = (f"Cinder {version} supports Discord {discord_build}, which runs without Cinder for now.\n\n"
                 f"Install Cinder {version} now?\n\n"
                 "No: Cinder stays paused for this Discord build (run the Cinder installer to update later).")
         if message_box(text, MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES:   # No is the default
-            updater.write_json(updater.Paths(CINDER_HOME).request, {"action": "install", "at": updater.now_iso()})
+            updater.write_json(updater.Paths(CINDER_HOME).request,
+                               {"action": "install", "at": updater.now_iso(), "version": version,
+                                "build": approval["build"], "discord": discord_build})
             log.info("update: the user asked to install Cinder %s", version)
         else:
             log.info("update: the user declined Cinder %s for now", version)
