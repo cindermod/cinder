@@ -6,8 +6,10 @@ and the patched files, as patcher/update.py writes for Windows), and how a map's
 and checked on its files. adapter(platform, arch) raises NotScannable, with the reason, for a target
 the pipeline can't make maps for yet; fetch skips those.
 
-"win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
-the mac arm64 finders; android through patcher/elf_arm64.py).
+"win" x64 and "linux" x64 are wired in, and "osx", "ios", "android" and "win" arm64 (symbols-only,
+with the mac arm64 finders; android through patcher/elf_arm64.py, win arm64 through
+patcher/pe_arm64.py). A platform with more than one arch may have an adapter per arch
+(ARCH_PLATFORMS); adapter() picks it.
 """
 import json
 import os
@@ -146,7 +148,6 @@ class Platform:
 class Win(Platform):
     name = "win"
     arches = ("x64",)
-    not_scannable = {"arm64": "win arm64: no ARM64 finders/runtime yet"}
     FILES = ("discord.exe", "discord_media_core.dll", "discord_clips.exe")   # what update.build patches
 
     def exe(self, stock):
@@ -477,6 +478,11 @@ class Arm64Symbols(Platform):
     REQUIRED_KEY = None                  # cinder_symbols platform letter, or None: all optional
     PY_MODULES = ("numpy", "capstone")
 
+    @property
+    def tag(self):
+        """vp-symbols.json's version prefix."""
+        return self.name
+
     def exe(self, stock):
         return self.EXE
 
@@ -518,16 +524,24 @@ class Arm64Symbols(Platform):
         """build.json (no edits; missing symbols as warnings, required ones as errors) and
         vp-symbols.json into work/phoenix-<build>/."""
         import patchmap
-        import buildinfo
-        import cinder_symbols
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
-        binary = os.path.join(stock, *self.EXE.split("/"))
+        exe = self.EXE or self.exe(stock)
+        binary = os.path.join(stock, *exe.split("/"))
         if not os.path.isfile(binary):
-            raise ValueError(f"{stock}: no {self.EXE}")
+            raise ValueError(f"{stock}: no {exe}")
         sha = patchmap.sha256_file(binary)
         img = self.image(binary)
+        try:
+            return self._scan_image(img, stock, work, name, exe, sha)
+        finally:
+            if hasattr(img, "close"):                   # pe_arm64 maps the file: unmap it
+                img.close()
+
+    def _scan_image(self, img, stock, work, name, exe, sha):
+        import buildinfo
+        import cinder_symbols
         syms, fields, problems, names = self.find(img)
         why = {}
         for p in problems:
@@ -545,7 +559,7 @@ class Arm64Symbols(Platform):
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
                 "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
-                "sources": {self.EXE: sha}, "edits": [], "errors": hard, "warnings": warnings}
+                "sources": {exe: sha}, "edits": [], "errors": hard, "warnings": warnings}
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
         heads = {}
@@ -554,7 +568,7 @@ class Arm64Symbols(Platform):
             heads[n] = {"rva": int(rva), "head": bytes(img.data[off:off + 16]).hex()}
         with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(info, f, indent=2)
-        vp = {"version": f"{self.name}-{sha[:12]}", "symbols": heads, "fields": fields}
+        vp = {"version": f"{self.tag}-{sha[:12]}", "symbols": heads, "fields": fields}
         with open(os.path.join(folder, "vp-symbols.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(vp, f, indent=2)
         if hard:
@@ -641,13 +655,55 @@ class Android(Arm64Symbols):
         return sections
 
 
+class WinArm64(Arm64Symbols):
+    """Windows ARM64: the same Phoenix as win x64, built for AArch64 (the feed's arch "arm64",
+    IMAGE_FILE_MACHINE_ARM64). The mac arm64 finders run on Discord.exe through
+    patcher/pe_arm64.py. There is no ARM64 runtime or entry loader in a map yet, so the map is
+    symbols and fields only (no edits) and every symbol is optional. The stock folder is
+    Discord's phoenix-<build> folder, as on x64."""
+    name = "win"
+    EXES = ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe")
+
+    @property
+    def tag(self):
+        return "win-arm64"
+
+    def wants(self, rel):
+        return rel in self.EXES
+
+    def exe(self, stock):
+        """The channel's executable in the stock folder (Discord.exe on stable)."""
+        for rel in self.EXES:
+            if os.path.isfile(os.path.join(stock, rel)):
+                return rel
+        return self.EXES[0]
+
+    def image(self, path):
+        import pe_arm64
+        return pe_arm64.PeArm64Image(path)
+
+    def read_sections(self, path):
+        import patchmap
+        with open(path, "rb") as f:
+            head = f.read(0x400)
+        try:
+            (pe,) = struct.unpack_from("<I", head, 0x3C)
+            (machine,) = struct.unpack_from("<H", head, pe + 4)
+        except struct.error:
+            raise ValueError(f"{path}: not a PE file") from None
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0" or machine != 0xAA64:
+            raise ValueError(f"{path}: expected an ARM64 PE (machine 0xaa64)")
+        return patchmap.read_sections(path)
+
+
 PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
+ARCH_PLATFORMS = {("win", "arm64"): WinArm64()}    # (platform, arch) -> its adapter, where not PLATFORMS'
 
 
 def adapter(platform, arch, need_scan=True):
     """The adapter for a target; raises NotScannable (with the reason) when it can't be scanned,
     or (need_scan) when this host lacks what its scan needs."""
-    p = PLATFORMS.get(platform)
+    p = ARCH_PLATFORMS.get((platform, arch)) or PLATFORMS.get(platform)
     if p is None:
         raise NotScannable(f"{platform}: no adapter for this platform")
     p.check(arch)
