@@ -164,10 +164,6 @@ def test_android_missing_library(tmp_path):
 def test_android_sections(tmp_path):
     import mapplatforms as mpl
     android = mpl.PLATFORMS["android"]
-    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
-        mpl.adapter("android", "arm64")
-    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
-        android.scan("stock", "work")
     path = tmp_path / "lib/arm64-v8a/libapp.so"
     path.parent.mkdir(parents=True)
     data = bytearray(make_elf(HEAD))
@@ -358,3 +354,27 @@ def test_ios_unpack_zip(tmp_path):
     got = sorted(os.path.relpath(os.path.join(r, f), dest).replace(os.sep, "/") for r, _, fs in os.walk(dest) for f in fs)
     assert got == sorted([ios.EXE, ios.PLIST])
     assert open(os.path.join(dest, *ios.EXE.split("/")), "rb").read() == b"macho"
+
+
+def test_android_map_from_the_arm64_finders(tmp_path):
+    """The real scan (mac finders through elf_arm64) on a made-up libapp.so: a symbols-only map
+    with libapp.so's stock hash, and an APK unpack that keeps only libapp.so."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("capstone")
+    import zipfile
+    import mapplatforms as mpl
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher", "tests"))
+    from test_elf_arm64 import make_lib
+    android = mpl.PLATFORMS["android"]
+    apk = tmp_path / "config.arm64_v8a.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("lib/arm64-v8a/libapp.so", make_lib())
+        z.writestr("lib/arm64-v8a/libother.so", b"other")
+    stock = android.unpack(str(apk), str(tmp_path / "phoenix-359020"))
+    assert os.listdir(os.path.join(stock, "lib", "arm64-v8a")) == ["libapp.so"]
+    path, m = mp.make_map(stock, "stable", "0.39.0", str(tmp_path / "out"), "android", "arm64", str(tmp_path / "work"))
+    assert os.path.basename(path) == "stable-android-arm64-359020.json"
+    assert m["status"] == "verified-static" and m["edits"] == []
+    (h,) = m["files"].values()
+    assert h["patched_sha256"] == h["stock_sha256"]
+    assert "gateway_poll" in m["missing"]
