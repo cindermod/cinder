@@ -97,6 +97,11 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
+Phoenix's feature experiments (Windows): a plugin can't force one itself. Core keeps a fixed list
+(`core/experiment_override.h`: experiment, plugin, value), answered while that plugin is on once its
+`native.cpp` calls `experiment_overrides_install()` (`core/experiments.h`; see
+`plugins/pictureInPicture`). Adding to the list is a change to SECURITY.md's experiment overrides:
+ask first; ids about access, rollouts or eligibility are refused.
 
 ## Testing
 

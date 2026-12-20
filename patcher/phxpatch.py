@@ -6607,6 +6607,120 @@ SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_att
 SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
 
 
+# Experiment overrides (core/experiments.cpp): Phoenix's bool experiment evaluator.
+# eval(ctx, def, key, track_exposure) -> bool: without exposure tracking it asks for the account's
+# bucket and answers def->values[bucket] (the values slice at +0/+8, bounds-checked), or the
+# definition's default (+0x38) when there is no bucket or the bucket is held out (a list at
+# +0x20/+0x28); with tracking it does the same through a closure that also logs the exposure.
+# A definition is a static: its name (&'static str) at +0x10/+0x18, a date-shaped experiment id.
+# 2.0.101989: 0xc2859f0, 241 calls, 126 distinct definitions passed as `lea rdx, [def]`.
+# The runtime overrides only the names in EXPERIMENT_OVERRIDES (core/experiment_override.h's
+# kOverrides, the same list: tests/test_experiment_overrides.py checks they agree).
+EXPERIMENT_OVERRIDES = ["2026-11-media-picture-in-picture"]
+_EXPERIMENT_NAME = re.compile(rb"20\d\d-\d\d-[a-z0-9][a-z0-9-]*\Z")
+
+
+def _experiment_defs(img):
+    """{definition rva: name} for every (name, len) slice in .rdata/.data that points at a date-shaped
+    experiment id in .rdata: the definition is the 0x10 bytes before the slice. Experiment name
+    tables (the same slices without a definition around them) come out too; nothing refers to
+    their "definitions", so the evaluator search below never counts them."""
+    if "_experiment_defs_cache" in img.__dict__:
+        return img._experiment_defs_cache
+    rd = img.secs.get(".rdata")
+    out = {}
+    if rd is not None:
+        lo, hi = img.base + rd.VirtualAddress, img.base + rd.VirtualAddress + rd.Misc_VirtualSize
+        d = np.frombuffer(img.data, dtype=np.uint8)
+        delta = rd.PointerToRawData - rd.VirtualAddress
+        for va, a in _qwords(img):
+            ptr, ln = a[:-1], a[1:]
+            idx = np.nonzero((ptr >= lo) & (ptr < hi - 128) & (ln >= 10) & (ln <= 100))[0]
+            if not len(idx):
+                continue
+            off = (ptr[idx] - img.base).astype(np.int64) + delta
+            ok = (d[off] == 0x32) & (d[off + 1] == 0x30) & (d[off + 4] == 0x2D) & (d[off + 7] == 0x2D)
+            for i, o in zip(idx[ok], off[ok]):
+                raw = bytes(img.data[int(o):int(o) + int(ln[i])])
+                if _EXPERIMENT_NAME.match(raw):
+                    out[va + int(i) * 8 - 0x10] = raw.decode()
+    img._experiment_defs_cache = out
+    return out
+
+
+def _call_after(img, site, reg="rdx", limit=10):
+    """The target of the first direct call within `limit` instructions after `site` (a `lea reg,
+    [def]`), if nothing in between writes `reg`; else None."""
+    sub = {"rdx": ("rdx", "edx", "dx", "dl")}[reg]
+    for n, i in enumerate(img.disasm(site, site + 0x60)):
+        if n == 0:
+            if i.mnemonic != "lea" or not i.op_str.startswith(reg + ","):
+                return None
+            continue
+        if n > limit:
+            return None
+        if i.mnemonic == "call":
+            try:
+                return int(i.op_str, 16)
+            except ValueError:
+                return None
+        if i.mnemonic in ("ret", "jmp") or any(i.op_str.startswith(r + ",") for r in sub) and i.mnemonic not in ("cmp", "test"):
+            return None
+    return None
+
+
+def _experiment_eval_shape(img, fn):
+    """Whether fn reads a definition as the evaluator does (see above): the definition (rdx) kept in
+    a register R early, `test r9b, r9b` (track the exposure?), the values slice [R]/[R+8], the
+    held-out list [R+0x20]/[R+0x28] and the default byte at R+0x38."""
+    b, e = img.func_of(fn)
+    if b != fn or e - b > 0x200:
+        return False
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:8] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")
+            and i.op_str.split(",")[0] in ("rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15")]
+    if len(set(keep)) != 1:
+        return False
+    r = keep[0]
+    reads = {i.op_str.split(",", 1)[1].strip() for i in ins if i.mnemonic == "mov"}
+    slots = {f"qword ptr [{r}]", f"qword ptr [{r} + 8]", f"qword ptr [{r} + 0x20]", f"qword ptr [{r} + 0x28]"}
+    default = any(i.mnemonic == "movzx" and i.op_str.endswith(f"byte ptr [{r} + 0x38]") for i in ins) or any(
+        a.mnemonic == "add" and a.op_str == f"{r}, 0x38" and c.mnemonic == "movzx" and c.op_str.endswith(f"byte ptr [{r}]")
+        for a, c in zip(ins, ins[1:]))
+    track = any(i.mnemonic == "test" and i.op_str == "r9b, r9b" for i in ins)
+    return slots <= reads and default and track
+
+
+def sym_experiment_eval_bool(img):
+    """Phoenix's bool experiment evaluator: of the call targets given 20 or more distinct experiment
+    definitions (`lea rdx, [def]` then the call), the one in the evaluator's shape. Every
+    overridable experiment (EXPERIMENT_OVERRIDES) this build defines must be read through it,
+    else the build is refused (the override would not reach it)."""
+    defs = _experiment_defs(img)
+    per = {}
+    for d in defs:
+        for site in img.refs(d):
+            t = _call_after(img, site)
+            if t is not None:
+                per.setdefault(t, set()).add(d)
+    # The bucket lookup (0xc283bb0 on 2.0.101989) gets many definitions too (experiments whose
+    # values are not plain bools are read through it directly): only the evaluator has the shape.
+    many = [t for t, ds in per.items() if len(ds) >= 20]
+    if not many:
+        raise PatchError(f"experiment evaluator: no call target gets 20 or more experiment definitions "
+                         f"({max((len(v) for v in per.values()), default=0)} at most)")
+    fn = _one([t for t in many if _experiment_eval_shape(img, t)], "experiment evaluator (bool)")
+    got = per[fn]
+    for name in EXPERIMENT_OVERRIDES:
+        mine = [d for d, n in defs.items() if n == name and img.refs(d)]
+        if mine and not any(d in got for d in mine):
+            raise PatchError(f"experiment evaluator: {name} is not read through {fn:#x} on this build")
+    return fn
+
+
+SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
+
+
 def _workspace_hooks(img):
     """Phoenix's workspace hook table (open modal, close modal, open context menu, ...) is filled
     by one function: a run of `lea r11, [rip+fn]; mov [rcx+slot], r11`. Returns {fn: slot}.

@@ -213,6 +213,7 @@ DESCRIPTIONS = {
     "masked_link_download_ret": "a link's download warning call",
     "masked_link_download_attachment_ret": "an attachment's download warning",
     "tray_icon_load": "the tray icon",
+    "experiment_eval_bool": "the experiment check",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
