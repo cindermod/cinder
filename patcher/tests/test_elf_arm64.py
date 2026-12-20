@@ -120,3 +120,181 @@ def test_not_arm64(tmp_path):
     p.write_bytes(data)
     with pytest.raises(E.ElfError):
         E.ElfArm64Image(str(p))
+
+
+# --- malformed input: every case fails with ElfError (a ValueError), fast
+
+def _shdr(data, k):
+    """File offset of section header k."""
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
+    return shoff + 64 * k
+
+
+def _sec_index(data, name):
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
+    shnum, shstrndx = struct.unpack_from("<HH", data, 0x3C)
+    so = struct.unpack_from("<Q", data, _shdr(data, shstrndx) + 24)[0]
+    for k in range(shnum):
+        (n,) = struct.unpack_from("<I", data, _shdr(data, k))
+        if data[so + n:data.index(b"\0", so + n)] == name:
+            return k
+    raise KeyError(name)
+
+
+def _open(tmp_path, data):
+    p = tmp_path / "bad.so"
+    p.write_bytes(bytes(data))
+    return E.ElfArm64Image(str(p))
+
+
+def test_truncated_elf(tmp_path):
+    data = make_lib()
+    for end in (10, 63, 0x40 + 20, 0x6000, len(data) - 1):
+        with pytest.raises(ValueError):
+            _open(tmp_path, data[:end])
+
+
+@pytest.mark.parametrize("field,value", [("phentsize", 32), ("phnum", 0xFFFF), ("shentsize", 40),
+                                         ("shstrndx", 200), ("shoff", 2**64 - 1)])
+def test_bad_header_tables(tmp_path, field, value):
+    data = bytearray(make_lib())
+    at, fmt = {"phentsize": (54, "<H"), "phnum": (56, "<H"), "shentsize": (58, "<H"),
+               "shstrndx": (62, "<H"), "shoff": (0x28, "<Q")}[field]
+    struct.pack_into(fmt, data, at, value)
+    with pytest.raises(E.ElfError):
+        _open(tmp_path, data)
+
+
+@pytest.mark.parametrize("name", [b".rodata", b".text", b".eh_frame"])
+def test_section_past_eof(tmp_path, name):
+    for off, size in [(None, 2**64 - 1), (2**63, 16)]:
+        data = bytearray(make_lib())
+        h = _shdr(data, _sec_index(data, name))
+        if off is not None:
+            struct.pack_into("<Q", data, h + 24, off)
+        struct.pack_into("<Q", data, h + 32, size)
+        with pytest.raises(E.ElfError, match="past the end"):
+            _open(tmp_path, data)
+
+
+def test_relr_past_end(tmp_path):
+    data = bytearray(make_lib("relr"))
+    h = _shdr(data, _sec_index(data, b".relr.dyn"))
+    struct.pack_into("<Q", data, h + 32, len(data))
+    with pytest.raises(E.ElfError, match="past the end"):
+        _open(tmp_path, data)
+    with pytest.raises(E.ElfError, match="multiple of 8"):
+        E.unpack_relr(b"\0" * 12)
+    with pytest.raises(E.ElfError, match="before the first address"):
+        E.unpack_relr(struct.pack("<Q", 0b11))
+
+
+def test_relr_target_past_eof(tmp_path):
+    """A RELR address inside a segment's file range but whose 8 bytes run off the file is dropped."""
+    data = bytearray(make_lib("relr"))
+    raw = struct.pack("<Q", 0x6FFC)                           # 4 bytes before the end of the segment
+    data[0x4800:0x4808] = raw
+    img = _open(tmp_path, data)
+    assert 0x6FFC not in img.relative_relocs()
+
+
+def test_huge_fde_length():
+    frame = eh_frame(0x5000, [(0x1000, 0x10)])
+    bad = bytearray(frame)
+    struct.pack_into("<I", bad, 0, 0xFFFFFFF0)
+    with pytest.raises(E.ElfError, match="runs past"):
+        E.eh_frame_starts(bytes(bad), 0x5000)
+    ext = struct.pack("<IQ", 0xFFFFFFFF, 2**64 - 1) + frame
+    with pytest.raises(E.ElfError, match="runs past"):
+        E.eh_frame_starts(ext, 0x5000)
+    with pytest.raises(E.ElfError):
+        E.eh_frame_starts(struct.pack("<I", 0xFFFFFFFF) + b"\0\0", 0)
+    short = bytearray(frame)
+    struct.pack_into("<I", short, 0, 2)                       # shorter than its CIE id
+    with pytest.raises(E.ElfError):
+        E.eh_frame_starts(bytes(short), 0x5000)
+
+
+def test_bad_cie_pointer():
+    frame = bytearray(eh_frame(0x5000, [(0x1000, 0x10)]))
+    (cie_len,) = struct.unpack_from("<I", frame, 0)
+    fde = cie_len + 4
+    for cid in (4, 0x10000, 0xFFFFFFFF):
+        bad = bytearray(frame)
+        struct.pack_into("<I", bad, fde + 4, cid)
+        with pytest.raises(E.ElfError, match="no CIE"):
+            E.eh_frame_starts(bytes(bad), 0x5000)
+
+
+def test_bad_cie_body():
+    frame = bytearray(eh_frame(0x5000, [(0x1000, 0x10)]))
+    no_nul = bytearray(frame)
+    (cie_len,) = struct.unpack_from("<I", no_nul, 0)
+    no_nul[9:4 + cie_len] = b"z" * (cie_len - 5)              # augmentation string never ends
+    with pytest.raises(E.ElfError, match="augmentation"):
+        E.eh_frame_starts(bytes(no_nul), 0x5000)
+    bad_enc = bytearray(frame)
+    bad_enc[bad_enc.index(b"zR\0") + 7] = 0x0F                # FDE pointer encoding: unknown format
+    with pytest.raises(E.ElfError, match="encoding"):
+        E.eh_frame_starts(bytes(bad_enc), 0x5000)
+
+
+def test_fde_pointer_past_entry():
+    """An FDE too short for its pc_begin and pc_range."""
+    frame = bytearray(eh_frame(0x5000, [(0x1000, 0x10)]))
+    (cie_len,) = struct.unpack_from("<I", frame, 0)
+    struct.pack_into("<I", frame, cie_len + 4, 6)             # FDE: CIE pointer + 2 bytes
+    with pytest.raises(E.ElfError):
+        E.eh_frame_starts(bytes(frame), 0x5000)
+
+
+def test_endless_leb():
+    with pytest.raises(E.ElfError, match="longer than"):
+        E._uleb(b"\x80" * 100, 0)
+    with pytest.raises(E.ElfError, match="longer than"):
+        E._sleb(b"\xff" * 100, 0)
+    with pytest.raises(E.ElfError, match="runs past"):
+        E._sleb(b"\xff\xff", 0)
+    assert E._uleb(b"\xff" * 9 + b"\x01", 0) == (2**64 - 1, 10)
+
+
+def test_aps2_bad_counts():
+    head = b"APS2" + sleb(1000) + sleb(0)
+    with pytest.raises(E.ElfError, match="bytes left"):     # 1000 relocations, each 2 bytes, 4 given
+        E.unpack_aps2(head + sleb(1000) + sleb(0) + b"\x01\x01\x01\x01")
+    with pytest.raises(E.ElfError, match="runs past"):      # the group header is missing
+        E.unpack_aps2(b"APS2" + sleb(5) + sleb(0))
+    with pytest.raises(E.ElfError, match="out of range"):
+        E.unpack_aps2(b"APS2" + sleb(E.MAX_RELOCS + 1) + sleb(0) + sleb(1) + sleb(1 | 2 | 8 | 4))
+    with pytest.raises(E.ElfError, match="out of range"):
+        E.unpack_aps2(b"APS2" + sleb(-1) + sleb(0))
+    with pytest.raises(E.ElfError, match="group size"):
+        E.unpack_aps2(head + sleb(0) + sleb(0))
+    with pytest.raises(E.ElfError, match="group size"):
+        E.unpack_aps2(b"APS2" + sleb(2) + sleb(0) + sleb(3) + sleb(1 | 2) + sleb(8) + sleb(1027))
+
+
+def test_xz_limits(monkeypatch):
+    import lzma
+    payload = bytes(4 << 20)
+    bomb = lzma.compress(payload, format=lzma.FORMAT_XZ)
+    assert len(bomb) < 4096
+    monkeypatch.setattr(E, "MINI_MAX_OUTPUT", 1 << 20)
+    with pytest.raises(E.ElfError, match="more than"):
+        E.decompress_mini(bomb)
+    monkeypatch.setattr(E, "MINI_MAX_INPUT", 16)
+    with pytest.raises(E.ElfError, match="over the"):
+        E.decompress_mini(bomb)
+    monkeypatch.undo()
+    assert E.decompress_mini(lzma.compress(b"abc", format=lzma.FORMAT_XZ)) == b"abc"
+    with pytest.raises(E.ElfError, match="truncated"):
+        E.decompress_mini(bomb[:len(bomb) // 2])
+    with pytest.raises(E.ElfError):
+        E.decompress_mini(b"not xz at all")
+
+
+def test_mini_debuginfo_not_elf():
+    with pytest.raises(E.ElfError):
+        E._mini_eh_frame(b"\x7fELF" + b"\0" * 20)
+    with pytest.raises(E.ElfError):
+        E._mini_eh_frame(make_lib()[:0x100])
