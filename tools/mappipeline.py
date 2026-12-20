@@ -404,13 +404,22 @@ def unsigned_maps(folder):
     return out
 
 
+SKIPPED = "not signed: status "     # sign_all's result for a map whose status is never signed
+
+
+def skipped(what):
+    """Whether a sign_all result is an expected skip (an experimental map) rather than a failure
+    (a bad key, a verified map without live evidence, an unwritable file)."""
+    return what.startswith(SKIPPED)
+
+
 def sign_all(folder, seed, pubkey=None):
     """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one).
     Returns [(path, "signed" or why not)]."""
     done = []
     for path, status in unsigned_maps(folder):
         if status not in SIGNABLE:
-            done.append((path, f"not signed: status {status!r} (only {', '.join(SIGNABLE)} are)"))
+            done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
             continue
         try:
             sign_with_seed(path, seed, pubkey, SIGNABLE)
@@ -566,7 +575,7 @@ def main(argv=None):
                 results = sign_all(a.all, seed)
                 for path, what in results:
                     print(f"{path}: {what}")
-                return 0 if all(w == "signed" or "status" in w for _, w in results) else 1
+                return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
         except PermissionError as e:
             print(e, file=sys.stderr)

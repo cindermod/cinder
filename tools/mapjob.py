@@ -140,7 +140,7 @@ def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, t
                     log(f"{os.path.basename(path)}: {what}")
                     if what == "signed":
                         summary["signed"].append(os.path.basename(path))
-                    elif not what.startswith("not signed: status "):   # experimental: expected
+                    elif not mp.skipped(what):          # an experimental map is an expected skip
                         summary["problems"].append(f"{os.path.basename(path)}: {what}")
                         code = 2
             finally:
