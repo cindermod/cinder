@@ -14,8 +14,9 @@ Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and repository.
 These links only contact a third party when followed. Native radio buttons switch between examples even without
-scripts. Scripts add editing, directory filters and scenery controls. Animations
-respect the system reduced-motion preference.
+scripts. Scripts add editing, directory filters and scenery controls. The home page inlines lookout.svg so night.css can animate its layers together.
+Pause scenery freezes the entire landscape. Without scripts or with reduced motion
+enabled the scene stays still.
 
 ## Refreshing the Builds page
 

@@ -216,7 +216,8 @@ def build():
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
     plugins = catalog()
     values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
-              'platforms': systems(), 'team': team()}
+              'platforms': systems(), 'team': team(),
+              'lookout': (HERE / 'static/lookout.svg').read_text(encoding='utf-8')}
     template = (HERE / 'frame.html').read_text(encoding='utf-8')
     values.update(build_coverage.render())
     values.update(plugin_authors(plugins))

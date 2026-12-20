@@ -44,11 +44,8 @@ nav a[aria-current], .textlink { color: var(--peach) }
 }
 .art, .sky { position: absolute; inset: 0; pointer-events: none }
 .art { z-index: -1; overflow: hidden; max-width: 1745px; margin: auto }
-.sky { background: url(lookout.svg) center bottom / 100% 100% no-repeat }
+.sky svg { position:absolute; width:100%; height:auto; bottom:0; left:0 }
 .art:after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 90%,var(--ink)) }
-.embers, .light { position: absolute; top: 76%; left: 30%; width: 12%; aspect-ratio: 1; transform: translate(-50%,-50%) }
-.light { background: radial-gradient(#ff922e61,transparent 68%) }
-.embers i { position: absolute; width: 3px; height: 3px; background: #ffe189; top: 50%; left: 50% }
 .welcome { padding: clamp(30px, 3.8vw, 66px) 12px 0 }
 .welcome img { width: min(35vw,540px); height: auto; display: block; margin-inline: auto }
 .welcome p { color: #fff7ec; font-size: clamp(1.35rem,2.1vw,2.2rem); letter-spacing: -.045em; font-weight: 670; line-height: 1.22; text-shadow: 0 2px 6px #372452 }
@@ -126,8 +123,6 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
 .art { width: min(100%,1745px); aspect-ratio: 600 / 284; inset: auto 0 0 }
 .meteor { position:absolute; width: 7%; top: 28%; left: 70%; height: 2px; opacity:0;
   background: linear-gradient(90deg, #fff4bc, #fe9bc3 25%, transparent); transform-origin: left }
-.ripples { position:absolute; left:53%; top:87%; width:3%; height:2px; background:#ffdf91;
-  box-shadow: -16px 6px #ffae83, 9px 14px #ffe688, -12px 25px #ffb695; opacity:0 }
 .motion {
   position:absolute; right:3.5%; bottom:2%; height:44px; width:44px; border: 1px solid #ffffff3b;
   background:#10132cd9; color:#d5d9fa; border-radius:50%; cursor:pointer; padding:0; line-height:0;
@@ -200,10 +195,22 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   html { scroll-behavior:smooth }
   .art { animation: settle .95s var(--spring) both }
   .welcome img { animation: arrive .8s var(--spring) }
-  .light { animation: glow 2.6s ease-in-out infinite alternate }
-  .embers i { animation: fly var(--period) ease-out infinite var(--wait); opacity:0 }
+  .starlight path { animation: sparkle 5.7s ease-in-out infinite alternate }
+  .starlight path:nth-child(even) { animation-delay:-4s }
+  .star { animation: sparkle 7s ease-in-out var(--delay) infinite }
+  .pine { animation: sway 7.6s ease-in-out var(--delay) infinite }
+  .scarf { animation: flutter 2.8s ease-in-out infinite }
+  .smoke { animation: drift 6.3s linear var(--delay) infinite }
+  .bird { animation: glide 9s ease-in-out var(--delay) infinite }
+  .bird path { animation: beat 2.3s ease-in-out var(--delay) infinite }
+  .lake path { animation: roll 5.6s ease-in-out infinite alternate }
+  .lake path:nth-child(even) { animation-delay:-3.5s; animation-direction:alternate-reverse }
+  .lake path:nth-child(3n) { animation-duration:3.9s }
+  .cabin { animation: lamplight 4.7s ease-in-out infinite alternate }
+  .firelight { animation: glow 2.6s ease-in-out infinite alternate }
+  .flames { transform-origin:179px 225px; animation: flicker 1.65s ease-in-out infinite }
+  .ember { animation: fly var(--rise) ease-out var(--delay) infinite }
   .meteor { animation: streak 13s linear 1.5s infinite }
-  .ripples { animation: shine 3.8s ease-in-out infinite }
   .still .art * { animation-play-state:paused }
   .scene:has(.motion[hidden]) .art * { animation:none }
   .bench section { transform:translateY(7px); transition: opacity .12s, transform .2s, visibility .12s }
@@ -215,18 +222,57 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   @keyframes settle { from { opacity:.75 } to { opacity:1 } }
   @keyframes arrive { from { opacity:.1; transform:translateY(10px) } to { opacity:1; transform:none } }
   @keyframes glow { 0%,65% { opacity:.35 } 36%,100% { opacity:1 } }
+  @keyframes sparkle {
+    0%,100% { opacity:.62 } 30% { opacity:1 } 57% { opacity:.38 } 74% { opacity:.9 }
+  }
+  @keyframes sway {
+    0%,100% { transform:skewX(.2deg) } 38% { transform:skewX(1deg) }
+    62% { transform:skewX(-.2deg) } 80% { transform:skewX(.5deg) }
+  }
+  @keyframes flutter {
+    0%,100% { d:path("M140 211 Q133 205 127 207 T113 208") }
+    25% { d:path("M140 211 Q133 211 127 206 T113 205") }
+    50% { d:path("M140 211 Q133 212 127 210 T113 203") }
+    75% { d:path("M140 211 Q133 207 127 211 T113 209") }
+  }
+  @keyframes drift {
+    0% { transform:translate(0,0); opacity:0 }
+    12% { transform:translate(-1px,-5px); opacity:.45 }
+    32% { transform:translate(-4px,-12px); opacity:.32 }
+    54% { transform:translate(-13px,-19px); opacity:.26 }
+    75% { transform:translate(-26px,-23px); opacity:.15 }
+    100% { transform:translate(-43px,-29px); opacity:0 }
+  }
+  @keyframes glide {
+    0%,100% { transform:translate(2px,0) } 50% { transform:translate(-4px,-2px) }
+  }
+  @keyframes beat {
+    0%,36%,100% { transform:scaleY(1) } 18%,56% { transform:scaleY(-.8) }
+    74%,88% { transform:scaleY(.5) }
+  }
+  @keyframes roll {
+    from { transform:translateX(-3px); opacity:.48 }
+    55% { opacity:1 }
+    to { transform:translateX(4px); opacity:.7 }
+  }
+  @keyframes lamplight { 0%,75% { opacity:.55 } 46%,100% { opacity:1 } }
+  @keyframes flicker {
+    0%,100% { transform:skewX(3deg) }
+    30% { transform:skewX(7deg) scaleY(.88) }
+    54% { transform:skewX(4deg) scaleY(1.05) }
+    74% { transform:skewX(8deg) scaleY(.96) }
+  }
   @keyframes fly {
-    0% { opacity:0; transform:translate(var(--start),0) }
-    24% { opacity:1 }
-    58% { transform:translate(var(--bend),-32px) }
-    100% { opacity:0; transform:translate(var(--end),-72px) scale(.5) }
+    0% { opacity:0; translate:var(--start) }
+    16% { opacity:1 }
+    55% { translate:0 0; opacity:.9 }
+    100% { opacity:0; translate:-9px -10px }
   }
   @keyframes streak {
     0% { transform:rotate(-32deg) translateX(90%) scaleX(.05); opacity:0 }
     2% { transform:rotate(-32deg) translateX(10%) scaleX(1); opacity:1 }
     5%,100% { transform: rotate(-32deg) translateX(-120%) scaleX(.05); opacity:0 }
   }
-  @keyframes shine { 0%,100% {opacity:.05; transform:scaleX(.25)} 50% {opacity:.8; transform:scaleX(1.2)} }
   @view-transition { navigation:auto }
   ::view-transition-old(root) {animation-duration:.16s}
   ::view-transition-new(root) {animation-duration:.22s}
