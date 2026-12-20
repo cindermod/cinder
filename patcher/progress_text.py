@@ -212,6 +212,9 @@ DESCRIPTIONS = {
     "masked_link_download_warning": "the suspicious download warning",
     "masked_link_download_ret": "a link's download warning call",
     "masked_link_download_attachment_ret": "an attachment's download warning",
+    "pending_friends_row": "the friend requests badge count",
+    "pending_home_total": "the friend and DM requests total",
+    "message_requests_count": "the message requests count",
     "tray_icon_load": "the tray icon",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
@@ -343,7 +346,7 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_")),
+    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
 ]

@@ -302,6 +302,9 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("pending_friends_row", "w", ""),              # noPendingCount
+        ("pending_home_total", "w", ""),
+        ("message_requests_count", "w", ""),           # called, not hooked
         ("tray_icon_load", "w", ""),                   # noSystemBadge
     ]),
     ("Detections (patcher only): must stay a constant false", [
