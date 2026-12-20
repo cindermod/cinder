@@ -1,0 +1,209 @@
+"""The helpers several files share: one copy where Python can import it, and the same package
+hints where it cannot (install/install.sh and install-linux.sh are standalone shell).
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
+"""
+import glob, hashlib, os, re, subprocess, sys, tempfile
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(PATCHER)
+sys.path.insert(0, PATCHER)
+sys.path.insert(0, os.path.join(REPO, "install"))
+import buildinfo, linux, make_manifest  # noqa: E402
+
+PM_EXE = {"apt": "apt-get", "pacman": "pacman", "dnf": "dnf", "zypper": "zypper"}
+
+
+def stub_path(t, pm):
+    """A PATH with only this package manager on it (a stand-in that does nothing)."""
+    d = os.path.join(t, pm)
+    os.makedirs(d)
+    exe = os.path.join(d, PM_EXE[pm])
+    with open(exe, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(exe, 0o755)
+    return d
+
+
+def install_sh(path, script):
+    """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
+    with open(os.path.join(REPO, "install", "install.sh")) as f:
+        lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
+    return subprocess.run(["/bin/sh", "-c", lib + "\n" + script], capture_output=True, text=True,
+                          env={"PATH": path}).stdout
+
+
+def install_linux_sh(path):
+    """install-linux.sh's pkgs_for, on its own (the script itself builds and installs)."""
+    with open(os.path.join(REPO, "install-linux.sh")) as f:
+        fn = re.search(r"^pkgs_for\(\) \{.*?^\}", f.read(), re.M | re.S).group(0)
+    return subprocess.run(["/bin/sh", "-c", fn + "\npkgs_for"], capture_output=True, text=True,
+                          env={"PATH": path}).stdout.strip()
+
+
+def test_package_hints_agree():
+    """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
+    name the same packages and the same command for each package manager."""
+    if os.name == "nt":
+        return   # (runs the shell scripts with /bin/sh)
+    saved = os.environ.get("PATH", "")
+    with tempfile.TemporaryDirectory() as t:
+        for pm in PM_EXE:
+            path = stub_path(t, pm)
+            os.environ["PATH"] = path
+            try:
+                assert linux.package_manager() == pm
+                for feature in ("dialog", "brotli"):
+                    assert install_sh(path, f"pkg_hint {feature}") == linux.install_hint([feature]), (pm, feature)
+                for miss, features in ((" python3-venv", ["python", "venv"]),
+                                       (" python3 tar", ["python", "tar"]),
+                                       (" python3 python3-venv tar", ["python", "venv", "tar"])):
+                    got = install_sh(path, f"miss='{miss}'; preflight_cmds; printf '%s|%s' \"$h\" \"$pf_cmd\"")
+                    hint, cmd = got.split("|")
+                    want = linux.install_hint(features)
+                    assert hint == want, (pm, hint, want)
+                    # what sudo runs installs the same packages, without questions
+                    packages = want[len(linux.INSTALL_CMD[pm]):].split()
+                    assert cmd.split()[-len(packages):] == packages, (pm, cmd)
+                assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "cargo", "git"]), pm
+            finally:
+                os.environ["PATH"] = saved
+
+
+def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
+    """A PATH with sh's tools, a python3 that has (or lacks) brotli and venv, and maybe a brotli
+    command or node. `python3 -m venv DIR` makes DIR/bin/python, which can import brotli."""
+    d = os.path.join(t, "bin")
+    os.makedirs(d)
+    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr"):
+        real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+        if real.startswith("/"):
+            os.symlink(real, os.path.join(d, tool))
+    if python:
+        with open(os.path.join(d, "python3"), "w") as f:
+            f.write(f"""#!/bin/sh
+case "$*" in
+  *"import brotli"*) exit {0 if py_brotli else 1} ;;
+  *"import venv"*) exit {0 if py_venv else 1} ;;
+  *"import sys"*) exit 0 ;;
+  "-m venv "*) mkdir -p "$3/bin"; printf '#!/bin/sh\nexit 0\n' > "$3/bin/python"; chmod +x "$3/bin/python"; exit 0 ;;
+esac
+exit 1
+""")
+        os.chmod(os.path.join(d, "python3"), 0o755)
+    if decoder:
+        with open(os.path.join(d, decoder), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(d, decoder), 0o755)
+    return d
+
+
+def preflight_miss(t, want_phoenix, **tools):
+    path = fake_tools(t, **tools)
+    return install_sh(path, f"os=linux; want_phoenix={want_phoenix}; pf_missing; printf '%s' \"$miss\"")
+
+
+def test_venv_only_when_a_download_has_no_other_brotli_decoder():
+    cases = [
+        # (download?, tools, what pf_missing reports)
+        ("1", dict(py_brotli=False, py_venv=False), " python3-venv"),
+        ("", dict(py_brotli=False, py_venv=False), ""),                  # no download: no decoder needed
+        ("1", dict(py_brotli=True, py_venv=False), ""),                   # python3's brotli decodes it
+        ("1", dict(py_brotli=False, py_venv=False, decoder="brotli"), ""),
+        ("1", dict(py_brotli=False, py_venv=False, decoder="node"), ""),
+        ("1", dict(py_brotli=False, py_venv=True), ""),                   # venv there: nothing to install
+        ("1", dict(python=False), " python3 python3-venv"),
+        ("", dict(python=False), " python3"),
+    ]
+    for want, tools, miss in cases:
+        with tempfile.TemporaryDirectory() as t:
+            assert preflight_miss(t, want, **tools) == miss, (want, tools)
+
+
+def test_a_late_discord_download_checks_for_venv_first():
+    """--check-update can download Discord too (install_offered, after "Update Discord"): the same
+    preflight runs before it, so a missing python3-venv stops it before the download, with the
+    command that installs it, not in the middle of unpacking."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t, py_brotli=False, py_venv=False)
+        offers = os.path.join(t, "offers")
+        with open(offers, "w") as f:
+            f.write("Latest|2.0.1|https://example.invalid/full.distro|abc\n")
+        stubs = ("head_size() { echo 1; }; phoenix_room() { :; }; draw_plan() { :; }; end_plan() { :; }; "
+                 "get_phoenix() { echo DOWNLOADED; }; say() { printf '%s\\n' \"$*\"; }; ")
+        out = install_sh(path, f"{stubs} os=linux dry_run= gui=1 yes=1 want_phoenix= offers={offers} "
+                               f"channel=stable state_dir={t}/state; install_offered 2>&1")
+        assert "DOWNLOADED" not in out and "python3-venv" in out, out
+
+
+def test_the_brotli_venv_is_not_in_the_temp_folder():
+    """brotli_python's venv is <data>/.brotli-venv, not in $work: on a /tmp mounted noexec its brotli
+    module (a C extension) cannot load. Never <data>/venv either: that path is only ever the old
+    scanner's, which linux.py --install removes. A dry run keeps it in $work."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t, py_brotli=False, py_venv=True)
+        work, state = os.path.join(t, "work"), os.path.join(t, "state")
+        os.makedirs(work)
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=; brotli_python")
+        assert got == os.path.join(state, ".brotli-venv", "bin", "python"), got
+        assert not os.path.exists(os.path.join(state, "venv")) and not os.path.exists(os.path.join(work, "brotli-venv"))
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_venv")
+        assert got == os.path.join(work, "brotli-venv"), got
+    with tempfile.TemporaryDirectory() as t:
+        assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
+
+
+def test_the_deb_needs_no_venv():
+    sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
+    import make_deb
+    deps = [d.strip() for d in make_deb.DEPENDS.split(",")]
+    assert not any("venv" in d for d in deps), deps
+    assert "python3-brotli | brotli" in deps, deps   # Discord's package needs a decoder
+
+
+def test_one_sha256_file():
+    """One copy: buildinfo's, which linux.py and make_manifest.py (and make_fixtures.py) use."""
+    assert linux.sha256_file is buildinfo.sha256_file
+    assert make_manifest.sha256_file is buildinfo.sha256_file
+    # (a closed file in a temporary folder: Windows won't open a NamedTemporaryFile a second time)
+    data = os.urandom(5_000_000)
+    with tempfile.TemporaryDirectory() as t:
+        path = os.path.join(t, "data")
+        with open(path, "wb") as f:
+            f.write(data)
+        assert buildinfo.sha256_file(path) == hashlib.sha256(data).hexdigest()
+
+
+def test_patcher_hashes_keep_their_values():
+    """One hasher, two file lists, each keying its own cache (symbols-cache.json; build.json): the
+    digests are what they were before the hasher was shared, so no install rescans or rebuilds."""
+    h = hashlib.sha256()
+    for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
+        with open(path, "rb") as f:
+            h.update(os.path.basename(path).encode() + b"\0" + f.read())
+    saved = linux.scanner_binary
+    try:
+        linux.scanner_binary = lambda: None
+        assert linux.patcher_hash() == h.hexdigest()
+        # with a scanner its hash joins in: a new cinder-scan rescans
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"\x7fELF scanner")
+            f.flush()
+            linux.scanner_binary = lambda: f.name
+            joined = hashlib.sha256(f"{h.hexdigest()}\0{buildinfo.sha256_file(f.name)}".encode()).hexdigest()
+            assert linux.patcher_hash() == joined
+    finally:
+        linux.scanner_binary = saved
+    h = hashlib.sha256()
+    for name in buildinfo.PATCHER_FILES:
+        h.update(name.encode() + b"\0")
+        with open(os.path.join(PATCHER, name), "rb") as f:
+            h.update(f.read())
+    assert buildinfo.patcher_hash() == h.hexdigest()
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

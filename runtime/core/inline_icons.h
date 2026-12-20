@@ -9,6 +9,10 @@ bool inline_icons_available();
 // empty, else `svg` is SVG markup. rgba 0xRRGGBBAA (alpha 0: the text's colour); size in px (0: fit
 // the line). "" if icons can't be drawn.
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size);
+// The same with the text of the Tooltip around the icon (Windows: shown while the icon is hovered,
+// ui/tooltip.cpp); "" is inline_icon_marker. Not on macOS (platform/mac/decor_mac.cpp).
+std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
+                                   const std::string& tip);
 // The marker text for an image (Vencord's <img>): fetched from `url` (http/https, no token), drawn
 // w x h px from the marker's top-left with rounded corners. "" if images can't be drawn.
 // in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the

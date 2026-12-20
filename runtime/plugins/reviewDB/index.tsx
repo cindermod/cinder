@@ -14,7 +14,13 @@
  * granted without that click. The grant goes through Phoenix's REST client (Cinder never reads the
  * Discord token), and the code only to ReviewDB's own redirect URL. The ReviewDB token is kept as
  * Vencord keeps it: in DataStore ("rdb-auth", per Discord account), which backups and settings
- * exports never include, read again when the account changes; never logged. Log out clears it. Without a login the plugin is read-only.
+ * exports never include, read again when the account changes; never logged. A login that comes back
+ * after the account changed is dropped. Log out clears it, and so does ReviewDB answering 401 to it
+ * (expired or revoked; Vencord keeps sending a dead one). Its requests don't follow redirects (where
+ * Cinder's fetch can refuse them), so the token can't be carried to another host. Without a login
+ * the plugin is read-only.
+ * Beyond Vencord: reviews are capped at 1000 characters (as Unbound's client), and Delete, Report
+ * and Submit run once however fast they're clicked (votes too, as Vencord's).
  * Confirms are inline (no modal over the modal), so where the reviews modal can't open, neither can
  * writing.
  * Also as Vencord's: blocking review authors on your profile (a Blocked tag on their reviews, the list
@@ -31,7 +37,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useState } from "@webpack/common";
+import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -39,6 +45,8 @@ export const CLIENT_ID = "915703782174752809";
 export const REDIRECT_URI = `${API_URL}/auth`;
 const CLIENT_MOD = "cinder";   // Vencord sends "vencord": ReviewDB records which mod a login came from
 export const REVIEWS_PER_PAGE = 50;
+// The longest review: what Unbound's ReviewDB client allows (COMMENT_MAX_LENGTH); Vencord has no limit.
+export const COMMENT_MAX_LENGTH = 1000;
 const WarningFlag = 0b00000010;
 
 export const enum ReviewType {
@@ -89,8 +97,8 @@ const settings = definePluginSettings({
         description: "Hide reviews from blocked users",
         default: true,
     },
-    // Where earlier builds kept the login: moved to DataStore at start and emptied (settings.json
-    // goes into backups). Never shown or logged.
+    // Where test builds of this branch kept the login (never on main): emptied at start, not moved,
+    // since it can't be told whose it was (settings.json goes into backups). Never shown or logged.
     token: {
         type: OptionType.STRING,
         description: "ReviewDB login",
@@ -175,25 +183,29 @@ export function arrange(reviews: Review[]) {
 const AUTH_KEY = "rdb-auth";
 let token = "";        // the current Discord account's, in memory only
 let tokenUser = "";    // whose it is
+let loads = 0;         // the latest loadToken: an older one that finishes later doesn't win
 
-async function saveToken(uid: string, value: string) {
-    const all = (await DataStore.get<Record<string, { token: string; }>>(AUTH_KEY)) ?? {};
-    if (value) all[uid] = { token: value };
-    else delete all[uid];
-    await DataStore.set(AUTH_KEY, all);
+type AuthEntry = { token?: string; };
+// Sets (or, with "", removes) uid's token. With onlyIf, only while the stored one is still that
+// (an expired login is cleared without wiping a newer one).
+async function saveToken(uid: string, value: string, onlyIf?: string) {
+    await DataStore.update(AUTH_KEY, (all: Record<string, AuthEntry> | undefined) => {
+        all ??= {};
+        if (onlyIf !== undefined && (all[uid]?.token ?? "") !== onlyIf) return all;
+        if (value) all[uid] = { ...all[uid], token: value };
+        else delete all[uid];
+        return all;
+    });
 }
 
-// The current account's token, at start and whenever the account may have changed
-// (CONNECTION_OPEN); a token an earlier build left in settings.json moves to DataStore first.
+// The current account's token, at start and whenever the account may have changed (CONNECTION_OPEN).
 export async function loadToken() {
+    const load = ++loads;
+    if (settings.store.token) settings.store.token = "";
     const uid = myId();
     if (!uid) { token = tokenUser = ""; return; }
-    const legacy = settings.store.token;
-    if (legacy) {
-        await saveToken(uid, legacy);
-        settings.store.token = "";
-    }
-    const all = (await DataStore.get<Record<string, { token: string; }>>(AUTH_KEY)) ?? {};
+    const all = (await DataStore.get<Record<string, AuthEntry>>(AUTH_KEY)) ?? {};
+    if (load !== loads || myId() !== uid) return;   // the account changed meanwhile: the newer load decides
     // Another Discord account: the ReviewDB account fetched for the last one is not this one's.
     if (uid !== tokenUser) rdbUser = null;
     token = all[uid]?.token ?? "";
@@ -210,12 +222,25 @@ export async function logout() {
     showToast("Logged out of ReviewDB", Toasts.Type.SUCCESS);
 }
 
+// ReviewDB answered 401 to a request with this account's token: the login is gone (expired or
+// revoked; ReviewDB answers {"message":"Unauthorized"}). Forget it, unless it was replaced meanwhile.
+async function expire(uid: string, sent: string) {
+    if (tokenUser === uid && token === sent) token = "";
+    await saveToken(uid, "", sent);
+    showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
+}
+
+const accountChanged = () => showToast("Your Discord account changed while logging in to ReviewDB. Log in again.", Toasts.Type.FAILURE);
+
 // Vencord's authorize modal's flow, run only from the Authorize button of AuthorizePrompt: Discord
 // grants ReviewDB's app the identify scope and answers with ReviewDB's redirect URL and a code;
-// ReviewDB trades that for its token.
+// ReviewDB trades that for its token. The token is saved for the account that was current when
+// Authorize was clicked, and dropped if the account changed before it came back.
 let authorizing = false;
 export async function login(): Promise<boolean> {
     if (authorizing) return false;
+    const uid = myId();
+    if (!uid) return false;
     authorizing = true;
     try {
         let location: unknown;
@@ -227,6 +252,8 @@ export async function login(): Promise<boolean> {
             });
             location = res.body?.location;
         } catch { }
+        // The code may be another account's: not traded at all.
+        if (myId() !== uid) { accountChanged(); return false; }
         let url: URL | null = null;
         try { url = new URL(String(location)); } catch { }
         // The code goes only to ReviewDB's own redirect, whatever came back.
@@ -235,16 +262,16 @@ export async function login(): Promise<boolean> {
             return false;
         }
         url.searchParams.append("clientMod", CLIENT_MOD);
-        const res = await fetch(url.toString(), { headers: { Accept: "application/json" } }).catch(() => null);
+        const res = await rdbFetch(url.toString(), { headers: { Accept: "application/json" } }).catch(() => null);
         const data = await res?.json().catch(() => null);
         if (!res?.ok || typeof data?.token !== "string" || !data.token) {
             showToast(data?.message ?? "An error occured while authorizing", Toasts.Type.FAILURE);
             return false;
         }
-        const uid = myId();
-        if (!uid) return false;
+        if (myId() !== uid) { accountChanged(); return false; }
         token = data.token;
         tokenUser = uid;
+        loads++;   // a load still running for this account would read the store from before
         await saveToken(uid, data.token);
         showToast("Logged in to ReviewDB", Toasts.Type.SUCCESS);
         await refreshUser();
@@ -254,16 +281,37 @@ export async function login(): Promise<boolean> {
     }
 }
 
+// ReviewDB's requests don't follow redirects: a redirect could carry the Authorization header to
+// another host (WinHTTP keeps added headers on one), and ReviewDB's API never redirects, so a 3xx
+// is a failed request. macOS's fetch can't do that ("manual" rejects there): it follows, as before.
+let manualRedirects = true;
+async function rdbFetch(url: string, init: RequestInit): Promise<Response> {
+    if (manualRedirects) {
+        try {
+            return await fetch(url, { ...init, redirect: "manual" });
+        } catch (e) {
+            if (!String(e).includes("manual not supported")) throw e;
+            manualRedirects = false;
+        }
+    }
+    return fetch(url, init);
+}
+
 // ---- writing (Vencord's reviewDbApi): with the token; failures are toasts, null.
 async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}): Promise<T | null> {
-    const headers: Record<string, string> = { Accept: "application/json", Authorization: loggedIn() ? token : "" };
+    const sent = loggedIn() ? token : "", who = tokenUser;
+    const headers: Record<string, string> = { Accept: "application/json", Authorization: sent };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(API_URL + path, {
+    const res = await rdbFetch(API_URL + path, {
         method: options.method ?? "GET", headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
     }).catch(() => null);
     if (!res) {
         showToast("Network error: Failed to connect to ReviewDB.", Toasts.Type.FAILURE);
+        return null;
+    }
+    if (res.status === 401 && sent) {
+        await expire(who, sent);
         return null;
     }
     const data = await res.json().catch(() => null);
@@ -275,7 +323,7 @@ async function rdbRequest<T = any>(path: string, options: { method?: string; bod
 }
 
 export async function addReview(userid: string, comment: string) {
-    if (!loggedIn()) return null;
+    if (!loggedIn() || !comment || comment.length > COMMENT_MAX_LENGTH) return null;
     const data = await rdbRequest(`/users/${userid}/reviews`, { method: "PUT", body: { userid, comment } });
     if (data?.message) showToast(data.message);
     return data;
@@ -452,30 +500,55 @@ function AccountSettings() {
 
 
 // An action that asks first, inline: "Delete" becomes "Delete this review? Yes / No".
+// One run at a time: a second click on Yes before the first answer is ignored (state changes only
+// show on the next render, so the ref guards it).
 function ConfirmAction({ label, question, run }: { label: string; question: string; run: () => Promise<unknown>; }) {
     const [asking, setAsking] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const running = useRef(false);
+    const yes = async () => {
+        if (running.current) return;
+        running.current = true;
+        setAsking(false);
+        setBusy(true);
+        try { await run(); } finally { running.current = false; setBusy(false); }
+    };
+    if (busy) return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: 0.6 }}>{label}</span>;
     if (!asking) return <span style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={() => setAsking(true)}>{label}</span>;
     return (
         <span style={{ display: "flex", gap: 6, fontSize: 12 }}>
             <span>{question}</span>
-            <span style={{ color: "var(--text-danger, #f23f43)" }} onClick={async () => { setAsking(false); await run(); }}>Yes</span>
+            <span style={{ color: "var(--text-danger, #f23f43)" }} onClick={yes}>Yes</span>
             <span style={{ color: "var(--text-muted)" }} onClick={() => setAsking(false)}>No</span>
         </span>
     );
 }
 
+// As Vencord's: one vote request at a time (a fast double click counts once), and the shown vote and
+// score follow the review again when it is fetched anew.
 function Votes({ review }: { review: Review; }) {
     const [vote, setVote] = useState<boolean | null>(review.userVote ?? null);
     const [score, setScore] = useState(review.score ?? 0);
+    const voting = useRef(false);
+    useEffect(() => {
+        setVote(review.userVote ?? null);
+        setScore(review.score ?? 0);
+    }, [review.score, review.userVote]);
     async function submit(isUpvote: boolean) {
+        if (voting.current) return;
         if (review.sender.discordID === myId()) return showToast("You cannot vote on your own review.", Toasts.Type.FAILURE);
-        if (vote === isUpvote) {
-            if (await deleteReviewVote(review.id)) { setVote(null); setScore(s => s + (isUpvote ? -1 : 1)); }
-            return;
-        }
-        if (await voteReview(review.id, isUpvote)) {
-            setScore(s => s + (vote == null ? (isUpvote ? 1 : -1) : (isUpvote ? 2 : -2)));
-            setVote(isUpvote);
+        voting.current = true;
+        try {
+            if (vote === isUpvote) {
+                if (await deleteReviewVote(review.id)) { setVote(null); setScore(s => s + (isUpvote ? -1 : 1)); }
+                return;
+            }
+            if (await voteReview(review.id, isUpvote)) {
+                setScore(s => s + (vote == null ? (isUpvote ? 1 : -1) : (isUpvote ? 2 : -2)));
+                setVote(isUpvote);
+            }
+        } finally {
+            voting.current = false;
         }
     }
     return (
@@ -530,30 +603,44 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
 }
 
 // Vencord's ReviewsInputComponent: your review of this user or server (ReviewDB keeps one per
-// author, so a second one replaces it). Logged out, the login prompt instead.
-function ReviewInput({ profileId, name, refetch }: { profileId: string; name: string; refetch: () => void; }) {
+// author, so a second one replaces it: "Update review" then, as Vencord's placeholder says). At most
+// COMMENT_MAX_LENGTH characters, counted near the limit. Logged out, the login prompt instead.
+function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string; name: string; isAuthor: boolean; refetch: () => void; }) {
     const [, setTick] = useState(0);
     const [asking, setAsking] = useState(false);
     const [text, setText] = useState("");
     const [busy, setBusy] = useState(false);
+    const sending = useRef(false);
     if (!loggedIn()) {
         if (asking) return <AuthorizePrompt onDone={() => { setAsking(false); setTick(t => t + 1); refetch(); }} onCancel={() => setAsking(false)} />;
         return <Button size="small" onClick={() => setAsking(true)}>Log in to ReviewDB to write a review</Button>;
     }
+    const comment = text.trim();
+    const tooLong = comment.length > COMMENT_MAX_LENGTH;
     const submit = async () => {
-        const comment = text.trim();
-        if (!comment || busy) return;
+        if (!comment || tooLong || sending.current) return;
+        sending.current = true;
         setBusy(true);
-        const res = await addReview(profileId, comment);
-        setBusy(false);
-        if (res) { setText(""); refetch(); }
+        try {
+            if (await addReview(profileId, comment)) { setText(""); refetch(); }
+        } finally {
+            sending.current = false;
+            setBusy(false);
+        }
     };
     return (
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <div style={{ flexGrow: 1 }}>
-                <TextArea value={text} onChange={setText} placeholder={`Review @${name}`} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <div style={{ flexGrow: 1 }}>
+                    <TextArea value={text} onChange={setText} placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
+                </div>
+                <Button size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
             </div>
-            <Button size="small" disabled={busy || !text.trim()} onClick={submit}>{busy ? "Sending..." : "Submit"}</Button>
+            {comment.length > COMMENT_MAX_LENGTH - 100 && (
+                <span style={{ fontSize: 12, color: tooLong ? "var(--text-danger, #f23f43)" : "var(--text-muted)" }}>
+                    {`${comment.length}/${COMMENT_MAX_LENGTH}${tooLong ? " (too long)" : ""}`}
+                </span>
+            )}
         </div>
     );
 }
@@ -593,7 +680,7 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
             )}
             {data && !data.hasOptedOut && (
                 <div style={{ paddingTop: 12 }}>
-                    <ReviewInput profileId={discordId} name={name} refetch={refetch} />
+                    <ReviewInput profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
                 </div>
             )}
         </Modal>

@@ -10,7 +10,7 @@
 #include <atomic>
 #include <cstdio>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace plat {
 namespace {

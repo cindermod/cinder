@@ -4,29 +4,8 @@
 // first (naming the app and the scope), sends the code only to ReviewDB's redirect, keeps the token
 // in a hidden setting and never logs it; logged in, writing, votes, delete and report.
 // Run: node runtime/test/reviewdb_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 import "./quickjs_env.mjs";   // no Intl.DateTimeFormat, as in Cinder (#54 failed to load live)
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-reviewdb-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { default as Plugin, getReviews, logout, loggedIn, loadToken, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } from ${JSON.stringify(path.join(R, "plugins/reviewDB/index.tsx"))};`,
-    `export * as DataStore from "@api/DataStore";`,
-    `export { renderAll } from "cinder/ui";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
 
 const stored = new Map();
 const uiSlots = new Map();
@@ -35,22 +14,23 @@ const restCalls = [], logged = [], notices = [];
 let modalsWork = true;
 let rdbMe = { discordID: "1", username: "me", profilePhoto: "", type: 0, lastReviewID: 10, blockedUsers: ["7"], notification: null };
 let authLocation = "";
+let holdRest = false;
+const heldRest = [];
 const restReply = id => globalThis.__cinderRestDone(id, 200, JSON.stringify({ location: authLocation }), "");
 let now = 1000;
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => modalsWork,
     noticeShow: (id, text, button) => { notices.push([text, button]); return true; },
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
-    rest: (id, method, url, body) => { restCalls.push([method, url, body]); setImmediate(() => restReply(id)); return true; },
+    // holdRest: the authorize answer waits until released (an account switch in between)
+    rest: (id, method, url, body) => { restCalls.push([method, url, body]); if (holdRest) heldRest.push(id); else setImmediate(() => restReply(id)); return true; },
     log: (...a) => logged.push(a.join(" ")),
     imageMarker: src => `[img:${src}]`,
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
+});
 
 // ReviewDB's API, faked.
 const sender = (id, username, extra = {}) => ({ id: +id, discordID: id, username, profilePhoto: `https://cdn.discordapp.com/avatars/${id}/a.png`, badges: [], ...extra });
@@ -59,11 +39,19 @@ const many = Array.from({ length: 60 }, (_, i) => review(100 + i, sender(String(
 const fetched = [];
 let status = 200, offline = false;
 const writes = [];   // [method, path, body, Authorization]
+const redirects = [];   // each request's redirect option
 let myVotes = [];
+let apiStatus = 200;    // what ReviewDB's write/vote endpoints answer (401: the token is dead)
+let macFetch = false;   // macOS's fetch: redirect "manual" rejects (core/js.cpp)
+let gate = null;        // { match(url), wait: Promise }: that request waits
+let bobScore = 0;
 globalThis.fetch = async (url, init = {}) => {
     fetched.push(url);
     if (offline) throw new Error("offline");
+    if (macFetch && init.redirect === "manual") throw new TypeError(`fetch ${url}: redirect: manual not supported on macOS`);
     const u = new URL(url);
+    redirects.push([u.pathname.slice("/api/reviewdb".length), init.redirect ?? "follow"]);
+    if (gate?.match(u)) await gate.wait;
     const json = (body, st = 200) => ({ ok: st === 200, status: st, json: async () => body });
     if (u.pathname === "/api/reviewdb/auth")
         return u.searchParams.get("code") === "good" ? json({ token: "rdb-secret-token" }) : json({ message: "Invalid code" }, 400);
@@ -71,6 +59,8 @@ globalThis.fetch = async (url, init = {}) => {
         return json([{ discordID: "7", username: "alice", profilePhoto: "" }]);
     if ((init.method ?? "GET") !== "GET" || u.pathname.endsWith("/votes") || u.pathname === "/api/reviewdb/reports") {
         writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length) + u.search, init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
+        if (apiStatus === 401) return json({ success: false, message: "Unauthorized" }, 401);
+        if (apiStatus === 302) return { ok: false, status: 302, json: async () => { throw new Error("no body"); } };
         if (u.pathname.endsWith("/votes")) return json({ votes: myVotes });
         if (u.pathname === "/api/reviewdb/users" && init.method === "POST") return json(rdbMe);
         return json({ message: init.method === "PUT" && u.pathname.endsWith("/reviews") ? "Review added" : "" });
@@ -83,32 +73,34 @@ globalThis.fetch = async (url, init = {}) => {
             review(1, sender("7", "alice"), "nice person"),
             review(2, sender("8", "blocked"), "mean words"),
             review(3, sender("9", "Warning", {}), "Spamming and writing offensive reviews will result in a ban.", { type: 3 }),
-            review(4, sender("10", "bob", { badges: [{ name: "Donor", description: "d", icon: "https://cdn.discordapp.com/badge.png" }] }), "x".repeat(250)),
+            review(4, sender("10", "bob", { badges: [{ name: "Donor", description: "d", icon: "https://cdn.discordapp.com/badge.png" }] }), "x".repeat(250), { score: bobScore }),
         ];
         count = 4;
     } else if (id === "1") { reviews = [review(5, sender("7", "alice"), "reviewing you")]; count = 1;
+    } else if (id === "43") { reviews = [review(6, sender("1", "me"), "my old review")]; count = 1;
     } else if (id === "50") { reviews = many.slice(offset, offset + limit); count = many.length; }
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const { Plugin, getReviews, renderAll, loggedIn, loadToken, DataStore } = await import(pathToFileURL(bundle).href);
+const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL }, { renderAll }, DataStore] =
+    await bundle(["plugins/reviewDB/index.tsx", "cinder/ui", "@api/DataStore"]);
 const savedToken = async uid => ((await DataStore.get("rdb-auth")) ?? {})[uid]?.token ?? "";
 C.sync();
 // READY with a blocked user (relationship type 2).
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, relationships: [{ id: "8", type: 2, user: { id: "8", username: "blocked" } }], guilds: [{ id: "77", name: "Forge", channels: [] }] } }));
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const slotOf = prefix => [...uiSlots].find(([k, v]) => k.startsWith(prefix) && v)?.[0];
 const tree = slot => JSON.parse(uiSlots.get(slot) || "null");
+const readyAs = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "u" + id }, relationships: [{ id: "8", type: 2, user: { id: "8", username: "blocked" } }], guilds: [] } }));
+// Two clicks before Cinder renders again (a fast double click): both reach the same handler.
+const clickTwice = async (slot, label) => {
+    const hit = nodes(tree(slot)).filter(x => x.click && text(x).trim() === label).pop();
+    if (!hit) throw new Error(`no "${label}" in ${slot}`);
+    C.uiClick(hit.click, 0); C.uiClick(hit.click, 0); await settle(); await settle();
+};
 const click = async (slot, label) => {
     const hit = nodes(tree(slot)).filter(x => x.click && text(x).trim() === label).pop();
     if (!hit) throw new Error(`no "${label}" in ${slot}: ${nodes(tree(slot)).filter(x => x.click).map(text).join(" | ")}`);
@@ -211,12 +203,39 @@ check("redirect elsewhere: nothing fetched, no token, failure toast", [fetched.l
 authLocation = "https://manti.vendicated.dev/api/reviewdb/auth?code=bad";
 await click(modal, "Authorize");
 check("ReviewDB refuses the code: its message, no token", [toasts.at(-1), Plugin.settings.store.token], [["Invalid code", 2], ""]);
+
+// The account changes while Discord authorizes: that code isn't traded, nothing is saved.
 authLocation = "https://manti.vendicated.dev/api/reviewdb/auth?code=good";
+holdRest = true;
+before = fetched.length;
+await click(modal, "Authorize");
+readyAs("2");
+holdRest = false;
+restReply(heldRest.shift());
+await settle(); await settle();
+check("account switch during authorize: code not traded, nothing saved, says why",
+    [fetched.length - before, await savedToken("1"), await savedToken("2"), loggedIn(), toasts.at(-1)?.[0].includes("account changed")], [0, "", "", false, true]);
+// ... or while ReviewDB trades the code: the token isn't kept for either account.
+readyAs("1");
+await settle();
+let release;
+gate = { match: u => u.pathname === "/api/reviewdb/auth", wait: new Promise(r => { release = r; }) };
+await click(modal, "Authorize");
+readyAs("2");
+release();
+gate = null;
+await settle(); await settle();
+check("account switch during the code trade: token dropped for both accounts",
+    [await savedToken("1"), await savedToken("2"), loggedIn(), toasts.at(-1)?.[0].includes("account changed")], ["", "", false, true]);
+readyAs("1");
+await settle();
+redirects.length = 0;
 await click(modal, "Authorize");
 check("login: code traded at ReviewDB's redirect, token in DataStore under your account (as Vencord's rdb-auth)",
     [fetched.filter(u => u.includes("/auth?")).at(-1), await savedToken("1"), toasts.find(x => x[0] === "Logged in to ReviewDB")?.[1]],
     ["https://manti.vendicated.dev/api/reviewdb/auth?code=good&clientMod=cinder", "rdb-secret-token", 1]);
 check("never in settings.json (Backup & Restore exports it)", Plugin.settings.store.token, "");
+check("the code trade doesn't follow redirects", redirects.filter(r => r[0] === "/auth").map(r => r[1]), ["manual"]);
 check("token setting is hidden", Plugin.settings.def.token?.hidden ?? Plugin.options?.token?.hidden, true);
 
 // ---- logged in
@@ -245,6 +264,41 @@ check("upvoting a review you upvoted removes the vote", writes[0]?.slice(0, 2), 
 writes.length = 0;
 await click(modal, "▼");
 check("downvote", writes[0]?.slice(0, 3), ["POST", "/reviews/4/vote", { isUpvote: false }]);
+check("ReviewDB's requests with the token don't follow redirects", [...new Set(redirects.filter(r => r[0] !== "/auth" && !/^\/users\/\d+\/reviews$/.test(r[0]) || r[0].includes("/vote")).map(r => r[1]))], ["manual"]);
+writes.length = 0;
+await clickTwice(modal, "▲");
+check("a fast double click on a vote sends one request", writes.map(w => w.slice(0, 2)), [["POST", "/reviews/4/vote"]]);
+const scoreShown = () => nodes(tree(modal)).filter(x => x.t === "text" && /^-?\d+$/.test(x.s)).map(x => x.s);
+// The review fetched anew (after a submit): its score and your vote follow it, as Vencord's.
+bobScore = 7;
+myVotes = [];
+C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "again"); await settle();
+await click(modal, "Submit");
+check("refetched: the shown scores are ReviewDB's again (alice 0, bob 7)", scoreShown(), ["0", "7"]);
+bobScore = 0;
+writes.length = 0;
+C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "twice"); await settle();
+await clickTwice(modal, "Submit");
+check("a fast double click on Submit sends one review", writes.filter(w => w[0] === "PUT").length, 1);
+
+// The length limit (1000, as Unbound's client).
+writes.length = 0;
+C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "y".repeat(950)); await settle();
+check("near the limit: a counter", [t().includes("950/1000"), t().includes("too long")], [true, false]);
+C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "y".repeat(1001)); await settle();
+const submitNode = () => nodes(tree(modal)).filter(x => text(x).trim() === "Submit").pop();
+check("over it: says so, Submit disabled (dimmed, no click)", [t().includes("1001/1000 (too long)"), !!submitNode(), submitNode()?.click ?? null], [true, true, null]);
+check("over it: nothing sent", writes.length, 0);
+C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "y".repeat(1000)); await settle();
+await click(modal, "Submit");
+check("exactly 1000: sent", writes.filter(w => w[0] === "PUT").map(w => w[2].comment.length), [1000]);
+
+// A profile you already reviewed: Vencord's "Update review" placeholder.
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "43")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("your review is there: Update review for @name, an Update button", [JSON.stringify(tree(modal)).includes("Update review for @43"), t().includes("Update")], [true, true]);
 
 // your own profile: Delete on others' reviews of you, asked first
 close(modal);
@@ -258,13 +312,12 @@ check("Delete asks first, nothing sent", [t().includes("Delete this review?"), w
 await click(modal, "No");
 check("No: nothing sent", writes.length, 0);
 await click(modal, "Delete");
-await click(modal, "Yes");
-check("Delete: Vencord's DELETE with the review id", writes[0]?.slice(0, 3), ["DELETE", "/users/5/reviews", { reviewid: 5 }]);
+await clickTwice(modal, "Yes");
+check("Delete: Vencord's DELETE with the review id, once however fast Yes is clicked", writes.filter(w => w[0] === "DELETE").map(w => w.slice(0, 3)), [["DELETE", "/users/5/reviews", { reviewid: 5 }]]);
 close(modal);
 check("the token is never logged or shown", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
 
 // ---- your account: fetched after login; blocks on your profile
-const { logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL } = await import(pathToFileURL(bundle).href);
 check("after login: your ReviewDB account fetched", currentRdbUser()?.username, "me");
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
 await settle();
@@ -339,7 +392,6 @@ check("logged out again: read-only", [nodes(tree(modal)).some(x => x.t === "inpu
 
 // ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });
-const readyAs = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "u" + id }, relationships: [], guilds: [] } }));
 readyAs("2");
 await settle();
 check("switched to account 2: its own login", loggedIn(), true);
@@ -352,13 +404,54 @@ readyAs("2");
 await settle();
 check("an account without a login is logged out, not using another's", loggedIn(), false);
 
-// ---- a token an earlier build left in settings.json moves to DataStore
+// ---- a token a test build left in settings.json is cleared, not moved (whose it was is unknown)
 await DataStore.set("rdb-auth", {});
 Plugin.settings.store.token = "legacy-token";
 readyAs("1");
 await loadToken();
-check("legacy setting: moved to DataStore, emptied in settings", [await savedToken("1"), Plugin.settings.store.token, loggedIn()], ["legacy-token", "", true]);
+check("legacy setting: emptied, not moved to any account", [await savedToken("1"), Plugin.settings.store.token, loggedIn()], ["", "", false]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+// ---- ReviewDB answers 401 (expired or revoked): the login is forgotten
+await DataStore.set("rdb-auth", { 1: { token: "old-token" } });
+await loadToken();
+apiStatus = 401;
+toasts.length = 0;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle(); await settle();
+modal = slotOf("modal:");
+check("401: token forgotten, logged out, says so", [await savedToken("1"), loggedIn(), toasts.some(x => x[0].includes("login has expired"))], ["", false, true]);
+close(modal);
+// A 401 for the old token that comes back after a new login doesn't wipe the new one.
+await DataStore.set("rdb-auth", { 1: { token: "old-token" } });
+await loadToken();
+gate = { match: u => u.pathname.endsWith("/votes"), wait: new Promise(r => { release = r; }) };
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+await DataStore.set("rdb-auth", { 1: { token: "new-token" } });
+await loadToken();
+release();
+gate = null;
+await settle(); await settle();
+check("late 401 for an old token: the new login stays", [await savedToken("1"), loggedIn()], ["new-token", true]);
+close(modal);
+
+// ---- a redirect from ReviewDB is a failure, not followed
+apiStatus = 302;
+toasts.length = 0;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle(); await settle();
+modal = slotOf("modal:");
+check("302: a failure toast, still logged in", [toasts.some(x => x[0] === "ReviewDB: Request failed with status 302"), loggedIn()], [true, true]);
+close(modal);
+apiStatus = 200;
+
+// ---- macOS: fetch can't refuse redirects there, so requests fall back to following them
+macFetch = true;
+writes.length = 0;
+redirects.length = 0;
+toasts.length = 0;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle(); await settle();
+check("macOS: the request still goes, with the token, following redirects", [writes.find(w => w[1] === "/users/42/reviews/votes")?.[3], redirects.find(r => r[0] === "/users/42/reviews/votes")?.[1], toasts], ["new-token", "follow", []]);
+
+done();

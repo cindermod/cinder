@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, os, re, sys
+import hashlib, json, os, re, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
@@ -11,9 +11,16 @@ FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
+# Discord's channels on Windows: the install folder under %LOCALAPPDATA% and the app's exe in each
+# phoenix-<ver> folder (discord-packaging.json's runtime_executable names it too).
+CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
+CHANNEL_EXES = {"stable": "Discord.exe", "ptb": "DiscordPTB.exe", "canary": "DiscordCanary.exe"}
 DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") if FROZEN
                    else os.path.join(REPO, "runtime", "out", "vpcore.dll"))
-PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py")
+# Every patcher source a Windows build depends on: a change to any of them makes builds stale.
+# installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
+PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
+                 "anchor_rules.py", "native_anchors.py")
 
 _VERSION_RE = re.compile(r"phoenix-(\d+)\.(\d+)\.(\d+)")
 
@@ -22,6 +29,36 @@ def parse_version(name):
     """'phoenix-2.0.101321' -> (2, 0, 101321); anything else -> None."""
     m = _VERSION_RE.fullmatch(name)
     return tuple(map(int, m.groups())) if m else None
+
+
+def channel_of(source):
+    """Discord's channel from its install folder's name: Discord, DiscordPTB, DiscordCanary."""
+    base = os.path.basename(os.path.normpath(source)).lower()
+    return "ptb" if base.endswith("ptb") else "canary" if base.endswith("canary") else "stable"
+
+
+def channel_source(channel):
+    """Discord's own install folder for a channel (%LOCALAPPDATA%\\DiscordPTB, ...)."""
+    return os.path.join(os.path.dirname(DEFAULT_SOURCE), CHANNEL_DIRS[channel])
+
+
+def app_exe(folder):
+    """The app's exe (a name, not a path) in a phoenix-<ver> folder: Discord.exe, DiscordPTB.exe or
+    DiscordCanary.exe. discord-packaging.json's runtime_executable when it names a file that is
+    there, else the one for the channel of the install folder (Discord, DiscordPTB, ...), else any
+    channel's exe that is there. Never a glob: DiscordHookHelper.exe and the like are helpers."""
+    try:
+        with open(os.path.join(folder, "discord-packaging.json"), encoding="utf-8") as f:
+            name = json.load(f).get("runtime_executable")
+        if isinstance(name, str) and name == os.path.basename(name) and name.lower().endswith(".exe") \
+                and name not in (".", "..") and os.path.isfile(os.path.join(folder, name)):
+            return name
+    except (OSError, ValueError, AttributeError):
+        pass
+    guess = CHANNEL_EXES[channel_of(os.path.dirname(os.path.normpath(folder)))]
+    if os.path.isfile(os.path.join(folder, guess)):
+        return guess
+    return next((n for n in CHANNEL_EXES.values() if os.path.isfile(os.path.join(folder, n))), guess)
 
 
 def folder_name(version):
@@ -38,7 +75,7 @@ def installed_versions(source):
     out = []
     for name in names:
         v = parse_version(name)
-        if v and os.path.isfile(os.path.join(source, name, "Discord.exe")):
+        if v and os.path.isfile(os.path.join(source, name, app_exe(os.path.join(source, name)))):
             out.append((v, name))
     return sorted(out)
 
@@ -76,6 +113,7 @@ def pick_version(source):
 
 
 def sha256_file(path):
+    """The one copy (linux.py and install/make_manifest.py import it)."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(1 << 22):
@@ -83,10 +121,11 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def patcher_hash(root=HERE):
-    """One hash over the patcher sources: a changed patcher means builds are stale."""
+def patcher_hash(root=HERE, names=PATCHER_FILES):
+    """One hash over the patcher sources (these names in root): a changed patcher means builds are
+    stale. linux.py hashes every module of root with it, for its own cache."""
     h = hashlib.sha256()
-    for name in PATCHER_FILES:
+    for name in names:
         h.update(name.encode() + b"\0")
         with open(os.path.join(root, name), "rb") as f:
             h.update(f.read())

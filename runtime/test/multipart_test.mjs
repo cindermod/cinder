@@ -4,36 +4,17 @@
 // JSON as before; fetch takes a FormData or Blob body; ExpressionManager clones a sticker as
 // Vencord does (the largest size under 512 KiB, one multipart POST). Run:
 // node runtime/test/multipart_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-multipart-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { RestAPI } from ${JSON.stringify(path.join(R, "js/cinder/rest.js"))};`,
-    `export { uploadFiles } from ${JSON.stringify(path.join(R, "js/@api/Upload.js"))};`,
-    `export { doClone } from ${JSON.stringify(path.join(R, "plugins/expressionManager/index.tsx"))};`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 // Native side faked: rest requests are recorded and answered by `answer`, fetches likewise.
 const rests = [], fetches = [], toasts = [];
 let answer = () => [200, "{}", ""];
 let fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => Date.now(), pluginEnabled: () => true, log: () => { }, toast: msg => { toasts.push(msg); },
+// QuickJS has no Blob, File or FormData: cinder.js brings its own.
+delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
+const C = bootCinder({
+    now: () => Date.now(), pluginEnabled: () => true, toast: msg => { toasts.push(msg); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body, contentType) => {
         rests.push({ method, url, body, contentType });
@@ -48,21 +29,10 @@ globalThis.__native = new Proxy({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, String(st), "", raw, b));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-// QuickJS has no Blob, File or FormData: cinder.js brings its own.
-delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { RestAPI, uploadFiles, doClone } = await import(pathToFileURL(bundle).href);
+});
+const [{ RestAPI }, { uploadFiles }, { doClone }] = await bundle(["js/cinder/rest.js", "js/@api/Upload.js", "plugins/expressionManager/index.tsx"]);
 C.sync?.();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 const latin1 = b => Buffer.from(b instanceof ArrayBuffer ? new Uint8Array(b) : b).toString("latin1");
 
@@ -237,5 +207,4 @@ function parts(bytes, contentType) {
     check("clone: success toast", toasts.length > 0 && String(toasts.at(-1)).includes("Successfully cloned wave to your server!"), true);
 }
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-process.exit(bad ? 1 : 0);
+done();

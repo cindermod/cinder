@@ -8,7 +8,7 @@
 #include <string>
 #include "core/plugins.h"
 #include "core/settings.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 using json = nlohmann::json;
 
 namespace {
