@@ -1,6 +1,11 @@
 // ui/key_settle.h: when a keybind's queued Reply / Edit runs after a jump (ui/click_actions.cpp).
 // Run from runtime/: sh test/key_settle_test.sh
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+// What <windows.h> does without NOMINMAX: key_settle.h must build with these (MSVC C2589 otherwise).
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#define max(a, b) (((a) > (b)) ? (a) : (b))
 #include "ui/key_settle.h"
 
 static int fails = 0, total = 0;
@@ -50,6 +55,24 @@ int main() {
         KeySettle k;
         check("a settle over 2 s is capped", k.queue(1000, 60000, &in), 3000);
         check("... posted in 2 s", in, 2000);
+    }
+    {
+        // The timer thread's wait before it posts the move (key_settle_wait). Windows' tick clock
+        // steps every 16 ms here, and a nap of n ms passes n - 1: the case that stuck in 1 of 4 runs.
+        uint64_t real = 1000, naps = 0;
+        auto tick = [&] { return real - real % 16; };
+        auto nap = [&](uint64_t n) { naps++; real += n ? n - 1 : 0; };
+        nap(400);   // Sleep(400) after a jump queued at 1000 for 1400
+        check("after Sleep(400) the tick clock can still read before the deadline", tick() < 1400, 1);
+        check("the wait goes on until it reads the deadline", key_settle_wait(1400, tick, nap), 1);
+        check("... so the move it posts then is due", tick() >= 1400, 1);
+        naps = 0;
+        check("already due: no nap", key_settle_wait(1000, tick, nap), 1);
+        check("... none taken", naps, 0);
+        auto stuck = [] { return (uint64_t)5; };
+        naps = 0;
+        check("a clock that never gets there: gives up", key_settle_wait(1400, stuck, nap, 50), 0);
+        check("... after the nap limit", naps, 50);
     }
     printf("\n%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;
