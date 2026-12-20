@@ -12,7 +12,8 @@ marked unrated. Check the exceptions and descriptions.py when progress changes.
 
 Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
-All assets are local. Native radio buttons switch between examples even without
+All assets are local. About links to the team’s profiles and repository.
+These links only contact a third party when followed. Native radio buttons switch between examples even without
 scripts. Scripts add editing, directory filters and scenery controls. Animations
 respect the system reduced-motion preference.
 
