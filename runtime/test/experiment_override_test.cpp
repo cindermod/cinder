@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 #include "core/experiment_override.h"
 
@@ -109,6 +110,89 @@ int main() {
         });
     for (auto& t : ts) t.join();
     check("8 threads, 160000 puts and gets: no wrong answer", wrong.load(), 0);
+
+    // ReadOnly: the classification the hook uses, on a made-up PE image (headers as Windows maps
+    // them: e_lfanew at 0x3c, "PE\0\0", NumberOfSections, SizeOfOptionalHeader, 40-byte sections).
+    {
+        std::vector<uint8_t> img(0x6000, 0);
+        auto put32 = [&](size_t at, uint32_t v) { std::memcpy(&img[at], &v, 4); };
+        auto put16 = [&](size_t at, uint16_t v) { std::memcpy(&img[at], &v, 2); };
+        img[0] = 'M'; img[1] = 'Z';
+        put32(0x3c, 0x80);
+        std::memcpy(&img[0x80], "PE\0\0", 4);
+        put16(0x80 + 6, 5);          // sections
+        put16(0x80 + 20, 0xf0);      // optional header size
+        size_t sec = 0x80 + 24 + 0xf0;
+        struct S { const char* name; uint32_t va, vsize, raw, ch; } secs[] = {
+            {".text", 0x1000, 0x1000, 0x1000, 0x60000020},    // code, execute, read
+            {".rdata", 0x2000, 0x1000, 0x1000, 0x40000040},   // read only
+            {".data", 0x3000, 0x1000, 0x800, 0xC0000040},     // read, write
+            {".pdata", 0x4000, 0, 0x200, 0x40000040},         // read only, VirtualSize 0: raw size
+            {".bss", 0x5000, 0x800, 0, 0x80000080},           // write only
+        };
+        for (const S& x : secs) {
+            std::memcpy(&img[sec], x.name, std::strlen(x.name));
+            put32(sec + 8, x.vsize); put32(sec + 12, x.va); put32(sec + 16, x.raw); put32(sec + 36, x.ch);
+            sec += 40;
+        }
+        const uint8_t* b = img.data();
+        ReadOnly ro = ReadOnly::of(b);
+        check("read-only sections: .text, .rdata, .pdata", ro.size(), size_t(3));
+        check("a definition in .rdata: cacheable", ro.contains(b + 0x2100, 0x40), true);
+        check("a definition in .data (writable): not", ro.contains(b + 0x3100, 0x40), false);
+        check("one in .bss: not", ro.contains(b + 0x5100, 0x40), false);
+        check("one running past .rdata's end: not", ro.contains(b + 0x2fe0, 0x40), false);
+        check("one in .pdata (raw size used): cacheable", ro.contains(b + 0x4100, 0x40), true);
+        check("the headers, outside every section: not", ro.contains(b + 0x100, 0x40), false);
+        check("the heap: not", ro.contains(&reads, 0x40), false);
+        std::vector<uint8_t> bad = img;
+        bad[0x81] = 'X';
+        check("no PE signature: nothing cacheable", ReadOnly::of(bad.data()).size(), size_t(0));
+        bad = img; bad[0] = 'X';
+        check("no MZ: nothing cacheable", ReadOnly::of(bad.data()).size(), size_t(0));
+        check("no image: nothing cacheable", ReadOnly::of(nullptr).size(), size_t(0));
+        // forced() with the real classification: the .data definition's name is read every time.
+        Cache c6;
+        int r = 0;
+        auto name_at = [&](const void*) { r++; return std::string_view("2026-11-media-picture-in-picture"); };
+        auto ro_static = [&](const void* d) { return ro.contains(d, 0x40); };
+        for (int k = 0; k < 3; k++) forced(c6, b + 0x2100, name_at, ro_static, [](size_t) { return true; });
+        check("forced(): an .rdata definition's name read once", r, 1);
+        for (int k = 0; k < 3; k++) forced(c6, b + 0x3100, name_at, ro_static, [](size_t) { return true; });
+        check("forced(): a .data definition's name read every time", r, 4);
+    }
+
+    // PluginsOn: the settings are read at most once per interval; in between, the snapshot.
+    {
+        PluginsOn p;
+        uint64_t clock = 1000;
+        int readsN = 0;
+        uint32_t state = 1;
+        auto now = [&] { return clock; };
+        auto read = [&] { readsN++; return state; };
+        check("first evaluation reads the settings", p.get(now, read), 1u);
+        state = 0;
+        for (int k = 0; k < 100; k++) p.get(now, read);
+        clock += PluginsOn::kIntervalMs - 1;
+        check("within the interval: no more reads, the snapshot answers", std::make_pair(readsN, p.get(now, read)), std::make_pair(1, 1u));
+        clock += 1;
+        check("after it: read again (the plugin turned off shows)", std::make_pair(p.get(now, read), readsN), std::make_pair(0u, 2));
+        // Threads: never two reads at once, and no more reads than intervals passed.
+        PluginsOn q;
+        std::atomic<uint64_t> tclock{0};
+        std::atomic<int> inside{0}, overlap{0}, tr{0};
+        std::vector<std::thread> ts2;
+        for (int t = 0; t < 8; t++)
+            ts2.emplace_back([&] {
+                for (int k = 0; k < 20000; k++)
+                    q.get([&] { return tclock.fetch_add(1); },   // 160000 "ms" over the run: ~320 intervals
+                          [&] { if (inside.fetch_add(1)) overlap++; tr++; std::this_thread::yield(); inside.fetch_sub(1); return 1u; });
+            });
+        for (auto& t : ts2) t.join();
+        check("8 threads: never two settings reads at once", overlap.load(), 0);
+        check("... at most one read per interval", tr.load() <= int(160000 / PluginsOn::kIntervalMs) + 1, true);
+        check("... and the snapshot was refreshed many times (the overlap check means something)", tr.load() > 50, true);
+    }
 
     printf("%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;

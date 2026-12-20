@@ -32,7 +32,7 @@ const on = text(Status());
 available = false;
 const off = text(Status());
 check("the status asks the native helper", calls.map(c => c.slice(0, 2)), [["PictureInPicture", "status"], ["PictureInPicture", "status"]]);
-check("hook in: says the player is on and where its toggle is", on.includes(JSON.stringify(statusText(true)).slice(1, -1)) && statusText(true).includes("Settings > Chat"), true);
+check("hook in: says the player is available (not that it plays) and where its toggle is", on.includes(JSON.stringify(statusText(true)).slice(1, -1)) && statusText(true).includes("available") && statusText(true).includes("Settings > Chat"), true);
 check("hook not in: \"Not available on this build\"", off.includes("Not available on this build"), true);
 
 // The same plugin and experiment everywhere.
