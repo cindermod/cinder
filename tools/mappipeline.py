@@ -6,6 +6,8 @@
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
     python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
+    python tools/mappipeline.py attest MAP --installed BUILD_DIR --check launch=pass ... --by WHO --cinder VER -o ATT.json
+    python tools/mappipeline.py promote MAP --attestation ATT.json [--out DIR]
 
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
@@ -21,6 +23,10 @@ skipped with the reason, and one failure doesn't stop the run.
 
 publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
 patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
+
+attest / promote: the live launch gate (tools/mapverify.py). The live check records a launch of a
+build made from a verified-static map as an attestation; promote checks it against the map and
+writes the map as "verified" (unsigned, before signing).
 
 sign: Inimi's step. Asks for the map signing
 password without echo; the key stays in memory. Nothing is written
@@ -50,6 +56,7 @@ import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
+import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
@@ -447,6 +454,18 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
     p.add_argument("--min-status", default="verified-static", choices=tuple(mappublish.STATUS_RANK))
     p.add_argument("--to", help="also copy the tree there (an rsync/scp target, e.g. user@host:/srv/maps)")
+    t = sub.add_parser("attest", help="record a live launch of a build made from a map")
+    t.add_argument("map")
+    t.add_argument("--installed", required=True, help="the build folder that was launched")
+    t.add_argument("--check", action="append", default=[], metavar="NAME=RESULT",
+                   help=f"one per check ({', '.join(mapverify.LIVE_CHECKS)}): pass, or fail: why")
+    t.add_argument("--by", required=True, help="who or what ran the live check, and where")
+    t.add_argument("--cinder", required=True, help="the Cinder version that ran")
+    t.add_argument("-o", "--out", required=True, help="the attestation file to write")
+    p = sub.add_parser("promote", help="mark a verified-static map verified, from a passing attestation")
+    p.add_argument("map")
+    p.add_argument("--attestation", required=True)
+    p.add_argument("--out", help="where to write the promoted map (needed when the map is signed)")
     a = ap.parse_args(argv)
     if a.cmd == "status":
         channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
@@ -473,6 +492,23 @@ def main(argv=None):
                 print(f"not uploaded: {e}", file=sys.stderr)
                 return 2
             print(f"uploaded {a.out} to {a.to}")
+        return 0
+    if a.cmd == "attest":
+        with open(a.map, encoding="utf-8") as f:
+            m = json.load(f)
+        checks = dict(c.split("=", 1) for c in a.check if "=" in c)
+        att = mapverify.attest(m, a.installed, checks, a.by, a.cinder)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(att, indent=1) + "\n")
+        print(f"{a.out}: {att['result']}" + (f" ({'; '.join(att['problems'])})" if att["problems"] else ""))
+        return 0 if att["result"] == "pass" else 1
+    if a.cmd == "promote":
+        try:
+            path = mapverify.promote_file(a.map, a.attestation, a.out)
+        except mapverify.GateError as e:
+            print(f"not promoted: {e}", file=sys.stderr)
+            return 1
+        print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
