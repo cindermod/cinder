@@ -187,8 +187,8 @@ function reference(bytes) {
     }
     return floats;
 }
-let seed = 7;
-const rand = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+let seed = 7;   // (32-bit LCG; Astra found the double-precision one degenerate)
+const rand = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor(seed / 4294967296 * n); };
 // Valid protos of many shapes: users and streams, repeated keys and field 16s, unknown fields
 // at every level, volumes around 200.
 const randomValid = () => {
@@ -196,11 +196,13 @@ const randomValid = () => {
     const vol = () => { const v = vols[rand(vols.length)]; return v === null ? [] : f32(2, v); };
     const settingBytes = () => [...(rand(2) ? vint(1, rand(2)) : []), ...vol(), ...(rand(4) ? [] : vol()),
         ...(rand(4) ? u64(3, T1 + rand(3)) : []), ...(rand(3) ? [] : vint(4, 1)), ...(rand(3) ? [] : vint(7 + rand(50), rand(300)))];
-    const chunk = () => Array.from({ length: rand(4) }, () => [...entry(1 + rand(2), [U1, U2, ST][rand(3)], settingBytes()), ...(rand(4) ? [] : vint(5, 3))]).flat();
+    // An entry's value sometimes split in two value messages (merged by protobuf).
+    const split = (map, id) => [...len(map, [...u64(1, id), ...len(2, settingBytes()), ...len(2, settingBytes())])];
+    const chunk = () => Array.from({ length: rand(4) }, () => [...(rand(5) ? entry(1 + rand(2), [U1, U2, ST][rand(3)], settingBytes()) : split(1 + rand(2), [U1, U2, ST][rand(3)])), ...(rand(4) ? [] : vint(5, 3))]).flat();
     const parts = Array.from({ length: 1 + rand(3) }, () => rand(3) ? len(16, chunk()) : rand(2) ? vint(1 + rand(40), rand(1000)) : len(3 + rand(10), [1, 2, 3]));
     return parts.flat();
 };
-let disagree = 0, wrongBytes = 0, threw = 0, valid = 0;
+let disagree = 0, wrongBytes = 0, threw = 0, valid = 0, withFloats = 0, withOver = 0, repeated = 0;
 for (let i = 0; i < 4000; i++) {
     let bytes;
     const src = rand(2) ? bytesOf(both) : randomValid();
@@ -216,6 +218,9 @@ for (let i = 0; i < 4000; i++) {
     if (r.ok !== (ref !== null) || g.ok !== r.ok) { disagree++; if (disagree < 3) console.log("disagree:", s, r.ok, ref); continue; }
     if (!ref) { if (r.proto !== null || g.proto !== null) wrongBytes++; continue; }
     valid++;
+    if (ref.length) withFloats++;
+    if (ref.some(([, v]) => v > 200)) withOver++;
+    if (ref.length > 1) repeated++;
     const want = bytes.slice();
     for (const [at, v] of ref) if (v > 200) want.splice(at, 4, 0, 0, 0x48, 0x43);
     const got = r.proto === null ? s : r.proto;
@@ -223,7 +228,7 @@ for (let i = 0; i < 4000; i++) {
 }
 check("fuzzed protos (4000): never throw, accepted exactly when the reference decoder accepts them", [threw, disagree], [0, 0]);
 check(`and the valid ones (${valid}) come out with exactly their volumes over 200 at 200`, wrongBytes, 0);
-ok("enough valid ones to mean something", valid > 1000, String(valid));
+ok("and they mean something (valid, with volumes, over 200, several)", valid > 1000 && withFloats > 600 && withOver > 300 && repeated > 300, JSON.stringify({ valid, withFloats, withOver, repeated }));
 
 // ---- the plugin, through Cinder
 const SELF = "999999999999999999", OTHER = "888888888888888888";
@@ -327,8 +332,22 @@ check("a new mixed batch: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, 
 Date.now = () => nowWas() + 121_000;
 check("2 minutes on, the rest of it forgotten: an answer then is unpaired", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
 patch(1, u2(290, T3));
-check("and the next request's answer is changed again", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
+check("a request got lost: from then on answers are left alone (its answer could still come)", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
 Date.now = nowWas;
+ok("logged", logs.some(l => /PATCH settings: a request got no answer in 2 minutes/.test(l)));
+await restart();
+patch(1, u2(290, T3));
+check("until the plugin restarts", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
+// Astra's (hub 813): A's request at 0 s, a switch, B's at 119 s, A's answer at 120.001 s.
+let clock = nowWas();
+Date.now = () => clock;
+patch(1, u2(290, T3)); ready(OTHER, around(entry(1, U2, setting(200, T3))));
+clock += 119_000; patch(1, u2(330, T3));
+clock += 1_001;
+check("A's answer after A's request expired: left alone, not given B's volume", answer("PATCH", 1, answerOf(61)), answerOf(61));
+Date.now = nowWas;
+ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));
+await restart();
 // Turned off and on in the middle of a mixed batch: starts clean.
 patch(1, u2(290, T3)); ready(OTHER, around()); patch(1, u2(330, T3));
 answer("PATCH", 1, u2(200, T3));   // (mixed)
@@ -347,14 +366,23 @@ const twoOut = bytesOf(patch(1, twoFields));
 check("two volume fields in one entry: both go out as 200, 300 kept", [twoOut.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:555555555555555555"])], [2, { volume: 300, modifiedAt: String(T3) }]);
 answer("PATCH", 1, earlierOver); answer("PATCH", 1, twoFields);   // (their answers)
 
+// Astra's (hub 813): an entry's value split in two value messages is one value (protobuf merges them).
+const splitValue = (...values) => b64(len(16, len(1, [...u64(1, "666666666666666666"), ...values.flatMap(v => len(2, v))])));
+const sv = bytesOf(patch(1, splitValue(f32(2, 280), u64(3, T3))));
+check("value split in two (volume, then modified_at): capped, and kept with its modified_at", [sv.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:666666666666666666"])], [1, { volume: 280, modifiedAt: String(T3) }]);
+const sv2 = bytesOf(patch(1, splitValue([...f32(2, 280), ...u64(3, T3)], f32(2, 300))));
+check("two value messages with 280 then 300: both capped, 300 kept", [sv2.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:666666666666666666"])], [2, { volume: 300, modifiedAt: String(T3) }]);
+answer("PATCH", 1, b64(sv)); answer("PATCH", 1, b64(sv2));
+
 // A request whose answer never comes is forgotten after 2 minutes: a later answer is unpaired.
 const realNow = Date.now;
 patch(1, u2(200, T3));
 Date.now = () => realNow() + 121_000;
 check("an answer 2 minutes after the last request seen: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
 Date.now = realNow;
+await restart();
 patch(1, u2(200, T3));
-check("one in time: put back", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
+check("one in time (after a restart): put back", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
 // Without a modified_at a capped volume is sent as 200 but not kept (it could never be matched).
 patch(1, around(entry(1, "444444444444444444", setting(300, null))));
 await flush();

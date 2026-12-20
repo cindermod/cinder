@@ -107,7 +107,9 @@ export function audioContexts(b: Uint8Array): Entry[] {
                     id = u64(b, kv.start);
                 } else if (kv.field === 2) {
                     if (kv.wt !== 2) throw new Bad("map value not a message");
-                    entry = { key: "", volume: null, volumeAt: -1, volumes: [], modifiedAt: null, last: false };
+                    // A value given twice in one entry is merged (protobuf merges a repeated message
+                    // field), so its fields add up; another entry for the key replaces it (`last`).
+                    entry ??= { key: "", volume: null, volumeAt: -1, volumes: [], modifiedAt: null, last: false };
                     for (const s of fields(b, kv.start, kv.end)) {
                         if (s.field === 1 || s.field === 4) {   // muted, soundboard_muted
                             if (s.wt !== 0) throw new Bad("a muted flag not a varint");
