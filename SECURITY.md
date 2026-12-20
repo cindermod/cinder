@@ -95,10 +95,22 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 
+## Where the signing key lives
+
+Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
+signing key is stored there for the job's user only: a DPAPI-protected file (CurrentUser) on
+Windows, a 0600 file of a dedicated user (or a systemd credential) on Linux. Nothing prints it, and
+the job signs only maps that passed the static gate. **Whoever controls that machine, or that
+user account, can sign maps**, and a signed map is applied by every Cinder install whose Discord
+build and file hashes it matches. The map can still only patch the files it was made for, and the
+bytes it writes are visible in the published map, but they could be any code. That machine is
+therefore part of what has to stay secure; a compromise of it counts as a compromise of the key.
+
 ## If the patch map signing key is compromised
 
 We publish a release with a new public key, and that release refuses maps signed with the old
-key. We also say so in the release notes and in this repository. Until you update, the installer
+key; the build machine gets the new key and the published maps are re-signed with it (the steps are
+in docs/map-schedule.md, "Rotating the key"). We also say so in the release notes and in this repository. Until you update, the installer
 can still fall back to scanning Discord locally, which uses no maps at all.
 
 ## Keeping this file current
