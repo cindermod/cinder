@@ -1,0 +1,65 @@
+<article class="rail inner story developers">
+  <h1>Write a plugin</h1>
+  <p class="lead">If you’ve written a Vencord plugin, you’ll recognise the imports. Let’s take one rule from <a href="library.html#TextReplace">TextReplace</a> and turn it into a tiny plugin called Wave.</p>
+  <div class="wave-demo">
+    <label>Draft<input id="wave-draft" value="Morning everyone o/" maxlength="120" readonly></label>
+    <label>Replace <code>o/</code> with<input id="wave-text" value="👋" maxlength="24" readonly></label>
+    <div>Message preview<output for="wave-draft wave-text">Morning everyone 👋</output></div>
+  </div>
+  <p>Try changing the greeting or the replacement. This preview runs in your browser and sends nothing.</p>
+
+  <section>
+    <h2>One plugin, two clients</h2>
+    <p>Both versions use <code>definePluginSettings</code> to save the replacement. When you send a message, <code>onBeforeMessageSend</code> reads that setting and changes the text. For this example, only the file path changes.</p>
+    <div class="editors">
+      <div>
+        <h3>Cinder</h3>
+        <code>runtime/plugins/wave/index.ts</code>
+        <pre tabindex="0" aria-label="Cinder plugin source"><code>@@wave@@</code></pre>
+      </div>
+      <div>
+        <h3>Vencord</h3>
+        <code>src/plugins/wave/index.ts</code>
+        <pre tabindex="0" aria-label="Vencord plugin source"><code>@@wave@@</code></pre>
+      </div>
+    </div>
+    <p>Replace the sample author with your own details. The <a href="https://github.com/InimicalPart/cinder/blob/main/runtime/plugins/textReplace/index.tsx">full TextReplace plugin</a> handles lists of rules and regular expressions too.</p>
+  </section>
+  <section>
+    <h2>Try Wave locally</h2>
+    <p>Start in the root of a Cinder checkout with Node.js and npm installed. The generator creates a working example and a matching test.</p>
+    <pre><code>npm ci --prefix runtime/tools
+node runtime/tools/new-plugin.mjs Wave
+node runtime/test/wave_test.mjs</code></pre>
+    <p>Replace <code>runtime/plugins/wave/index.ts</code> with the example above. In <code>runtime/test/wave_test.mjs</code>, replace the signature checks between the <code>send</code> helper and <code>done()</code> with these checks.</p>
+    <pre><code>check("default", send("hi o/"), "hi 👋");
+Plugin.settings.store.wave = "hello";
+check("custom", send("o/ o/"), "hello hello");
+check("unchanged", send("hi"), "hi");</code></pre>
+    <p>Run the test again. It sends a fake message through the real plugin hooks without opening Discord. Then bundle the plugin with esbuild.</p>
+    <pre><code>node runtime/test/wave_test.mjs
+node runtime/tools/build_plugins.mjs --only wave</code></pre>
+    <p>Bundling skips type checks. To try it in Phoenix, build the runtime with <code>runtime\build.cmd</code> on Windows, <code>bash runtime/platform/mac/build.sh</code> on Apple silicon or <code>bash runtime/build.sh</code> on Linux. Launch your development build and enable Wave under User Settings → Cinder → Plugins.</p>
+    <p>Use <code>plugin(Name): subject</code> for plugin commits and pull requests. The name must match <code>definePlugin</code>, as in <code>plugin(Wave): add a custom greeting</code>.</p>
+  </section>
+  <section>
+    <h2>What carries over?</h2>
+    <dl class="plugin-api">
+      <div><dt>Settings</dt><dd><code>@api/Settings</code> exposes <code>definePluginSettings</code>. Use <code>STRING</code>, <code>BOOLEAN</code>, <code>NUMBER</code>, <code>SELECT</code> or <code>SLIDER</code> for standard controls. The runtime also defines <code>BIGINT</code>, <code>COMPONENT</code> and <code>CUSTOM</code>.</dd></div>
+      <div><dt>Messages and events</dt><dd>Subscribe to events such as <code>MESSAGE_CREATE</code> in <code>flux</code>. Use <code>@api/MessageEvents</code> for send and edit hooks. Cinder also lets you set <code>options.flags</code> on send. Returning <code>{ cancel: true }</code> won’t stop a send.</dd></div>
+      <div><dt>Commands and menus</dt><dd>Declare slash commands with <code>commands</code> or register them through <code>@api/Commands</code>. Add message actions with <code>contextMenus</code> and <code>@api/ContextMenu</code>. Linux still lacks these menu and command hooks.</dd></div>
+      <div><dt>Native UI</dt><dd>Phoenix renders native controls. JSX creates Cinder elements. There’s no React tree or webpack bundle to patch. <code>@webpack/common</code> exposes compatible helpers and stores. Cinder adds <code>@api/Gateway</code> and <code>@api/Http</code> for network events.</dd></div>
+      <div><dt>Styles and themes</dt><dd>Windows and Linux support Phoenix colour themes. Cinder can read colour variables from CSS themes. Selectors, layout rules and <code>managedStyle</code> don’t apply. Theme support on macOS is still pending.</dd></div>
+    </dl>
+  </section>
+  <section>
+    <h2>Go deeper</h2>
+    <p>These guides require access to the private Cinder repository.</p>
+    <div class="dev-links">
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/writing-plugins.md">Plugin API and tests</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/building.md">Build guide</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/themes.md">Themes</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/CONTRIBUTING.md">Contributing</a>
+    </div>
+  </section>
+</article>

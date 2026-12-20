@@ -110,3 +110,17 @@ if (authorFilter) {
   box.addEventListener('input', filterAuthors);
   filterAuthors();
 }
+
+const waveDraft = document.getElementById('wave-draft');
+if (waveDraft) {
+  const replacement = document.getElementById('wave-text');
+  const preview = document.querySelector('.wave-demo output');
+  function showWave() {
+    preview.textContent = waveDraft.value.replaceAll('o/', replacement.value);
+  }
+  for (const field of [waveDraft, replacement]) {
+    field.readOnly = false;
+    field.addEventListener('input', showWave);
+  }
+  showWave();
+}

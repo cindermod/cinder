@@ -34,6 +34,11 @@ class SiteTests(unittest.TestCase):
             with patch.object(build, 'OUTPUT', out):
                 build.build()
                 self.assertEqual((out / 'builds.html').read_text(encoding='utf-8').count('<td>'), 18)
+                dev = (out / 'developers.html').read_text(encoding='utf-8')
+                self.assertEqual(dev.count('onBeforeMessageSend(_, msg)'), 2)
+                self.assertIn('aria-current="page" href="developers.html"', dev)
+                self.assertIn('runtime/plugins/wave/index.ts', dev)
+                self.assertIn('src/plugins/wave/index.ts', dev)
                 about = (out / 'project.html').read_text(encoding='utf-8')
                 self.assertGreaterEqual(about.count('<details>'), 100)
                 self.assertIn('Zerebos', about)
