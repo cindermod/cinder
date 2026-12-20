@@ -92,6 +92,8 @@ If anything below is not true, that is a vulnerability: please report it.
   map or a scan.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
+- **Plugin fetch** follows redirects automatically only for GET and HEAD requests without
+  custom headers, a body or an @ in the URL. Other requests return the redirect response.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 
