@@ -24,19 +24,24 @@
 // the browser, as Cinder's openUserProfile). Users Cinder hasn't seen are looked up through
 // UserUtils.getUser (REST) for the rows shown, a page of 25 at a time; Vencord asks the gateway
 // (op 8), which a plugin can't send on Phoenix.
+// An account switch (accountGeneration() goes up) reloads the list for the new account; lookups and
+// DM opens started before it are dropped when they complete.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { openUserProfile } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
+import { accountGeneration } from "cinder/stores";
 import { Button, ChannelStore, NavigationRouter, RelationshipStore, RestAPI, showToast, Toasts, UserAffinitiesStore, UserStore, UserUtils, useEffect, useRef, useState } from "@webpack/common";
 
 export const PAGE = 25;
 
-// Not a friend, blocked, pending or ignored: no relationship at all (Vencord's test), and not you.
+// No relationship at all (Vencord's test: not a friend, blocked or pending), not ignored (an ignored
+// user can have no other relationship), and not you.
 export function implicitAffinities() {
     const me = UserStore.getCurrentUser()?.id;
-    return UserAffinitiesStore.getUserAffinities().filter(a => a.otherUserId !== me && !RelationshipStore.getRelationshipType(a.otherUserId));
+    return UserAffinitiesStore.getUserAffinities().filter(a => a.otherUserId !== me
+        && !RelationshipStore.getRelationshipType(a.otherUserId) && !RelationshipStore.isIgnored(a.otherUserId));
 }
 
 const nameOf = (u: any) => u?.globalName ?? u?.global_name ?? u?.username;
@@ -52,11 +57,13 @@ const avatarOf = (u: any, id: string) => u?.avatar
     : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(id) >> 22n) % 6n)}.png`;
 
 // Discord's Message button: the DM if there is one, else POST /users/@me/channels makes it (no
-// message is sent), then it is opened.
+// message is sent), then it is opened. If the account changed meanwhile, nothing is opened or shown.
 export async function openDm(userId: string) {
+    const gen = accountGeneration();
     let id = ChannelStore.getDMFromUserId?.(userId);
     if (!id) {
         const res = await RestAPI.post({ url: "/users/@me/channels", body: { recipients: [userId] } }).catch(() => null);
+        if (accountGeneration() !== gen) return;
         id = res?.body?.id;
     }
     if (!id) return void showToast("Couldn't open a DM with that user", Toasts.Type.FAILURE);
@@ -69,11 +76,26 @@ function ImplicitList() {
     const [, setTick] = useState(0);
     const users = useRef(new Map<string, any>());    // users fetched over REST (null: Discord doesn't know them)
     const asked = useRef(new Set<string>());
+    const gen = accountGeneration();
     const load = (force = false) => {
         if (force || !UserAffinitiesStore.getState().lastFetched) setState("loading");
-        UserAffinitiesStore.fetch(force).then(ok => setState(ok ? "ready" : "failed"), () => setState("failed"));
+        // An answer for an account that's no longer in is left alone: its switch started a new load.
+        const done = (s: "ready" | "failed") => { if (accountGeneration() === gen) setState(s); };
+        UserAffinitiesStore.fetch(force).then(ok => done(ok ? "ready" : "failed"), () => done("failed"));
     };
-    useEffect(() => { load(); }, []);
+    // Drawn again when the store changes (an answer, an account switch).
+    useEffect(() => {
+        const redraw = () => setTick(t => t + 1);
+        UserAffinitiesStore.addChangeListener(redraw);
+        return () => UserAffinitiesStore.removeChangeListener(redraw);
+    }, []);
+    // On open, and again for the new account after a switch (what was looked up was for the old one).
+    useEffect(() => {
+        users.current = new Map();
+        asked.current = new Set();
+        setShown(PAGE);
+        load();
+    }, [gen]);
     const list = state === "ready" ? sortImplicit(implicitAffinities(), settings.store.sortByAffinity, users.current) : [];
     const page = list.slice(0, shown);
     // The rows shown whose user Cinder hasn't seen: looked up one after another, once each.
@@ -81,9 +103,15 @@ function ImplicitList() {
     useEffect(() => {
         if (!missing.length) return;
         for (const id of missing) asked.current.add(id);
+        // Stopped by an account switch (the generation goes up at once; the panel resets after).
+        const into = users.current, g = accountGeneration();
+        const stale = () => accountGeneration() !== g || users.current !== into;
         (async () => {
             for (const id of missing) {
-                users.current.set(id, await UserUtils.getUser(id).catch(() => null));
+                if (stale()) return;
+                const u = await UserUtils.getUser(id).catch(() => null);
+                if (stale()) return;
+                into.set(id, u);
                 setTick(t => t + 1);
             }
         })();
@@ -134,7 +162,7 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "ImplicitRelationships",
-    description: "Shows your implicit relationships in the Friends tab.",
+    description: "Shows your implicit relationships (people you talk to who aren't friends) in this plugin's settings.",
     tags: ["Friends", "Servers"],
     authors: [Devs.Dolfies],
     settings,

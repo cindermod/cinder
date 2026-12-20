@@ -523,7 +523,6 @@ const handlers = {
     *READY(d) {
         if (d.user?.id) switchAccount(String(d.user.id));
         me = putUser(d.user);
-        dropAffinitiesOf(me?.id);
         mySessionId = d.session_id ?? null;
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
@@ -1178,19 +1177,19 @@ addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) 
 });
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
 // GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
-// communication_rank, ... }] }). Filled from Phoenix's own request when it makes one, else by
-// UserAffinitiesStore.fetch() (Cinder's: one request, through Phoenix's client, when a plugin asks).
+// communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one
+// request, through Phoenix's client, when a plugin asks): an answer to Phoenix's own request can't be
+// told apart from one asked before an account switch. Each request belongs to the account
+// generation it was sent in (accountGeneration(), below); an answer for an older one is dropped.
 const userAffinities = new Map();   // other user id -> affinity (Vencord's camelCase fields)
 let affinitiesFetched = 0;          // when the last answer came (ms), 0: never
-let affinitiesLoading = null;       // the request on its way
-let affinitiesFor = null;           // whose they are: another account's READY drops them
+let affinitiesLoading = null;       // { gen, promise }: this account's request on its way
 const AFFINITY_FIELDS = ["user_segment", "other_user_segment", "is_friend", "dm_probability", "dm_rank", "vc_probability", "vc_rank",
     "server_message_probability", "server_message_rank", "communication_probability", "communication_rank"];
 const camelOf = k => k.replace(/_(\w)/g, (_, c) => c.toUpperCase());
-function putAffinities(body, uid = me?.id) {
-    if (!Array.isArray(body?.user_affinities) || !uid || uid !== me?.id) return false;
+function putAffinities(body) {
+    if (!Array.isArray(body?.user_affinities)) return false;
     userAffinities.clear();
-    affinitiesFor = uid;
     for (const a of body.user_affinities) {
         if (!a?.other_user_id) continue;
         const one = { otherUserId: String(a.other_user_id) };
@@ -1201,14 +1200,12 @@ function putAffinities(body, uid = me?.id) {
     UserAffinitiesStore.emitChange();
     return true;
 }
-function dropAffinitiesOf(uid) {
-    if (!affinitiesFor || affinitiesFor === uid) return;
+// On an account switch (switchAccount): the old account's answer and request are forgotten.
+function resetAffinities() {
     userAffinities.clear();
     affinitiesFetched = 0;
-    affinitiesFor = null;
-    UserAffinitiesStore.emitChange();
+    affinitiesLoading = null;
 }
-addHttpInterceptor("response", "GET /users/@me/affinities/v2/users", (body, { status }) => { if (status === 200) putAffinities(body); });
 // Higher first; a user without an affinity after everyone with one.
 const byAffinity = field => (a, b) => (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1);
 const AFFINITIES_FRESH_MS = 60 * 60 * 1000;
@@ -1223,16 +1220,18 @@ export const UserAffinitiesStore = {
     shouldFetch: () => !affinitiesLoading && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
     compare: (a, b) => byAffinity("communicationProbability")(a, b),
     compareByDmProbability: (a, b) => byAffinity("dmProbability")(a, b),
-    // Cinder: ask Discord (unless an answer is fresh, or one is on its way). Resolves to whether the
-    // store holds an answer now; a failed request is reported to the caller's catch.
+    // Cinder: ask Discord (unless an answer is fresh, or this account's request is on its way).
+    // Resolves to whether the store holds this account's answer now; a failed request is reported to
+    // the caller's catch. An answer that lands after an account switch is dropped (resolves false).
     fetch(force = false) {
-        if (affinitiesLoading) return affinitiesLoading;
+        if (affinitiesLoading) return affinitiesLoading.promise;   // this account's: a switch forgets the old one
         if (!force && !UserAffinitiesStore.shouldFetch()) return Promise.resolve(affinitiesFetched > 0);
-        const uid = me?.id;   // an answer that lands after a switch to another account is dropped
-        affinitiesLoading = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
-            .then(r => putAffinities(r.body, uid))
-            .finally(() => { affinitiesLoading = null; });
-        return affinitiesLoading;
+        const mine = { gen: accountGen };
+        mine.promise = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
+            .then(r => mine.gen === accountGen && putAffinities(r.body))
+            .finally(() => { if (affinitiesLoading === mine) affinitiesLoading = null; });
+        affinitiesLoading = mine;
+        return mine.promise;
     },
 };
 
@@ -1316,10 +1315,11 @@ function switchAccount(id) {
     favoriteEmojis = null;
     favoritesSeq++;   // a favourites request on its way is for the old account
     favoritesRetryAt = 0;
+    resetAffinities();
     namesVersion++;
     N.log("info", `stores: account switched (${from} -> ${id}), per-account stores cleared`);
     for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
-        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore])
+        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
     for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
