@@ -2,8 +2,10 @@
 
     python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
     python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads] --cinder-min 0.36.0
-    python tools/mappipeline.py sign DIR/<name>.json
+    python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
+    python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
+    python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
 
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
@@ -16,6 +18,9 @@ fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build
 platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the full .distro
 unpacked into WORK/stock, then build unless DIR has its map. Targets that can't be scanned are
 skipped with the reason, and one failure doesn't stop the run.
+
+publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
+patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
 
 sign: Inimi's step. Asks for the map signing
 password without echo; the key stays in memory. Nothing is written
@@ -44,6 +49,7 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
+import mappublish  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
@@ -159,7 +165,8 @@ def write_map(m, out, info=None, folder=None):
 
 
 def write_index(out):
-    """out/index.json: one entry per map in out (name, discord, status, checks, signed, sha256)."""
+    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
+    checks, signed, sha256, files)."""
     maps = []
     for fn in sorted(os.listdir(out)):
         if not fn.endswith(".json") or fn == INDEX:
@@ -172,9 +179,7 @@ def write_index(out):
             continue
         if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
             continue
-        maps.append({"name": fn, "discord": m.get("discord"), "status": m.get("status"),
-                     "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-                     "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path)})
+        maps.append(mappublish.index_entry(fn, m, path))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
     return maps
@@ -286,20 +291,35 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
 
 # --- sign (Inimi's step)
 
+SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
+
+
 def sign_file(path, password, pubkey=None):
     """Sign the map at path with the key from `password` (the map signing password); writes it
     only when that key is the expected one. The password and the seed are never printed or written."""
+    seed = hashlib.sha256(password.encode("utf-8")).digest()
+    try:
+        return sign_with_seed(path, seed, pubkey)
+    finally:
+        del seed
+
+
+def sign_with_seed(path, seed, pubkey=None, statuses=None):
+    """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
+    key and the new signature verifies. statuses: only maps with one of these statuses are signed
+    (PermissionError otherwise); None signs any map (Inimi's own `sign MAP`)."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
-    seed = hashlib.sha256(password.encode("utf-8")).digest()
     import base64
     if base64.b64encode(ed25519.public_key(seed)).decode() != pubkey:
         raise PermissionError("that password doesn't give the key in patcher/map_pubkey.py: nothing was written")
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
+    if statuses is not None and m.get("status") not in statuses:
+        raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
+                              f"(only {', '.join(statuses)}): nothing was written")
     m = {**m, "signature": None}
     sig = ed25519.sign(seed, pm.signing_bytes(m))
-    del seed
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
         raise RuntimeError("the new signature doesn't verify: nothing was written")
@@ -353,6 +373,39 @@ def status(out, channels):
                 yield dict(row, map=local_status(out, row))
 
 
+def unsigned_maps(folder):
+    """[(path, status)] of the unsigned format 1 maps in folder."""
+    out = []
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".json") or fn == INDEX:
+            continue
+        path = os.path.join(folder, fn)
+        try:
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(m, dict) and m.get("format") == pm.FORMAT and not m.get("signature"):
+            out.append((path, m.get("status")))
+    return out
+
+
+def sign_all(folder, seed, pubkey=None):
+    """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one).
+    Returns [(path, "signed" or why not)]."""
+    done = []
+    for path, status in unsigned_maps(folder):
+        if status not in SIGNABLE:
+            done.append((path, f"not signed: status {status!r} (only {', '.join(SIGNABLE)} are)"))
+            continue
+        try:
+            sign_with_seed(path, seed, pubkey, SIGNABLE)
+            done.append((path, "signed"))
+        except (PermissionError, RuntimeError, OSError, ValueError) as e:
+            done.append((path, f"not signed: {e}"))
+    return done
+
+
 # --- CLI
 
 def main(argv=None):
@@ -374,14 +427,26 @@ def main(argv=None):
     f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
     f.add_argument("--keep-downloads", action="store_true",
                    help="keep each .distro in WORK/downloads and reuse it while its sha256 matches the feed")
-    s = sub.add_parser("sign", help="sign a map (asks for the key item's password)")
-    s.add_argument("map")
+    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key item's password, "
+                                    "or uses the stored key with --key-store)")
+    s.add_argument("map", nargs="?", help="the map to sign (or use --all DIR)")
+    s.add_argument("--all", metavar="DIR", help="sign every unsigned verified-static (or better) map in DIR")
+    s.add_argument("--key-store", nargs="?", const="", metavar="PATH",
+                   help="unattended: the key stored by key-setup (default place, or PATH); only "
+                        "verified-static or better maps are signed")
+    k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the password once)")
+    k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
     report = sub.add_parser("status", help="compare current Discord feeds with local maps (read only)")
     report.add_argument("--out", required=True, help="local maps directory")
     report.add_argument("--channels", default=",".join(CHANNEL_DIRS))
     report.add_argument("--json", action="store_true")
+    p = sub.add_parser("publish", help="the hostable tree: index.json and the signed maps only")
+    p.add_argument("dirs", nargs="+", help="folders of maps (unsigned ones are skipped)")
+    p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
+    p.add_argument("--min-status", default="verified-static", choices=tuple(mappublish.STATUS_RANK))
+    p.add_argument("--to", help="also copy the tree there (an rsync/scp target, e.g. user@host:/srv/maps)")
     a = ap.parse_args(argv)
     if a.cmd == "status":
         channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
@@ -395,6 +460,19 @@ def main(argv=None):
             for r in rows:
                 print(f"{r['channel']:8} {r['platform']:8} {r['arch']:6} {r.get('build', '-'):16} "
                       f"{r.get('map') or r.get('error')}")
+        return 0
+    if a.cmd == "publish":
+        done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
+        for path, why in refused:
+            print(f"not published: {path}: {why}")
+        print(f"published {len(done)} map(s) into {a.out}")
+        if a.to:
+            try:
+                mappublish.upload(a.out, a.to)
+            except mappublish.UploadError as e:
+                print(f"not uploaded: {e}", file=sys.stderr)
+                return 2
+            print(f"uploaded {a.out} to {a.to}")
         return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
@@ -414,15 +492,44 @@ def main(argv=None):
         print(f"time: fetch total {time.monotonic() - t0:.1f} s" + (f", peak RAM {ram} MB" if ram else ""),
               file=sys.stderr)
         return 0
-    if a.cmd == "sign":
+    if a.cmd == "key-setup":
+        import mapkey
         password = getpass.getpass(f"The map signing password: ")
         try:
-            sign_file(a.map, password)
-        except PermissionError as e:
+            path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
+        except mapkey.KeyStoreError as e:
             print(e, file=sys.stderr)
             return 1
         finally:
             del password
+        print(f"stored the signing key for this user at {path} (the job signs with --key-store)")
+        return 0
+    if a.cmd == "sign":
+        if bool(a.map) == bool(a.all):
+            ap.error("sign: give a map or --all DIR")
+        if a.key_store is not None:
+            import mapkey
+            try:
+                seed = mapkey.load(a.key_store or None)
+            except mapkey.KeyStoreError as e:
+                print(e, file=sys.stderr)
+                return 2
+        else:
+            password = getpass.getpass(f"The map signing password: ")
+            seed = hashlib.sha256(password.encode("utf-8")).digest()
+            del password
+        try:
+            if a.all:
+                results = sign_all(a.all, seed)
+                for path, what in results:
+                    print(f"{path}: {what}")
+                return 0 if all(w == "signed" or "status" in w for _, w in results) else 1
+            sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
+        except PermissionError as e:
+            print(e, file=sys.stderr)
+            return 1
+        finally:
+            del seed
         print(f"signed {a.map}")
         return 0
     write_index(a.out)
