@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's Commands API (src/api/Commands). Plugins list `commands` in definePlugin, or call
 // registerCommand(); each has a name, options and execute(args, ctx). On Phoenix the command picker
 // is not extensible, so a command runs when a message typed as "/name ..." is sent: Cinder parses
@@ -8,14 +14,20 @@
 // the line. Otherwise options are written "name:value" (quotes allowed, `name:"two words"`); a USER
 // option takes a mention or an id, BOOLEAN takes true/false, INTEGER/NUMBER a number. A command
 // with subcommands takes the subcommand's name first: "/tags delete greet".
+// An ATTACHMENT option is named on its own ("/petpet image", or "image:"): when the command runs,
+// the system Open dialog asks for the file, which execute() then finds as on Discord, in
+// UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand). Cancelling the
+// dialog cancels the command (execute() does not run); files over 25 MB are refused. The files are
+// removed when execute() is done.
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
-import { ChannelStore, GuildStore } from "cinder/stores";
+import { addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
+import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 
 const C = globalThis.__cinder;
-const commands = C.commands ??= new Map();   // name -> { command, plugin }
+const commands = C.commands ??= new Map();   // name -> { command, plugin, owner }
 
 export const OptionalMessageOption = {
     name: "message", displayName: "message", description: "Your message",
@@ -30,7 +42,8 @@ export function generateId() {
 export function registerCommand(command, plugin) {
     if (!command?.name || typeof command.execute !== "function") throw new Error("registerCommand: name and execute required");
     if (commands.has(command.name)) throw new Error(`Command '${command.name}' already exists.`);
-    commands.set(command.name, { command, plugin });
+    // execute() runs under the owner that registered it (js/cinder.js "owners").
+    commands.set(command.name, { command, plugin, owner: C.currentOwner() });
 }
 
 export function unregisterCommand(name) {
@@ -56,13 +69,16 @@ export function findOption(args, name, fallbackValue) {
 }
 
 // "name:value" tokens (value may be quoted) -> { name: rawValue }.
+const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
 function tokenize(rest) {
     const out = {};
-    const re = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
+    const re = new RegExp(TOKEN);
     let m;
     while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
     return out;
 }
+// The words outside "name:value" tokens ("image" and "image:" for an ATTACHMENT option).
+const bareWords = rest => new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
 
 function convert(opt, raw) {
     const T = ApplicationCommandOptionType;
@@ -98,8 +114,14 @@ export function parseArgs(cmd, rest) {
         return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
     }
     const raw = tokenize(rest);
+    const words = bareWords(rest);
     const args = [];
     for (const opt of opts) {
+        // Named, it is asked for when the command runs (askForFiles): its value is set then.
+        if (opt.type === T.ATTACHMENT && (raw[opt.name] !== undefined || words.has(opt.name) || words.has(`${opt.name}:`))) {
+            args.push({ name: opt.name, type: opt.type, value: undefined, focused: undefined });
+            continue;
+        }
         if (raw[opt.name] === undefined) {
             if (opt.required) throw `${opt.name} is required`;
             continue;
@@ -135,6 +157,44 @@ function findCommand(text) {
 
 C.hasCommand = text => !!findCommand(text);
 
+// The ATTACHMENT options in `args` (subcommands' too): each asks for its file with the Open dialog,
+// one after the other, and keeps it in UploadAttachmentStore for execute(); value = the file's name.
+// What it adds goes in `added` ([name, upload]). False when a dialog was cancelled: the command is
+// then cancelled (Discord can't send a command with an empty attachment option).
+const MAX_FILE = 25 * 1024 * 1024;
+let uploadSeq = 0;
+const hasFiles = args => args.some(a => a.type === ApplicationCommandOptionType.ATTACHMENT || hasFiles(a.options ?? []));
+async function askForFiles(args, defs, command, channelId, added) {
+    const T = ApplicationCommandOptionType;
+    for (const arg of args) {
+        const def = defs?.find(o => o.name === arg.name);
+        if (arg.type === T.SUB_COMMAND || arg.type === T.SUB_COMMAND_GROUP) {
+            if (!await askForFiles(arg.options ?? [], def?.options, command, channelId, added)) return false;
+            continue;
+        }
+        if (arg.type !== T.ATTACHMENT) continue;
+        const picked = await openFile({ title: `/${command.name} ${arg.name}${def?.description ? `: ${def.description}` : ""}` });
+        if (!picked) return false;
+        const size = picked.data?.byteLength ?? 0;
+        if (size > MAX_FILE) throw `${picked.name} is ${(size / 1024 / 1024).toFixed(1)} MB: a file for a command can be at most 25 MB.`;
+        // Another run of a command in this channel still has its file under this name: overwriting
+        // it would hand that run this file.
+        if (UploadAttachmentStore.getUpload(channelId, arg.name, DraftType.SlashCommand))
+            throw `Another command in this channel is still using its ${arg.name} file. Try again when it is done.`;
+        const mimeType = contentTypeOf(picked.name);
+        const file = new File([picked.data], picked.name, { type: mimeType });
+        const upload = {
+            id: String(uploadSeq++), filename: picked.name, mimeType, spoiler: false, description: null,
+            isImage: mimeType.startsWith("image/"), isVideo: mimeType.startsWith("video/"),
+            item: { file, platform: 1 },
+        };
+        addUpload(channelId, arg.name, DraftType.SlashCommand, upload);
+        added.push([arg.name, upload]);
+        arg.value = picked.name;
+    }
+    return true;
+}
+
 C.runCommand = (text, channelId) => {
     const found = findCommand(text);
     if (!found) return false;
@@ -143,9 +203,22 @@ C.runCommand = (text, channelId) => {
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
-    Promise.resolve().then(async () => {
+    C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         const args = parseArgs(command, rest);
-        const r = await command.execute(args, ctx);
+        // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
+        // is chained with .then (callbacks run under the owner they were added under).
+        // execute() runs only if no dialog was cancelled and the command is still this one (its
+        // plugin may have been turned off while a dialog was open). Only the files this run added
+        // are removed afterwards: another run in the channel may still be using its own.
+        const added = [];
+        const r = await (hasFiles(args)
+            ? askForFiles(args, command.options, command, channelId, added)
+                .then(ok => ok && commands.get(command.name) === entry ? command.execute(args, ctx) : undefined)
+                .finally(() => {
+                    for (const [name, upload] of added)
+                        if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
+                })
+            : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
         if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
             await sendMessage(channelId, { content: r.content });
@@ -154,6 +227,6 @@ C.runCommand = (text, channelId) => {
         const reason = err instanceof Error ? err.stack || err.message : String(err);
         console.error(msg, err);
         sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
-    });
+    }));
     return true;
 };

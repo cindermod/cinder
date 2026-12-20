@@ -13,7 +13,7 @@
 #include <initializer_list>
 #include "MinHook.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

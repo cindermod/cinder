@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's SilentMessageToggle (Devs.Nuckyz, Devs.CatNoir).
  *
  * Vencord's button in the chat bar (@api/ChatButtons). While it is on, messages you send in that

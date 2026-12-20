@@ -1,0 +1,97 @@
+# Security policy
+
+Cinder runs inside Discord's desktop client, next to your logged-in account, and its installer
+patches Discord's files. We take security problems in it seriously and would rather hear about
+them privately first.
+
+## Reporting a vulnerability
+
+Please **do not open a public issue** for a security problem. Report it privately in one of
+these ways:
+
+- **Email:** `security@inimi.dev`, with a subject line starting with **`[CINDER]`**
+  (for example `[CINDER] patch map signature bypass`). Mail without the prefix may be missed.
+- **GitHub** (once the repository is public): the repository's **Security** tab, then
+  **Report a vulnerability** (private vulnerability reporting). Until then, use email.
+
+Please include:
+
+- what the problem is and what an attacker could do with it;
+- the Cinder version (`version.txt` in Cinder's install folder), the
+  operating system and the Discord build and channel (stable, PTB or canary);
+- steps to reproduce, or a proof of concept;
+- whether the problem is already public anywhere.
+
+**What to expect:** we reply within **7 days** to confirm we got the report, keep you updated
+while we work on it, and credit you in the release notes when the fix ships (unless you prefer
+not to be named). Please give us a reasonable time to ship a fix before you disclose the problem
+publicly.
+
+## Supported versions
+
+Only the **latest release** of Cinder gets security fixes. Older releases and test builds are not
+supported; update first and check whether the problem is still there.
+
+## Scope
+
+In scope, for example:
+
+- **The installers and the launcher** (`install.ps1`, `install.sh`, `Cinder.exe`, the macOS app):
+  anything that lets someone run their own code, replace files, or get more rights than the
+  installer needs.
+- **Patch maps and their signing:** a way to get the installer to apply a map that is not
+  validly signed, or one made for another Discord build, or to patch files whose hashes do not
+  match the map.
+- **The patcher and the runtime** (`vpcore`): memory-safety bugs reachable from data that comes
+  from Discord or from other users (messages, embeds, profiles, gateway events).
+- **The bundled plugins and the plugin API:** a bundled plugin, or a Cinder API, that leaks your
+  token, your messages or other account data to anyone other than Discord, or that another user
+  can trigger remotely.
+
+Out of scope:
+
+- **Bugs in Discord itself.** Report those to Discord.
+- **Plugins you add yourself** (the `userplugins` folder). They run with the same power as
+  Cinder: they can make requests as your account through Discord's client and fetch from the
+  internet. Only install user plugins you trust.
+- **That Discord's executable is no longer signed after patching.** The patched copy has its
+  certificate removed by design.
+- **That using a client mod is against Discord's Terms of Service.** That is a risk every user
+  takes on; it is not a security bug.
+- Problems that need someone to already control your computer or your user account.
+
+## How Cinder is meant to be secure
+
+If anything below is not true, that is a vulnerability: please report it.
+
+- **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
+  the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
+  Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
+  the installed Discord, and every file hashes to the map's stock hash before patching and to its
+  patched hash after. Otherwise it falls back to scanning Discord locally.
+- **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
+  changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
+  if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
+  its platform and architecture match, it has no edits, and its stock hash for the Discord binary
+  equals that binary's SHA-256. A refused map is logged with the reason. Without a map it runs
+  the scanner, `cinder-scan`, a static program that comes in the verified release bundle (no
+  Python packages are installed for it). The installer checks that the bundle's copy is an ELF
+  file and copies it into `<data>/app`, and the launcher runs that copy unless `$CINDER_SCAN`
+  names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
+  `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
+  map or a scan.
+- **Your token:** Cinder's own code does not read your Discord token and does not send it
+  anywhere. Plugins make Discord API requests through Discord's own client.
+- **Downloads:** release files are checked against the SHA-256 sums in the release manifest
+  before they are installed.
+
+## If the patch map signing key is compromised
+
+We publish a release with a new public key, and that release refuses maps signed with the old
+key. We also say so in the release notes and in this repository. Until you update, the installer
+can still fall back to scanning Discord locally, which uses no maps at all.
+
+## Keeping this file current
+
+Any change to how maps are signed or checked, how the installer downloads or verifies files, or
+what the plugin API lets plugins do must update this file in the same pull request.

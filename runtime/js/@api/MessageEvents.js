@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord's MessageEvents API on Phoenix: pre-send / pre-edit listeners run on the REST request
 // that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
 // Listeners may change messageObj.content / tts and options.allowedMentions. Async listeners are
@@ -9,6 +15,7 @@ import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
 
 const N = globalThis.__native;
+const C = globalThis.__cinder;
 const sendListeners = new Set();
 const editListeners = new Set();
 
@@ -28,7 +35,7 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 function run(listeners, args, what) {
     for (const l of listeners) {
         try {
-            const r = settle(l(...args));
+            const r = settle(C.callOwned(l, undefined, ...args));   // under the owner that added it
             if (r?.cancel) console.warn(`[MessageEvents] ${what}: cancel is not supported on Cinder yet`);
         } catch (e) {
             console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
@@ -77,26 +84,26 @@ function onEdit(body, { path }) {
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend);
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit);
 
-export function addMessagePreSendListener(listener) { sendListeners.add(listener); return listener; }
-export function addMessagePreEditListener(listener) { editListeners.add(listener); return listener; }
+export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
+export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
 
-// Message clicks need UI hooks Phoenix does not have yet: accepted, never called.
-const clickListeners = new Set();
-export function addMessageClickListener(listener) { clickListeners.add(listener); return listener; }
+// Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
+// clicks those get (core: __cinder.messageClick).
+const clickListeners = C.messageClickListeners;
+export function addMessageClickListener(listener) { clickListeners.add(C.claim(listener)); return listener; }
 export function removeMessageClickListener(listener) { return clickListeners.delete(listener); }
 
-// definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs.
+// definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs
+// (onMessageClick is called by the core itself).
 globalThis.__cinder.pluginHooks.add({
     start(p) {
         if (p.onBeforeMessageSend) addMessagePreSendListener(p.__preSend = p.onBeforeMessageSend.bind(p));
         if (p.onBeforeMessageEdit) addMessagePreEditListener(p.__preEdit = p.onBeforeMessageEdit.bind(p));
-        if (p.onMessageClick) addMessageClickListener(p.__click = p.onMessageClick.bind(p));
     },
     stop(p) {
         if (p.__preSend) removeMessagePreSendListener(p.__preSend);
         if (p.__preEdit) removeMessagePreEditListener(p.__preEdit);
-        if (p.__click) removeMessageClickListener(p.__click);
     },
 });

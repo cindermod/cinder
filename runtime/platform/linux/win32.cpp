@@ -490,22 +490,36 @@ BOOL FlushInstructionCache(HANDLE, const void*, size_t) { return TRUE; }   // x8
 // ---------------------------------------------------------------- the main executable
 static uint8_t* g_exe_lo = nullptr;
 static uint8_t* g_exe_hi = nullptr;
+// Its readable PT_LOAD segments [lo, hi): the image is not one mapping, the gaps between segments
+// are unmapped. Fixed size: find_exe runs from the constructor, before anything may allocate.
+struct ExeSegment { uintptr_t lo, hi; };
+static ExeSegment g_exe_segs[16];
+static int g_exe_nsegs = 0;
 static void find_exe() {
     if (g_exe_lo) return;
     dl_iterate_phdr([](dl_phdr_info* info, size_t, void*) -> int {
         // The first object is the main program (empty name).
-        uintptr_t lo = UINTPTR_MAX, hi = 0;
+        uintptr_t hi = 0;
         for (int i = 0; i < info->dlpi_phnum; i++) {
             const auto& ph = info->dlpi_phdr[i];
             if (ph.p_type != PT_LOAD) continue;
-            lo = std::min<uintptr_t>(lo, info->dlpi_addr + ph.p_vaddr);
-            hi = std::max<uintptr_t>(hi, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
+            uintptr_t a = info->dlpi_addr + ph.p_vaddr, b = a + ph.p_memsz;
+            hi = std::max<uintptr_t>(hi, b);
+            if ((ph.p_flags & PF_R) && ph.p_memsz && g_exe_nsegs < (int)(sizeof g_exe_segs / sizeof *g_exe_segs))
+                g_exe_segs[g_exe_nsegs++] = {a, b};
         }
         g_exe_lo = (uint8_t*)info->dlpi_addr;
         g_exe_hi = (uint8_t*)hi;
-        (void)lo;
         return 1;
     }, nullptr);
 }
 uint8_t* cinder_exe_lo() { find_exe(); return g_exe_lo; }
 uint8_t* cinder_exe_hi() { find_exe(); return g_exe_hi; }
+bool cinder_exe_readable(const void* p, size_t n) {
+    find_exe();
+    uintptr_t a = (uintptr_t)p;
+    if (a + n < a) return false;
+    for (int i = 0; i < g_exe_nsegs; i++)
+        if (a >= g_exe_segs[i].lo && a + n <= g_exe_segs[i].hi) return true;
+    return false;
+}

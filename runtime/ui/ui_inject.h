@@ -11,15 +11,25 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
+// From a DM row's render (ui/dm_row.cpp): the slot "dm-top:<channel id>" above the row.
+void ui_inject_dm(void* sret, uint64_t channel_id);
+// The height (px) the slot "dm-top:<channel id>" takes: 0 when it is empty, -1 when its height is not
+// fixed (the DM list declares row heights, so ui/dm_row.cpp draws only fixed-height slots there).
+float ui_inject_dm_height(uint64_t channel_id);
 // The plugin element site Phoenix is building on this thread ("typing", "account_panel", ...), or
 // nullptr outside them.
 const char* ui_inject_current_site();
+// Whether the site that hosts the hover tooltips (ui/tooltip.cpp: the server list's Home button) is
+// hooked on this build.
+bool ui_inject_tip_host();
 // The open message box's text, as of the last time the chat bar was built ("" before that).
 std::string ui_inject_draft();
 // Adds text at the end of the open message box (applied on the UI thread at the next chat bar
 // build, within 2 s or not at all).
 bool ui_inject_can_write_draft();
 void ui_inject_append_draft(const std::string& text);
+// Replaces the open message box's text with `text` if it still holds `expected` (the next frame).
+void ui_inject_replace_draft(const std::string& expected, const std::string& text);
 // Called (from the UI thread) when the message box becomes empty or stops being empty.
 void ui_inject_set_draft_listener(void (*fn)(bool empty));
 // Called (UI thread) when the channel of the open chat pane changes, as the chat bar is built; never

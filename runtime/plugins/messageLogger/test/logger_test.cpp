@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include "core/log.h"
 void vp_log(const char*, ...) {}
 using json = nlohmann::json;
 static int fails = 0;

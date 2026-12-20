@@ -1,43 +1,16 @@
 // Node test: IgnoreActivities on the presence Phoenix sends (IDENTIFY and op 3), through the real
 // cinder.js, against Vencord's isActivityNotIgnored rules. Run: node runtime/test/ignoreactivities_test.mjs
 // (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-ignoreactivities-"));
-const entry = path.join(tmp, "entry.js");
-const file = fs.readdirSync(path.join(R, "plugins/ignoreActivities")).find(f => f.startsWith("index."));
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/ignoreActivities", file))};\n`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin } = await import(pathToFileURL(bundle).href);
+});
+const { default: Plugin } = await bundle("plugins/ignoreActivities");
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const set = (k, v) => { Plugin.settings.store[k] = v; };
 const names = acts => acts.map(a => a.name);
 const presence = activities => {
@@ -79,6 +52,4 @@ check("IDENTIFY's presence filtered too", identify(all), ["Other Game", "Spotify
 set("ignoredActivities", []);
 check("IDENTIFY: nothing ignored, unchanged", C.intercept("send:2", JSON.stringify({ op: 2, d: { presence: { activities: all } } })) || "", "");
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

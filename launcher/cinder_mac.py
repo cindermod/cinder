@@ -98,8 +98,9 @@ WAIT_TEXT = "Waiting for your OK in System Settings"
 WAIT_CANCEL_PATH = os.path.join(CINDER_HOME, "wait-cancel")   # the installer writes it to stop the wait
 WAIT_SECONDS = 600
 # install/install.sh: "paused" holds the Discord build (a.b.c) Cinder waits for a release to support
-# (stock Discord starts for it meanwhile); install.sh is its saved copy, run with --check-update when
-# a Discord build appears that Cinder has not built yet.
+# on its first line (stock Discord starts for it meanwhile); it is the only record of a pause (install.sh
+# read_paused). install.sh is its saved copy, run with --check-update when a Discord build appears that
+# Cinder has not built yet.
 PAUSED_PATH = os.path.join(CINDER_HOME, "paused")
 INSTALL_SH = os.path.join(CINDER_HOME, "install.sh")
 
@@ -107,7 +108,7 @@ INSTALL_SH = os.path.join(CINDER_HOME, "install.sh")
 def is_paused(name, path=None):
     try:
         with open(path or PAUSED_PATH, encoding="utf-8") as f:
-            v = f.read().strip()
+            v = f.readline().strip()   # (Linux writes the binary's stat on line 2; macOS leaves it empty)
     except OSError:
         return False
     return bool(v) and name is not None and buildinfo.folder_name(v) == name

@@ -69,7 +69,7 @@ void mac_backup_import_from(const std::string& file);
 #include <sstream>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 long settings_entry_mac_dispatches();   // platform/mac/settings_entry_mac.cpp
 bool settings_entry_mac_debug_page(int i);
 int settings_entry_mac_seen_page(int* cinder_index, long* age_ms);

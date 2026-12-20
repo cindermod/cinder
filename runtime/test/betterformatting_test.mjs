@@ -1,0 +1,67 @@
+// Node test: BetterFormatting's toolbar stand-in (the chat bar's "Format" menu) through the real
+// cinder.js and stores. A format wraps the whole message (spaces kept outside), the same format
+// takes it off again, and the box is only written while it still holds what the menu read.
+// Run: node runtime/test/betterformatting_test.mjs (needs npm install in runtime/tools).
+import { bootCinder, bundle, check, done } from "./harness.mjs";
+
+const stored = new Map();
+let draft = "", canWrite = true;
+const replaced = [], copied = [], toasts = [], opened = [];
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true,
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    draftText: () => draft,
+    replaceDraftText: (expected, text) => { if (!canWrite) return false; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
+    copy: t => { copied.push(t); return true; },
+    toast: t => { toasts.push(t); return true; },
+    contextMenuOpen: id => { opened.push(id); return true; },
+});
+const M = await bundle("plugins/betterFormatting/index.tsx");
+C.sync();
+
+const { toggleWrap, activeFormats, applyFormat, FormatMenu, format } = M;
+check("wrap", toggleWrap("hello", "^^"), "^^hello^^");
+check("unwrap", toggleWrap("^^hello^^", "^^"), "hello");
+check("spaces and line breaks stay outside", toggleWrap("  hi there \n", "%%"), "  %%hi there%% \n");
+check("unwrap keeps them too", toggleWrap(" %%hi%% ", "%%"), " hi ");
+check("empty stays empty", toggleWrap("   ", "^^"), "   ");
+check("a bare wrapper is wrapped, not unwrapped", toggleWrap("^^", "^^"), "^^^^^^");
+check("another format's wrapper is wrapped around", toggleWrap("##a##", "^^"), "^^##a##^^");
+check("wrapped text formats on send as before", format(toggleWrap("hi", "^^")), "ʰᶦ");
+
+check("default active formats", activeFormats().map(f => f.wrapper), ["^^", "%%", "##", "&&", "=="]);
+check("custom wrapper and an extra format", activeFormats({ ...Object.fromEntries(activeFormats().map(f => [f.id + "Format", true])),
+    superscriptWrapper: "^^", smallcapsWrapper: "%%", fullwidthWrapper: "##", upsidedownWrapper: "&&", variedWrapper: "~~",
+    leetFormat: true, leetWrapper: "++" }).map(f => f.wrapper), ["^^", "%%", "##", "&&", "~~", "++"]);
+
+const items = () => JSON.parse(C.navMenu(opened.at(-1)));
+draft = "";
+C.openContextMenu(undefined, () => FormatMenu());
+let it = items();
+check("menu: one item per active format", it.map(i => i.label), ["Superscript   ^^text^^", "Smallcaps   %%text%%", "Full Width   ##text##", "Upsidedown   &&text&&", "Varied Caps   ==text=="]);
+check("menu: all off while the message box is empty", it.every(i => i.disabled), true);
+
+draft = "good morning";
+C.openContextMenu(undefined, () => FormatMenu());
+it = items();
+check("menu: on once there is text", it.every(i => !i.disabled), true);
+C.menuAction("Cinder", `${opened.at(-1)}|${it.find(i => i.label.startsWith("Smallcaps")).id}`);
+check("Smallcaps wraps the message, replacing what was read", [replaced.at(-1), draft], [["good morning", "%%good morning%%"], "%%good morning%%"]);
+C.openContextMenu(undefined, () => FormatMenu());
+C.menuAction("Cinder", `${opened.at(-1)}|${items().find(i => i.label.startsWith("Smallcaps")).id}`);
+check("Smallcaps again takes it off", draft, "good morning");
+
+canWrite = false;
+applyFormat("^^");
+check("box can't be written: copied, with a toast", [copied, toasts.length, draft], [["^^good morning^^"], 1, "good morning"]);
+
+stored.set("BetterFormatting.superscriptFormat", false);
+stored.set("BetterFormatting.smallcapsFormat", false);
+stored.set("BetterFormatting.fullwidthFormat", false);
+stored.set("BetterFormatting.upsidedownFormat", false);
+stored.set("BetterFormatting.variedFormat", false);
+C.settingsChanged?.();
+C.openContextMenu(undefined, () => FormatMenu());
+check("no active formats: one disabled note", items().map(i => [i.label, i.disabled]), [["No formats are active", true]]);
+
+done();

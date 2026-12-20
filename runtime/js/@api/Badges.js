@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/api/Badges.ts. Phoenix draws the badges listed in a user's profile response
 // (GET /users/:id/profile, `badges: [{ id, description, icon, link }]`) and loads each icon from
 // https://cdn.discordapp.com/badge-icons/<icon>.png, so Cinder adds the plugins' badges to that
@@ -13,35 +19,48 @@ import { SelectedGuildStore, UserStore } from "@webpack/common";
 export const BadgePosition = { START: 0, END: 1 };
 export const BadgeRarity = { COMMON: 1, RARE: 2, EPIC: 3, MYTHIC: 5 };
 
+const C = globalThis.__cinder;
 const Badges = new Set();
-let installed = false;
+let unhooks = null;   // the http interceptors' removers while any badge is added
+const badgeOwners = new WeakMap();   // badge -> the owner it was added under: shouldShow/getBadges run under it
+// The interceptors are this API's, no plugin's (even when the first badge comes from one's start()).
+for (const fn of [injectBadges, injectDirectory, stripDirectoryIds]) C.unowned(fn);
 const warned = new Set();
 
 export function addProfileBadge(badge) {
     Badges.add(badge);
-    if (!installed) {
-        installed = true;
-        addHttpInterceptor("response", "GET /users/:id/profile", injectBadges);
-        addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory);
+    if (badge && typeof badge === "object" && !badgeOwners.has(badge)) badgeOwners.set(badge, C.currentOwner());
+    if (!unhooks) {
+        unhooks = [
+            addHttpInterceptor("response", "GET /users/:id/profile", injectBadges),
+            addHttpInterceptor("response", "GET /users/@me/badges", injectDirectory)
+        ];
         // The badge editor on your profile ("Customize your badges") lists them too; keep
         // Cinder's ids out of what it saves (display_order, hidden_badges).
         for (const m of ["PATCH", "PUT", "POST"])
-            addHttpInterceptor("request", `${m} /users/@me/badges/settings`, stripDirectoryIds);
+            unhooks.push(addHttpInterceptor("request", `${m} /users/@me/badges/settings`, stripDirectoryIds));
     }
 }
 
 export function removeProfileBadge(badge) {
-    return Badges.delete(badge);
+    const removed = Badges.delete(badge);
+    // The last badge gone: take the interceptors out too, so a plugin that stops leaves none.
+    if (!Badges.size && unhooks) {
+        for (const unhook of unhooks) unhook();
+        unhooks = null;
+    }
+    return removed;
 }
 
 export function _getBadges(args) {
     const badges = [];
     for (const badge of Badges) {
         try {
-            if (badge.shouldShow && !badge.shouldShow(args)) continue;
+            const o = badgeOwners.get(badge) ?? null;
+            if (badge.shouldShow && !C.runAs(o, badge.shouldShow, badge, args)) continue;
             // Children of getBadges go where their parent says (Vencord does the same).
             const b = badge.getBadges
-                ? badge.getBadges(args).map(x => ({ ...args, ...x, position: badge.position }))
+                ? C.runAs(o, badge.getBadges, badge, args).map(x => ({ ...args, ...x, position: badge.position }))
                 : [{ ...args, ...badge }];
             if (badge.position === BadgePosition.START) badges.unshift(...b);
             else badges.push(...b);
@@ -105,6 +124,7 @@ function injectDirectory(body) {
     const guildId = SelectedGuildStore.getGuildId() ?? "";
     let added = 0;
     for (const b of _getBadges({ userId, guildId })) {
+        if (b.directory === false) continue;   // Cinder: shown on profiles only (PlatformIndicators)
         let src = b.largeIconSrc ?? b.iconSrc ?? b.image;
         if (typeof src === "string" && /^[0-9a-f]{32}$/.test(src)) src = `https://cdn.discordapp.com/badge-icons/${src}.png`;
         if (!badgeIcon(src)) continue;

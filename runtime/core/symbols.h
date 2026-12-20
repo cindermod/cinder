@@ -38,3 +38,6 @@ bool cinder_offsets_checked(const char* what);
 // feature off.
 constexpr int64_t kNoField = INT64_MIN;
 int64_t cinder_field(const char* name, int64_t baseline);
+// A field the map may or may not have (newer patchers add it on every build): its value, else
+// `absent`, without a log or health entry.
+int64_t cinder_field_opt(const char* name, int64_t absent);

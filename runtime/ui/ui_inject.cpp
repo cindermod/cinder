@@ -24,7 +24,9 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
-extern void vp_log(const char* fmt, ...);
+#include "ui/tooltip.h"
+#include "core/log.h"
+#include "core/settings.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
@@ -49,6 +51,7 @@ void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
 std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
+std::atomic<int> g_dm_slots{0};        // slots named "dm-top:<channel id>"
 std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
 std::shared_ptr<const nlohmann::json> slot(const char* name) {
@@ -105,6 +108,10 @@ struct Site {
     // element is absolutely positioned at the bottom of its parent, context_height tall.
     const char* context = nullptr;
     float context_height = 0;
+    // Hosts the hover tooltips of icons drawn in text (ui/tooltip.cpp): a small marker over the
+    // element's top left, the element itself left in the flow (only where `only` says). One site,
+    // always on screen in the main window.
+    bool tip_host = false;
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -126,8 +133,10 @@ bool rail_home(void* rail, void* ix) {
 
 const Site kSites[] = {
     // The Home button in the server list: Vencord's ServerListRenderPosition.Above goes below it.
-    {"rail_item", nullptr, "serverlist-above", &rail_home},
+    // It also hosts the hover tooltips (on every build, always on screen in the main window).
+    {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
+    // Not on 2.0.101989 (a frame region): there the slot goes into its cards (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
@@ -138,8 +147,10 @@ const Site kSites[] = {
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
+bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
+bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
 thread_local const char* t_site = nullptr;   // the site whose original is running on this thread
 
 template <int I>
@@ -158,8 +169,15 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
+    bool here = !kSites[I].only || kSites[I].only(a1, a2);
+    // Before the slots, so the marker sits over Phoenix's element. The others it builds are counted
+    // for the tooltips' log (a server list that never builds Home leaves them without a host).
+    if (kSites[I].tip_host) {
+        if (here && !g_failed && native_page_ready()) tooltip_host(sret);
+        else if (!here) tooltip_host_skipped();
+    }
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
-    if (!kSites[I].only || kSites[I].only(a1, a2)) decorate(sret, kSites[I].before, kSites[I].after);
+    if (here) decorate(sret, kSites[I].before, kSites[I].after);
     return r;
 }
 
@@ -255,6 +273,10 @@ const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::Rich
 struct PendingText { std::string text; ULONGLONG at; };
 std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
 constexpr ULONGLONG kPendingTtlMs = 2000;
+// replaceDraftText's queue (kept apart from g_pending): the whole text, written only while the box
+// still holds `expected`.
+struct PendingReplace { std::string expected, text; ULONGLONG at; };
+std::vector<PendingReplace> g_pending_replace;   // under g_draft_mu; applied in order, dropped after 2 s
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
 void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
@@ -293,6 +315,37 @@ void write_pending(void* pane, uint64_t cx) {
     std::string text(n, '\0');
     if (!copy_guarded(text.data(), p, n)) return;
     text += add;
+    uint8_t done = 0;
+    SetTextEnv env{&text, (uint8_t*)pane + g_pane_composer, &done};
+    void* app = *(void**)cx;
+    if (!set_text_guarded(app, env.handle, &env) || !done) {
+        g_set_text = nullptr;
+        vp_log("ui: writing the message box failed, insertTextIntoChatInputBox falls back to the clipboard");
+    }
+}
+
+// Applies the queued replacements to the live text of the pane being built (after write_pending).
+void write_pending_replace(void* pane, uint64_t cx) {
+    std::vector<PendingReplace> todo;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (g_pending_replace.empty()) return;
+        todo.swap(g_pending_replace);
+    }
+    if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!read_draft_raw(pane, cx, &p, &n)) return;
+    std::string text(n, '\0');
+    if (!copy_guarded(text.data(), p, n)) return;
+    const std::string before = text;
+    ULONGLONG now = GetTickCount64();
+    for (auto& r : todo) {
+        if (now - r.at > kPendingTtlMs) continue;
+        if (text == r.expected) text = r.text;
+        else vp_log("ui: the message box changed before a plugin's replaceDraftText, left as it is");
+    }
+    if (text == before) return;
     uint8_t done = 0;
     SetTextEnv env{&text, (uint8_t*)pane + g_pane_composer, &done};
     void* app = *(void**)cx;
@@ -348,19 +401,27 @@ std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
 
 bool g_pane_layout_bad = false;   // UI thread only
 
-void read_channel(const uint8_t* pane) {
-    if (g_pane_layout_bad) return;
-    uint64_t id = 0;
-    uint8_t tag = 0;
+// The pane's Option<ChannelId> as read (ok false: not read, or a fault). A function of its own so
+// that nothing read_channel uses afterwards is written inside the guard (core/seh.h).
+struct PaneChannel { bool ok; uint8_t tag; uint64_t id; };
+PaneChannel pane_channel(const uint8_t* pane) {
     SEH_TRY {
 #ifdef __linux__
-        if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+        if (g_composer_type && memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return {};
 #else
-        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return;
+        if (!g_composer_type || memcmp(pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return {};
 #endif
-        tag = pane[0];
-        if (tag == 1) id = *(const uint64_t*)(pane + 8);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+        uint8_t tag = pane[0];
+        return {true, tag, tag == 1 ? *(const uint64_t*)(pane + 8) : 0};
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
+}
+
+void read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return;
+    PaneChannel pc = pane_channel(pane);
+    if (!pc.ok) return;
+    uint8_t tag = pc.tag;
+    uint64_t id = pc.id;
     if (tag > 1) {
         g_pane_layout_bad = true;
         vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);
@@ -381,6 +442,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (K == 0) {
         t_chat_placed = false;
         write_pending(a1, s0);
+        write_pending_replace(a1, s0);
         read_draft(a1, s0);
         read_channel((const uint8_t*)a1);
 #ifdef __linux__
@@ -569,6 +631,123 @@ bool footer_inline_install(uint8_t* exe) {
 }  // namespace
 #endif
 
+// The account panel on 2.0.101989 is a frame region, not a site: its builder makes a column
+// "user-panels-host" (absolutely placed at the bottom left, its height set by its children) and
+// puts Discord's cards in it, the first through ui_child_any(out, &host, &card)
+// (user_panels_child_call, phxpatch). That call goes to user_panels_child, which first adds the
+// "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
+// Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
+// default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
+#ifdef __linux__
+void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
+#else
+extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // MinHook's buffer.c: 64 bytes within 2 GB of pOrigin
+#endif
+namespace {
+using CardChildFn = void* (*)(void* out, void* host, void* card);
+CardChildFn g_cards_child = nullptr;
+const nlohmann::json kPanelProbe = {{"st", {{"h", 60}, {"fullWidth", 1}, {"bg", 0xff00ff59u}, {"radius", 8}}}};
+unsigned g_probe_gen = ~0u;
+bool g_probe = false;
+
+bool panel_probe() {   // UI thread only
+    unsigned gen = cinder_settings_generation();
+    if (gen != g_probe_gen) {
+        g_probe = cinder_setting_bool("Cinder", "userPanelProbe", false);
+        g_probe_gen = gen;
+    }
+    return g_probe;
+}
+
+bool panel_cards_guarded(void* host, const nlohmann::json* node, bool probe) {
+    SEH_TRY {
+        alignas(16) uint8_t any[0x40];
+        if (probe && (!native_tree_build(kPanelProbe, any, &add_press) || !native_div_append(host, any))) return false;
+        if (node && (!native_tree_build(*node, any, &add_press) || !native_div_append(host, any))) return false;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void* user_panels_child(void* out, void* host, void* card) {
+    if (!g_failed && native_page_ready()) {
+        auto node = slot("accountpanel-above");
+        const nlohmann::json* n = node && node->is_object() ? node.get() : nullptr;
+        bool probe = panel_probe();
+        if ((n || probe) && !panel_cards_guarded(host, n, probe)) {
+            g_failed = true;
+            vp_log("ui: building slot accountpanel-above faulted, plugin elements off");
+        }
+    }
+    return g_cards_child(out, host, card);
+}
+
+// Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
+// Run at startup, before Phoenix's first frame builds the panel.
+bool user_panels_install(uint8_t* exe) {
+    uint8_t* at = cinder_symbol_opt("user_panels_child_call");
+    uint8_t* child = cinder_symbol_opt("ui_child_any");
+    if (!at || !child) {
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
+        return false;
+    }
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
+               (unsigned long long)(at - exe));
+        return false;
+    }
+#ifdef __linux__
+    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
+#else
+    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
+#endif
+    if (!thunk) {
+        vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
+        return false;
+    }
+    void* to = (void*)&user_panels_child;
+    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, user_panels_child; jmp rax
+    memcpy(code + 2, &to, 8);
+    code[10] = 0xff; code[11] = 0xe0;
+    int64_t rel = (int64_t)(thunk - (at + 5));
+    if (rel != (int32_t)rel) {
+        vp_log("ui: the account panel's thunk is out of call range, accountpanel-above off");
+        return false;
+    }
+    int32_t rel32 = (int32_t)rel;
+    g_cards_child = (CardChildFn)child;
+#ifdef __linux__
+    memcpy(thunk, code, sizeof code);
+    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
+    uint8_t call[5] = {0xe8};
+    memcpy(call + 1, &rel32, 4);
+    if (!cinder_write_code(at, call, 5)) {
+        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
+        return false;
+    }
+#else
+    DWORD old;
+    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
+    memcpy(thunk, code, sizeof code);
+    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
+    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the account panel's card call can't be written (%lu), accountpanel-above off", GetLastError());
+        return false;
+    }
+    *(volatile int32_t*)(at + 1) = rel32;
+    VirtualProtect(at + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, 5);
+#endif
+    vp_log("ui: accountpanel-above goes into the account panel's cards (call at +%#llx)", (unsigned long long)(at - exe));
+    return true;
+}
+}  // namespace
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -583,6 +762,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
+        if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
@@ -596,6 +776,51 @@ void ui_inject_message(void* sret, uint64_t id) {
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);
+}
+
+void ui_inject_dm(void* sret, uint64_t channel) {
+    if (g_dm_slots.load() <= 0 || !channel) return;
+    char name[40];
+    snprintf(name, sizeof name, "dm-top:%llu", (unsigned long long)channel);
+    decorate(sret, name, nullptr);
+}
+
+namespace {
+float edge_sum(const nlohmann::json& st, const char* key) {   // top + bottom of a "p"/"m" box
+    auto it = st.find(key);
+    if (it == st.end() || !it->is_array() || it->size() != 4 || !(*it)[0].is_number() || !(*it)[2].is_number()) return 0;
+    return (*it)[0].get<float>() + (*it)[2].get<float>();
+}
+
+// A tree's height when it is fixed: a node with "h" (plus its margins), or a column of such nodes
+// (plus its padding, gaps and margins). -1 when it depends on layout.
+float fixed_height(const nlohmann::json& n, int depth) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    if (!n.is_object() || depth > 8) return -1;
+    auto sti = n.find("st");
+    const nlohmann::json& st = sti != n.end() && sti->is_object() ? *sti : kEmpty;
+    float margins = edge_sum(st, "m");
+    if (auto h = st.find("h"); h != st.end() && h->is_number()) return h->get<float>() + margins;
+    auto c = n.find("c");
+    if (n.value("t", "") != "div" || n.value("dir", "") != "col" || c == n.end() || !c->is_array()) return -1;
+    float sum = 0;
+    for (const auto& k : *c) {
+        float h = fixed_height(k, depth + 1);
+        if (h < 0) return -1;
+        sum += h;
+    }
+    float gap = st.value("gap", 0.0f);
+    if (c->size() > 1) sum += gap * (float)(c->size() - 1);
+    return sum + edge_sum(st, "p") + margins;
+}
+}  // namespace
+
+float ui_inject_dm_height(uint64_t channel) {
+    if (g_dm_slots.load() <= 0 || !channel) return 0;
+    char name[40];
+    snprintf(name, sizeof name, "dm-top:%llu", (unsigned long long)channel);
+    auto node = slot(name);
+    return node ? fixed_height(*node, 0) : 0;
 }
 
 // Plugins have elements for above messages (ui/message_top.cpp).
@@ -630,9 +855,23 @@ void ui_inject_append_draft(const std::string& text) {
     native_page_request_redraw();
 }
 
+void ui_inject_replace_draft(const std::string& expected, const std::string& text) {
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        g_pending_replace.push_back({expected, text, GetTickCount64()});
+    }
+    native_page_request_redraw();
+}
+
 // The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right
 // now, or nullptr: lets a SmolStr filter act only inside one view (TypingTweaks' avatars).
 const char* ui_inject_current_site() { return t_site; }
+
+bool ui_inject_tip_host() {
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].tip_host) return g_hooked[i];
+    return false;
+}
 
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
@@ -654,7 +893,11 @@ bool ui_inject_install(uint8_t* exe) {
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
-        if (st == MH_OK) on++;
+        if (st == MH_OK && strcmp(s.name, "account_panel") == 0) {
+            g_account_hooked = true;
+            vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
+        }
+        if (st == MH_OK) { on++; g_hooked[i] = true; }
         else vp_log("ui: site %s hook: %s", s.name, MH_StatusToString(st));
     }
     int chat = 0;
@@ -705,6 +948,13 @@ bool ui_inject_install(uint8_t* exe) {
 #ifdef __linux__
     if (native_page_ready()) g_footer_inline = footer_inline_install(exe);
 #endif
+    // Where the account panel is no site (2.0.101989), its cards take the slot instead.
+    if (g_account_hooked)
+        vp_log("ui: the account panel is a site on this build, accountpanel-above wraps it (its cards are left alone)");
+    else if (!native_page_ready())
+        vp_log("ui: no native page, accountpanel-above off");
+    else
+        user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;
