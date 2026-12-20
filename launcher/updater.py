@@ -439,15 +439,23 @@ def held_off(st, version, now):
     return until > now and (who is None or who == version)
 
 
-def take_request(paths):
-    """The runtime's request ("check", "install", "restart"), removed once read; None if none."""
+def take_request(paths, full=False):
+    """The runtime's request ("check", "install", "restart"), removed once read; None if none.
+    full: (action, the request as read), for the scope an approval names (approval_of)."""
     req = read_json(paths.request)
     if not req and not os.path.exists(paths.request):
-        return None
+        return (None, {}) if full else None
     with contextlib.suppress(OSError):
         os.remove(paths.request)
     a = req.get("action")
-    return a if a in ("check", "install", "restart") else None
+    a = a if a in ("check", "install", "restart") else None
+    return (a, req) if full else a
+
+
+def approval_of(st, discord_build):
+    """What a yes while Cinder is paused is for: the release shown (version and build) and the
+    Discord build it is for. A yes for anything else does not count (tick)."""
+    return {"version": st.get("latest"), "build": st.get("latest_build") or st.get("latest"), "discord": discord_build}
 
 
 def staged(paths, version):
@@ -508,8 +516,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "staged" if staged(paths, latest) else "available"
     if st["state"] not in ("available", "staged"):
         # nothing the user could have asked to install: a stale request must not keep the watcher busy
-        st.pop("restart", None)
-        st.pop("wanted", None)
+        for k in ("restart", "wanted", "wanted_for"):
+            st.pop(k, None)
     save_state(paths, st)
     return st, m, fbase
 
@@ -597,9 +605,10 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
          handoff_wait=10, ask=None):
     """One round of the watcher. Returns "exit" when the watcher must stop (the applier runs).
     discord_build: the current Discord build, also while Cinder is paused for it.
-    ask(version, discord_build): asks the user, while Cinder is paused for that build, whether to
-    install a release that supports it (stock Discord has no Updater page to ask with); a yes comes
-    back as an "install" request. Without it nothing is asked and nothing installs on its own."""
+    ask(approval): asks the user, while Cinder is paused for that build, whether to install a
+    release that supports it (stock Discord has no Updater page to ask with). approval is
+    approval_of(): {"version", "build", "discord"}; a yes comes back as an "install" request that
+    names the same three, and counts only while they still match."""
     now = time.time() if now is None else now
     if handoff_rollback(paths, start, my_pid, handoff_wait, now):
         return "exit"
@@ -610,12 +619,12 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         take_request(paths)
         return None
     mode = mode_of(cfg)
-    req = take_request(paths)
+    req, req_body = take_request(paths, full=True)
     # A restart or install wish only lasts while there is a release to install and updates are on:
     # left over, it would wake the watcher every few seconds (cinder.py idle) for nothing.
     if mode == "off" and (st.get("restart") or st.get("wanted")):
-        st.pop("restart", None)
-        st.pop("wanted", None)
+        for k in ("restart", "wanted", "wanted_for"):
+            st.pop(k, None)
         save_state(paths, st)
     elif st.get("restart") and not staged(paths, st.get("latest")):
         st.pop("restart", None)   # nothing downloaded to restart into
@@ -627,9 +636,30 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None
     if req in ("install", "restart"):
         st["wanted"] = True   # notify mode: the user asked for this update; it goes in when Discord closes
+        scope = {k: req_body.get(k) for k in ("version", "build", "discord")}
+        if all(isinstance(v, str) and v for v in scope.values()):
+            st["wanted_for"] = scope   # a yes to ask(): for that release and Discord build only
+        else:
+            st.pop("wanted_for", None)
         if req == "restart":
             st["restart"] = True
         save_state(paths, st)
+    # Paused for this Discord build (stock Discord runs, with no Updater page): the release
+    # manifest is not signed yet, so in notify mode only a yes to ask() for this very release and
+    # Discord build installs. A wish without that scope (left by an older Cinder) or for another
+    # release or build is dropped, and ask() asks again. "updates": "auto" is the user's own choice.
+    # TODO: this may install by itself again once read_manifest verifies manifest.json.sig (the
+    # manifest-signing PR); until then keep asking.
+    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
+    paused_here = bool(paused) and paused == discord_build and mode != "auto"
+
+    def drop_unapproved(st):
+        if paused_here and st.get("wanted") and st.get("wanted_for") != approval_of(st, discord_build):
+            for k in ("wanted", "wanted_for", "restart"):
+                st.pop(k, None)
+            save_state(paths, st)
+
+    drop_unapproved(st)
     every = RETRY_EVERY if st.get("state") == "failed" else CHECK_EVERY
     # A complete stage that is wanted waits only for Discord to close: no check in between (a
     # failed or newer check must not hold up a restart the user asked for, with Discord closed).
@@ -639,18 +669,13 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     m = fbase = None
     if due:
         st, m, fbase = check(paths, cfg, record, discord_build, opener, now)
-    # Paused for this Discord build: stock Discord runs, with no Updater page, so ask(), once per
-    # release that supports the build. The release manifest is not signed yet, so no update goes in
-    # without the user's yes ("install", "restart", ask()) or "updates": "auto".
-    # TODO: this may install by itself again once read_manifest verifies manifest.json.sig (the
-    # manifest-signing PR); until then keep asking.
-    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
-    latest = st.get("latest")
-    if ask and paused and paused == discord_build and mode != "auto" and not st.get("wanted") and latest \
-            and st.get("state") in ("available", "staged") and not st.get("error") and st.get("asked") != latest:
-        st["asked"] = latest   # one question per release, also when the answer is no
+        drop_unapproved(st)   # the check may have found another release
+    approval = approval_of(st, discord_build)
+    if ask and paused_here and not st.get("wanted") and approval["version"] \
+            and st.get("state") in ("available", "staged") and not st.get("error") and st.get("asked") != approval:
+        st["asked"] = approval   # one question per release and Discord build, also when the answer is no
         save_state(paths, st)
-        ask(latest, discord_build)
+        ask(approval)
     want = mode == "auto" or bool(st.get("wanted"))
     if st.get("state") == "available" and want and not st.get("error") and m:
         try:
@@ -717,7 +742,7 @@ def give_up(paths, st, version, discord_build, why, result="rolled-back"):
     result: "rolled-back" (it was in and could not patch) or "not-installed" (it never got in)."""
     st.update(state="idle", error=why, last={"version": version, "from": installed_build(paths), "at": now_iso(),
                                              "result": result, "discord": discord_build, "why": why})
-    for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "applying"):
+    for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for", "applying"):
         st.pop(k, None)
     save_state(paths, st)
     shutil.rmtree(paths.stage(version), ignore_errors=True)
@@ -1037,6 +1062,7 @@ def _apply(paths, version, run, procs, discord_build):
     st.pop("restart", None)
     if final:
         st.pop("wanted", None)
+        st.pop("wanted_for", None)
     save_state(paths, st)
     if final:
         shutil.rmtree(paths.stage(version), ignore_errors=True)

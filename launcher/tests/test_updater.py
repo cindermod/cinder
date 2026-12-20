@@ -85,8 +85,8 @@ class Home:
     def state(self):
         return updater.load_state(self.paths)
 
-    def request(self, action):
-        updater.write_json(self.paths.request, {"action": action})
+    def request(self, action, **scope):
+        updater.write_json(self.paths.request, {"action": action, **scope})
 
     def read(self, *parts):
         with open(os.path.join(self.dir, *parts), "rb") as f:
@@ -570,31 +570,38 @@ def test_notify_keeps_a_wanted_release_through_a_retry_window():
     assert h.tick(w, now=time.time() + updater.RETRY_EVERY + 60) == "exit"
 
 
-def test_a_paused_build_asks_before_taking_a_release_that_supports_it():
-    # The manifest is unsigned: paused (stock Discord, no Updater page), the watcher asks first
-    # (ask, a window in cinder.py) and installs only on a yes, which comes back as "install".
+APPROVAL = {"version": "0.15.0", "build": "0.15.0+def", "discord": "2.0.7"}
+
+
+def _paused_home():
     h = Home(mode="notify")
     h.cfg["paused"] = "2.0.7"
+    return h
+
+
+def test_a_paused_build_asks_before_taking_a_release_that_supports_it():
+    # The manifest is unsigned: paused (stock Discord, no Updater page), the watcher asks first
+    # (ask, a window in cinder.py) and installs only on a yes for what it showed.
+    h = _paused_home()
     asked = []
-    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) is None
-    assert asked == [("0.15.0", "2.0.7")]
+    assert h.tick(Web(), ask=asked.append) is None
+    assert asked == [APPROVAL]
     assert h.state()["state"] == "available" and not h.state().get("wanted")
     assert not os.path.isdir(h.paths.stage("0.15.0"))               # nothing downloaded either
-    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) is None
+    assert h.tick(Web(), ask=asked.append) is None
     assert len(asked) == 1                                            # once per release
-    h.request("install")                                              # the user said yes
-    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) == "exit"
+    h.request("install", **APPROVAL)                                  # the user said yes
+    assert h.tick(Web(), ask=asked.append) == "exit"
     assert len(asked) == 1
 
 
 def test_a_paused_build_declined_or_without_a_question_installs_nothing():
-    h = Home(mode="notify")
-    h.cfg["paused"] = "2.0.7"
+    h = _paused_home()
     assert h.tick(Web()) is None                                      # no ask: nothing installs on its own
     asked = []
     for i in range(3):                                                # a no: never again for this release
-        assert h.tick(Web(), now=time.time() + i * updater.CHECK_EVERY * 2, ask=lambda v, d: asked.append(v)) is None
-    assert asked == ["0.15.0"]
+        assert h.tick(Web(), now=time.time() + i * updater.CHECK_EVERY * 2, ask=asked.append) is None
+    assert asked == [APPROVAL]
     assert not h.state().get("wanted") and not os.path.isdir(h.paths.stage("0.15.0"))
 
 
@@ -602,8 +609,58 @@ def test_a_paused_build_with_auto_updates_is_not_asked():
     h = Home(mode="auto")
     h.cfg["paused"] = "2.0.7"
     asked = []
-    assert h.tick(Web(), ask=lambda v, d: asked.append(v)) == "exit"  # "auto": the user's own choice
+    assert h.tick(Web(), ask=asked.append) == "exit"                 # "auto": the user's own choice
     assert asked == []
+
+
+def test_a_paused_build_drops_a_legacy_unscoped_wish():
+    # An older Cinder left wanted=true (no scope) with the release staged: paused in notify mode
+    # that is not a yes for this release, so it is dropped and the user is asked.
+    h, w = _staged_home()
+    h.cfg.update(updates="notify", paused="2.0.7")
+    st = h.state()
+    st["wanted"] = True
+    updater.save_state(h.paths, st)
+    asked = []
+    assert h.tick(w, ask=asked.append) is None
+    assert asked == [APPROVAL] and not h.state().get("wanted")
+    h.request("install")                                              # an unscoped request: not a yes either
+    assert h.tick(w, ask=asked.append) is None and not h.state().get("wanted")
+    h.request("install", **APPROVAL)
+    assert h.tick(w, ask=asked.append) == "exit"
+
+
+def test_a_paused_yes_does_not_carry_over_to_another_release():
+    h = _paused_home()
+    asked = []
+    assert h.tick(Web(), ask=asked.append) is None
+    h.request("install", **APPROVAL)                                  # yes to 0.15.0 ...
+    new = Web("0.16.0")                                               # ... but the check finds 0.16.0
+    assert h.tick(new, ask=asked.append) is None
+    assert not h.state().get("wanted") and not os.path.isdir(h.paths.stage("0.16.0"))
+    assert asked == [APPROVAL, {"version": "0.16.0", "build": "0.16.0+def", "discord": "2.0.7"}]
+    h.request("install", version="0.16.0", build="0.16.0+other", discord="2.0.7")   # another build
+    assert h.tick(new, ask=asked.append) is None and not h.state().get("wanted")
+    h.request("install", version="0.16.0", build="0.16.0+def", discord="2.0.6")     # another Discord
+    assert h.tick(new, ask=asked.append) is None and not h.state().get("wanted")
+    h.request("install", version="0.16.0", build="0.16.0+def", discord="2.0.7")
+    assert h.tick(new, ask=asked.append) == "exit"
+
+
+def test_a_paused_yes_survives_a_retry_of_the_same_release():
+    h = _paused_home()
+    asked = []
+    busy = {42: os.path.join(h.paths.builds, "x", "Discord.exe")}
+    assert h.tick(Web(), ask=asked.append) is None
+    h.request("install", **APPROVAL)
+    assert h.tick(Web(), procs=busy, ask=asked.append) is None      # staged, waits for Discord to close
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == APPROVAL
+    with open(h.paths.script, "w") as f:
+        f.write("# install.ps1 old")
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
+    assert h.state()["last"]["result"] == "retry" and h.state()["wanted_for"] == APPROVAL
+    assert h.tick(Web(), now=time.time() + updater.RETRY_EVERY + 60, ask=asked.append) == "exit"
+    assert asked == [APPROVAL]
 
 
 def test_a_failing_rollback_hand_off_backs_off():
