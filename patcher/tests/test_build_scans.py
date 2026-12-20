@@ -115,6 +115,7 @@ EXPECTED = {
             "menu_profile_actions_build": 0x14d54b0,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
             "user_panels_child_call": 0x8d5ae01,
+            "slider_new": 0xaa0c520, "volume_to_slider_position": 0xa2d92a4, "volume_slider_call_ret": 0x456ffcf,
         },
         # absent by design as on 2.0.101652
         # the account panel is a frame region: its cards go in through user_panels_child_call
