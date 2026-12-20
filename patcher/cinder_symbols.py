@@ -303,6 +303,7 @@ GROUPS = [
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),

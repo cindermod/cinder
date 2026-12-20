@@ -110,7 +110,7 @@ EXPECTED = {
             "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a, "gif_tab_load_favorites": 0x11fe2fc0,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
-            "tray_icon_load": 0x9b5e0c4,
+            "tray_icon_load": 0x9b5e0c4, "experiment_eval_bool": 0xc2859f0,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
