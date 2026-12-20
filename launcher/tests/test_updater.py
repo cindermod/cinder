@@ -647,6 +647,58 @@ def test_a_paused_yes_does_not_carry_over_to_another_release():
     assert h.tick(new, ask=asked.append) == "exit"
 
 
+def test_a_paused_yes_does_not_follow_discord_to_another_build():
+    # The question was for Discord 2.0.7; Discord moved on to 2.0.8 before the yes came back, so
+    # "paused" (2.0.7) no longer matches. The scoped yes is still checked, and it is not for 2.0.8.
+    h = _paused_home()
+    asked = []
+    w = Web(discord=["2.0.7", "2.0.8"])
+    assert h.tick(w, ask=asked.append) is None
+    assert asked == [APPROVAL]
+    h.request("install", **APPROVAL)
+    assert h.tick(w, discord="2.0.8", ask=asked.append) is None
+    assert not h.state().get("wanted") and not os.path.isdir(h.paths.stage("0.15.0"))
+    assert h.started == []
+
+
+def test_an_unscoped_wish_outside_a_pause_still_installs_in_notify_mode():
+    h = Home(mode="notify")
+    h.request("install")                                              # the Updater page's Update now
+    assert h.tick(Web()) == "exit"
+
+
+def test_another_build_of_the_staged_version_is_staged_again_before_it_goes_in():
+    # 0.15.0+def is staged; the manifest now has 0.15.0+new. The question names +new, and a yes
+    # for it must install +new, not the old +def stage.
+    h, _ = _staged_home()
+    assert updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+def"
+    h.cfg.update(updates="notify", paused="2.0.7")
+    st = h.state()
+    st.pop("wanted", None)
+    updater.save_state(h.paths, st)
+    new = Web(build="0.15.0+new", zipdata=app_zip(b"newer build"))
+    asked = []
+    assert h.tick(new, ask=asked.append, now=time.time() + updater.CHECK_EVERY * 2) is None
+    want = {"version": "0.15.0", "build": "0.15.0+new", "discord": "2.0.7"}
+    assert asked == [want] and h.state()["state"] == "available"   # the +def stage is not this release
+    assert updater.staged(h.paths, "0.15.0", "0.15.0+new") is None
+    h.request("install", **want)
+    assert h.tick(new, ask=asked.append) == "exit"
+    assert updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+new"
+    assert h.read("updates", "0.15.0", "app", "Cinder.exe") == b"MZ Cinder newer build"
+
+
+def test_the_hand_off_refuses_a_stage_of_another_build():
+    # update.json says 0.15.0+new is staged, but the stage on disk is +def (no check due): the
+    # watcher does not start it.
+    h, w = _staged_home()
+    st = h.state()
+    st.update(latest_build="0.15.0+new")
+    updater.save_state(h.paths, st)
+    assert h.tick(w, now=time.time() + 60) is None                   # no check due: nothing restaged yet
+    assert h.started == [] and updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+def"
+
+
 def test_a_paused_yes_survives_a_retry_of_the_same_release():
     h = _paused_home()
     asked = []

@@ -148,7 +148,11 @@ notice and the Updater page, and by `cinder --status` on Linux:
 - `wanted_for`: what a yes to the watcher's question was for: `{"version", "build", "discord"}`.
   While Cinder is paused for the installed Discord build (notify mode), `wanted` counts only when
   this matches the release found and the Discord build; a wish without it (left by an older
-  Cinder) or for another release or build is dropped and the user is asked again.
+  Cinder) or for another release or build is dropped and the user is asked again. A scoped wish
+  is checked the same way in notify mode after the pause no longer matches (Discord moved on to
+  another build while the question was open); the Updater page's unscoped wish outside a pause is
+  unchanged. A stage counts only for the exact build `latest_build` names (at the check, the
+  ready test and the hand-off); a stage of another build of the same version is staged again.
 - `asked`: what the watcher last asked about while paused, in the same shape (one question per
   release, build and Discord build, also when the answer was no).
 - `restart`: the user chose Restart; the watcher installs as soon as Discord closes and starts
