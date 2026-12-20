@@ -532,9 +532,6 @@ const handlers = {
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    // A guild's active threads, sent when its channel list is opened (threads made before READY
-    // that READY didn't list).
-    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
@@ -542,6 +539,9 @@ const handlers = {
         if (g && typeof g.member_count === "number") g.member_count++;
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    // A guild's active threads, sent when its channel list is opened (threads made before READY
+    // that READY didn't list).
+    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
     GUILD_ROLE_UPDATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
     GUILD_ROLE_DELETE(d) { delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
