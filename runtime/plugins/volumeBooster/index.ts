@@ -44,11 +44,14 @@ let stopReady: (() => void) | null = null;
 let warned = false;
 let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhile wins
 
-// Settings requests in flight, by method, with the account generation they were made under: an
-// answer has no account in it, so it is changed only when every request it can be the answer to
-// was made under the current account (none in flight: unpaired, left alone). A request whose
-// answer never came is forgotten after 2 minutes.
+// Settings requests in flight, by method, with the account generation they were made under. An
+// answer has no account in it and answers can come in any order, so: once requests of two
+// accounts are in flight together, no answer is changed until all of them have been answered
+// (`mixed`); otherwise an answer is changed when every request in flight is the current
+// account's. An answer with none in flight is unpaired and left alone. A request whose answer
+// never came is forgotten after 2 minutes. (READY and gateway updates carry no such doubt.)
 const inflight: { [method: string]: { gen: number; at: number; }[]; } = { GET: [], PATCH: [] };
+const mixed: { [method: string]: boolean; } = { GET: false, PATCH: false };
 const unpairedLogged = new Set<string>();
 function sent(method: string) {
     inflight[method].push({ gen: accountGeneration(), at: Date.now() });
@@ -57,13 +60,15 @@ function answered(method: string) {
     const now = Date.now(), gen = accountGeneration();
     const list = inflight[method] = inflight[method].filter(r => now - r.at < 120_000);
     if (!list.length) {
+        mixed[method] = false;
         if (!unpairedLogged.has(method)) { unpairedLogged.add(method); logger.info(`${method} settings: an answer with no request seen, left as it is (logged once)`); }
         return false;
     }
-    // Generations only grow, so the list is oldest first: this answer is taken as the oldest's.
-    const mine = list.every(r => r.gen === gen);
-    list.shift();
-    return mine;
+    if (list.some(r => r.gen !== gen)) mixed[method] = true;
+    const ok = !mixed[method];
+    list.shift();   // one request answered (which one is not known: only the count matters)
+    if (!list.length) mixed[method] = false;
+    return ok;
 }
 
 const mine = (account: string | undefined) => (account && records?.[account]) || null;
@@ -86,7 +91,9 @@ function cap(body: any, req: { path: string; }) {
         return;
     }
     if (r.at200.length) logger.info(`sent at 200% as Phoenix had them: ${r.at200.join(", ")}`);
-    if (!r.capped.length) return;
+    if (r.proto === null) return;
+    // (A volume over 200 that isn't the one that counts, e.g. a key's earlier entry: capped, not kept.)
+    if (!r.capped.length) return { ...body, settings: r.proto };
     if (account && records) {
         const rec = records[account] ??= {};
         for (const c of r.capped) {
@@ -175,6 +182,7 @@ export default definePlugin({
         runs++;
         inflight.GET = [];
         inflight.PATCH = [];
+        mixed.GET = mixed.PATCH = false;
         stopReady?.();
         stopReady = null;
         records = null;

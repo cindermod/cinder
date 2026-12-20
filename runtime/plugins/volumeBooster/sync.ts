@@ -45,8 +45,9 @@ export function encodeB64(b: Uint8Array): string {
 
 export interface Entry {
     key: string;              // "u:<user id>" or "s:<stream owner id>"
-    volume: number | null;    // null: the entry has no volume (the default)
-    volumeAt: number;         // offset of the volume's 4 bytes, -1 when none
+    volume: number | null;    // null: the entry has no volume (the default); else its last volume field
+    volumeAt: number;         // offset of that field's 4 bytes, -1 when none
+    volumes: { at: number; v: number; }[];   // every volume field in it (a repeated scalar: the last counts)
     modifiedAt: string | null;
     last: boolean;            // the last entry for its key (protobuf map: the one that counts)
 }
@@ -106,15 +107,17 @@ export function audioContexts(b: Uint8Array): Entry[] {
                     id = u64(b, kv.start);
                 } else if (kv.field === 2) {
                     if (kv.wt !== 2) throw new Bad("map value not a message");
-                    entry = { key: "", volume: null, volumeAt: -1, modifiedAt: null, last: false };
+                    entry = { key: "", volume: null, volumeAt: -1, volumes: [], modifiedAt: null, last: false };
                     for (const s of fields(b, kv.start, kv.end)) {
                         if (s.field === 1 || s.field === 4) {   // muted, soundboard_muted
                             if (s.wt !== 0) throw new Bad("a muted flag not a varint");
                         } else if (s.field === 2) {
                             if (s.wt !== 5) throw new Bad("volume not a float");
+                            const v = new DataView(b.buffer, b.byteOffset + s.start, 4).getFloat32(0, true);
+                            if (!Number.isFinite(v)) throw new Bad("volume not finite");
+                            entry.volumes.push({ at: s.start, v });
                             entry.volumeAt = s.start;
-                            entry.volume = new DataView(b.buffer, b.byteOffset + s.start, 4).getFloat32(0, true);
-                            if (!Number.isFinite(entry.volume)) throw new Bad("volume not finite");
+                            entry.volume = v;
                         } else if (s.field === 3) {
                             if (s.wt !== 1) throw new Bad("modified_at not fixed64");
                             entry.modifiedAt = u64(b, s.start);
@@ -151,7 +154,8 @@ export function compareAt(a: string, b: string) {
 export const MAX_SYNCED = 200;
 export interface Capped { key: string; volume: number; modifiedAt: string | null; }
 
-// What Phoenix syncs: every volume over 200 sent as 200 (Vencord's sync patch), every occurrence.
+// What Phoenix syncs: every volume over 200 sent as 200 (Vencord's sync patch), every occurrence
+// (every entry for a key, every volume field in an entry).
 // proto: the new base64, or null when nothing changed (send the original as it is); ok: false when
 // it didn't parse (sent as it is too). capped: the keys whose value (their last entry) was over
 // 200, with it. at200: keys Phoenix itself sent as 200 (for the log: if a boosted volume shows up
@@ -162,12 +166,10 @@ export function capOutgoing(b64: unknown): { proto: string | null; capped: Cappe
     const capped: Capped[] = [], at200: string[] = [];
     let changed = false;
     for (const e of p.entries) {
-        if (e.volume === null) continue;
-        if (e.volume > MAX_SYNCED) {
-            setF32(p.bytes, e.volumeAt, MAX_SYNCED);
-            changed = true;
-            if (e.last) capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
-        } else if (e.volume === MAX_SYNCED && e.last) at200.push(e.key);
+        for (const f of e.volumes) if (f.v > MAX_SYNCED) { setF32(p.bytes, f.at, MAX_SYNCED); changed = true; }
+        if (e.volume === null || !e.last) continue;
+        if (e.volume > MAX_SYNCED) capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
+        else if (e.volume === MAX_SYNCED) at200.push(e.key);
     }
     return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }

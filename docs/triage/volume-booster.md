@@ -39,9 +39,13 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   reads it. A newer `modified_at` means it was changed elsewhere: the record is dropped (READY and
   gateway updates only); an older one (a late echo) changes nothing. Only a key's last entry
   counts, as in a protobuf map.
-- A REST answer carries no account: it is changed only when every settings request in flight was
-  made under the current account (an answer with no request seen is left alone; Phoenix's GETs may
-  never show up as requests, then only READY and the gateway updates put volumes back).
+- A REST answer carries no account and answers come in any order: it is changed only when every
+  settings request in flight was made under the current account, and once requests of two
+  accounts were in flight together, no answer is changed until that batch has been answered (an
+  answer with no request seen is left alone; Phoenix's GETs may never show up as requests, then
+  only READY and the gateway updates put volumes back).
+- Every volume over 200 is capped on the way out: every entry for a key and every volume field in
+  an entry. Only the one that counts (the last) is kept.
 - A proto that does not parse strictly (varints over 64 bits, field numbers out of range, wrong
   wire types on the fields read, a volume that isn't finite) is left as it is (one warning). The
   plugin is off by default.
