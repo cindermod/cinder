@@ -36,7 +36,7 @@ import map_notes  # noqa: E402
 
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
-STATUSES = ("supported", "verified-static", "experimental")
+STATUSES = ("supported", "verified", "verified-static", "experimental")   # "verified": mapverify.promote only
 
 
 # --- executable sections
@@ -435,7 +435,7 @@ def main(argv=None):
     b.add_argument("--arch", required=True, choices=("x64", "arm64"))
     b.add_argument("--channel", required=True, choices=("stable", "ptb", "canary"))
     b.add_argument("--cinder-min", required=True)
-    b.add_argument("--status", default="experimental", choices=STATUSES,
+    b.add_argument("--status", default="experimental", choices=tuple(x for x in STATUSES if x != "verified"),
                    help="'supported' only once the verification gate passed (docs/patch-maps.md)")
     b.add_argument("--checks", help="JSON object of the checks that ran, e.g. '{\"scans\": \"65/65\"}'")
     b.add_argument("-o", "--out", help="write here instead of stdout")
