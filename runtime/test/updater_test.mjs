@@ -71,6 +71,18 @@ check("available but not for this Discord: no Update button",
 check("downloading", view(mk({ state: "downloading", latest: "0.5.0" })), ["Downloading Cinder 0.5.0...", null, true]);
 check("staged: Restart", view(mk({ state: "staged", latest: "0.5.0" })), ["Cinder 0.5.0 is ready.", "restart", false]);
 check("failed: try again", view(mk({ state: "failed", error: "could not read the release manifest" })), ["The last update check failed.", "check", false]);
+// Linux (a one-line installer install): no sign-in watcher; the release goes in when Discord starts
+const lx = { platform: "linux" };
+check("linux: staged in auto mode installs at the next start", U.describe(mk({ state: "staged", latest: "0.5.0" }, lx)).detail,
+    "It installs the next time Discord starts, or now with Restart.");
+check("windows: staged in auto mode installs when Discord closes", U.describe(mk({ state: "staged", latest: "0.5.0" })).detail,
+    "It installs when you close Discord, or now with Restart.");
+check("linux: a checkout install says cinder --update", [U.describe(mk({}, { ...lx, installed: false })).status, U.describe(mk({}, { ...lx, installed: false })).action],
+    ["This Cinder updates with `cinder --update`.", null]);
+check("linux: a request nobody took points at launcher.log",
+    /launcher\.log/.test(U.describe(mk({ state: "idle" }, { ...lx, requested: true, requestedSince: 1 }), 10 * 60e3).detail), true);
+check("linux: an install that did not finish says the next start puts it back",
+    /next time Discord starts/.test(U.describe(mk({ state: "applying", latest: "0.5.0", applying: { at: "1970-01-01T00:00:10Z" } }, lx), 60 * 60e3).detail), true);
 check("mode off: no check button", U.describe(mk({ state: "idle" }, { mode: "off" })).action, null);
 const notes = U.describe(mk({ state: "staged", latest: "0.5.0", notes: "## Fixes\n- one", notes_url: "https://github.com/x/releases/tag/v0.5.0" }));
 check("changelog and link", [notes.notes, notes.notesUrl], ["## Fixes\n- one", "https://github.com/x/releases/tag/v0.5.0"]);

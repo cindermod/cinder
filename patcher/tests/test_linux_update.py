@@ -386,6 +386,40 @@ def test_update_now_and_the_mode_from_the_command_line():
         raise AssertionError("a checkout install was offered a release")
 
 
+def test_one_round_at_a_time():
+    h = Home("auto")
+    w = Web()
+    with U.file_lock(os.path.join(h.root, "update-check.lock")):
+        assert h.tick(w, now=1000) == 0 and not w.asked   # another round runs
+    h.tick(w, now=1000)
+    assert w.asked and h.state()["state"] == "staged"
+
+
+def test_restart_marks_the_release_without_a_check():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged"
+    w = Web()
+    U.write_json(h.paths.request, {"action": "restart"})
+    h.tick(w, now=1060)   # (the Updater page's Restart: Discord is closing to install it)
+    assert not w.asked and h.state()["state"] == "staged" and not os.path.exists(h.paths.request)
+
+
+def test_restart_waits_for_the_rest_of_discord():
+    h = staged_home()
+    seen = iter([True, True, False])
+    lx = h.lx()
+    lx.discord_running = lambda p: next(seen, False)
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        assert LU.apply_staged(h.root, lx, run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == LU.EXIT_RELAUNCH
+    finally:
+        LU.wait_exit = saved
+    assert len(h.runs) == 1 and h.read("app", "VERSION").strip() == NEW
+
+
 # ---------------------------------------------------------------- linux.py around it
 
 def test_launcher_text():

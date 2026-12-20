@@ -3,8 +3,12 @@
 //   update-request.json  {"action", "at"}: written here, taken (and deleted) by the watcher
 //   launcher.json        the launcher's settings; "updates" is changed here, everything else kept
 //   app\Cinder.exe       the installed launcher (absent in a dev setup: nothing to update)
-// Windows only for now: Linux and macOS have no self-update yet (docs/updater.md), so there the
-// natives say {supported: false} and do nothing.
+// Windows: the sign-in watcher (launcher/cinder.py --watch) takes requests. Linux (a release
+// install of the one-line installer: install.sh saved, app/patcher/linux_update.py there): there is
+// no watcher, so each request starts `linux.py --update-check` (patcher/linux_update.py), and
+// Restart starts a helper that waits for Discord to close, installs the staged release and starts
+// Cinder's launcher ($CINDER_LAUNCHER) again. macOS has no self-update yet (docs/updater.md): there
+// the natives say {supported: false} and do nothing.
 #include "core/updater_native.h"
 #include "core/platform.h"
 #include "core/settings.h"
@@ -15,6 +19,10 @@
 #include <string>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <cstdlib>
+#include <unistd.h>
+#include "platform/linux/os.h"
 #endif
 
 extern void vp_log(const char* fmt, ...);
@@ -58,19 +66,35 @@ json read_json(const fs::path& p) {
     return j.is_object() ? j : json::object();
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 constexpr bool kSupported = true;
 #else
 constexpr bool kSupported = false;
 #endif
 
 fs::path home() { return plat::data_dir(); }
+#ifdef _WIN32
 fs::path launcher_exe() { fs::path h = home(); return h.empty() ? h : h / "app" / "Cinder.exe"; }
 bool installed() {
     std::error_code ec;
     fs::path exe = launcher_exe();
     return kSupported && !exe.empty() && fs::is_regular_file(exe, ec);
 }
+#elif defined(__linux__)
+// linux.json (patcher/linux.py): "python" and "cli" run the installed linux.py; "source" (a
+// checkout install, updated by `cinder --update`) or "dev" mean nothing updates itself here.
+json linux_conf() { fs::path h = home(); return read_json(h.empty() ? h : h / "linux.json"); }
+bool installed() {
+    fs::path h = home();
+    if (h.empty()) return false;
+    std::error_code ec;
+    json c = linux_conf();
+    return fs::is_regular_file(h / "install.sh", ec) && fs::is_regular_file(h / "app" / "patcher" / "linux_update.py", ec) &&
+           !str_of(c, "python").empty() && !str_of(c, "cli").empty() && !c.contains("source") && !bool_of(c, "dev");
+}
+#else
+bool installed() { return false; }
+#endif
 
 #ifdef _WIN32
 // A watcher runs while watch.lock's first byte is locked (launcher/cinder.py single_instance, msvcrt).
@@ -125,6 +149,15 @@ void ensure_watcher() {
     } else {
         vp_log("updater ui: could not start the watcher (%lu)", GetLastError());
     }
+#elif defined(__linux__)
+    // No watcher: one round of linux_update.tick takes the request (it holds update-check.lock,
+    // so a second one started meanwhile exits). Without Cinder's preload (os_spawn), output to
+    // launcher.log as the launcher's own background check.
+    json c = linux_conf();
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), log = (home() / "launcher.log").string();
+    const char* argv[] = {"/bin/sh", "-c", "exec \"$0\" \"$1\" --update-check </dev/null >>\"$2\" 2>&1",
+                          py.c_str(), cli.c_str(), log.c_str(), nullptr};
+    if (!os_spawn(argv)) vp_log("updater ui: could not start linux.py --update-check");
 #endif
 }
 
@@ -154,6 +187,13 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
+#ifdef _WIN32
+            {"platform", "windows"},
+#elif defined(__linux__)
+            {"platform", "linux"},
+#else
+            {"platform", "macos"},
+#endif
             {"installed", installed()},
             {"build", cinder_build()},
             {"pagesReady", native_page_widgets()},   // the pages need the widgets too
@@ -247,6 +287,39 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
+#elif defined(__linux__)
+    fs::path h = home();
+    json st = read_json(h.empty() ? h : h / "update.json");
+    std::string state = str_of(st, "state", "?");
+    bool off = mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off";
+    // The launcher that started this Discord (patcher/linux.py sets it): started again once the
+    // release is in, so Discord comes back with Cinder.
+    const char* launcher = getenv("CINDER_LAUNCHER");
+    bool can_start = launcher && *launcher && access(launcher, X_OK) == 0;
+    if (!installed() || state != "staged" || off || !can_start) {
+        vp_log("updater ui: restart refused (state %s%s%s)", state.c_str(), off ? ", updates off" : "",
+               can_start ? "" : ", no launcher to start Discord again");
+        return JS_FALSE;
+    }
+    json c = linux_conf();
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), log = (h / "launcher.log").string();
+    std::string pid = std::to_string(getpid());
+    // Waits for this process to exit, installs the staged release (linux.py --apply-staged waits
+    // for the rest of Discord too, and puts the previous release back if the install fails), then
+    // runs the launcher: Discord starts again either way.
+    const char* argv[] = {"/bin/sh", "-c",
+                          "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
+                          "\"$0\" \"$1\" --apply-staged --after-pid \"$3\" </dev/null >>\"$4\" 2>&1; "
+                          "exec \"$2\" </dev/null >/dev/null 2>&1",
+                          py.c_str(), cli.c_str(), launcher, pid.c_str(), log.c_str(), nullptr};
+    if (!os_spawn(argv)) {
+        vp_log("updater ui: restart refused (could not start the install helper)");
+        return JS_FALSE;
+    }
+    vp_log("updater ui: closing Discord so Cinder %s is installed and Discord starts again",
+           str_of(st, "latest", "?").c_str());
+    cinder_settings_flush();
+    _exit(0);
 #endif
     return JS_FALSE;
 } catch (const std::exception& e) {

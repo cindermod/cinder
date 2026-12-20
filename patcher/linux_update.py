@@ -266,6 +266,15 @@ def tick(root, lx, opener=None, now=None, tell=None):
         else:
             os.utime(paths.state)   # (the launcher script waits CHECK_EVERY by the file's age)
         return 0
+    try:
+        # one round at a time: the launcher's background check and the Updater page's requests
+        with U.file_lock(os.path.join(root, "update-check.lock"), timeout=0):
+            return _tick(root, lx, paths, opener, now, tell)
+    except TimeoutError:
+        return 0   # another round runs (it takes a request written meanwhile at its end, or the next does)
+
+
+def _tick(root, lx, paths, opener, now, tell):
     finish_interrupted(root, lx, now=now)
     req = U.take_request(paths)
     cfg = config(paths)
@@ -280,7 +289,9 @@ def tick(root, lx, opener=None, now=None, tell=None):
         last = float(st["checked_at"])
     except (KeyError, TypeError, ValueError):
         last = None   # never checked
-    due = req is not None or last is None or now - last >= CHECK_EVERY or now < last \
+    # (a "restart" only marks the staged release as asked for: Discord is closing to install it,
+    # and a check now would make it "checking" just then)
+    due = req in ("check", "install") or last is None or now - last >= CHECK_EVERY or now < last \
         or (st.get("state") == "failed" and now - last >= RETRY_EVERY)
     if (mode == "off" and req != "check") or not due:
         st["mode"] = mode
@@ -385,8 +396,11 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None):
     if mode == "off" or (mode == "notify" and not st.get("wanted")) or U.held_off(st, v, now):
         return 0
     conf = lx.load_conf(root)
-    if after_pid:
+    if after_pid:   # the Updater page's Restart: Discord is closing
         wait_exit(after_pid)
+        end = time.monotonic() + 20   # (its other processes go a moment after the main one)
+        while conf.get("phoenix") and lx.discord_running(conf["phoenix"]) and time.monotonic() < end:
+            time.sleep(0.25)
     if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
         return 0   # this start only hands a link to the Discord that runs (on the old Cinder)
     try:

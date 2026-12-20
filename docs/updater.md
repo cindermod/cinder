@@ -347,9 +347,14 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - a fresh install (`install.sh`, `install-linux.sh`) clears `update.json`, `updates/` and
   `app.prev`; `--uninstall` removes them.
 
-Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
-rollback after a release that installs and scans fine but crashes at start (the crash fallback
-starts Discord without Cinder instead).
+- the Updater page (runtime/core/updater_native.cpp): Check for Updates and Update now write
+  `update-request.json` and start one `linux.py --update-check` (one round at a time, under
+  `update-check.lock`); Restart starts a helper (without Cinder's preload) that waits for Discord
+  to close, runs `linux.py --apply-staged --after-pid`, then the launcher (`$CINDER_LAUNCHER`), so
+  Discord comes back with the new release, or with the old one if the install failed.
+
+Not yet on Linux: a rollback after a release that installs and scans fine but crashes at start
+(the crash fallback starts Discord without Cinder instead).
 
 ## macOS
 

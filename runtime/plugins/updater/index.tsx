@@ -32,8 +32,9 @@ import { gitHash, version } from "cinder/version";
 const N = (globalThis as any).__native;
 
 export interface UpdateInfo {
-    supported: boolean;      // this platform has the self-update (Windows for now)
-    installed: boolean;      // an installed Cinder (app\Cinder.exe), not a dev build
+    supported: boolean;      // this platform has the self-update (Windows and Linux for now)
+    platform?: string;       // "windows", "linux", "macos" (absent from older runtimes: Windows)
+    installed: boolean;      // an installed Cinder (app\Cinder.exe; Linux: a one-line installer install), not a dev build
     build: string;           // the running Discord build ("phoenix-2.0.101321")
     pagesReady: boolean;     // Cinder's settings pages work on this build
     mode: string;            // launcher.json "updates": auto | notify | off
@@ -86,8 +87,12 @@ const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
 export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info) return { status: "The updater is not available in this Cinder build.", action: null, busy: false };
-    if (!info.supported) return { status: "Cinder updates itself on Windows only for now.", detail: "Update by running the installer again.", action: null, busy: false };
-    if (!info.installed) return { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
+    if (!info.supported) return { status: "Cinder updates itself on Windows and Linux only for now.", detail: "Update by running the installer again.", action: null, busy: false };
+    // Linux: no sign-in watcher; each request starts one check, and a release goes in when Discord starts
+    const linux = info.platform === "linux";
+    if (!info.installed) return linux
+        ? { status: "This Cinder updates with `cinder --update`.", detail: "It is installed from a checkout (or by hand), not by the one-line installer.", action: null, busy: false }
+        : { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
     const name = latest ? `Cinder ${latest}` : "A Cinder update";
@@ -105,7 +110,9 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const waited = waiting && info.requestedSince ? now - info.requestedSince : 0;
     const ignored = waited > (info.watcher ? BUSY_WATCHER_MS : REQUEST_STALE_MS);
     const busyWatcher = !ignored && info.watcher === true && waited > REQUEST_STALE_MS;
-    const notTaken = { status: "The launcher did not take the request.", detail: "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
+    const notTaken = { status: "The launcher did not take the request.", detail: linux
+        ? "Check for Updates tries again; if this stays, launcher.log in Cinder's data folder (~/.local/share/cinder) says why."
+        : "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
@@ -116,14 +123,18 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
                 : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
         case "applying":
             if (applyingAt > 0 && now - applyingAt > APPLYING_STALE_MS)
-                return { ...base, status: `Installing ${name} did not finish.`, detail: "The launcher puts the previous release back when it starts again (sign out and in, or restart the PC); if this stays, run the Cinder installer.", action: null, busy: false };
+                return { ...base, status: `Installing ${name} did not finish.`, detail: linux
+                    ? "The launcher puts the previous release back the next time Discord starts; if this stays, run the one-line installer again."
+                    : "The launcher puts the previous release back when it starts again (sign out and in, or restart the PC); if this stays, run the Cinder installer.", action: null, busy: false };
             return { ...base, status: `Installing ${name}...`, action: null, busy: true };
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher puts the previous release back.", action: null, busy: false };
         case "staged":
             if (off) return { ...base, status: `${name} is downloaded.`, detail: `${OFF} It is not installed.`, action: null, busy: false };
             return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
-                detail: error ?? (info.mode === "auto" || st.wanted ? "It installs when you close Discord, or now with Restart." : "Restart to install it now.") };
+                detail: error ?? (info.mode === "auto" || st.wanted
+                    ? (linux ? "It installs the next time Discord starts, or now with Restart." : "It installs when you close Discord, or now with Restart.")
+                    : "Restart to install it now.") };
         case "available":
             if (off) return { ...base, status: `${name} is available.`, detail: OFF, action: null, busy: false };
             // An error here means this release cannot go in from here (Discord build not listed yet,
