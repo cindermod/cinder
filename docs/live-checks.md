@@ -74,6 +74,20 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
 
+## ImplicitRelationships
+Needs an account that talks to people it isn't friends with (a throwaway likely has no affinities).
+1. Open the plugin's settings: "Loading..." and then "Implicit — N" with rows of avatar, name and
+   rank, closest first. None is a friend, blocked, a pending request, or you.
+2. Users Cinder hadn't seen show "Loading..." and then their name; none stays "Loading...".
+3. Turn off "sort by affinity": the list is by name, without a restart.
+4. More than 25: "Show more" adds the next 25.
+5. Message on someone you have a DM with opens it; on someone you have none with, a DM opens
+   empty (nothing is sent) and shows in the DM list.
+6. Profile opens discord.com/users/<id> in the browser.
+7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
+8. With the settings open, switch accounts: the list reloads for the new account. Message then never
+   opens the old account's DM.
+
 ## NoUnblockToJump
 Windows. Needs a second account you can block and ignore, with a message from it in a channel you
 can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
