@@ -119,3 +119,44 @@ def test_cli_and_signed_maps_are_never_rewritten(tmp_path, capsys):
     assert mp.main(["promote", str(path), "--attestation", str(att), "--out", str(out)]) == 0
     got = json.loads((out / "stable-win-x64-2.0.101989.json").read_text())
     assert got["status"] == "verified" and got["signature"] is None
+
+
+def test_an_attestation_next_to_its_map_is_not_a_map(tmp_path):
+    # Astra, #201: write_index took <name>.live.json (format 1 too) for a map with discord/status null
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    m = a_map()
+    (maps / "stable-win-x64-2.0.101989.json").write_text(json.dumps(m))
+    att = mv.attest(m, installed(tmp_path), PASS, "sandbox", "0.39.0")
+    (maps / "stable-win-x64-2.0.101989.live.json").write_text(json.dumps(att))
+    (maps / "stray.json").write_text(json.dumps({**att, "kind": None}))       # format 1, but no discord block
+    index = mp.write_index(str(maps))
+    assert [e["name"] for e in index] == ["stable-win-x64-2.0.101989.json"]
+    assert [os.path.basename(p) for p, _ in mp.unsigned_maps(str(maps))] == ["stable-win-x64-2.0.101989.json"]
+    assert mp.main(["promote", str(maps / "stable-win-x64-2.0.101989.json"),
+                    "--attestation", str(maps / "stable-win-x64-2.0.101989.live.json")]) == 0
+    index = json.loads((maps / "index.json").read_text())["maps"]
+    assert [(e["name"], e["status"]) for e in index] == [("stable-win-x64-2.0.101989.json", "verified")]
+
+
+def test_publish_wants_live_evidence_for_a_verified_map(tmp_path):
+    import mappublish
+    seed = hashlib.sha256(b"publish live test").digest()
+    pub = base64.b64encode(ed25519.public_key(seed)).decode()
+
+    def signed(m):
+        return {**m, "signature": "ed25519:" + base64.b64encode(ed25519.sign(seed, mapapply.signing_bytes(m))).decode()}
+    src = tmp_path / "src"
+    src.mkdir()
+    claim = signed(a_map("verified"))                              # signed before the rule, or by hand
+    (src / "stable-win-x64-2.0.101989.json").write_text(json.dumps(claim))
+    m, why = mappublish.publishable(str(src / "stable-win-x64-2.0.101989.json"), pub)
+    assert m is None and why.startswith("no live evidence")
+    done, refused = mappublish.publish([str(src)], str(tmp_path / "tree"), pubkey=pub)
+    assert done == [] and "no live evidence" in refused[0][1]
+    att = mv.attest(a_map(), installed(tmp_path), PASS, "sandbox", "0.39.0")
+    (src / "stable-win-x64-2.0.101989.live.json").write_text(json.dumps(att))   # never published itself
+    (src / "stable-win-x64-2.0.101989.json").write_text(json.dumps(signed(mv.promote(a_map(), att))))
+    done, refused = mappublish.publish([str(src)], str(tmp_path / "tree"), pubkey=pub, min_status="verified")
+    assert done == ["stable-win-x64-2.0.101989.json"] and refused == []
+    assert sorted(os.listdir(tmp_path / "tree")) == ["index.json", "stable-win-x64-2.0.101989.json"]

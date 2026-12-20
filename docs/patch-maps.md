@@ -2,7 +2,7 @@
 
 Part of [#173](https://github.com/InimicalPart/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
 
-So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree) and the publish step. The live verification gate comes later (see the issue).
+So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree), the publish step and the live launch gate (`verified`).
 
 ## Format 1
 
@@ -222,7 +222,8 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   - `result` is `pass` only when every file matches and every check passed. `attest` exits 1 otherwise, and writes the attestation anyway, as a record of the failure.
 - **`promote`** checks the attestation against the map and writes it with `"status": "verified"` and `checks.live` (`result`, `by`, `cinder`, `when`, the checks as one string, and the attestation's sha256). Only a `verified-static` map can be promoted.
   - The status is part of the signed bytes, so promotion comes before signing. A signed map is never rewritten: with one, `--out` must be another folder, and the promoted map there is unsigned until it is signed again. The folder's `index.json` is rewritten.
-- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it, for tools that want to refuse a status claimed without one.
+- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. Signing (`sign MAP` by hand, `sign --all`, the stored key and the scheduled job) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; the job reports such a map as a problem (exit 2).
+- An attestation (`<name>.live.json`) can sit next to its map: `index.json`, `sign --all`, the job and `publish` skip it (and any other JSON that isn't a map), and it is never uploaded.
 - Tests: `tools/test_mapverify.py`, with made-up attestations (no live run).
 
 ## Installing from a map

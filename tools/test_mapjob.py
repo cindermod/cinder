@@ -147,6 +147,19 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     assert any("last-run.json not written" in line for line in logged)
 
 
+def test_a_verified_map_without_live_evidence_is_a_problem(tmp_path, monkeypatch):
+    # #201: the job neither signs nor publishes it, and says so (exit 2), rather than skipping it as
+    # if it were an experimental map
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    root = str(tmp_path / "job")
+    code, s = mapjob.run(root, "0.39.0", key_store="", load_key=lambda p: SEED,
+                         fetch=fake_fetch([a_map("2.0.1", "verified-static"), a_map("2.0.2", "verified", channel="ptb")]))
+    assert code == 2
+    assert s["signed"] == ["stable-win-x64-2.0.1.json"] and s["published"] == ["stable-win-x64-2.0.1.json"]
+    assert any("ptb-win-x64-2.0.2.json" in p and "checks.live" in p for p in s["problems"])
+
+
 def test_one_run_at_a_time(tmp_path):
     root = tmp_path / "job"
     root.mkdir()
