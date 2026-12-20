@@ -10,10 +10,12 @@ listing them, each with its sha256 and the stock sha256 of its files (Linux clie
 by the binary's hash). The bytes of each map are copied as they are. Maps already in TREE stay (old
 builds keep their maps) unless a DIR has a newer copy. index.json is written last, so a client
 never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
-the same way (rsync when the host has it, else scp). Pure stdlib.
+the same way (rsync when the host has it, else scp), and only index.json and the maps it lists, checked
+again into a staging folder (stage()). Pure stdlib.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -100,22 +102,74 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     return done, refused
 
 
-def upload_commands(tree, to, have_rsync=None):
-    """The commands that copy tree to `to` (an rsync/scp target such as user@host:/srv/cinder/maps):
-    the maps first, index.json last, so the server never has an index naming a missing map."""
-    tree = os.path.abspath(tree)
+class UploadError(Exception):
+    """The tree can't be uploaded as it is (no valid index.json, or an index entry that doesn't check)."""
+
+
+_FILE = re.compile(r"[a-z0-9][a-z0-9._-]{0,299}\.json\Z")   # any map_name (4 _TOKENs of up to 64 each)
+
+
+def stage(tree, out, pubkey=None):
+    """Copy into the empty folder `out` exactly what an upload may send: tree/index.json and the maps
+    it lists, each checked again (a plain file name, in tree, the sha256 the index gives, signed with
+    the key and named as its map). Anything else in tree (a map publish() refused, a stray file) stays
+    behind. Raises UploadError, sending nothing, when the index or one of its entries doesn't check.
+    Returns the staged map names."""
+    if pubkey is None:
+        from map_pubkey import PUBLIC_KEY as pubkey
+    try:
+        with open(os.path.join(tree, INDEX), "rb") as f:
+            raw = f.read()
+        index = json.loads(raw)
+    except (OSError, ValueError) as e:
+        raise UploadError(f"{tree}: no readable {INDEX} ({e}); run publish first")
+    if not isinstance(index, dict) or index.get("format") != 1 or not isinstance(index.get("maps"), list):
+        raise UploadError(f"{tree}/{INDEX} is not a format 1 index")
+    names = []
+    for e in index["maps"]:
+        name = e.get("name") if isinstance(e, dict) else None
+        if not isinstance(name, str) or not _FILE.match(name) or name == INDEX or name in names:
+            raise UploadError(f"{INDEX}: bad map name {name!r}")
+        path = os.path.join(tree, name)
+        if not os.path.isfile(path) or os.path.islink(path):
+            raise UploadError(f"{INDEX} lists {name}, which isn't in {tree}")
+        if pm.sha256_file(path) != e.get("sha256"):
+            raise UploadError(f"{name} changed since {INDEX} was written; run publish again")
+        m, why = publishable(path, pubkey, "experimental")
+        if m is None:
+            raise UploadError(f"{name}: {why}")
+        names.append(name)
+    os.makedirs(out, exist_ok=True)
+    for name in names:
+        shutil.copyfile(os.path.join(tree, name), os.path.join(out, name))
+    with open(os.path.join(out, INDEX), "wb") as f:
+        f.write(raw)
+    return names
+
+
+def upload_commands(staged, to, have_rsync=None):
+    """The commands that copy a staged tree (stage()) to `to` (an rsync/scp target such as
+    user@host:/srv/cinder/maps): the maps first, index.json last, so the server never has an index
+    naming a missing map. Only files stage() put there are named."""
+    staged = os.path.abspath(staged)
     if have_rsync is None:
         have_rsync = shutil.which("rsync") is not None
     dest = to.rstrip("/") + "/"
+    maps = [os.path.join(staged, n) for n in sorted(os.listdir(staged)) if _FILE.match(n) and n != INDEX]
+    index = os.path.join(staged, INDEX)
     if have_rsync:
-        return [["rsync", "-rt", "--checksum", "--exclude", INDEX, "--include", "*.json", "--exclude", "*",
-                 tree + "/", dest],
-                ["rsync", "-t", "--checksum", os.path.join(tree, INDEX), dest]]
-    maps = [os.path.join(tree, n) for n in sorted(os.listdir(tree)) if n.endswith(".json") and n != INDEX]
-    return ([["scp", "-q"] + maps + [dest]] if maps else []) + [["scp", "-q", os.path.join(tree, INDEX), dest]]
+        return ([["rsync", "-t", "--checksum"] + maps + [dest]] if maps else []) + \
+               [["rsync", "-t", "--checksum", index, dest]]
+    return ([["scp", "-q"] + maps + [dest]] if maps else []) + [["scp", "-q", index, dest]]
 
 
-def upload(tree, to, run=subprocess.run, have_rsync=None):
-    """Run upload_commands; raises CalledProcessError when one fails (index.json then isn't sent)."""
-    for cmd in upload_commands(tree, to, have_rsync):
-        run(cmd, check=True)
+def upload(tree, to, run=subprocess.run, have_rsync=None, pubkey=None):
+    """Stage tree (stage()) in a temp folder and run upload_commands on it; raises UploadError before
+    sending anything when the tree doesn't check, CalledProcessError when a command fails (index.json
+    then isn't sent)."""
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="cinder-maps-upload-") as tmp:
+        staged = os.path.join(tmp, "maps")
+        stage(tree, staged, pubkey)
+        for cmd in upload_commands(staged, to, have_rsync):
+            run(cmd, check=True)
