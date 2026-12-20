@@ -54,6 +54,9 @@ flux("GUILD_CREATE", { id: "400", name: "d", emojis: [{ id: "701", name: "fox" }
 check("a joined server: only that one is sent", last(), { guilds: { 400: { emojis: ["701"], channels: ["410"] } } });
 flux("GUILD_DELETE", { id: "400" });
 check("a left server: taken out", last(), { guilds: { 400: null } });
+// 2.0.101989: the guild being viewed comes as INITIAL_GUILD (where it was a GUILD_CREATE).
+flux("INITIAL_GUILD", { id: "500", name: "e", emojis: [{ id: "801", name: "owl" }], channels: [{ id: "510", type: 0 }] });
+check("the server sent as INITIAL_GUILD: sent like a joined one", last(), { guilds: { 500: { emojis: ["801"], channels: ["510"] } } });
 const n = sent.length;
 flux("GUILD_DELETE", { id: "100", unavailable: true });
 check("a server going unavailable (outage) is kept", sent.length, n);

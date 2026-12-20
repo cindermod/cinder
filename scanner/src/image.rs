@@ -4,7 +4,8 @@
 //!
 //! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
 //! relocations write become private memory; everything else stays file-backed, shared with the page
-//! cache and dropped by the kernel under pressure. Indexes hold u32 RVAs (Phoenix is < 4 GiB).
+//! cache and dropped by the kernel under pressure. Indexes hold u32 RVAs (Phoenix is < 4 GiB):
+//! open() refuses an image that reaches past 4 GiB, so every RVA in it fits.
 use memmap2::{MmapMut, MmapOptions};
 use std::collections::HashMap;
 use std::fs::File;
@@ -166,7 +167,7 @@ macro_rules! bail { ($($t:tt)*) => { return Err(Error(format!($($t)*))) } }
 pub(crate) use bail;
 
 #[derive(Clone, Copy, Debug)]
-struct Load { vaddr: u64, off: u64, filesz: u64 }
+struct Load { vaddr: u64, off: u64, filesz: u64, mem: u64 }
 
 /// A section's (RVA, size).
 pub type Span = (u64, u64);
@@ -197,49 +198,95 @@ fn u32le(b: &[u8], at: usize) -> u32 { u32::from_le_bytes(b[at..at + 4].try_into
 fn u64le(b: &[u8], at: usize) -> u64 { u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) }
 fn i32le(b: &[u8], at: usize) -> i32 { i32::from_le_bytes(b[at..at + 4].try_into().unwrap()) }
 
+/// How far an image may reach: RVAs below it fit in a u32.
+const MAX_IMAGE: u64 = 1 << 32;
+
+/// `len` bytes at file offset `off`, or an error naming `what` when they run past the end of the
+/// file (or `off + len` overflows).
+fn file_range<'b>(raw: &'b [u8], off: u64, len: u64, what: &dyn Fn() -> String) -> Result<&'b [u8]> {
+    match off.checked_add(len) {
+        Some(end) if end <= raw.len() as u64 => Ok(&raw[off as usize..end as usize]),
+        _ => bail!("{} at offset {off:#x} (+{len:#x} bytes) runs past the end of the file ({:#x} bytes)", what(), raw.len()),
+    }
+}
+
+/// The ELF header, program headers and section headers, each checked against the file: the
+/// PT_LOAD segments (file data inside the file, no more file data than memory, no two at the same
+/// addresses), the image's end (the highest PT_LOAD end), and each section by name as (address,
+/// file offset, size).
+fn headers(raw: &[u8]) -> Result<(Vec<Load>, u64, HashMap<String, (u64, u64, u64)>)> {
+    if raw.len() < 64 || &raw[..4] != b"\x7fELF" || raw[4] != 2 || u16le(raw, 18) != 0x3E {
+        bail!("not an x86-64 ELF64");
+    }
+    let (phoff, shoff) = (u64le(raw, 0x20), u64le(raw, 0x28));
+    let (phentsize, phnum) = (u16le(raw, 0x36) as usize, u16le(raw, 0x38) as usize);
+    let (shentsize, shnum, shstrndx) = (u16le(raw, 0x3A) as usize, u16le(raw, 0x3C) as usize, u16le(raw, 0x3E) as usize);
+    if phnum > 0 && phentsize < 56 { bail!("program header size {phentsize}, expected at least 56"); }
+    if shnum > 0 && shentsize < 64 { bail!("section header size {shentsize}, expected at least 64"); }
+    let ph = file_range(raw, phoff, (phnum * phentsize) as u64, &|| format!("{phnum} program headers"))?;
+    let (mut loads, mut top) = (Vec::new(), 0u64);
+    for i in 0..phnum {
+        let p = &ph[i * phentsize..];
+        if u32le(p, 0) != 1 { continue; }
+        let (off, vaddr, filesz, memsz) = (u64le(p, 8), u64le(p, 16), u64le(p, 32), u64le(p, 40));
+        file_range(raw, off, filesz, &|| format!("PT_LOAD #{i}"))?;
+        if filesz > memsz { bail!("PT_LOAD #{i}: file size {filesz:#x} above its memory size {memsz:#x}"); }
+        let Some(end) = vaddr.checked_add(memsz) else {
+            bail!("PT_LOAD #{i} at {vaddr:#x} + {memsz:#x} bytes runs past the end of the address space");
+        };
+        loads.push(Load { vaddr, off, filesz, mem: memsz });
+        top = top.max(end);
+        // one segment per address: reads find the first that holds an address
+        for (j, l) in loads[..loads.len() - 1].iter().enumerate() {
+            let l_end = l.vaddr + l.mem;
+            if vaddr < l_end && l.vaddr < end {
+                bail!("PT_LOAD segments overlap: {:#x}..{l_end:#x} and {vaddr:#x}..{end:#x} (headers #{j} and #{i})", l.vaddr);
+            }
+        }
+    }
+    // Every address in the image then fits in the indexes' u32 (.text and .rodata lie in a
+    // PT_LOAD, so their sites and targets do too).
+    if top > MAX_IMAGE { bail!("the image ends at {top:#x}, past 4 GiB: cinder-scan keeps addresses in 32 bits"); }
+    let sh = file_range(raw, shoff, (shnum * shentsize) as u64, &|| format!("{shnum} section headers"))?;
+    if shstrndx >= shnum { bail!("section name table index {shstrndx}, but {shnum} sections"); }
+    // (name, addr, offset, size)
+    let hdr = |i: usize| -> (u32, u64, u64, u64) {
+        let h = &sh[i * shentsize..];
+        (u32le(h, 0), u64le(h, 16), u64le(h, 24), u64le(h, 32))
+    };
+    let names_off = hdr(shstrndx).2;
+    let mut by_name: HashMap<String, (u64, u64, u64)> = HashMap::new(); // name -> (addr, offset, size)
+    for i in 0..shnum {
+        let (name, addr, off, size) = hdr(i);
+        // read up to the NUL (phxpatch reads past the name table's own size too)
+        let tail = file_range(raw, names_off.saturating_add(name as u64), 0, &|| format!("section #{i}'s name"))
+            .map(|_| &raw[(names_off + name as u64) as usize..])?;
+        let e = memchr::memchr(0, tail).unwrap_or(0);
+        by_name.insert(String::from_utf8_lossy(&tail[..e]).into_owned(), (addr, off, size));
+    }
+    Ok((loads, top, by_name))
+}
+
 impl Elf {
-    /// The image at `path`; its indexes, and the scan of it, use `threads` threads.
+    /// The image at `path`; its indexes, and the scan of it, use `threads` threads. A file that is
+    /// not a well-formed x86-64 ELF64 is an error here, never a panic later: every header, table and
+    /// section the scan reads is checked against the file, and every PT_LOAD against the others.
     pub fn open(path: &str, threads: usize) -> Result<Elf> {
         let f = File::open(path).map_err(|e| Error(format!("{path}: {e}")))?;
         // SAFETY: a private (copy-on-write) mapping; Phoenix is not rewritten while it is scanned
         // (the launcher scans before it starts Discord, and updates replace the file).
         let mut map = unsafe { MmapOptions::new().map_copy(&f) }.map_err(|e| Error(format!("{path}: {e}")))?;
-        let raw: &[u8] = &map;
-        if raw.len() < 64 || &raw[..4] != b"\x7fELF" || raw[4] != 2 || u16le(raw, 18) != 0x3E {
-            bail!("{path}: not an x86-64 ELF64");
-        }
-        let (phoff, shoff) = (u64le(raw, 0x20) as usize, u64le(raw, 0x28) as usize);
-        let (phentsize, phnum) = (u16le(raw, 0x36) as usize, u16le(raw, 0x38) as usize);
-        let (shentsize, shnum, shstrndx) = (u16le(raw, 0x3A) as usize, u16le(raw, 0x3C) as usize, u16le(raw, 0x3E) as usize);
-        let (mut loads, mut top) = (Vec::new(), 0u64);
-        for i in 0..phnum {
-            let p = phoff + i * phentsize;
-            if u32le(raw, p) == 1 {
-                let (off, vaddr, filesz, memsz) = (u64le(raw, p + 8), u64le(raw, p + 16), u64le(raw, p + 32), u64le(raw, p + 40));
-                loads.push(Load { vaddr, off, filesz });
-                top = top.max(vaddr + memsz);
-            }
-        }
-        // Section headers: (name, type, flags, addr, offset, size, ...).
-        let sh = |i: usize| -> (u32, u64, u64, u64) {
-            let h = shoff + i * shentsize;
-            (u32le(raw, h), u64le(raw, h + 16), u64le(raw, h + 24), u64le(raw, h + 32))
-        };
-        let names_off = sh(shstrndx).2 as usize;
-        let mut by_name: HashMap<String, (u64, u64, u64)> = HashMap::new(); // name -> (addr, offset, size)
-        for i in 0..shnum {
-            let (name, addr, off, size) = sh(i);
-            let s = names_off + name as usize;
-            let e = s + memchr::memchr(0, &raw[s..]).unwrap_or(0);
-            by_name.insert(String::from_utf8_lossy(&raw[s..e]).into_owned(), (addr, off, size));
-        }
+        let (loads, top, by_name) = headers(&map).map_err(|e| Error(format!("{path}: {}", e.0)))?;
         let sections: HashMap<String, Span> = by_name.iter().filter(|(_, v)| v.0 != 0).map(|(k, v)| (k.clone(), (v.0, v.2))).collect();
+        for (n, &(a, size)) in &sections {
+            if a.checked_add(size).is_none() { bail!("{path}: section {n} at {a:#x} + {size:#x} bytes runs past the end of the address space"); }
+        }
         // R_X86_64_RELATIVE: write addend at r_offset (base 0). Same order as phxpatch (later wins).
         if let Some(&(_, off, size)) = by_name.get(".rela.dyn") {
-            let rel: Vec<(u64, u64)> = (0..size as usize / 24)
-                .map(|i| off as usize + i * 24)
-                .filter(|&r| u64le(&map, r + 8) & 0xFFFF_FFFF == 8)
-                .map(|r| (u64le(&map, r), u64le(&map, r + 16)))
+            let rela = file_range(&map, off, size / 24 * 24, &|| ".rela.dyn".into()).map_err(|e| Error(format!("{path}: {}", e.0)))?;
+            let rel: Vec<(u64, u64)> = rela.chunks_exact(24)
+                .filter(|r| u64le(r, 8) & 0xFFFF_FFFF == 8)
+                .map(|r| (u64le(r, 0), u64le(r, 16)))
                 .collect();
             for (va, val) in rel {
                 if let Some(o) = va_to_off(&loads, va, 8) {
@@ -250,6 +297,13 @@ impl Elf {
         let get = |n: &str| sections.get(n).copied().ok_or_else(|| Error(format!("no {n} section")));
         let text = get(".text")?;
         let rodata = get(".rodata")?;
+        // text_bytes() and rodata_bytes() rely on this.
+        for (n, (a, size)) in [(".text", text), (".rodata", rodata)] {
+            if va_to_off(&loads, a, size).is_none() {
+                bail!("{path}: {n} ({a:#x}, {size:#x} bytes) is not in one PT_LOAD segment's file data");
+            }
+        }
+        // no overflow: every section's end was checked above
         let ro_end = [".rodata", ".data.rel.ro", ".got"].iter().filter_map(|n| sections.get(*n)).map(|(a, n)| a + n).max().unwrap();
         let got = sections.get(".got").copied().unwrap_or((0, 0));
         Ok(Elf {
@@ -274,7 +328,7 @@ impl Elf {
 
     /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
     pub fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> {
-        let end = rva + len;
+        let end = rva.saturating_add(len);
         let mut v: Vec<(u64, &[u8])> = self.loads.iter().filter_map(|l| {
             let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
             (lo < hi).then(|| { let o = (lo - l.vaddr + l.off) as usize; (lo, &self.map[o..o + (hi - lo) as usize]) })
@@ -301,6 +355,7 @@ impl Elf {
         std::borrow::Cow::Owned(out)
     }
 
+    // open() checked that both lie in file data.
     pub fn text_bytes(&self) -> &[u8] { self.bytes(self.text.0, self.text.1).expect(".text in the file") }
     pub fn rodata_bytes(&self) -> &[u8] { self.bytes(self.rodata.0, self.rodata.1).expect(".rodata in the file") }
 
@@ -327,15 +382,25 @@ impl Elf {
             bail!(".eh_frame_hdr encoding {:02x?} not supported", &h[..4]);
         }
         let count = u32le(h, 8) as u64;
+        // hdr + 12 does not overflow: the 12 bytes at hdr are in the file
         let tab = self.bytes(hdr + 12, count * 8).ok_or_else(|| Error("eh_frame_hdr table".into()))?;
         let mut pairs = Vec::with_capacity(count as usize);
         let mut bad = 0;
         for i in 0..count as usize {
-            let start = (hdr as i64 + i32le(tab, i * 8) as i64) as u64;
-            let fde = (hdr as i64 + i32le(tab, i * 8 + 4) as i64) as u64;
-            let b = self.bytes(fde + 8, 8).ok_or_else(|| Error("FDE outside the file".into()))?;
-            if (fde as i64 + 8 + i32le(b, 0) as i64) as u64 != start { bad += 1; }
-            pairs.push((start as u32, (start + u32le(b, 4) as u64) as u32));
+            let at = |d: i32| hdr.checked_add_signed(d as i64);
+            let (Some(start), Some(fde)) = (at(i32le(tab, i * 8)), at(i32le(tab, i * 8 + 4))) else {
+                bail!("FDE #{i} of .eh_frame_hdr points below address 0");
+            };
+            // the FDE's pc_begin (pcrel sdata4) and pc_range, 8 bytes in
+            let pc = fde.checked_add(8).ok_or_else(|| Error(format!("FDE #{i} at {fde:#x} outside the file")))?;
+            let b = self.bytes(pc, 8).ok_or_else(|| Error(format!("FDE #{i} at {fde:#x} outside the file")))?;
+            if pc.checked_add_signed(i32le(b, 0) as i64) != Some(start) { bad += 1; }
+            let end = start + u32le(b, 4) as u64;   // no overflow: start is below 2^32 + 2^31
+            // the image is under 4 GiB, a function in it too; these are not in it
+            let (Ok(s32), Ok(e32)) = (u32::try_from(start), u32::try_from(end)) else {
+                bail!("FDE #{i}: function {start:#x}..{end:#x} reaches past 4 GiB");
+            };
+            pairs.push((s32, e32));
         }
         if bad > 0 { bail!("{bad} FDEs do not use the pcrel sdata4 encoding"); }
         pairs.sort_by_key(|p| p.0); // stable, like numpy's kind="stable"
@@ -360,12 +425,13 @@ impl Elf {
             let t0 = self.text.0 as i64;
             let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
                 let mut v = Vec::new();
+                if r.is_empty() { return v; }   // a .text of 7 bytes or fewer
                 // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
                 for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
                     let i = r.start + j;
                     let (rex, modrm) = (b[i], b[i + 2]);
                     if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
-                        let site = t0 + i as i64;
+                        let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
                         v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
                     }
                 }
@@ -391,6 +457,7 @@ impl Elf {
             let (g0, gn) = (self.got.0 as i64, self.got.1 as i64);
             let hits: Vec<(u32, u32, u8)> = sweep(&self.pool, b.len().saturating_sub(6), |r| {
                 let mut v = Vec::new();
+                if r.is_empty() { return v; }   // a .text of 6 bytes or fewer
                 // `ff 15` and `ff 25` found by memmem (vectorised), merged back into site order
                 let w = &b[r.start..r.end + 1];
                 let mut calls = memchr::memmem::find_iter(w, b"\xff\x15").peekable();
@@ -405,6 +472,7 @@ impl Elf {
                     let slot = site + 6 + i32le(b, i + 2) as i64;
                     if slot < g0 || slot + 8 > g0 + gn { continue; }
                     let tgt = self.u64_at(slot as u64).unwrap_or(0) as i64;
+                    // both in .text, so in the image: they fit in u32 (open)
                     if tgt >= t0 && tgt < t0 + tn { v.push((site as u32, tgt as u32, b[i + 1])); }
                 }
                 v
@@ -417,12 +485,16 @@ impl Elf {
     /// Target of the GOT call/jmp at `site`.
     pub fn got_target(&self, site: u64) -> Option<u64> {
         let g = self.got_calls();
-        g.sites.binary_search(&(site as u32)).ok().map(|i| g.targets[i] as u64)
+        let site = u32::try_from(site).ok()?;   // past 4 GiB: not in the image
+        g.sites.binary_search(&site).ok().map(|i| g.targets[i] as u64)
     }
 }
 
+/// The file offset of `len` bytes at `va`, if one segment's file data holds them all. (No overflow
+/// in `vaddr + filesz` or `off + filesz`: `headers` checked both.)
 fn va_to_off(loads: &[Load], va: u64, len: u64) -> Option<usize> {
-    loads.iter().find(|l| va >= l.vaddr && va + len <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
+    let end = va.checked_add(len)?;
+    loads.iter().find(|l| va >= l.vaddr && end <= l.vaddr + l.filesz).map(|l| (va - l.vaddr + l.off) as usize)
 }
 
 /// A stable sort of `v` by `key` on the pool's threads: pieces sorted at once, then merged pairwise
