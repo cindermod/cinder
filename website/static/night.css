@@ -461,6 +461,10 @@ nav .install-link:hover { background:#ffd094 }
   .beginnings { display:block }
   .milestones { margin-top:24px }
 }
+@media(max-width:375px) {
+  .team li div { margin-inline:-7px; gap:0 }
+  .team a:focus-visible { outline-offset:-3px }
+}
 @media(max-width:550px) {
   .team { gap:10px }
   .team img { width:80px; height:80px }
