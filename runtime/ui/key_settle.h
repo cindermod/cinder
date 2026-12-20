@@ -16,11 +16,26 @@ struct KeySettle {
     // when they may run; *post_in is how long to wait before posting the mouse move that runs them:
     // 0 now, kNone when a move already posted for then (or later) will find them.
     uint64_t queue(uint64_t now, unsigned settle, uint64_t* post_in) {
-        if (settle) until = std::max(until, now + std::min(settle, 2000u));
-        uint64_t at = std::max(now, until);
+        // (std::max): <windows.h> defines min and max macros.
+        if (settle) until = (std::max)(until, now + (std::min)(settle, 2000u));
+        uint64_t at = (std::max)(now, until);
         if (at == now) *post_in = 0;
         else if (posted >= at) *post_in = kNone;
         else { posted = at; *post_in = at - now; }
         return at;
     }
 };
+
+// Waits until `now()` reads `at` or later, so a mouse move posted after it finds the commands due:
+// key_move checks GetTickCount64, which steps every 15.6 ms or so, and Sleep(n) can return before
+// it has stepped past `at` (the move then came early, was skipped, and nothing posted another).
+// Gives up after `max_naps` naps (a clock that never gets there), returning whether it got there.
+template <class Now, class Nap>
+bool key_settle_wait(uint64_t at, Now now, Nap nap, unsigned max_naps = 200) {
+    for (unsigned i = 0; i < max_naps; i++) {
+        uint64_t t = now();
+        if (t >= at) return true;
+        nap(at - t);
+    }
+    return now() >= at;
+}

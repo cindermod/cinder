@@ -517,11 +517,11 @@ void click_actions_run_later(const std::string& res) {
         if (j.is_object() && j.contains("settle") && j["settle"].is_number_unsigned())
             settle = (unsigned)std::min<uint64_t>(2000, j["settle"].get<uint64_t>());
     }
-    uint64_t post_in = 0;
+    uint64_t post_in = 0, at = 0;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         g_key_cmds = res;
-        g_key_cmds_at = g_key_settle.queue(GetTickCount64(), settle, &post_in);
+        at = g_key_cmds_at = g_key_settle.queue(GetTickCount64(), settle, &post_in);
     }
 #ifdef _WIN32
     auto post = [] {
@@ -539,14 +539,20 @@ void click_actions_run_later(const std::string& res) {
     if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
     if (!post_in) return post();
     try {
-        std::thread([post, post_in] { Sleep((DWORD)post_in); post(); }).detach();
+        // Until key_move's clock reads `at`: Sleep alone can return a tick early, and the move would
+        // be skipped with nothing to post another (the 1-in-4 stuck settle).
+        std::thread([post, at] {
+            if (!key_settle_wait(at, [] { return (uint64_t)GetTickCount64(); }, [](uint64_t n) { Sleep((DWORD)n); }))
+                vp_log("clicks: the tick clock didn't reach the settle deadline, posting the move anyway");
+            post();
+        }).detach();
     } catch (const std::exception& e) {
         // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
         static std::atomic<bool> told{false};
         if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
     }
 #else
-    (void)post_in;
+    (void)post_in; (void)at;
     vp_log("clicks: keybind commands are not run on this platform yet");
 #endif
 }
