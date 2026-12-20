@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 40 · 🚧 0 · ⌛ 13 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
+✅ 77 · 🧩 9 · ⚠️ 40 · 🚧 0 · ⌛ 12 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -136,7 +136,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoMaskedUrlPaste | ⚠️ |  | Pasting a link while having text selected will not paste as masked URL | Pasting a link over selected text pastes the link: the rich text editors' paste-a-link hook answers "not a link", so no `[text](link)` is made. Windows only. Not checked live yet |
 | NoMiddleClickPaste | 🚫 |  | Disable Linux middle-click paste - Linux only | Linux DOM only |
 | NoMosaic | ❌ |  | Removes Discord image mosaic | Triage 2026-12-19: on 2.0.101989 no column count to force; the grid is a layout function's rows of tiles (Rust Vecs Phoenix frees), with fixups after it keyed to the item count. 2.0.101321 and 2.0.101652 lay out media with other code (mana_gpui layout_image) |
-| NoOnboardingDelay | ⌛ | ⭐ | Skips the slow and annoying onboarding delay | Needs a server with onboarding to test; delay not located |
+| NoOnboardingDelay | 🏠 | ⭐ | Skips the slow and annoying onboarding delay | Phoenix's onboarding cover has no fixed delay: it only waits for the onboarding data (static, 2.0.101989); not checked live |
 | NoPendingCount | ⌛ |  | Removes the ping count of incoming friend requests, message requests, and nitro offers. | Needs a hook on Phoenix's badge counts |
 | NoProfileThemes | ✅ |  | Completely removes Nitro profile themes from everyone but yourself | Strips others' Nitro themes from profiles; not checked live yet |
 | NoReplyMention | ✅ |  | Disables reply pings by default | Decided as the reply is sent; Shift is never seen |

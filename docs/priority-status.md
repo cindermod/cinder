@@ -6,7 +6,7 @@ does it itself now), **n/a** (React/Electron/CSS only), **todo X** (tier X of
 `vencord-triage.md`, with what it needs), **unknown** (source not found).
 Rows that still say "not checked live" have their steps in `live-checks.md`.
 
-Counts (the 105 in `priority-plugins.txt`): core 9, done 57, partial 18, n/a 14, stock 4, todo 3.
+Counts (the 105 in `priority-plugins.txt`): core 9, done 57, partial 18, n/a 14, stock 5, todo 2.
 Also in the table, ported from `vencord-triage.md` (19): done 7, partial 10, todo 2
 (AutoDNDWhilePlaying, BlurNSFW, CopyUserURLs, CustomCommands, CustomIdle, CustomRPC, Dearrow,
 EditUsers, FakeProfileThemes, GifProviderSwitcher, HideMedia, MessageLinkEmbeds, NoProfileThemes,
@@ -77,7 +77,7 @@ OverrideForumDefaults, QuickMention, QuickReply, ReviewDB, UserMessagesPronouns,
 | NewGuildSettings | done | `runtime/plugins/newGuildSettings` |
 | NoDevtoolsWarning | n/a | JS devtools only |
 | NoF1 | done | `runtime/plugins/noF1` |
-| NoOnboardingDelay | todo D | untestable here (forge has no onboarding) and the delay is not located: Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover; Phoenix's cover is ONBOARDING_COVER_WELCOME_SUBTITLE in fn 0x2192597 (built from 0x217967a). No 3000 ms / 3e9 ns / 3.0 / secs=3 (mov or push/pop) found in it, 0x217967a, their callers, or 465 functions called or lea-referenced three deep, so either the cover has no delay or it lives elsewhere |
+| NoOnboardingDelay | stock | Vencord drops the web client's 3 s delay ("3e3") on the onboarding cover. Phoenix has none: on 2.0.101989 the cover is built in fn 0x7c6a623 (the only user of ONBOARDING_COVER_WELCOME_SUBTITLE), which shows a spinner in place of the subtitle only while its onboarding data pointer is null (`test rsi, rsi` at 0x7c6aef8), so it waits for the data, not a timer. No delay in the onboarding code either: in the 50 functions with a panic location in the four onboarding flow sources (onboarding-view and ops-onboarding onboarding_flow.rs, nav/member/onboarding.rs, client ops/onboarding.rs) and their 404 direct callees, the only Durations are 3/2/1 s in Phoenix's generic button renderer (0xaed2b60, glow and hover animations), and no ms, ns or float-seconds constant is a delay. On 2.0.101652 nothing was found either (cover fn 0x2192597, 465 functions three deep). Not checked live (needs a server with onboarding; see docs/live-checks.md) |
 | NoProfileThemes | done | `runtime/plugins/noProfileThemes`: Vencord turns off the profile's `canEditThemes` for everyone but you, which in Discord's client is the profile's premium_type being Nitro (TIER_2); Cinder reports other users' TIER_2 as TIER_1 in `GET /users/:id/profile` and also clears their user and server profile `theme_colors` (clearing only the colours would let Discord theme a Nitro profile from its avatar). Differences: the themed profile's padded frame goes too (same premium check), theme colours are gone where Vencord keeps them (video tile backgrounds), and already-fetched profiles change on the next fetch. Not checked live yet |
 | NoTrack | done | `runtime/plugins/noTrack` |
 | NoUnblockToJump | todo C | untestable here (needs a blocked user's message): the "unblock to jump" dialog is built by `0xaac2d00`, opened from `0x835ce82` (6 callers); the jump-vs-dialog decision is upstream of that |
