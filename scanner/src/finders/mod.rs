@@ -136,6 +136,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
 pub struct Found {
     pub symbols: Vec<(String, u64, String)>, // name, rva, head
     pub fields: Fields,
+    /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
     /// Per finder (symbol name, or "fields #k"): (start, seconds) from the start of the scan.
     pub times: Vec<(String, f64, f64)>,
@@ -224,11 +225,27 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
 /// third of the 1-thread time) and cost memory.
 pub const MAX_DEFAULT_THREADS: usize = 16;
 
-/// How many threads a scan uses by default: $CINDER_SCAN_THREADS, else the CPUs this process may
-/// run on, at most MAX_DEFAULT_THREADS. A count given (--threads, the variable) is used as is.
-pub fn default_threads() -> usize {
-    std::env::var("CINDER_SCAN_THREADS").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_DEFAULT_THREADS))
+/// The most threads a scan may be given (--threads, $CINDER_SCAN_THREADS). More only add idle
+/// workers and memory: a full scan has 24 finder chains, and a sweep splits into 64 pieces at most.
+pub const MAX_THREADS: usize = 256;
+
+/// How many threads a scan uses: `flag` (--threads) if given, else `env` ($CINDER_SCAN_THREADS;
+/// empty counts as unset), else `cpus` (the CPUs this process may run on), at most
+/// MAX_DEFAULT_THREADS. A count given must be a whole number from 1 to MAX_THREADS; any other is
+/// an error, not a count quietly changed.
+pub fn threads(flag: Option<&str>, env: Option<&str>, cpus: usize) -> Result<usize, String> {
+    let given = |v: &str, what: &str| match v.trim().parse::<usize>() {
+        Ok(n) if (1..=MAX_THREADS).contains(&n) => Ok(n),
+        _ => Err(format!("{what} must be a whole number from 1 to {MAX_THREADS}, not {v:?}")),
+    };
+    if let Some(v) = flag { return given(v, "--threads"); }
+    if let Some(v) = env.filter(|v| !v.is_empty()) { return given(v, "$CINDER_SCAN_THREADS"); }
+    Ok(cpus.clamp(1, MAX_DEFAULT_THREADS))
+}
+
+/// `threads` for this process: --threads' value if given, $CINDER_SCAN_THREADS, the usable CPUs.
+pub fn scan_threads(flag: Option<&str>) -> Result<usize, String> {
+    threads(flag, std::env::var("CINDER_SCAN_THREADS").ok().as_deref(), std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
@@ -246,7 +263,12 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
         // --profile: the shared indexes built first, each timed, so the finder times are the
         // finders' own. Not otherwise: built by the first finder needing each, beside the other
         // chains, the scan is ~15% faster (1.08 vs 1.27 s at 4 threads).
-        let mut time = |n: &str, f: &dyn Fn()| { let t = std::time::Instant::now(); f(); times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64())); };
+        // Guarded like the finders: a failure here is reported by the first finder that needs the index.
+        let mut time = |n: &str, f: &dyn Fn()| {
+            let t = std::time::Instant::now();
+            let _ = guarded(n, || { f(); Ok(()) });
+            times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64()));
+        };
         time("funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
         time("rip-relative lea/mov", &|| { img.rip_index(); });
         time("GOT calls", &|| { img.got_calls(); });
@@ -337,6 +359,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
             Err(m) => found.errors.push(("fields".into(), m.msg().to_string())),
         }
     }
+    found.errors.extend(s.notes());
     found
 }
 
@@ -377,6 +400,28 @@ mod tests {
         }
         let jobs: usize = c.iter().map(Vec::len).sum();
         assert_eq!(jobs, SYMBOLS.len() + FIELDS.len());
+    }
+
+    #[test]
+    fn thread_counts_are_checked_and_capped() {
+        let err = |what: &str, v: &str| Err(format!("{what} must be a whole number from 1 to 256, not {v:?}"));
+        // the default: the CPUs, at most 16
+        assert_eq!(threads(None, None, 4), Ok(4));
+        assert_eq!(threads(None, None, 64), Ok(16));
+        assert_eq!(threads(None, None, 0), Ok(1));
+        // --threads
+        assert_eq!(threads(Some("1"), None, 4), Ok(1));
+        assert_eq!(threads(Some("256"), None, 4), Ok(256));
+        assert_eq!(threads(Some("500"), None, 4), err("--threads", "500"));
+        assert_eq!(threads(Some("0"), None, 4), err("--threads", "0"));
+        assert_eq!(threads(Some("-2"), None, 4), err("--threads", "-2"));
+        assert_eq!(threads(Some("four"), None, 4), err("--threads", "four"));
+        // $CINDER_SCAN_THREADS, under --threads
+        assert_eq!(threads(None, Some("64"), 4), Ok(64));
+        assert_eq!(threads(None, Some(""), 4), Ok(4));
+        assert_eq!(threads(None, Some("500"), 4), err("$CINDER_SCAN_THREADS", "500"));
+        assert_eq!(threads(None, Some("0"), 4), err("$CINDER_SCAN_THREADS", "0"));
+        assert_eq!(threads(Some("2"), Some("500"), 4), Ok(2), "--threads wins; the variable is not read");
     }
 
     #[test]

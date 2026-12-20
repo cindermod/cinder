@@ -39,9 +39,10 @@ def _phxpatch():
 
 
 def mac_core_names():
-    """The names mac_symbols.build_map writes itself (not through native_anchors or mac_ui_symbols)."""
+    """The names mac_symbols.build_map_image (build_map's body) writes itself (not through
+    native_anchors or mac_ui_symbols)."""
     tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map_image")
     # keys of a finder's result (rest_future(img)["poll"]) are not names
     keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
     out = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)

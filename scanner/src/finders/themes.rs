@@ -56,19 +56,54 @@ fn theme_tokens_json(s: &Scan) -> R<u64> {
     Ok(h - 256 + start as u64)
 }
 
+/// The call two before the redraw in a setter's direct calls (`order[order.index(redraw) - 2]`),
+/// which must be one every setter makes.
+fn rebuild_before(order: &[u64], redraw: u64, common: &BTreeSet<u64>) -> R<u64> {
+    // `order.index(redraw)` raises ValueError (not a PatchError) when absent; it cannot be, since
+    // redraw is in common.
+    let Some(i) = order.iter().position(|&t| t == redraw) else { miss!("theme redraw not called by a setter") };
+    // `order[i - 2]`: Python wraps a negative index around.
+    // (IndexError, not a PatchError, past the front; it stops the scan there too.)
+    if i < 2 && order.len() < 2 { miss!("theme_rebuild_derived: index out of range"); }
+    let rebuild = order[(i as i64 - 2).rem_euclid(order.len() as i64) as usize];
+    if !common.contains(&rebuild) { miss!("theme_rebuild_derived: not a call of every setter"); }
+    Ok(rebuild)
+}
+
+/// theme_rebuild_derived from the setters' calls. Python reads it off setters[0], the first of a
+/// set (hash order, which this port cannot repeat). Every setter makes the same calls around the
+/// redraw, so every setter must give the same rebuild; one that gives another is an ambiguity,
+/// reported rather than settled by which setter comes first.
+fn agreed_rebuild(setters: &[u64], orders: &[Vec<u64>], redraw: u64, common: &BTreeSet<u64>) -> R<u64> {
+    let mut first: Option<(u64, u64)> = None;   // (setter, its rebuild)
+    for (&f, order) in setters.iter().zip(orders) {
+        let r = rebuild_before(order, redraw, common)?;
+        match first {
+            None => first = Some((f, r)),
+            Some((f0, r0)) if r0 != r => {
+                miss!("theme_rebuild_derived: setter {f0:#x} calls {r0:#x} two calls before the redraw, setter {f:#x} calls {r:#x}");
+            }
+            Some(_) => {}
+        }
+    }
+    match first { Some((_, r)) => Ok(r), None => miss!("theme_rebuild_derived: no setters") }
+}
+
 fn search(s: &Scan) -> R<Themes> {
     let locs = lx_location_funcs(s, "mana-gpui/src/theme.rs");
-    // Python iterates a set here and takes setters[0] below; every setter has the same call
-    // sequence around the redraw, so the lowest one (BTreeSet order) gives the same rebuild.
     let mut setters = Vec::new();
     for &f in &locs {
         if s.func_of(f)?.1 - f > 0x800 { setters.push(f); }
     }
     if setters.len() < 4 { miss!("theme setters: {} found", setters.len()); }
+    // each setter's direct calls, in order
+    let mut orders = Vec::new();
     let mut common: Option<BTreeSet<u64>> = None;
     for &f in &setters {
-        let c: BTreeSet<u64> = s.lx_direct(&s.lx_body(f, None)?).into_iter().collect();
+        let order = s.lx_direct(&s.lx_body(f, None)?);
+        let c: BTreeSet<u64> = order.iter().copied().collect();
         common = Some(match common { None => c, Some(p) => &p & &c });
+        orders.push(order);
     }
     let common: BTreeSet<u64> = common.unwrap().into_iter().filter(|&t| s.lx_fn(t).is_some()).collect();
     let redraw_refs: BTreeSet<u64> = s.funcs_referencing("mana-gpui: app-wide redraw")?.into_iter().map(|f| f.0).collect();
@@ -79,15 +114,7 @@ fn search(s: &Scan) -> R<Themes> {
         if s.lx_direct(&s.lx_body(t, None)?).iter().any(|c| pal.contains(c)) { resolve.push(t); }
     }
     let resolve = one(resolve, "theme_resolve")?;
-    let order = s.lx_direct(&s.lx_body(setters[0], None)?);
-    // `order.index(redraw)` raises ValueError (not a PatchError) when absent; it cannot be, since
-    // redraw is in common.
-    let Some(i) = order.iter().position(|&t| t == redraw) else { miss!("theme redraw not called by the first setter") };
-    // `order[i - 2]`: Python wraps a negative index around.
-    // (IndexError, not a PatchError, past the front; it stops the scan there too.)
-    if i < 2 && order.len() < 2 { miss!("theme_rebuild_derived: index out of range"); }
-    let rebuild = order[(i as i64 - 2).rem_euclid(order.len() as i64) as usize];
-    if !common.contains(&rebuild) { miss!("theme_rebuild_derived: not a call of every setter"); }
+    let rebuild = agreed_rebuild(&setters, &orders, redraw, &common)?;
     let callees: BTreeSet<u64> = s.lx_direct(&s.lx_body(redraw, None)?).into_iter().collect();
     let refresh = one(callees.into_iter().filter(|&t| s.lx_ncallers(t) == 1), "app_refresh_windows")?;
     let mut glob = Vec::new();
@@ -123,4 +150,20 @@ fn search(s: &Scan) -> R<Themes> {
         theme_builtin,
         theme_tokens_json: theme_tokens_json(s)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setter_must_give_the_same_rebuild() {
+        let (redraw, common): (u64, BTreeSet<u64>) = (0x50, [0x10, 0x20, 0x30, 0x50].into());
+        let same = vec![vec![0x10, 0x20, 0x30, 0x50], vec![0x99, 0x20, 0x30, 0x50, 0x10]];
+        assert_eq!(agreed_rebuild(&[0x1000, 0x2000], &same, redraw, &common), Ok(0x20));
+        // the second setter has another call two before the redraw: no pick by setter order
+        let differ = vec![vec![0x10, 0x20, 0x30, 0x50], vec![0x20, 0x10, 0x30, 0x50]];
+        assert_eq!(agreed_rebuild(&[0x1000, 0x2000], &differ, redraw, &common), Err(Miss::Error(
+            "theme_rebuild_derived: setter 0x1000 calls 0x20 two calls before the redraw, setter 0x2000 calls 0x10".into())));
+    }
 }
