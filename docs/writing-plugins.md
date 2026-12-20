@@ -208,7 +208,10 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Bl
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
 `ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,
 `arrayBuffer()`, `bytes()`, `blob()`; `redirect: "manual"` gives a 3xx with its
-`Location` header instead of following it, on Windows and Linux; on macOS it rejects),
+`Location` header instead of following it, on Windows and Linux; on macOS it rejects. A followed
+redirect on Windows keeps the headers you set, `Authorization` included, even to another host
+(curl on Linux drops it there), so send a credential with `redirect: "manual"` and fall back to a
+plain request only when that rejects, as ReviewDB's `rdbFetch` does),
 `TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
 browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,
 `tidal://`, `itunes://`), all of ES2023.
