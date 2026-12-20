@@ -21,9 +21,9 @@ sign: Inimi's step. Asks for the password of the Bitwarden item "Cinder patch ma
 (Ed25519 seed source)" without echo; the seed (its SHA-256) stays in memory. Nothing is written
 unless the key is the one in patcher/map_pubkey.py.
 
-Pure Python on any OS. The scan needs patcher/requirements-scan.txt, fetch needs brotli. Only
-Windows x64 builds can be scanned so far: tools/mapplatforms.py has one adapter per platform, and
-the others say why they can't be scanned yet.
+Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
+or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned:
+tools/mapplatforms.py has one adapter per platform, and the others say why they can't be scanned yet.
 """
 import argparse
 import getpass
@@ -62,7 +62,7 @@ def static_gate(m, stock, plat=None):
     hash, edit's old bytes and symbol head must match. plat: the mapplatforms adapter (default:
     the map's platform)."""
     plat = plat or mapplatforms.PLATFORMS[m["discord"]["platform"]]
-    problems, states = pm.verify(m, stock, plat.exe(stock), plat.read_sections)
+    problems, states = plat.verify(m, stock)
     problems += [f"{rel}: is the patched build, not stock" for rel, st in states.items() if st != "stock"]
     if problems:
         return False, "; ".join(problems)
@@ -156,7 +156,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
                 h["patched_sha256"] = h["stock_sha256"]
         ok, why = static_gate(m, stock, plat)
         m["status"] = "verified-static" if ok else "experimental"
-        m["checks"] = {"static": why}
+        m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
         pm.check_plain(m)
         path = write_map(m, out, info, folder)
     finally:
