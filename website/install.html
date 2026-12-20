@@ -1,0 +1,86 @@
+<article class="inner rail handbook">
+  <h1>Install Cinder</h1>
+  <p class="lead">Choose a desktop installer for Discord Phoenix. You can compare the options now. Downloads open with the first public release.</p>
+  <div class="notice"><strong>In testing</strong> No public release yet. Never run an installer from an unverified source.</div>
+
+  <div class="reader">
+    <aside aria-label="Install topics">
+      <a href="#windows">Windows</a>
+      <a href="#mac">macOS</a>
+      <a href="#linux">Linux</a>
+      <a href="#updates">Cinder updates</a>
+      <a href="#discord">Discord updates</a>
+      <a href="#remove">Uninstall</a>
+    </aside>
+    <div>
+      <section id="windows">
+        <h2>Windows <small>x64</small></h2>
+        <p>Use the installer window if Discord Phoenix is already on your PC. Choose PowerShell if you also need a copy of Phoenix or want more control over the install.</p>
+        <h3>Windows installer</h3>
+        <div class="package"><code>CinderInstaller.exe</code><span>After release</span></div>
+        <p>The installer is per-user and needs no administrator rights. It lists installed Discord channels. Select Stable, PTB or Canary, then choose Install. It sets up Cinder for your Windows user, adds a Start menu shortcut and prepares a separate Discord copy. The desktop shortcut is optional.</p>
+        <p>If Cinder is already running, the installer asks before closing it. Use Repair to rebuild the installation.</p>
+        <h3>PowerShell installer</h3>
+        <div class="package"><code>install.ps1</code><span>After release</span></div>
+        <p>PowerShell 5.1 and 7 are supported. The script checks your system and existing installs. It can offer a tested Phoenix build or Discord’s latest build for a channel. Like the installer window, it sets up a watcher that starts at sign-in.</p>
+        <p>Stable is the default channel. Use the channel options below for test clients. Each channel gets separate program files and shortcuts, but they share settings and plugins.</p>
+        <ul class="flags">
+          <li><code>-Channel ptb</code> Public Test Build</li>
+          <li><code>-Channel canary</code> Canary</li>
+          <li><code>-Mode Alongside</code> Keep a separate Cinder shortcut</li>
+          <li><code>-Mode Replace</code> Open Cinder from Discord’s shortcut</li>
+        </ul>
+      </section>
+      <section id="mac">
+        <h2>macOS <small>Apple silicon</small></h2>
+        <p>Open Discord once so it can set up Phoenix for your account, then quit it. Intel Macs aren’t supported. Plugin support is partial, and themes aren’t available on Mac yet.</p>
+        <h3>Disk image</h3>
+        <div class="package"><code>CinderInstaller.dmg</code><span>After release</span></div>
+        <p>Open the disk image and launch Cinder Installer. The app installs into <code>~/Applications</code> without an administrator password. The installer is not notarized. Check the source before opening it.</p>
+        <p>“Open Cinder when Discord opens” is selected by default. It redirects launches, including Dock and Discord links. Clear it to keep a separate launcher. Hold Option when starting Cinder to open regular Discord. The separate copy uses its own login data, so you may have to sign in again.</p>
+        <h3>Shell installer</h3>
+        <div class="package"><code>install.sh · macOS</code><span>After release</span></div>
+        <p>The script uses a ZIP of the Apple silicon installer app and runs its command-line interface. It can offer Phoenix if the native client is missing.</p>
+      </section>
+      <section id="linux">
+        <h2>Linux <small>x86-64</small></h2>
+        <p>Cinder loads its runtime when Phoenix starts. It leaves the Discord executable unchanged. The native app may still show “No Access” if Discord hasn’t enabled it for your account.</p>
+        <h3>Terminal installer</h3>
+        <div class="package"><code>install.sh · Linux</code><span>After release</span></div>
+        <p>The script checks for Python 3.9 or later and required utilities, locates Phoenix or offers a download, then installs Cinder for your user. Choose <code>--mode alongside</code> for a second launcher or <code>--mode replace</code> to use Discord’s usual entry.</p>
+        <h3>Debian and Ubuntu</h3>
+        <div class="package"><code>cinder-setup_&lt;version&gt;_all.deb</code><span>After release</span></div>
+        <p>The package adds a setup script, dependencies and a Cinder menu item. Your package manager may ask for an administrator password. Open Cinder from the app menu to run the actual install for your user in a window.</p>
+      </section>
+      <section id="updates">
+        <h2>Updating Cinder</h2>
+        <p><strong>Windows.</strong> The packaged launcher’s watcher checks about every six hours when running. The default is to notify you. Use Plugins → Updater to check now or choose automatic updates. To turn checks off, set <code>"updates": "off"</code> in <code>launcher.json</code>.</p>
+        <p>It stages a newer compatible release, checks the files and normally waits for Cinder sessions to close before switching. If preparing the new build fails, the updater tries to restore the previous app. PowerShell also supports <code>-Update</code> and <code>-Repair</code>.</p>
+        <p><strong>Mac.</strong> Run the new installer and choose Repair / Update to reinstall the app and rebuild its copy of Discord.</p>
+        <p><strong>Linux.</strong> The launcher’s <code>--update</code> option reruns the saved installer for a release install. On both Linux and macOS, the shell installer offers <code>--update</code> for a newer release and <code>--repair</code> to reinstall the current one. These platforms don’t have the Windows self-updater.</p>
+      </section>
+      <section id="discord">
+        <h2>When Discord updates</h2>
+        <p>A new Phoenix build may change where Cinder’s plugins connect. Cinder looks for compatible data and, where supported, can use a <a href="security.html#maps">signed patch map</a> to save time. Otherwise it can scan the build locally. The first launch may take several minutes.</p>
+        <p>On installs with the update check configured, the launcher checks the new build against the release’s compatibility information. If the combination isn’t supported, you have three choices.</p>
+        <ul>
+          <li><strong>Pause Cinder.</strong> The default. Discord opens normally until a later check finds support.</li>
+          <li><strong>Skip this update.</strong> Keep a copy managed by the installer on its current build. This can’t reliably stop Discord from updating its own installation.</li>
+          <li><strong>Uninstall Cinder.</strong> Return to regular Discord.</li>
+        </ul>
+        <p>If preparing the build fails, Windows and macOS can offer to start regular Discord. Linux can start it without Cinder and notify you.</p>
+      </section>
+      <section id="remove">
+        <h2>Uninstall</h2>
+        <p>Export a backup in Cinder settings first. By default, removal keeps settings. Purging deletes them. Windows channels share this data.</p>
+        <ul>
+          <li><strong>Windows.</strong> Use Installed apps or the installer’s Uninstall button for the chosen channel. PowerShell uses <code>-Uninstall</code>. Only select “Also delete my settings” or <code>-Purge</code> if you want to erase the data.</li>
+          <li><strong>macOS.</strong> Choose Uninstall in Cinder Installer. It restores the launch entries it changed and removes Cinder and its patched copies. Deleting settings is optional.</li>
+          <li><strong>Linux.</strong> Use the launcher’s <code>--uninstall</code> option. Removing the Debian package alone leaves the per-user install in place.</li>
+        </ul>
+        <p>The shell installer also accepts <code>--uninstall</code> and optional <code>--purge</code>. To retain a Phoenix copy downloaded by the script, choose <code>--keep-phoenix</code> or PowerShell’s <code>-KeepPhoenix</code>.</p>
+        <a class="textlink" href="security.html">What changes on your computer?</a>
+      </section>
+    </div>
+  </div>
+</article>

@@ -1,5 +1,7 @@
 """Generate a local, dependency-free preview of Cinder from a checkout."""
 from html import escape
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from pathlib import Path
 import re
 import shutil
@@ -100,6 +102,45 @@ def team():
                    f'<b>{escape(name)}</b><span>{escape(role)}</span></li>' for name, role in people)
 
 
+class PreviewCheck(HTMLParser):
+    """Check links in the generated site before publishing a pre-release build."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if 'id' in values:
+            self.ids.add(values['id'])
+        if 'download' in values:
+            raise ValueError('Download control in pre-release preview')
+        for attr in ('src', 'href'):
+            if attr in values:
+                self.links.append(values[attr])
+
+
+def check_preview():
+    pages = {}
+    for page in OUTPUT.glob('*.html'):
+        parser = PreviewCheck()
+        parser.feed(page.read_text(encoding='utf-8'))
+        pages[page.name] = parser
+    for name, page in pages.items():
+        for link in page.links:
+            target = urlsplit(link)
+            if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
+                continue
+            path = target.path or name
+            if target.scheme or target.netloc or path.startswith('/') or '..' in path.split('/'):
+                raise ValueError(f'{name}: nonlocal link {link}')
+            if path not in pages and (not path.startswith('static/') or not (OUTPUT / path).is_file()):
+                raise ValueError(f'{name}: unavailable destination {link}')
+            if target.fragment and (path not in pages or target.fragment not in pages[path].ids):
+                raise ValueError(f'{name}: missing section {link}')
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -109,7 +150,8 @@ def build():
               'platforms': systems(), 'team': team()}
     template = (HERE / 'frame.html').read_text(encoding='utf-8')
     pages = {'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
-             'project': 'About Cinder'}
+             'project': 'About Cinder', 'install': 'Install Cinder',
+             'security': 'Security and privacy'}
     for key, title in pages.items():
         page = (HERE / f'{key}.html').read_text(encoding='utf-8')
         doc = template.replace('@@body@@', page).replace('@@title@@', title)
@@ -119,6 +161,7 @@ def build():
         if chr(8212) in doc or re.search(r'(?:src|href)="(?:https?:)?//', doc):
             raise ValueError(f'Check punctuation or external URLs in {key}')
         (OUTPUT / f'{key}.html').write_text(doc, encoding='utf-8')
+    check_preview()
     print(f'{len(pages)} pages, {len(plugins)} plugins, progress dated {UPDATED}')
 
 

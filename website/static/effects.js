@@ -72,3 +72,33 @@ if (scene) {
   example('draft', text => text.length.toLocaleString('en-US') + ' / 2,000');
   animateScene(scene);
 }
+
+function trackChapter(reader) {
+  const links = [...reader.querySelectorAll('aside a')];
+  const parts = links.map(link => document.getElementById(link.hash.slice(1)));
+  let current = -1;
+  let queued = false;
+  function highlight() {
+    queued = false;
+    let active = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].getBoundingClientRect().top <= window.innerHeight * .28) active = i;
+    }
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+      active = parts.length - 1;
+    }
+    if (active === current) return;
+    if (current >= 0) links[current].removeAttribute('aria-current');
+    links[active].setAttribute('aria-current', 'location');
+    current = active;
+  }
+  function queue() {
+    if (!queued) requestAnimationFrame(highlight);
+    queued = true;
+  }
+  window.addEventListener('scroll', queue, {passive:true});
+  window.addEventListener('resize', queue);
+  highlight();
+}
+const reader = document.querySelector('.reader');
+if (reader) trackChapter(reader);
