@@ -33,6 +33,10 @@ run macos-check-update    macos arm64   home-macos-installed  0 --check-update -
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
+# a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
+CINDER_MAP_URL="$out/fixtures/patch-map.json"; export CINDER_MAP_URL
+run linux-map             linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
+unset CINDER_MAP_URL
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -228,6 +232,92 @@ chmod +x "$out/tarbin/tar"
 PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
 has linux-tar-fails "Set up Discord's new app failed"
 lacks linux-tar-fails "no Phoenix binary in the package"
+
+# cinder-scan cannot run where install.sh unpacks the bundle: a /tmp mounted noexec runs nothing in
+# it, whatever the file's mode, and Git Bash gives it no x bit. The bundle is checked by its files and
+# ELF header, not by `[ -x ]`; linux.py makes the copy in <data>/app executable and runs that one.
+# Here a stand-in tar takes the x bit off what it unpacks into the bundle.
+mkdir -p "$out/nxtarbin"
+{ printf '#!/bin/sh\n'; printf 'real=%s\n' "'$(command -v tar)'"; cat <<'TEOF'
+"$real" "$@" || exit
+case " $* " in
+   *" -xzf "*) while [ $# -gt 1 ]; do [ "$1" = -C ] && find "$2" -type f -exec chmod a-x {} +; shift; done ;;
+esac
+exit 0
+TEOF
+} >"$out/nxtarbin/tar"
+chmod +x "$out/nxtarbin/tar"
+PATH=$(cd "$out/nxtarbin" && pwd):$PATH run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
+lacks linux-scan-no-x-bit "bundle is incomplete"
+
+# The same for real (Linux, with a C compiler): install.sh's linux_unpack and linux_install (sourced)
+# with the real patcher, a stand-in cinder-scan (an ELF, as the real one; it finds nothing) and a
+# throwaway home, in a temp folder that is noexec (a tmpfs in a user namespace, where the system
+# allows one) or whose tar takes the x bit off. Then the install's own scan runs the copy in <data>/app.
+if [ "$(uname -s)" = Linux ] && command -v cc >/dev/null 2>&1; then
+   nx="$out/noexec"; rm -rf "$nx"; mkdir -p "$nx/b/patcher" "$nx/tmp"
+   cat >"$nx/scan.c" <<'CEOF'
+#include <stdio.h>
+#include <string.h>
+int main(int c, char **v) {
+   const char *out = 0, *errs = 0, *sha = "";
+   for (int i = 1; i + 1 < c; i++) {
+      if (!strcmp(v[i], "--out")) out = v[i + 1];
+      else if (!strcmp(v[i], "--errors")) errs = v[i + 1];
+      else if (!strcmp(v[i], "--sha256")) sha = v[i + 1];
+   }
+   FILE *f;
+   if (!out || !errs || !(f = fopen(out, "w"))) return 2;
+   fprintf(f, "{\"version\": \"linux-%.12s\", \"symbols\": {}, \"fields\": {}}\n", sha);
+   fclose(f);
+   if (!(f = fopen(errs, "w"))) return 2;
+   fputs("[]\n", f);
+   fclose(f);
+   puts("{\"names\": []}");
+   return 0;
+}
+CEOF
+   cc -o "$nx/b/cinder-scan" "$nx/scan.c"
+   cp "$here/../../patcher/"*.py "$nx/b/patcher/"
+   cp "$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix" "$nx/b/libcinder.so"
+   printf '0.9.0+noexec\n' >"$nx/b/VERSION"
+   (cd "$nx/b" && tar -czf "$nx/bundle.tar.gz" libcinder.so cinder-scan VERSION patcher)
+   sed '$d' "$script" >"$out/install-lib.sh"
+   # nx_install NAME [PREFIX...]: a real install from the bundle in home NAME, its temp folder in
+   # $nx/tmp; PREFIX runs the shell (the user namespace)
+   nx_install() {
+      nx_n=$1; shift
+      nh="$nx/home-$nx_n"; rm -rf "$nh"; mkdir -p "$nh"; cp -R "$out/home-linux-phoenix/Applications" "$nh/"
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u CINDER_SCAN -u DBUS_SESSION_BUS_ADDRESS \
+         -u DISPLAY -u WAYLAND_DISPLAY HOME="$nh" PATH="$nx_path" "$@" sh -c '
+         . "$1"
+         os=linux dry_run= verbose= mode=alongside main_file=$2 state_dir=$3/.local/share/cinder
+         work=$(mktemp -d "$4/cinder-install.XXXXXX") log=$work/log
+         phx=$3/Applications/discord-phoenix/bin/discord-phoenix
+         fail_step() { :; }
+         linux_unpack && { [ -x "$work/bundle/cinder-scan" ] && echo "bundle scanner: runs" || echo "bundle scanner: cannot run"; } &&
+            linux_install
+         rc=$?; cat "$log"; exit $rc' sh "$out/install-lib.sh" "$nx/bundle.tar.gz" "$nh" "$nx/tmp" >"$out/$nx_n.txt" 2>&1
+      nx_rc=$?
+      nd="$nh/.local/share/cinder"
+      if [ "$nx_rc" = 0 ] && grep -q "bundle scanner: cannot run" "$out/$nx_n.txt" && [ -x "$nd/app/cinder-scan" ] &&
+         [ -f "$nd/runtime/vp-symbols.json" ]; then
+         printf 'ok    %-26s installed and scanned from <data>/app\n' "$nx_n"
+      else printf 'FAIL  %-26s exit %s, see %s\n' "$nx_n" "$nx_rc" "$out/$nx_n.txt"; fail=$((fail + 1)); fi
+   }
+   nx_path=$(cd "$out/nxtarbin" && pwd):$PATH nx_install linux-real-scan-no-x-bit
+   # A real noexec mount: a tmpfs mounted in a user namespace (mount(8) wants root there), the install
+   # then run as this user again in a nested one. Needs unprivileged user namespaces (often off on CI).
+   printf '%s\n' 'd=$1; shift' 'mount -t tmpfs -o noexec,size=64m cinder-noexec "$d" || exit 99' \
+      'exec unshare --user --map-user="$NX_UID" --map-group="$NX_GID" "$@"' >"$nx/mount.sh"
+   export NX_UID="$(id -u)" NX_GID="$(id -g)"
+   nx_ns="unshare --user --map-root-user --mount sh $nx/mount.sh $nx/tmp"
+   if $nx_ns sh -c 'cp "$1" "$2/x" && chmod 755 "$2/x" && { "$2/x" 2>/dev/null; [ $? = 126 ]; }' sh "$nx/b/cinder-scan" "$nx/tmp" 2>/dev/null; then
+      nx_path=$PATH nx_install linux-real-scan-noexec-tmp $nx_ns
+   else
+      printf 'skip  %-26s no user namespace here to mount a noexec tmpfs\n' linux-real-scan-noexec-tmp
+   fi
+fi
 
 # A real (not dry) --uninstall in a throwaway home (Linux only): a line of installer-undo that cannot
 # be undone stays in it, with its backup; the ones that worked go. linux.py is a stand-in.
@@ -564,7 +654,7 @@ has linux-window "download Discord's new desktop app (2.0."
 has linux-window "PROGRESS # ▸ Download Discord's new app from Discord\n· Set up Discord's new app"
 has linux-window "PROGRESS # ✓ Download Discord's new app from Discord (2.0 MB, verified)\n▸ Set up Discord's new app"
 has linux-window "▸ Download Cinder 0.9.0\n      0 B of "
-has linux-window "▸ Get Cinder ready for your Discord (about 2 minutes)\n      Locating "
+has linux-window "▸ Get Cinder ready for your Discord (a few seconds)\n      Locating "
 has linux-window "\n· Finish"
 has linux-window "PROGRESS 100"
 has linux-window "is ready (dry run: nothing changed)"
@@ -639,4 +729,5 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
+has linux-map "would use $out/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
 exit $fail

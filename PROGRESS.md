@@ -157,7 +157,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PermissionsViewer | ✅ | ⭐ | View the permissions a user or channel has, and the roles of a server | Modal from user, channel and server menus; no View As Role |
 | petpet | ✅ | ⭐ | Adds a /petpet slash command to create headpet gifs from any image | /petpet sends the GIF; image option picks the file with the Open dialog |
 | PictureInPicture | ⌛ | ⭐ | Adds picture in picture to videos (next to the Download button) | Needs video player UI hooks |
-| PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories; categories have no headers yet |
+| PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories, grouped by category as Vencord shows them. Closed pinned DMs stay pinned when reopened. Pins sit right under Phoenix's own pinned DMs (checked live on 2.0.101989). Phoenix limit for now: category headers aren't drawn, because Phoenix's DM list can't be made to leave room for them yet (a taller row overlapped the next one, live) |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips in messages, and on hover in the member list and DMs on Windows, hosted by the server list's Home button (hover not checked live yet: none showed in DMs on 2.0.101989 before the host listened in the capture phase) |
 | PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
@@ -181,7 +181,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ShikiCodeblocks | ⚠️ | ⭐ | Brings vscode-style codeblocks into Discord, powered by Shiki | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too; no language icons |
 | ShowAllMessageButtons | ✅ | ⭐ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
 | ShowConnections | ✅ | ⭐ | Show connected accounts in user popouts and the DM sidebar | Ported |
-| ShowHiddenChannels | ✅ | ⭐ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites; no lock screen, changes show after a restart |
+| ShowHiddenChannels | ✅ | ⭐ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
 | ShowHiddenThings | ⚠️ | ⭐ | Displays various hidden & moderator-only things regardless of permissions. | Timeouts only; invites-paused tooltip and mod view need UI hooks |
 | ShowMeYourName | ✅ |  | Display usernames next to nicks, or no nicks at all | Header author name; the suffix is not dimmed |
 | ShowTimeoutDuration | ✅ | ⭐ | Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it | Ported |

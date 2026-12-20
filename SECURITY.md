@@ -69,6 +69,17 @@ If anything below is not true, that is a vulnerability: please report it.
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
+  changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
+  if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
+  its platform and architecture match, it has no edits, and its stock hash for the Discord binary
+  equals that binary's SHA-256. A refused map is logged with the reason. Without a map it runs
+  the scanner, `cinder-scan`, a static program that comes in the verified release bundle (no
+  Python packages are installed for it). The installer checks that the bundle's copy is an ELF
+  file and copies it into `<data>/app`, and the launcher runs that copy unless `$CINDER_SCAN`
+  names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
+  `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
+  map or a scan.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
