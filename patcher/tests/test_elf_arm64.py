@@ -47,7 +47,7 @@ def eh_frame(va, funcs):
     return out + b"\0" * 4
 
 
-def make_lib(reloc="rela"):
+def make_lib(reloc="rela", extra=()):
     """.text: f0 at 0x1000 references "hello" (ADRP+ADD), f1 at 0x1010 the panic Location at
     0x3000, whose file pointer (0 on disk) a relative relocation sets to PATH."""
     secs = {}
@@ -62,6 +62,8 @@ def make_lib(reloc="rela"):
         stream = b"APS2" + sleb(1) + sleb(0x2FF8) + sleb(1) + sleb(1 | 2 | 8) + sleb(8) + sleb(E.R_AARCH64_RELATIVE) + sleb(0x2000)
         secs[".rela.dyn"] = (0x4000, E.SHT_ANDROID_RELA, stream)
     secs[".eh_frame"] = (0x5000, 1, eh_frame(0x5000, [(0x1000, 0x10), (0x1010, 0x10)]))
+    for name, va, sh_type, data in extra:                     # (name, address, type, bytes)
+        secs[name] = (va, sh_type, data)
     names = b"\0" + b"\0".join(n.encode() for n in secs) + b"\0.shstrtab\0"
     size = 0x7000
     raw = bytearray(size)
@@ -298,3 +300,78 @@ def test_mini_debuginfo_not_elf():
         E._mini_eh_frame(b"\x7fELF" + b"\0" * 20)
     with pytest.raises(E.ElfError):
         E._mini_eh_frame(make_lib()[:0x100])
+
+
+def test_xz_trailing_data():
+    import lzma
+    good = lzma.compress(b"abc", format=lzma.FORMAT_XZ)
+    for tail in (b"trailing text", b"\0" * 4, good):
+        with pytest.raises(E.ElfError, match="after the xz stream"):
+            E.decompress_mini(good + tail)
+    assert E.decompress_mini(memoryview(good)) == b"abc"
+
+
+def test_debugdata_size_checked_before_reading(tmp_path, monkeypatch):
+    import lzma
+    mini = lzma.compress(b"x" * 64, format=lzma.FORMAT_XZ)
+    data = make_lib(extra=[(".gnu_debugdata", 0x5800, 1, mini)])
+    monkeypatch.setattr(E, "MINI_MAX_INPUT", len(mini) - 1)
+    monkeypatch.setattr(E, "decompress_mini", lambda raw: pytest.fail("decompressed an oversize section"))
+    with pytest.raises(E.ElfError, match="over the"):
+        _open(tmp_path, data).func_of(0x1004)
+    trailing = make_lib(extra=[(".gnu_debugdata", 0x5800, 1, mini + b"junk")])
+    monkeypatch.undo()
+    with pytest.raises(E.ElfError, match="after the xz stream"):
+        _open(tmp_path, trailing).func_of(0x1004)
+
+
+def test_reloc_budget_is_shared(tmp_path, monkeypatch):
+    """Two small sections, each under the budget, trip it together; skipped (non-RELATIVE) entries
+    count too."""
+    other = struct.pack("<QQq", 0x3008, 257, 0)               # R_AARCH64_ABS64: not applied, still counted
+    relr = struct.pack("<Q", 0x3010)
+    for extra in ([(".rela.plt", 0x4400, E.SHT_RELA, other)], [(".relr.dyn", 0x4400, E.SHT_RELR, relr)]):
+        lib = make_lib(extra=extra)
+        assert len(_open(tmp_path, lib).relative_relocs()) >= 1
+        monkeypatch.setattr(E, "MAX_RELOCS", 1)
+        with pytest.raises(E.ElfError, match="budget"):
+            _open(tmp_path, lib).relative_relocs()
+        monkeypatch.undo()
+    lib = make_lib("aps2", extra=[(".rela.plt", 0x4400, E.SHT_RELA, other)])
+    monkeypatch.setattr(E, "MAX_RELOCS", 1)
+    with pytest.raises(E.ElfError, match="budget"):
+        _open(tmp_path, lib).relative_relocs()
+
+
+def test_partial_rela_record(tmp_path):
+    rec = struct.pack("<QQq", 0x3000, E.R_AARCH64_RELATIVE, 0x2000)
+    lib = make_lib("none", extra=[(".rela.dyn", 0x4000, E.SHT_RELA, rec + b"\0" * 8)])
+    with pytest.raises(E.ElfError, match="24-byte records"):
+        _open(tmp_path, lib).relative_relocs()
+
+
+def test_unrelated_sections_not_read_as_relocs(tmp_path):
+    """A section of another type is skipped before its bytes are looked at."""
+    lib = make_lib(extra=[(".note.junk", 0x4400, 7, b"APS2\xff\xff\xff")])
+    assert _open(tmp_path, lib).relative_relocs() == {0x3000: 0x2000}
+
+
+def test_leb_64_bit_bounds():
+    with pytest.raises(E.ElfError, match="unsigned range"):
+        E._uleb(b"\xff" * 9 + b"\x03", 0)                     # 2**65 - 1
+    with pytest.raises(E.ElfError, match="unsigned range"):
+        E._uleb(b"\x80" * 9 + b"\x02", 0)                     # 2**64
+    assert E._sleb(b"\x80" * 9 + b"\x7f", 0) == (-2**63, 10)
+    assert E._sleb(b"\xff" * 9 + b"\x00", 0) == (2**63 - 1, 10)
+    with pytest.raises(E.ElfError, match="signed range"):
+        E._sleb(b"\x80" * 9 + b"\x01", 0)                     # 2**63
+    with pytest.raises(E.ElfError, match="signed range"):
+        E._sleb(b"\xff" * 9 + b"\x7e", 0)                     # -2**63 - 1
+
+
+@pytest.mark.parametrize("flags,match", [(0x10, "unknown group flags"), (1 | 2 | 0x20, "unknown group flags"),
+                                         (-1, "unknown group flags"), (1 | 2 | 4, "without an addend")])
+def test_aps2_bad_flags(flags, match):
+    stream = b"APS2" + sleb(1) + sleb(0) + sleb(1) + sleb(flags) + sleb(8) + sleb(1027) + sleb(0) + sleb(0)
+    with pytest.raises(E.ElfError, match=match):
+        E.unpack_aps2(stream)

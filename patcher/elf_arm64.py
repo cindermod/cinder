@@ -31,7 +31,7 @@ ALIASES = {".text": "__TEXT,__text", ".rodata": "__TEXT,__const",
            ".data.rel.ro": "__DATA_CONST,__const", ".data": "__DATA,__data"}
 
 LEB_MAX_BYTES = 10                     # a 64-bit value needs at most 10 LEB128 bytes
-MAX_RELOCS = 2_000_000                 # per section (libapp 359020 has ~220k)
+MAX_RELOCS = 2_000_000                 # decoded relocations, all sections together (libapp 359020: ~220k)
 MINI_MAX_INPUT = 64 << 20              # .gnu_debugdata, compressed (libapp 359020: 1.6 MB)
 MINI_MAX_OUTPUT = 256 << 20            # and decompressed (libapp 359020: 11 MB)
 MINI_MEMLIMIT = 128 << 20              # xz decoder memory
@@ -52,6 +52,7 @@ def _unpack(fmt, buf, i, end=None, what="read"):
 
 def _leb(buf, i, end, signed):
     out = shift = 0
+    at = i
     for _ in range(LEB_MAX_BYTES):
         if i >= end:
             raise ElfError(f"LEB128 at {i:#x} runs past {end:#x}")
@@ -62,6 +63,8 @@ def _leb(buf, i, end, signed):
         if not b & 0x80:
             if signed and b & 0x40:
                 out -= 1 << shift
+            if not (-2**63 <= out < 2**63 if signed else out < 2**64):
+                raise ElfError(f"LEB128 at {at:#x}: {out:#x} is out of the 64-bit {'signed' if signed else 'unsigned'} range")
             return out, i
     raise ElfError(f"LEB128 at {i - LEB_MAX_BYTES:#x} is longer than {LEB_MAX_BYTES} bytes")
 
@@ -74,26 +77,33 @@ def _uleb(buf, i, end=None):
     return _leb(buf, i, len(buf) if end is None else end, False)
 
 
-def unpack_aps2(buf):
+APS2_BY_INFO, APS2_BY_DELTA, APS2_BY_ADDEND, APS2_HAS_ADDEND = 1, 2, 4, 8
+
+
+def unpack_aps2(buf, budget=None):
     """[(r_offset, r_info, r_addend)] from Android's packed relocation format ("APS2" + SLEB128s:
     count, first offset, then groups of {size, flags, [offset delta], [info], [addend]}; the
-    offset and the addend are running sums)."""
-    buf = bytes(buf)
+    offset and the addend are running sums). budget: the most relocations it may decode."""
+    budget = MAX_RELOCS if budget is None else budget
     n = len(buf)
-    if buf[:4] != b"APS2":
+    if bytes(buf[:4]) != b"APS2":
         raise ElfError("packed relocations: no APS2 magic")
     i = 4
     count, i = _sleb(buf, i, n)
     offset, i = _sleb(buf, i, n)
-    if not 0 <= count <= MAX_RELOCS:
-        raise ElfError(f"packed relocations: count {count} out of range (max {MAX_RELOCS})")
+    if not 0 <= count <= budget:
+        raise ElfError(f"packed relocations: count {count} out of range (budget {budget})")
     addend, out = 0, []
-    BY_INFO, BY_DELTA, BY_ADDEND, HAS_ADDEND = 1, 2, 4, 8
+    BY_INFO, BY_DELTA, BY_ADDEND, HAS_ADDEND = APS2_BY_INFO, APS2_BY_DELTA, APS2_BY_ADDEND, APS2_HAS_ADDEND
     while len(out) < count:
         size, i = _sleb(buf, i, n)
         flags, i = _sleb(buf, i, n)
         if size <= 0 or len(out) + size > count:
             raise ElfError("packed relocations: bad group size")
+        if flags < 0 or flags & ~0xF:
+            raise ElfError(f"packed relocations: unknown group flags {flags:#x}")
+        if flags & BY_ADDEND and not flags & HAS_ADDEND:
+            raise ElfError("packed relocations: a group grouped by addend without an addend")
         if flags & BY_DELTA:
             delta, i = _sleb(buf, i, n)
         if flags & BY_INFO:
@@ -118,13 +128,14 @@ def unpack_aps2(buf):
             if flags & HAS_ADDEND and not flags & BY_ADDEND:
                 d, i = _sleb(buf, i, n)
                 addend += d
-            out.append((offset & (2**64 - 1), info, addend))
+            out.append((offset & (2**64 - 1), info & (2**64 - 1), addend))
     return out
 
 
-def unpack_relr(buf):
-    """Addresses relocated by a RELR section (an address, then bitmaps of the next 63 words)."""
-    buf = bytes(buf)
+def unpack_relr(buf, budget=None):
+    """Addresses relocated by a RELR section (an address, then bitmaps of the next 63 words).
+    budget: the most relocations it may decode."""
+    budget = MAX_RELOCS if budget is None else budget
     if len(buf) % 8:
         raise ElfError(f"RELR: size {len(buf)} is not a multiple of 8")
     out, base = [], None
@@ -139,8 +150,8 @@ def unpack_relr(buf):
                 if (w >> (k + 1)) & 1:
                     out.append(base + 8 * k)
             base += 63 * 8
-        if len(out) > MAX_RELOCS:
-            raise ElfError(f"RELR: more than {MAX_RELOCS} relocations")
+        if len(out) > budget:
+            raise ElfError(f"RELR: more than the {budget} relocations left in the budget")
     return out
 
 
@@ -261,7 +272,8 @@ def _mini_eh_frame(elf):
 
 
 def decompress_mini(raw):
-    """.gnu_debugdata's xz stream, with its input, output and decoder memory capped."""
+    """.gnu_debugdata's xz stream (any bytes-like object), with its input, output and decoder
+    memory capped. Exactly one stream: anything after it is refused."""
     import lzma
     if len(raw) > MINI_MAX_INPUT:
         raise ElfError(f".gnu_debugdata: {len(raw)} bytes compressed, over the {MINI_MAX_INPUT} limit")
@@ -274,6 +286,8 @@ def decompress_mini(raw):
         if len(out) >= MINI_MAX_OUTPUT:
             raise ElfError(f".gnu_debugdata: decompresses to more than {MINI_MAX_OUTPUT} bytes")
         raise ElfError(".gnu_debugdata: truncated xz stream")
+    if dec.unused_data:
+        raise ElfError(f".gnu_debugdata: {len(dec.unused_data)} bytes after the xz stream")
     return out
 
 
@@ -323,7 +337,10 @@ class ElfArm64Image(M.MachOImage):
             starts += [pc for pc, _ in eh_frame_starts(bytes(self.data[s[4]:s[4] + s[5]]), s[3])]
         s = self.elf_secs.get(".gnu_debugdata")
         if s:
-            mini = decompress_mini(bytes(self.data[s[4]:s[4] + s[5]]))
+            if s[5] > MINI_MAX_INPUT:                      # before touching its bytes
+                raise ElfError(f".gnu_debugdata: {s[5]} bytes compressed, over the {MINI_MAX_INPUT} limit")
+            with memoryview(self.data) as mv:
+                mini = decompress_mini(mv[s[4]:s[4] + s[5]])
             starts += [pc for pc, _ in _mini_eh_frame(mini)]
         return starts
 
@@ -353,28 +370,39 @@ class ElfArm64Image(M.MachOImage):
         if cache is not None:
             return cache
         out = {}
-        for s in self.elf_secs.values():
-            sh_type, off, size = s[1], s[4], s[5]
-            buf = self.data[off:off + size]
-            if sh_type == SHT_RELA:
-                if size // 24 > MAX_RELOCS:
-                    raise ElfError(f"RELA: more than {MAX_RELOCS} relocations")
-                for r_off, r_info, r_add in struct.iter_unpack("<QQq", bytes(buf[:size - size % 24])):
-                    if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
-                        out[r_off] = r_add
-            elif sh_type == SHT_ANDROID_RELA:
-                for r_off, r_info, r_add in unpack_aps2(buf):
-                    if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
-                        out[r_off] = r_add
-            elif sh_type in (SHT_RELR, SHT_ANDROID_RELR):
-                for a in unpack_relr(buf):
-                    try:                                 # all 8 bytes in one segment's file range
-                        o = self.rva_to_off(a)
-                        if self.rva_to_off(a + 7) != o + 7:
-                            continue
-                    except M.MachOError:
-                        continue                         # in .bss or outside every segment
-                    out[a] = struct.unpack_from("<Q", self.data, o)[0]
+        budget = MAX_RELOCS                              # decoded entries, every section together
+        with memoryview(self.data) as mv:
+            for s in self.elf_secs.values():
+                sh_type, off, size = s[1], s[4], s[5]
+                if sh_type not in (SHT_RELA, SHT_ANDROID_RELA, SHT_RELR, SHT_ANDROID_RELR):
+                    continue
+                buf = mv[off:off + size]
+                if sh_type == SHT_RELA:
+                    if size % 24:
+                        raise ElfError(f"RELA: size {size} is not a whole number of 24-byte records")
+                    if size // 24 > budget:
+                        raise ElfError(f"RELA: {size // 24} relocations, over the {budget} left in the budget")
+                    budget -= size // 24
+                    for r_off, r_info, r_add in struct.iter_unpack("<QQq", buf):
+                        if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
+                            out[r_off] = r_add
+                elif sh_type == SHT_ANDROID_RELA:
+                    relocs = unpack_aps2(buf, budget)
+                    budget -= len(relocs)
+                    for r_off, r_info, r_add in relocs:
+                        if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
+                            out[r_off] = r_add
+                else:
+                    addrs = unpack_relr(buf, budget)
+                    budget -= len(addrs)
+                    for a in addrs:
+                        try:                             # all 8 bytes in one segment's file range
+                            o = self.rva_to_off(a)
+                            if self.rva_to_off(a + 7) != o + 7:
+                                continue
+                        except M.MachOError:
+                            continue                     # in .bss or outside every segment
+                        out[a] = struct.unpack_from("<Q", self.data, o)[0]
         self._relocs = out
         return out
 
