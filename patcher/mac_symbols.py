@@ -399,7 +399,18 @@ def build_map(app, progress=None, on_found=None):
     """progress(done, total, name), if given, is called before each symbol (or group of symbols
     found together, under its first name) is looked up; on_found(name, rva) once for each symbol
     found, soon after (the installers' live list)."""
-    img = M.MachOImage(os.path.join(app, "Contents", "MacOS", "Discord"))
+    return build_map_binary(os.path.join(app, "Contents", "MacOS", "Discord"), version_of(app), progress, on_found)
+
+
+def build_map_binary(path, version, progress=None, on_found=None):
+    """build_map for a bare arm64 Mach-O (the iOS app's PhoenixFatClient framework binary, or
+    the mac app's executable): (map, problems)."""
+    return build_map_image(M.MachOImage(path), version, progress, on_found)
+
+
+def build_map_image(img, version, progress=None, on_found=None):
+    """build_map on an image with macho.MachOImage's interface (strings, refs, callers, func_of,
+    qwords, rva_to_off, data): (map, problems)."""
     found, problems = {}, []
     rest = [("rest_future_poll", lambda: rest_future(img)["poll"]),
             ("rest_future_drop", lambda: rest_future(img)["drop"]),
@@ -468,7 +479,7 @@ def build_map(app, progress=None, on_found=None):
     for name, rva in sorted(found.items()):
         off = img.rva_to_off(rva)
         symbols[name] = {"rva": int(rva), "head": bytes(img.data[off:off + HEAD]).hex()}
-    return {"version": version_of(app), "symbols": symbols, "fields": fields}, problems
+    return {"version": version, "symbols": symbols, "fields": fields}, problems
 
 
 def main():

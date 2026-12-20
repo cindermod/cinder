@@ -422,7 +422,8 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     toast_show(arg_str(ctx, argv[0]), kind);
     return JS_TRUE;
 }
-// iconMarker(path, svg, rgba, size): marker text that draws an icon inside text ("" if unavailable).
+// iconMarker(path, svg, rgba, size, tip): marker text that draws an icon inside text ("" if
+// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp).
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour) / noticeClear(id): Phoenix's notice bar (core/notice.cpp).
 // Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
@@ -520,6 +521,11 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// channelListRows(): the server channel list rows that take plugins' channelListName (ui/channel_list.cpp):
+// bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (Linux and macOS for now, a build
+// whose finders failed, or after the hook turned itself off).
+std::atomic<int> g_channel_list_rows{0};
+JSValue n_channel_list_rows(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_channel_list_rows.load()); }
 // assetOverrides(json?): the JS plugins' asset overrides ({"<path>": {"path": ...} | {"data": ...}},
 // every one at once; core/asset_overrides.cpp). With no argument only asks. True when the hook is on.
 JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -579,7 +585,12 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     double size = 0;
     JS_ToUint32(ctx, &rgba, argv[2]);
     JS_ToFloat64(ctx, &size, argv[3]);
+#ifdef __APPLE__
     std::string m = inline_icon_marker(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size);
+#else
+    std::string tip = argc > 4 && JS_IsString(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
+    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip);
+#endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
 // imageMarker(url, w, h, radius): marker text that draws an image (Vencord's <img>) w x h px from
@@ -833,8 +844,9 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"messageClicksOn", n_message_clicks_on, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"channelListRows", n_channel_list_rows, 0},
         {"assetOverrides", n_asset_overrides, 1},
         {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
@@ -1186,6 +1198,10 @@ void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }
 
+// From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
+// Read when a plugin asks; nothing to wake.
+void cinder_channel_list_rows_set(int rows) { g_channel_list_rows = rows; }
+
 // cinder.js failed: JS stays off for this session. Every entry point sees g_ctx null; the context is
 // freed with what cinder.js made before it failed, and the job queue is closed (a listener installed
 // meanwhile, or a native caller such as cinder_message_top_set, posts no more). The runtime itself is
@@ -1369,6 +1385,14 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return false;
     JsScope js(250);
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
+}
+
+// Text sent from Phoenix's message box, any text, from the UI thread (ui/composer.cpp), before
+// commands: true when a plugin's refuseSend kept it from being sent.
+bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
 
 // Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
