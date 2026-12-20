@@ -173,10 +173,11 @@ def write_map(m, out, info=None, folder=None):
 
 def write_index(out):
     """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
-    checks, signed, sha256, files)."""
+    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
+    files in out are not maps and are left out."""
     maps = []
     for fn in sorted(os.listdir(out)):
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
@@ -184,7 +185,7 @@ def write_index(out):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
+        if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
         maps.append(mappublish.index_entry(fn, m, path))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
@@ -314,7 +315,9 @@ def sign_file(path, password, pubkey=None):
 def sign_with_seed(path, seed, pubkey=None, statuses=None):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
-    (PermissionError otherwise); None signs any map (Inimi's own `sign MAP`)."""
+    (PermissionError otherwise); None signs any status (Inimi's own `sign MAP`). Either way a
+    verified or supported map is signed only with a passing live launch in checks.live
+    (mapverify.live_ok), else PermissionError."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -325,6 +328,10 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
     if statuses is not None and m.get("status") not in statuses:
         raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
                               f"(only {', '.join(statuses)}): nothing was written")
+    ok, why = mapverify.live_ok(m)              # by hand too: "verified" is a claim the signature vouches for
+    if not ok:
+        raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
+                              f"attestation first, or keep it verified-static)")
     m = {**m, "signature": None}
     sig = ed25519.sign(seed, pm.signing_bytes(m))
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
@@ -384,7 +391,7 @@ def unsigned_maps(folder):
     """[(path, status)] of the unsigned format 1 maps in folder."""
     out = []
     for fn in sorted(os.listdir(folder)):
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(folder, fn)
         try:
@@ -392,7 +399,7 @@ def unsigned_maps(folder):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(m, dict) and m.get("format") == pm.FORMAT and not m.get("signature"):
+        if mappublish.is_map(fn, m) and not m.get("signature"):
             out.append((path, m.get("status")))
     return out
 

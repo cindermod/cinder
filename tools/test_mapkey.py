@@ -160,8 +160,35 @@ def maps_folder(tmp_path):
     d.mkdir()
     for build, status in (("2.0.1", "verified-static"), ("2.0.2", "experimental"), ("2.0.3", "verified")):
         m = a_map(build, status)
+        if status == "verified":                    # as mapverify.promote writes it
+            m["checks"]["live"] = LIVE
         (d / mapapply.map_name(m["discord"])).write_text(json.dumps(m))
     return d
+
+
+LIVE = {"result": "pass", "by": "sandbox live check", "cinder": "0.39.0", "when": "2026-12-20T10:00:00Z",
+        "checks": "launch=pass runtime=pass symbols=pass gateway=pass", "attestation_sha256": "ef" * 32}
+
+
+@pytest.mark.parametrize("status", ["verified", "supported"])
+def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status):
+    # The reviewer, #201: sign_with_seed only checked the status, so a map that just said "verified" got signed
+    d = tmp_path / "maps"
+    d.mkdir()
+    m = a_map("2.0.4", status)
+    path = d / mapapply.map_name(m["discord"])
+    for live in (None, {**LIVE, "result": "fail: no gateway event"}, {k: v for k, v in LIVE.items() if k != "attestation_sha256"}):
+        m["checks"] = {"live": live} if live else {}
+        path.write_text(json.dumps(m))
+        for statuses in (mp.SIGNABLE, None):                     # the stored key, and Inimi's own `sign MAP`
+            with pytest.raises(PermissionError, match="checks.live"):
+                mp.sign_with_seed(str(path), SEED, PUB, statuses)
+        done = dict(mp.sign_all(str(d), SEED, PUB))
+        assert "checks.live" in done[str(path)]
+        assert json.loads(path.read_text())["signature"] is None
+    m["checks"] = {"live": LIVE}
+    path.write_text(json.dumps(m))
+    assert mp.sign_all(str(d), SEED, PUB) == [(str(path), "signed")]
 
 
 def test_sign_all_skips_experimental(tmp_path):
