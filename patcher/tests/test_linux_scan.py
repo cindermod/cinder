@@ -18,7 +18,7 @@ FAKE = r'''#!PYTHON
 import json, sys
 a = sys.argv
 assert a[1] == "scan", a
-out, errs, sha = (a[a.index(k) + 1] for k in ("--out", "--errors", "--sha256"))
+out, errs, sha = (a[a.index(k) + 1] for k in ("--out", "--errors", "--id"))
 assert "--progress" in a and a[2] == PHOENIX, a
 with open(COUNT, "a") as f:
     f.write("x")
