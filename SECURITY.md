@@ -90,6 +90,9 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Message history:** MessageLogger keeps its history in memory by default. Saving messages to
+  msglog.jsonl, including direct messages, requires enabling file logging. Existing preferences
+  and logs are preserved. Disable file logging to stop future writes.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
