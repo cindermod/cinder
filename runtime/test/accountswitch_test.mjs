@@ -2,12 +2,15 @@
 // clears what was known only through the old account (guilds, channels, members, relationships,
 // messages, read states, presences, sessions, the selection, favourites) and bumps
 // accountGeneration(); users stay. A READY of the same account (a reconnect) changes nothing.
+// Cinder's own requests and timers started for one account (message history, favourites, the
+// Spotify token) do nothing for another; listeners hear of a switch once the new identity is set.
 // Run: node runtime/test/accountswitch_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const rest = [];
+let clock = 1000;
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true,
+    now: () => clock, pluginEnabled: () => true,
     rest: (id, method, url) => { rest.push({ id, method, url }); return true; },
 });
 const [S] = await bundle(["cinder/stores"]);
@@ -15,6 +18,14 @@ const { accountGeneration, UserStore, ChannelStore, GuildStore, GuildMemberStore
     MessageStore, ReadStateStore, SelectedChannelStore, EmojiStore } = S;
 C.sync();
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
+// Answers the first request not answered yet whose URL starts with `url`.
+const answer = (url, status, body) => {
+    const r = rest.find(x => !x.done && x.url.startsWith(url));
+    if (!r) throw new Error(`no request for ${url}: ${rest.map(x => x.url).join(", ")}`);
+    r.done = true;
+    globalThis.__cinderRestDone(r.id, status, JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`);
+};
+const asked = url => rest.filter(x => x.url.startsWith(url)).length;
 const settle = async () => { for (let i = 0; i < 3; i++) { C.tick(); for (let j = 0; j < 3; j++) await new Promise(r => setImmediate(r)); } };
 
 // Account A: guild 10 with channel 11 and member 2, DM 12 with user 2, friend 2 (nickname),
@@ -55,8 +66,9 @@ const favReq = rest.find(r => r.url.startsWith("/users/@me/settings-proto/2"));
 check("A's favourites were asked for", !!favReq, true);
 
 // ---- A -> B
-let changes = 0;
+let changes = 0, seenAtSwitch = null;
 for (const st of [ChannelStore, GuildStore, RelationshipStore, MessageStore, SelectedChannelStore]) st.addChangeListener(() => changes++);
+MessageStore.addChangeListener(() => { seenAtSwitch ??= [accountGeneration(), UserStore.getCurrentUser()?.id]; });
 flux("READY", {
     user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [{ id: "20", name: "B's guild", roles: [], channels: [{ id: "21", type: 0, name: "lobby", guild_id: "20" }] }],
     private_channels: [], relationships: [{ id: "8", type: 1, user: { id: "8", username: "dan" } }], read_state: { entries: [], partial: false }, sessions: [],
@@ -68,12 +80,22 @@ check("... A's presences, sessions, messages and selection gone", [PresenceStore
 check("... B's own READY is in", [!!GuildStore.getGuild("20"), !!ChannelStore.getChannel("21"), RelationshipStore.isFriend("8"), UserStore.getCurrentUser()?.id], [true, true, true, "7"]);
 check("... users stay (a user is the same whoever asks)", UserStore.getUser("2")?.username, "bob");
 check("... the stores told their listeners", changes >= 5, true);
+check("... after the new identity was set (B's id with B's generation)", seenAtSwitch, [1, "7"]);
 
-// A's favourites answer lands now: not B's favourites.
-globalThis.__cinderRestDone(favReq.id, 200, JSON.stringify({ settings: "" }), "");
+// B asks for its favourites while A's request is still on its way: B gets its own request.
+EmojiStore.getDisambiguatedEmojiContext().favoriteEmojisWithoutFetchingLatest;
 await settle();
-check("A's favourites answer after the switch is dropped (B's are asked for again)",
-    [EmojiStore.getDisambiguatedEmojiContext?.().favoriteEmojisWithoutFetchingLatest?.length ?? 0, (await settle(), rest.filter(r => r.url.startsWith("/users/@me/settings-proto/2")).length)], [0, 2]);
+check("B's favourites are asked for while A's request is on its way", asked("/users/@me/settings-proto/2"), 2);
+// A's request fails late: no retry wait for B, and B's answer is B's.
+globalThis.__cinderRestDone(favReq.id, 500, "{}", "HTTP 500");
+favReq.done = true;
+await settle();
+const favProto = ids => { const enc = new TextEncoder(); const inner = ids.flatMap(x => { const b = enc.encode(x); return [0x0a, b.length, ...b]; });
+    return Buffer.from([0x2a, inner.length, ...inner]).toString("base64"); };
+answer("/users/@me/settings-proto/2", 200, { settings: favProto(["🍕"]) });
+await settle();
+check("... A's late failure changes nothing; B's answer is B's favourites",
+    EmojiStore.getDisambiguatedEmojiContext().favoriteEmojisWithoutFetchingLatest, ["🍕"]);
 
 // ---- B -> A: only A's new READY, nothing of B's, nothing of A's old state beyond it
 flux("READY", {
@@ -83,4 +105,57 @@ flux("READY", {
 check("B -> A: generation 2", accountGeneration(), 2);
 check("... B's guild and friend gone", [GuildStore.getGuild("20") ?? null, RelationshipStore.isFriend("8")], [null, false]);
 check("... A's state is what this READY says (old friend 2 not back, blocked 4 is)", [RelationshipStore.getRelationshipType("2"), RelationshipStore.isBlocked("4"), GuildStore.getGuild("10") ?? null], [0, true, null]);
+
+// ---- Cinder's history request for an unseen message (C.wantMessage), from A's switch to B
+const msgA = id => [{ id, channel_id: "11", guild_id: "10", content: "A's secret", author: { id: "2", username: "bob" } }];
+readyA();   // generation 3, A again
+C.setSelected("11", "10");
+C.wantMessage("501");
+clock += 310; await settle();
+check("A asks for channel 11's history around 501", asked("/channels/11/messages"), 1);
+flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+answer("/channels/11/messages", 200, msgA("501"));
+await settle();
+check("A's history answer landing under B: not stored", MessageStore.getMessage("11", "501") ?? null, null);
+
+readyA();   // generation 5
+C.setSelected("11", "10");
+clock += 31_000;
+C.wantMessage("502");                         // its timer is on its way...
+flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [{ id: "20", name: "B's guild", roles: [], channels: [{ id: "21", type: 0, name: "lobby", guild_id: "20" }] }], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+clock += 310; await settle();                 // ...and fires under B
+check("A's timer firing under B: B doesn't ask for A's channel", asked("/channels/11/messages"), 1);
+C.setSelected("21", "20");
+C.wantMessage("503");
+clock += 310; await settle();
+check("... and B can ask for its own", asked("/channels/21/messages"), 1);
+
+// ---- voice: the time A joined isn't B's
+readyA();
+flux("VOICE_STATE_UPDATE", { user_id: "1", channel_id: "11", guild_id: "10", session_id: "sA" });
+clock += 400;
+check("A in voice: the call timer runs", C.myVoiceElapsed(), 400);
+flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+clock += 100;
+check("B, not in voice: no call timer", C.myVoiceElapsed(), -1);
+
+// ---- the Spotify token: asked for as A, landing under B, is not B's
+const spotifyFetches = [];
+globalThis.fetch = async (url, opts) => { spotifyFetches.push([String(url), opts?.headers?.Authorization]); return { status: 200, ok: true, json: async () => ({ id: "t", album: { id: "al", name: "Album", images: [] } }) }; };
+const spotifySession = track => [{ session_id: "all", status: "online", activities: [{ type: 2, name: "Spotify", sync_id: track, details: "song", state: "artist" }] }];
+readyA();
+flux("SESSIONS_REPLACE", spotifySession("trackA"));
+await settle();
+check("A's Spotify activity without metadata: A's connections asked for", asked("/users/@me/connections"), 1);
+flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+answer("/users/@me/connections", 200, [{ type: "spotify", id: "connA" }]);
+await settle();
+check("A's connections landing under B: A's access token is never asked for", asked("/users/@me/connections/spotify/connA"), 0);
+flux("SESSIONS_REPLACE", spotifySession("trackB"));
+await settle();
+answer("/users/@me/connections", 200, [{ type: "spotify", id: "connB" }]);
+await settle();
+answer("/users/@me/connections/spotify/connB/access-token", 200, { access_token: "tokB" });
+await settle(); await settle();
+check("B's track is looked up with B's token only", spotifyFetches.map(f => f[1]), ["Bearer tokB"]);
 done();
