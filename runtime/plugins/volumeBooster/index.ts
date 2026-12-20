@@ -50,8 +50,10 @@ let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhil
 // (`mixed`); otherwise an answer is changed when every request in flight is the current
 // account's. An answer with none in flight is unpaired and left alone. A request with no answer
 // after 2 minutes is forgotten, but its answer could still come, for any account by then: from
-// then on no answer of that method is changed until the plugin restarts (`lost`, logged once).
-// (READY and gateway updates carry no such doubt and still put volumes back.)
+// then on no answer of that method is changed until Discord restarts (`lost`, logged once). The
+// same when the plugin is turned on during a session (also after off and on): requests made
+// before were not seen, so answers can't be paired. (READY and gateway updates carry no such doubt
+// and still put volumes back.)
 const inflight: { [method: string]: { gen: number; at: number; }[]; } = { GET: [], PATCH: [] };
 const mixed: { [method: string]: boolean; } = { GET: false, PATCH: false };
 const lost: { [method: string]: boolean; } = { GET: false, PATCH: false };
@@ -65,7 +67,7 @@ function answered(method: string) {
     const list = inflight[method] = inflight[method].filter(r => now - r.at < 120_000);
     if (list.length < before && !lost[method]) {
         lost[method] = true;
-        logger.info(`${method} settings: a request got no answer in 2 minutes; its answers are left as they are from now on (until the plugin restarts)`);
+        logger.info(`${method} settings: a request got no answer in 2 minutes; its answers are left as they are until Discord restarts`);
     }
     if (!list.length) {
         mixed[method] = false;
@@ -181,6 +183,10 @@ export default definePlugin({
 
     async start() {
         const run = ++runs;
+        if (UserStore.getCurrentUser() && !(lost.GET && lost.PATCH)) {   // Discord's requests so far were not seen
+            lost.GET = lost.PATCH = true;
+            logger.info("turned on during a session: settings answers are left as they are until Discord restarts (READY and live updates still put volumes back)");
+        }
         const stored = await DataStore.get(STORE_KEY);
         if (run !== runs) return;
         records = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
@@ -190,8 +196,7 @@ export default definePlugin({
         runs++;
         inflight.GET = [];
         inflight.PATCH = [];
-        mixed.GET = mixed.PATCH = false;
-        lost.GET = lost.PATCH = false;
+        mixed.GET = mixed.PATCH = false;   // (`lost` stays: answers to requests from before can still come)
         stopReady?.();
         stopReady = null;
         records = null;

@@ -43,8 +43,12 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   settings request in flight was made under the current account, and once requests of two
   accounts were in flight together, no answer is changed until that batch has been answered; a
   request with no answer in 2 minutes means its answer could still come at any time, so from then
-  on no answer is changed until the plugin restarts (an answer with no request seen is left alone; Phoenix's GETs may never show up as requests, then
-  only READY and the gateway updates put volumes back).
+  on no answer of that kind (GET or PATCH) is changed until Discord restarts. The same for both
+  when the plugin is turned on during a session (also off and on again): requests from before it
+  were not seen. An answer with no request seen is left alone; Phoenix's GETs may never show up as
+  requests. In all of these READY and the gateway updates still put volumes back; what is lost is
+  only the PATCH answer's echo, so a volume over 200 changed then may show 200 until the next
+  restart or update.
 - Every volume over 200 is capped on the way out: every entry for a key and every volume field in
   an entry, a value split over several messages included (protobuf merges them). Only the one that
   counts (the last) is kept.
