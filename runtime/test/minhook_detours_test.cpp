@@ -1,0 +1,131 @@
+// platform/win_arm64/minhook_detours.cpp (MinHook's API on Detours): its MinHook semantics, built
+// and run on this host's arch (x64 here; the ARM64 gate is the only part an x64 run can't reach).
+// runtime\test\minhook_detours_test.cmd
+#include "MinHook.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <string_view>
+#include <cstdio>
+#include <thread>
+
+extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
+
+static int g_fail = 0;
+#define CHECK(c)                                                         \
+    do {                                                                 \
+        if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } \
+    } while (0)
+
+static volatile int g_sink = 0;
+
+extern "C" __declspec(noinline) int add1(int x) {
+    g_sink = g_sink + x;   // enough code for Detours to patch
+    if (g_sink == 0x7FFFFFFF) g_sink = 0;
+    return x + 1;
+}
+
+extern "C" __declspec(noinline) int twice(int x) {
+    g_sink = g_sink ^ x;
+    if (g_sink == 0x7FFFFFF0) g_sink = 1;
+    return x * 2;
+}
+
+using Fn = int (*)(int);
+static Fn g_add1_orig = nullptr;
+static Fn g_twice_orig = nullptr;
+static int volatile g_data = 5;
+
+static int add1_detour(int x) { return g_add1_orig(x) + 100; }
+static int twice_detour(int x) { return g_twice_orig(x) + 1000; }
+
+static Fn volatile g_call_add1 = add1;   // called through a pointer: no inlining or folding
+static Fn volatile g_call_twice = twice;
+
+int main() {
+    CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_ERROR_NOT_INITIALIZED);
+    CHECK(MH_Initialize() == MH_OK);
+    CHECK(MH_Initialize() == MH_ERROR_ALREADY_INITIALIZED);
+
+    // create: trampoline ready, the target unchanged in behaviour
+    CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_OK);
+    CHECK(g_add1_orig != nullptr && g_add1_orig != add1);
+    CHECK(g_call_add1(1) == 2);
+    CHECK(g_add1_orig(1) == 2);
+    CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, nullptr) == MH_ERROR_ALREADY_CREATED);
+    CHECK(MH_CreateHook((void*)&g_data, (void*)add1_detour, nullptr) == MH_ERROR_NOT_EXECUTABLE);
+    CHECK(MH_EnableHook((void*)twice) == MH_ERROR_NOT_CREATED);
+
+    // enable / disable
+    CHECK(MH_EnableHook((void*)add1) == MH_OK);
+    CHECK(g_call_add1(1) == 102);
+    CHECK(MH_EnableHook((void*)add1) == MH_ERROR_ENABLED);
+    CHECK(MH_DisableHook((void*)add1) == MH_OK);
+    CHECK(g_call_add1(1) == 2);
+    CHECK(MH_DisableHook((void*)add1) == MH_ERROR_DISABLED);
+
+    // queued, and MH_ALL_HOOKS
+    CHECK(MH_CreateHook((void*)twice, (void*)twice_detour, (void**)&g_twice_orig) == MH_OK);
+    CHECK(MH_QueueEnableHook((void*)add1) == MH_OK);
+    CHECK(g_call_add1(1) == 2);                       // nothing until applied
+    CHECK(MH_ApplyQueued() == MH_OK);
+    CHECK(g_call_add1(1) == 102 && g_call_twice(3) == 6);
+    CHECK(MH_EnableHook(MH_ALL_HOOKS) == MH_OK);
+    CHECK(g_call_twice(3) == 1006);
+    CHECK(MH_QueueDisableHook(MH_ALL_HOOKS) == MH_OK && MH_ApplyQueued() == MH_OK);
+    CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
+
+    // toggling while another thread calls the target: every call is either result
+    CHECK(MH_EnableHook((void*)add1) == MH_OK);
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0}, calls{0};
+    std::thread t([&] {
+        while (!stop) {
+            int r = g_call_add1(1);
+            if (r != 2 && r != 102) bad++;
+            calls++;
+        }
+    });
+    for (int i = 0; i < 20000; i++) {
+        MH_DisableHook((void*)add1);
+        MH_EnableHook((void*)add1);
+    }
+    stop = true;
+    t.join();
+    CHECK(bad == 0 && calls > 0);
+
+    // remove: the target is restored; a second create on it works again
+    CHECK(MH_RemoveHook((void*)add1) == MH_OK);
+    CHECK(g_call_add1(1) == 2);
+    CHECK(MH_RemoveHook((void*)add1) == MH_ERROR_NOT_CREATED);
+    CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_OK);
+    CHECK(MH_EnableHook((void*)add1) == MH_OK && g_call_add1(1) == 102);
+
+    CHECK(MH_CreateHookApi(L"no-such-module.dll", "x", (void*)add1_detour, nullptr) == MH_ERROR_MODULE_NOT_FOUND);
+    CHECK(MH_CreateHookApi(L"kernel32.dll", "NoSuchExport", (void*)add1_detour, nullptr) == MH_ERROR_FUNCTION_NOT_FOUND);
+    CHECK(std::string_view(MH_StatusToString(MH_ERROR_ENABLED)) == "MH_ERROR_ENABLED");
+
+    // uninitialize removes every hook
+    CHECK(MH_Uninitialize() == MH_OK);
+    CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
+    CHECK(MH_EnableHook((void*)add1) == MH_ERROR_NOT_INITIALIZED);
+
+    // AllocateBuffer (MinHook's buffer.c, used by ui/ui_inject.cpp): 64-byte executable slots within 2 GB
+    {
+        uint8_t* a = (uint8_t*)AllocateBuffer((void*)add1);
+        uint8_t* b = (uint8_t*)AllocateBuffer((void*)add1);
+        CHECK(a && b && a != b);
+        for (uint8_t* p : {a, b}) {
+            if (!p) continue;
+            int64_t d = (int64_t)(p - (uint8_t*)add1);
+            CHECK(d == (int32_t)d);
+            MEMORY_BASIC_INFORMATION mi;
+            CHECK(VirtualQuery(p, &mi, sizeof mi) && (mi.Protect & PAGE_EXECUTE_READWRITE));
+        }
+        if (a && b) CHECK(a + 64 <= b || b + 64 <= a);
+    }
+
+    std::printf(g_fail ? "minhook_detours_test: %d failed\n" : "minhook_detours_test: ok\n", g_fail);
+    return g_fail ? 1 : 0;
+}
