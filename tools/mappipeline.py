@@ -28,8 +28,7 @@ attest / promote: the live launch gate (tools/mapverify.py). The live check reco
 build made from a verified-static map as an attestation; promote checks it against the map and
 writes the map as "verified" (unsigned, before signing).
 
-sign: Inimi's step. Asks for the map signing
-password without echo; the key stays in memory. Nothing is written
+sign: prompts for the random 32-byte signing seed in base64 without echo. Nothing is written
 unless the key is the one in patcher/map_pubkey.py.
 
 Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
@@ -56,6 +55,7 @@ import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
+import mapkey  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
@@ -302,10 +302,9 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
 SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
 
 
-def sign_file(path, password, pubkey=None):
-    """Sign the map at path with the key from `password` (the map signing password); writes it
-    only when that key is the expected one. The password and the seed are never printed or written."""
-    seed = hashlib.sha256(password.encode("utf-8")).digest()
+def sign_file(path, encoded, pubkey=None):
+    """Only sign with the expected seed."""
+    seed = mapkey.parse_seed(encoded)
     try:
         return sign_with_seed(path, seed, pubkey)
     finally:
@@ -322,7 +321,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
     if base64.b64encode(ed25519.public_key(seed)).decode() != pubkey:
-        raise PermissionError("that password doesn't give the key in patcher/map_pubkey.py: nothing was written")
+        raise PermissionError("that seed doesn't give the key in patcher/map_pubkey.py: nothing was written")
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
     if statuses is not None and m.get("status") not in statuses:
@@ -450,14 +449,14 @@ def main(argv=None):
     f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
     f.add_argument("--keep-downloads", action="store_true",
                    help="keep each .distro in WORK/downloads and reuse it while its sha256 matches the feed")
-    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key item's password, "
+    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the base64 seed, "
                                     "or uses the stored key with --key-store)")
     s.add_argument("map", nargs="?", help="the map to sign (or use --all DIR)")
     s.add_argument("--all", metavar="DIR", help="sign every unsigned verified-static (or better) map in DIR")
     s.add_argument("--key-store", nargs="?", const="", metavar="PATH",
                    help="unattended: the key stored by key-setup (default place, or PATH); only "
                         "verified-static or better maps are signed")
-    k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the password once)")
+    k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the base64 seed once)")
     k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
@@ -545,31 +544,34 @@ def main(argv=None):
               file=sys.stderr)
         return 0
     if a.cmd == "key-setup":
-        import mapkey
-        password = getpass.getpass(f"The map signing password: ")
+        encoded = getpass.getpass(f"Base64 seed from '{KEY_ITEM}': ")
         try:
-            path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
+            path = mapkey.store(mapkey.parse_seed(encoded), a.key_store or None)
         except mapkey.KeyStoreError as e:
             print(e, file=sys.stderr)
             return 1
         finally:
-            del password
+            del encoded
         print(f"stored the signing key for this user at {path} (the job signs with --key-store)")
         return 0
     if a.cmd == "sign":
         if bool(a.map) == bool(a.all):
             ap.error("sign: give a map or --all DIR")
         if a.key_store is not None:
-            import mapkey
             try:
                 seed = mapkey.load(a.key_store or None)
             except mapkey.KeyStoreError as e:
                 print(e, file=sys.stderr)
                 return 2
         else:
-            password = getpass.getpass(f"The map signing password: ")
-            seed = hashlib.sha256(password.encode("utf-8")).digest()
-            del password
+            encoded = getpass.getpass(f"Base64 seed from '{KEY_ITEM}': ")
+            try:
+                seed = mapkey.parse_seed(encoded)
+            except mapkey.KeyStoreError as e:
+                print(e, file=sys.stderr)
+                return 2
+            finally:
+                del encoded
         try:
             if a.all:
                 results = sign_all(a.all, seed)

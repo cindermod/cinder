@@ -70,8 +70,8 @@ To rebuild the latest build of a target, move its `<name>.json` out of `<root>/m
 ## Rotating the key
 
 When the key may be known to someone else (see SECURITY.md), or just to rotate it:
-1. Make a new, long and random map signing password. Put the public key it gives in `patcher/map_pubkey.py` in a Cinder release, and say so in the release notes.
-2. On the build machine, delete the old key file, run `key-setup` with the new password, and run the job: maps signed with the old key aren't published any more (`publish` checks every signature against `map_pubkey.py`), so re-sign the maps in `<root>/maps` (`sign --all` signs only unsigned maps: clear the old `signature`s first, or rebuild them).
+1. Generate 32 bytes from an operating system random source on an offline machine. Save the base64 encoding directly in the vault. Never use a password as a seed. Ship the corresponding public key (`mapkey.public_key(seed)` on the raw bytes) in `patcher/map_pubkey.py` and announce the change.
+2. On the build machine, delete the old key file, run `key-setup` with the new seed, and run the job: maps signed with the old key aren't published any more (`publish` checks every signature against `map_pubkey.py`), so re-sign the maps in `<root>/maps` (`sign --all` signs only unsigned maps: clear the old `signature`s first, or rebuild them).
 3. Clients with the old release refuse maps signed with the new key and scan locally until they update; clients with the new release refuse maps signed with the old key.
 
 Tests: `tools/test_mapjob.py` (a fake fetch, key and upload), `tools/test_mapkey.py` (a made-up key; DPAPI on Windows).

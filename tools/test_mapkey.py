@@ -1,7 +1,6 @@
 """tools/mapkey.py and the signing commands that use it (sign --all, --key-store, key-setup), with
 a made-up key: never Cinder's."""
 import base64
-import hashlib
 import json
 import os
 import stat
@@ -14,13 +13,19 @@ import mapkey  # noqa: E402
 import mappipeline as mp  # noqa: E402
 import mapapply  # noqa: E402
 
-PASSWORD = "made-up test password"
-SEED = mapkey.seed_from_password(PASSWORD)
+SEED = bytes(range(32))
+ENCODED = base64.b64encode(SEED).decode()
 PUB = mapkey.public_key(SEED)
 
 
-def test_seed_is_derived_as_sign_does():
-    assert SEED == hashlib.sha256(PASSWORD.encode()).digest()
+def test_parse_seed():
+    assert mapkey.parse_seed(ENCODED) == SEED
+
+
+@pytest.mark.parametrize("value", ["passphrase", "AA==", "A"*44, ENCODED+"\n", ENCODED[:-2]+"9="])
+def test_bad_seed(value):
+    with pytest.raises(mapkey.KeyStoreError):
+        mapkey.parse_seed(value)
 
 
 def test_file_store_round_trip(tmp_path):
@@ -34,9 +39,9 @@ def test_file_store_round_trip(tmp_path):
         mapkey.load(path, pubkey=mapkey.public_key(b"\1" * 32), dpapi=False, env={})
 
 
-def test_store_refuses_the_wrong_password(tmp_path):
+def test_store_refuses_the_wrong_seed(tmp_path):
     with pytest.raises(mapkey.KeyStoreError, match="nothing was stored"):
-        mapkey.store(mapkey.seed_from_password("wrong"), str(tmp_path / "k"), pubkey=PUB, dpapi=False)
+        mapkey.store(bytes(32), str(tmp_path / "k"), pubkey=PUB, dpapi=False)
     assert not (tmp_path / "k").exists()
 
 
@@ -213,12 +218,12 @@ def test_stored_key_never_signs_an_experimental_map(tmp_path):
 def test_cli_key_setup_and_unattended_sign(tmp_path, monkeypatch, capsys):
     import map_pubkey
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: PASSWORD)
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: ENCODED)
     store = str(tmp_path / "ks" / "key")
     monkeypatch.setattr(mapkey, "default_path", lambda: store)
     assert mp.main(["key-setup"]) == 0
     out = capsys.readouterr().out
-    assert store in out and PASSWORD not in out and base64.b64encode(SEED).decode() not in out
+    assert store in out and ENCODED not in out and base64.b64encode(SEED).decode() not in out
     d = maps_folder(tmp_path)
     monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: pytest.fail("the job must not prompt"))
     assert mp.main(["sign", "--all", str(d), "--key-store"]) == 0
@@ -250,7 +255,7 @@ def test_cli_sign_all_fails_on_a_verified_map_without_live_evidence(tmp_path, mo
     assert mp.main(["sign", "--all", str(d), "--key-store", store]) == 1
     out = capsys.readouterr().out
     assert "checks.live" in out and json.loads(path.read_text())["signature"] is None
-    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: PASSWORD)     # by hand, too
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: ENCODED)     # by hand, too
     assert mp.main(["sign", "--all", str(d)]) == 1
     assert mp.main(["sign", str(path)]) == 1
     assert json.loads(path.read_text())["signature"] is None
@@ -260,7 +265,7 @@ def test_cli_sign_all_asks_once(tmp_path, monkeypatch, capsys):
     import map_pubkey
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     asked = []
-    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: asked.append(prompt) or PASSWORD)
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: asked.append(prompt) or ENCODED)
     d = maps_folder(tmp_path)
     assert mp.main(["sign", "--all", str(d)]) == 0
     assert len(asked) == 1

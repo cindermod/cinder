@@ -3,10 +3,8 @@
     python tools/mappipeline.py key-setup [--key-store PATH]       Inimi, once, on that machine
     python tools/mappipeline.py sign --all DIR --key-store [PATH]  the scheduled job, unattended
 
-key-setup asks for the map signing
-password without echo, derives the seed exactly as `sign` does (the key of the password),
-checks that it gives PUBLIC_KEY in patcher/map_pubkey.py, and stores the seed protected for the
-user running the job; the password is not kept. Nothing prints the seed or the password.
+key-setup prompts for a base64-encoded random 32-byte seed without echo, verifies it against
+the public key in patcher/map_pubkey.py and protects it for the user running the job.
 
 - Windows: a DPAPI blob (CryptProtectData, CurrentUser scope) in
   %LOCALAPPDATA%\\Cinder\\map-signing\\key.dpapi: only that Windows user, on that machine, can open it.
@@ -17,7 +15,6 @@ user running the job; the password is not kept. Nothing prints the seed or the p
 """
 import base64
 import ctypes
-import hashlib
 import os
 import sys
 
@@ -40,9 +37,15 @@ def default_path():
     return os.path.join(os.path.expanduser("~"), ".config", "cinder", "map-signing", "key")
 
 
-def seed_from_password(password):
-    """The signing seed: the key of the password, as mappipeline.sign_file derives it."""
-    return hashlib.sha256(password.encode("utf-8")).digest()
+def parse_seed(encoded):
+    """Accept only a canonical base64 encoding of a 32-byte Ed25519 seed."""
+    try:
+        seed = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        seed = b""
+    if len(seed) != 32 or base64.b64encode(seed).decode("ascii") != encoded:
+        raise KeyStoreError("expected a random 32-byte seed in base64")
+    return seed
 
 
 def public_key(seed):
@@ -142,7 +145,7 @@ def store(seed, path=None, pubkey=None, dpapi=None):
     """Store the seed protected at path (default_path()) after checking it gives the expected key.
     dpapi: None (on Windows), True or False. Returns the path."""
     if public_key(seed) != _expected(pubkey):
-        raise KeyStoreError("that password doesn't give the key in patcher/map_pubkey.py: nothing was stored")
+        raise KeyStoreError("that seed doesn't give the key in patcher/map_pubkey.py: nothing was stored")
     path = path or default_path()
     use_dpapi = (os.name == "nt") if dpapi is None else dpapi
     data = dpapi_protect(seed) if use_dpapi else base64.b64encode(seed) + b"\n"

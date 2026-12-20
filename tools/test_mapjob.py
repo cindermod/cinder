@@ -8,7 +8,7 @@ import mapjob  # noqa: E402
 import mapkey  # noqa: E402
 import mapapply  # noqa: E402
 
-SEED = mapkey.seed_from_password("job test password")
+SEED = bytes(range(32))
 PUB = mapkey.public_key(SEED)
 
 
@@ -113,7 +113,7 @@ def test_publish_refusals_are_recorded(tmp_path, monkeypatch):
     (root / "maps").mkdir(parents=True)
     # a map signed with another key, put in maps/ by hand: publish refuses it, and that isn't
     # "waiting for a signature"
-    other = mapkey.seed_from_password("someone else")
+    other = bytes(32)
     m = a_map("2.0.9", "verified-static", channel="ptb")
     import ed25519, base64
     m["signature"] = "ed25519:" + base64.b64encode(ed25519.sign(other, mapapply.signing_bytes(m))).decode()

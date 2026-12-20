@@ -69,6 +69,9 @@ If anything below is not true, that is a vulnerability: please report it.
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Map signing keys** must use 32 random bytes. Manual signing and key setup take the seed
+  in base64. Existing protected stores require rotation to retire a password-derived key.
+  See [the rotation procedure](docs/map-schedule.md).
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. The index is not signed and is only used to find

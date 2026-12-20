@@ -84,12 +84,12 @@ def test_sign():
         stock, out = stock_folder(d), os.path.join(d, "out")
         path, _ = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
         before = open(path, "rb").read()
-        password = "made-up test password"            # never the real key
-        pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+        encoded = base64.b64encode(bytes(range(32))).decode()            # never the real key
+        pub = base64.b64encode(ed25519.public_key(base64.b64decode(encoded))).decode()
         with pytest.raises(PermissionError):
-            mp.sign_file(path, "wrong", pub)
+            mp.sign_file(path, base64.b64encode(bytes(32)).decode(), pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, encoded, pub)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -280,10 +280,10 @@ def test_status_local_map(tmp_path, monkeypatch):
     path, m = mp.make_map(stock_folder(root), "stable", "0.36.0", root, scan=fake_scan())
     target = m["discord"]
     assert mp.local_status(root, target) == "unsigned"
-    password = "test only"
-    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    encoded = base64.b64encode(bytes(range(32))).decode()
+    pub = base64.b64encode(ed25519.public_key(base64.b64decode(encoded))).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub)
+    signed = mp.sign_file(path, encoded, pub)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"
