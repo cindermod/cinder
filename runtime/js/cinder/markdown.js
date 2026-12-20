@@ -96,10 +96,12 @@ function tokens(text, state, kept) {
 }
 // Style markers: the body can't hold its own marker (`**` in `**`, `*` in `*`), so it ends at the
 // first one, which keeps the scan linear; nested styles come off on the second pass.
-// `_` and `__` only at word edges (a_b_ c stays), as Discord's; *, ** and ~~ anywhere.
-const STARS = /(\*\*\*|\*\*|~~|\*)(?=\S)((?:(?!\1)[\s\S])*?\S)\1(?![\w*])/g;
-const UNDERS = /(^|[^\w])(__|_)(?=\S)((?:(?!\2)[\s\S])*?\S)\2(?!\w)/g;
-const markers = t => t.replace(STARS, (_, m, body) => body).replace(UNDERS, (_, pre, m, body) => pre + body);
+// As Discord's: *, **, *** and ~~ anywhere (a*b*c), not followed by another *; __ (underline)
+// anywhere, not followed by another _; _ (italics) only at word edges (a_b_ c and snake_case stay).
+const STARS = /(\*\*\*|\*\*|~~|\*)(?=\S)((?:(?!\1)[\s\S])*?(?!\1)\S)\1(?!\*)/g;
+const UNDERLINE = /__((?:(?!__)[\s\S])+?)__(?!_)/g;
+const ITALIC = /(^|[^\w])_(?=\S)((?:(?!_)[\s\S])*?(?!_)\S)_(?!\w)/g;
+const markers = t => t.replace(STARS, (_, m, body) => body).replace(UNDERLINE, (_, body) => body).replace(ITALIC, (_, pre, body) => pre + body);
 export function inlineText(text, state = {}) {
     const kept = [];
     const s = markers(markers(tokens(String(text).replaceAll(MARK, "�"), state, kept)));
@@ -116,15 +118,30 @@ function lineStyle(line) {
 const MUTED = "var(--text-muted)";
 
 // Spoilers over several lines, or around a code block, are hidden before the text is cut into
-// lines (a line's own are hidden by inlineText). A scan, not a pattern: code blocks are stepped over
-// (a || inside one is code), a spoiler may hold one, and an unclosed ``` is just text.
+// lines (a line's own are hidden by inlineText). A scan, not a pattern: code blocks, inline code and
+// escapes are stepped over (a || in them is text, for both ends of a spoiler), a spoiler may hold
+// them, and an unclosed ``` or ` is just text.
 const fenceEnd = (text, i) => { const e = text.indexOf("```", i + 3); return e < 0 ? -1 : e + 3; };
+// Where the piece of text at i that can't hold a spoiler mark ends (a code block, inline code as
+// inlineText reads it, an escape), or -1 when none starts there.
+function skipAt(text, i) {
+    if (text.startsWith("```", i)) { const e = fenceEnd(text, i); return e < 0 ? i + 3 : e; }
+    if (text[i] === "\\") return Math.min(i + 2, text.length);
+    if (text[i] === "`") {
+        CODE_AT.lastIndex = i;
+        const m = CODE_AT.exec(text);
+        return m ? i + m[0].length : i + 1;
+    }
+    return -1;
+}
+const CODE_AT = /`{1,2}[^`]+?`{1,2}/y;   // inlineText's inline code, anchored
 function hideSpoilers(text) {
     if (!text.includes("||")) return text;
     // Where the spoiler opened at `from` closes (the index of its ||), or -1.
     const closer = from => {
         for (let j = from; j < text.length;) {
-            if (text.startsWith("```", j)) { const e = fenceEnd(text, j); j = e < 0 ? j + 3 : e; continue; }
+            const e = skipAt(text, j);
+            if (e >= 0) { j = e; continue; }
             if (text.startsWith("||", j)) return j;
             j++;
         }
@@ -132,11 +149,10 @@ function hideSpoilers(text) {
     };
     let out = "";
     for (let i = 0; i < text.length;) {
-        if (text.startsWith("```", i)) {
-            const e = fenceEnd(text, i);
-            const to = e < 0 ? i + 3 : e;
-            out += text.slice(i, to);
-            i = to;
+        const skip = skipAt(text, i);
+        if (skip >= 0) {
+            out += text.slice(i, skip);
+            i = skip;
             continue;
         }
         if (text.startsWith("||", i)) {
@@ -154,27 +170,37 @@ function hideSpoilers(text) {
 
 // Vencord's Parser.parse(content, inline?, state?): an array of nodes (one element: the blocks in a
 // column, or the inline run). inline: one run of text, no blocks.
-// Cards render often: a parse is kept (the last 256) unless it can change: a timestamp (relative
-// ones count), or a mention, role or channel not known yet. A known name changing (a rename, a
-// deleted role) drops them all (the stores' namesVersion).
-const cache = new Map();
-let cacheNames = -1;
+// Cards render often: a parse is kept unless it can change: a timestamp (relative ones count), or
+// a mention, role or channel not known yet. A known name changing (a rename, a deleted role) drops
+// them all (the stores' namesVersion). The least recently used go first, past 256 parses or 512K
+// characters of text; a text over 16K characters isn't kept. Each call gets its own array (the
+// elements are shared: Cinder never changes an element once made).
+const cache = new Map();   // key -> nodes, oldest use first
+const CACHE_ITEMS = 256, CACHE_CHARS = 512 * 1024, CACHE_ONE = 16 * 1024;
+let cacheNames = -1, cacheChars = 0;
+const forget = key => { cacheChars -= key.length; cache.delete(key); };
 export function parse(content, inline = false, state = {}) {
     const names = C.namesVersion?.() ?? 0;
-    if (names !== cacheNames) { cache.clear(); cacheNames = names; }
+    if (names !== cacheNames) { cache.clear(); cacheChars = 0; cacheNames = names; }
     const text = hideSpoilers(String(content ?? ""));
     const key = `${inline ? 1 : 0}|${guildOf(state) ?? ""}|${text}`;
     const hit = cache.get(key);
-    if (hit) return hit;
+    if (hit) {
+        cache.delete(key);   // to the back: just used
+        cache.set(key, hit);
+        return hit.slice();
+    }
     missed = false;
     const out = inline ? [h("span", {}, inlineText(text.replace(/\n+/g, " "), state))]
         : [h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } }, blocks(text, state, false))];
-    if (!missed && !/<t:-?\d/.test(text)) {
-        if (cache.size >= 256) cache.delete(cache.keys().next().value);
+    if (!missed && !/<t:-?\d/.test(text) && key.length <= CACHE_ONE) {
+        while (cache.size && (cache.size >= CACHE_ITEMS || cacheChars + key.length > CACHE_CHARS)) forget(cache.keys().next().value);
         cache.set(key, out);
+        cacheChars += key.length;
     }
-    return out;
+    return out.slice();
 }
+export const cacheStats = () => ({ items: cache.size, chars: cacheChars });
 
 function blocks(text, state, inQuote) {
     const out = [];
@@ -191,49 +217,61 @@ function blocks(text, state, inQuote) {
         }
         para = [];
     };
-    for (let i = 0; i < lines.length; i++) {
+    // Whether a ``` at `k` in `line` (line i) is closed: later on that line, or on a later line.
+    const closes = (line, k) => line.indexOf("```", k + 3) >= 0 || lastFence > i;
+    // A code block from the text after its opening ``` (on line i): read up to the next ``` (moving
+    // i on), pushed; what follows the closing ``` on its line is returned.
+    const fence = rest => {
+        flush();
+        list = null;
+        const body = [];
+        // A language only when the line ends right after it (```js then a newline); else it is code.
+        if (/^[\w+#.-]*$/.test(rest)) rest = "";
+        for (;;) {
+            const end = rest.indexOf("```");
+            if (end >= 0) {
+                body.push(rest.slice(0, end));
+                out.push(codeBlock(body.join("\n")));
+                return rest.slice(end + 3);
+            }
+            body.push(rest);
+            if (++i >= lines.length) break;
+            rest = lines[i];
+        }
+        out.push(codeBlock(body.join("\n")));
+        return "";
+    };
+    let i = 0;
+    // Text where no block starts: after a closing ``` on the same line (Discord's block rules need a
+    // line start). A ``` in it that closes still makes a code block, mid-line too.
+    const textOnly = line => {
+        for (let k; (k = line.indexOf("```")) >= 0 && closes(line, k);) {
+            if (line.slice(0, k).trim()) para.push(line.slice(0, k));
+            line = fence(line.slice(k + 3));
+        }
+        if (line.trim()) para.push(line);
+    };
+    for (; i < lines.length; i++) {
         const line = lines[i];
         let m;
-        if ((m = line.match(/^\s*```(.*)$/)) && (m[1].includes("```") || lastFence > i)) {
-            flush();
-            list = null;
-            let rest = m[1];
-            const body = [];
-            // A language only when the line ends after it (```js then a newline); else it is code.
-            if (/^[\w+#.-]*\s*$/.test(rest)) rest = "";
-            // The block ends at the next ``` anywhere; what follows it on that line goes on as text.
-            for (;;) {
-                const end = rest.indexOf("```");
-                if (end >= 0) {
-                    body.push(rest.slice(0, end));
-                    const after = rest.slice(end + 3);
-                    if (after.trim()) {
-                        lines.splice(i + 1, 0, after);
-                        if (lastFence > i) lastFence++;
-                        if (after.includes("```")) lastFence = Math.max(lastFence, i + 1);
-                    }
-                    break;
-                }
-                body.push(rest);
-                if (++i >= lines.length) break;
-                rest = lines[i];
-            }
-            out.push(codeBlock(body.join("\n")));
+        if ((m = line.match(/^\s*```(.*)$/)) && closes(line, line.indexOf("```"))) {
+            textOnly(fence(m[1]));
             continue;
         }
-        // Quotes need the space ("> x"; ">:(" is text) and don't nest: inside one, > is text.
-        if (!inQuote && (m = line.match(/^>>> (.*)$/))) {
+        // Quotes need the space ("> x"; ">:(" is text), may be indented, and don't nest: inside one,
+        // > is text.
+        if (!inQuote && (m = line.match(/^ *>>> (.*)$/))) {
             flush();
             list = null;
             out.push(quote([m[1], ...lines.slice(i + 1)], state));
             i = lines.length;
             continue;
         }
-        if (!inQuote && (m = line.match(/^> (.*)$/))) {
+        if (!inQuote && (m = line.match(/^ *> (.*)$/))) {
             flush();
             list = null;
             const quoted = [m[1]];
-            while (i + 1 < lines.length && /^> /.test(lines[i + 1])) quoted.push(lines[++i].slice(2));
+            for (let q; i + 1 < lines.length && (q = lines[i + 1].match(/^ *> (.*)$/)) && !/^ *>>> /.test(lines[i + 1]); i++) quoted.push(q[1]);
             out.push(quote(quoted, state));
             continue;
         }
@@ -261,7 +299,7 @@ function blocks(text, state, inQuote) {
             continue;
         }
         list = null;
-        para.push(line);
+        textOnly(line);
     }
     flush();
     return out;
@@ -285,11 +323,12 @@ const toAST = (c, inline, state) => [{ type: "text", content: inlineText(hideSpo
 const RULE_NAMES = ["newline", "paragraph", "escape", "blockQuote", "link", "autolink", "url", "strong", "em", "u", "s", "inlineCode",
     "codeBlock", "spoiler", "text", "br", "heading", "subtext", "list", "mention", "roleMention", "channelMention", "emoji",
     "customEmoji", "timestamp", "commandMention", "highlight"];
-// Rules a port can read and call: they never match, so nothing is parsed with them.
-const rules = () => Object.freeze(Object.fromEntries(RULE_NAMES.map((name, order) => [name, Object.freeze({
+// Rules a port can read, call and change (Discord's tables are plain objects): they never match, so
+// nothing is parsed with them. Each table is its own copy.
+const rules = () => Object.fromEntries(RULE_NAMES.map((name, order) => [name, {
     order, match: () => null, parse: capture => ({ content: capture?.[0] ?? "" }),
     react: node => String(node?.content ?? ""), html: node => String(node?.content ?? "").replace(/[&<>"]/g, ch => `&#${ch.charCodeAt(0)};`),
-})])));
+}]));
 
 export const Parser = {
     parse, parseTopic: inlineFirst, parseEmbedTitle: inlineFirst, parseEmbedTitleWithoutLinks: inlineFirst,
@@ -302,9 +341,9 @@ export const Parser = {
     // Rule-table builders (Vencord's types): they give tables of the same never-matching rules, so a
     // port that builds its own parser from them gets one that renders as parse does.
     createReactRules: () => rules(),
-    defaultReactRuleOptions: Object.freeze({}),
+    defaultReactRuleOptions: {},
     // One rule (it has match) goes in as `mention`; a table of rules is merged in.
-    combineAndInjectMentionRule: (table, mention) => Object.freeze({ ...(table ?? {}), ...(typeof mention?.match === "function" ? { mention } : mention ?? {}) }),
+    combineAndInjectMentionRule: (table, mention) => ({ ...(table ?? {}), ...(typeof mention?.match === "function" ? { mention } : mention ?? {}) }),
     reactParserFor: () => (c, inline, state) => parse(c, inline, state),
     astParserFor: () => toAST,
     inlineText,
