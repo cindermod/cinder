@@ -320,6 +320,23 @@ build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts 
 failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
+Crash detection and the failed-scan memo (work plan 2) are in the launcher script
+(`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
+(signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
+background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
+was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
+SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
+and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
+and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
+the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
+remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
+the script reads without Python: Discord starts without Cinder, with one notification a day
+(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
+(paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
+2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
+
 Cinder's own updates (`patcher/linux_update.py`, for a release install only: the one-line
 installer's, `install.sh` saved in the data folder, no checkout in `linux.json`). The same
 `update.json`, `update-request.json`, `launcher.json` "updates"/"update_base", modes, manifest
