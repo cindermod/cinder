@@ -195,21 +195,19 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   html { scroll-behavior:smooth }
   .art { animation: settle .95s var(--spring) both }
   .welcome img { animation: arrive .8s var(--spring) }
-  .starlight path { animation: sparkle 5.7s ease-in-out infinite alternate }
+  .starlight path { animation: sparkle 3.8s ease-in-out infinite alternate }
   .starlight path:nth-child(even) { animation-delay:-4s }
-  .star { animation: sparkle 7s ease-in-out var(--delay) infinite }
-  .pine { animation: sway 7.6s ease-in-out var(--delay) infinite }
-  .scarf { animation: flutter 2.8s ease-in-out infinite }
-  .smoke { animation: drift 6.3s linear var(--delay) infinite }
-  .bird { animation: glide 9s ease-in-out var(--delay) infinite }
-  .bird path { animation: beat 2.3s ease-in-out var(--delay) infinite }
-  .lake path { animation: roll 5.6s ease-in-out infinite alternate }
-  .lake path:nth-child(even) { animation-delay:-3.5s; animation-direction:alternate-reverse }
-  .lake path:nth-child(3n) { animation-duration:3.9s }
-  .cabin { animation: lamplight 4.7s ease-in-out infinite alternate }
-  .firelight { animation: glow 2.6s ease-in-out infinite alternate }
-  .flames { transform-origin:179px 225px; animation: flicker 1.65s ease-in-out infinite }
-  .ember { animation: fly var(--rise) ease-out var(--delay) infinite }
+  .star { animation: sparkle 4.1s ease-in-out var(--delay) infinite }
+  .pine { animation: sway 4.3s ease-in-out var(--delay) infinite }
+  .scarf { animation: flutter 1.32s linear infinite }
+  .smoke { animation: drift 3.22s linear var(--delay) infinite }
+  .bird { animation: glide 15s linear var(--delay) infinite }
+  .bird path { animation: beat var(--beat) ease-in-out var(--delay) infinite }
+  .lake path { animation: roll 3.1s linear infinite }
+  .lake path:nth-child(even) { animation-delay:-1.55s }
+  .lake path:nth-child(3n) { animation-duration:2.4s; animation-delay:-.8s }
+  .cabin { animation: lamplight 11s linear infinite }
+  .ember { animation: fly var(--rise) cubic-bezier(.15,.55,.5,.9) var(--delay) infinite }
   .meteor { animation: streak 13s linear 1.5s infinite }
   .still .art * { animation-play-state:paused }
   .scene:has(.motion[hidden]) .art * { animation:none }
@@ -221,7 +219,6 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .actions a:active { transform:translateY(2px) }
   @keyframes settle { from { opacity:.75 } to { opacity:1 } }
   @keyframes arrive { from { opacity:.1; transform:translateY(10px) } to { opacity:1; transform:none } }
-  @keyframes glow { 0%,65% { opacity:.35 } 36%,100% { opacity:1 } }
   @keyframes sparkle {
     0%,100% { opacity:.62 } 30% { opacity:1 } 57% { opacity:.38 } 74% { opacity:.9 }
   }
@@ -229,38 +226,53 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
     0%,100% { transform:skewX(.2deg) } 38% { transform:skewX(1deg) }
     62% { transform:skewX(-.2deg) } 80% { transform:skewX(.5deg) }
   }
+  /* A travelling wave grows towards the loose end while the knot stays put. */
   @keyframes flutter {
-    0%,100% { d:path("M140 211 Q133 205 127 207 T113 208") }
-    25% { d:path("M140 211 Q133 211 127 206 T113 205") }
-    50% { d:path("M140 211 Q133 212 127 210 T113 203") }
-    75% { d:path("M140 211 Q133 207 127 211 T113 209") }
+    0%,100% { d:path("M140 211 Q137 208.7 134 207.9 Q131 207.4 128 208.3 Q125 209.3 122 208.9 Q119 208.1 116 205.6 Q113 203.1 110 202.9") }
+    12.5% { d:path("M140 211 Q137 209.6 134 208.2 Q131 206.9 128 207.2 Q125 207.8 122 208.6 Q119 209.2 116 207.2 Q113 204.9 110 203.0") }
+    25% { d:path("M140 211 Q137 210.5 134 209.0 Q131 207.3 128 206.6 Q125 206.3 122 207.5 Q119 208.8 116 208.2 Q113 207.2 110 204.4") }
+    37.5% { d:path("M140 211 Q137 210.8 134 209.8 Q131 208.5 128 206.9 Q125 205.5 122 206.1 Q119 207.1 116 208.0 Q113 208.6 110 206.3") }
+    50% { d:path("M140 211 Q137 210.4 134 210.2 Q131 209.7 128 207.9 Q125 205.9 122 205.4 Q119 205.2 116 206.7 Q113 208.3 110 207.5") }
+    62.5% { d:path("M140 211 Q137 209.4 134 209.9 Q131 210.3 128 209.0 Q125 207.4 122 205.6 Q119 204.1 116 205.1 Q113 206.5 110 207.4") }
+    75% { d:path("M140 211 Q137 208.6 134 209.1 Q131 209.8 128 209.5 Q125 208.9 122 206.8 Q119 204.5 116 204.1 Q113 204.2 110 206.0") }
+    87.5% { d:path("M140 211 Q137 208.2 134 208.3 Q131 208.6 128 209.2 Q125 209.7 122 208.1 Q119 206.1 116 204.3 Q113 202.8 110 204.1") }
   }
   @keyframes drift {
     0% { transform:translate(0,0); opacity:0 }
-    12% { transform:translate(-1px,-5px); opacity:.45 }
-    32% { transform:translate(-4px,-12px); opacity:.32 }
-    54% { transform:translate(-13px,-19px); opacity:.26 }
-    75% { transform:translate(-26px,-23px); opacity:.15 }
+    12% { transform:translate(-1px,-5px); opacity:.42 }
+    32% { transform:translate(-4px,-12px); opacity:.33 }
+    54% { transform:translate(-13px,-19px); opacity:.24 }
+    75% { transform:translate(-26px,-23px); opacity:.14 }
     100% { transform:translate(-43px,-29px); opacity:0 }
   }
   @keyframes glide {
-    0%,100% { transform:translate(2px,0) } 50% { transform:translate(-4px,-2px) }
+    0% { translate:calc(var(--offset) + 10px) 0; opacity:0 }
+    9% { opacity:1 }
+    33% { translate:calc(var(--offset) - 33px) -4px }
+    62% { translate:calc(var(--offset) - 71px) 1px }
+    90% { opacity:1 }
+    100% { translate:calc(var(--offset) - 120px) -7px; opacity:0 }
   }
   @keyframes beat {
-    0%,36%,100% { transform:scaleY(1) } 18%,56% { transform:scaleY(-.8) }
-    74%,88% { transform:scaleY(.5) }
+    0%,16%,32% { transform:scaleY(1.15) }
+    8%,24%,40% { transform:scaleY(-.8) }
+    52%,90%,100% { transform:scaleY(.63) }
   }
   @keyframes roll {
-    from { transform:translateX(-3px); opacity:.48 }
-    55% { opacity:1 }
-    to { transform:translateX(4px); opacity:.7 }
+    from { transform:translateX(5px); opacity:0 }
+    25% { opacity:.78 }
+    58% { opacity:1 }
+    to { transform:translateX(-6px); opacity:0 }
   }
-  @keyframes lamplight { 0%,75% { opacity:.55 } 46%,100% { opacity:1 } }
-  @keyframes flicker {
-    0%,100% { transform:skewX(3deg) }
-    30% { transform:skewX(7deg) scaleY(.88) }
-    54% { transform:skewX(4deg) scaleY(1.05) }
-    74% { transform:skewX(8deg) scaleY(.96) }
+  /* The windows and their halo dim together in short, uneven dips. */
+  @keyframes lamplight {
+    0%,16%,18%,22%,54%,56%,81%,84%,100% { opacity:1 }
+    16.7% { opacity:.58 }
+    20.5% { opacity:.82 }
+    54.6% { opacity:.73 }
+    81.8% { opacity:.63 }
+    82.4% { opacity:.94 }
+    83% { opacity:.81 }
   }
   @keyframes fly {
     0% { opacity:0; translate:var(--start) }
