@@ -21,6 +21,7 @@ const MAX_LENGTH = 100;
 function pluginNames() {
     const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "runtime", "plugins");
     const names = new Set();
+    names.declared = new Set();   // found inside definePlugin({ ... }): only these may be lowercase
     let dirs = [];
     try { dirs = fs.readdirSync(root); } catch { return names; }
     for (const d of dirs) {
@@ -31,6 +32,7 @@ function pluginNames() {
             const at = text.search(/\bdefinePlugin\s*\(\s*\{/);
             const m = (at >= 0 ? text.slice(at) : text).match(/\bname:\s*["'`]([^"'`]+)["'`]/);
             if (m) names.add(m[1]);
+            if (m && at >= 0) names.declared.add(m[1]);
             break;
         }
     }
@@ -63,7 +65,8 @@ export function checkTitle(title, known = null) {
         else {
             const names = scope.split(",").map(s => s.trim());
             for (const n of names) {
-                if (!/^[A-Z][A-Za-z0-9]*$/.test(n)) problems.push(`"${n}": use the plugin's name as it is declared, e.g. ShowAllMessageButtons`);
+                // PascalCase, or a name a plugin declares as it is (petpet, iLoveSpam).
+                if (!/^[A-Z][A-Za-z0-9]*$/.test(n) && !(known?.declared?.has(n) && /^[A-Za-z][A-Za-z0-9]*$/.test(n))) problems.push(`"${n}": use the plugin's name as it is declared, e.g. ShowAllMessageButtons`);
                 else if (known && known.size && !known.has(n)) warnings.push(`"${n}" is not a plugin in runtime/plugins (fine if the commit removes or renames it)`);
             }
         }
