@@ -304,23 +304,29 @@ function putSessions(list) {
 // once per track, with the connection's access token, cached by id.
 const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
 let spotifyToken = null;
-async function spotifyAccessToken(force) {
+// For the account of generation `gen`: null if another is in when an answer lands.
+async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
+    if (gen !== accountGen) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
+    if (gen !== accountGen) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 async function lookupSpotifyTrack(id) {
     const have = spotifyTracks.get(id);
     if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
     spotifyTracks.set(id, Date.now());
+    // One lookup is for one account: after a switch it stops (no new token, no retry with another's).
+    const gen = accountGen;
     try {
         for (const force of [false, true]) {
-            const token = await spotifyAccessToken(force);
+            const token = await spotifyAccessToken(force, gen);
             if (!token) return;
             const res = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+            if (gen !== accountGen) return;
             if (res.status === 401 && !force) continue;
             if (res.ok) spotifyTracks.set(id, await res.json());
             return;
@@ -441,7 +447,7 @@ export const UserGuildSettingsStore = {
 // Read through Phoenix's own REST client the first time someone asks, and again when the gateway
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
-let favoritesLoading = false;
+let favoritesLoading = -1;    // the account generation whose request is on its way, -1: none
 let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
 let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
@@ -483,19 +489,21 @@ function setFavorites(list) {
     favoriteEmojis = list;
     for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
+// One request per account at a time: after a switch the new account asks for its own, and the old
+// one's answer (or failure) changes nothing.
 function loadFavorites() {
-    if (favoritesLoading) return;
-    favoritesLoading = true;
+    if (favoritesLoading === accountGen) return;
+    const gen = favoritesLoading = accountGen;
     const seq = favoritesSeq;
+    const done = () => { if (favoritesLoading === gen) favoritesLoading = -1; return gen === accountGen; };
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
-        favoritesLoading = false;
-        if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
+        if (!done() || seq !== favoritesSeq) return;   // another account now, or the gateway gave a newer list
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
+    }, () => { if (done() && seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && !favoritesLoading && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
+    if (favoriteEmojis === null && favoritesLoading !== accountGen && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
     return favoriteEmojis ?? [];
 }
 
@@ -521,8 +529,10 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        if (switched) accountSwitched();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
         let k = 0;
@@ -706,7 +716,7 @@ C.voiceChannelOf = uid => VoiceStateStore.getVoiceStateForUser(uid)?.channelId;
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
 setTimeout(function preloadFavorites() {
-    if (favoriteEmojis !== null || favoritesLoading) return;
+    if (favoriteEmojis !== null || favoritesLoading === accountGen) return;
     if (!me) return void setTimeout(preloadFavorites, 5000);
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
@@ -1174,6 +1184,66 @@ import { addHttpInterceptor } from "@api/Http";
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
+// Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
+// GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
+// communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one
+// request, through Phoenix's client, when a plugin asks): an answer to Phoenix's own request can't be
+// told apart from one asked before an account switch. Each request belongs to the account
+// generation it was sent in (accountGeneration(), below); an answer for an older one is dropped.
+const userAffinities = new Map();   // other user id -> affinity (Vencord's camelCase fields)
+let affinitiesFetched = 0;          // when the last answer came (ms), 0: never
+let affinitiesLoading = null;       // { gen, promise }: this account's request on its way
+const AFFINITY_FIELDS = ["user_segment", "other_user_segment", "is_friend", "dm_probability", "dm_rank", "vc_probability", "vc_rank",
+    "server_message_probability", "server_message_rank", "communication_probability", "communication_rank"];
+const camelOf = k => k.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+function putAffinities(body) {
+    if (!Array.isArray(body?.user_affinities)) return false;
+    userAffinities.clear();
+    for (const a of body.user_affinities) {
+        if (!a?.other_user_id) continue;
+        const one = { otherUserId: String(a.other_user_id) };
+        for (const k of AFFINITY_FIELDS) if (a[k] !== undefined) one[camelOf(k)] = a[k];
+        userAffinities.set(one.otherUserId, one);
+    }
+    affinitiesFetched = Date.now();
+    UserAffinitiesStore.emitChange();
+    return true;
+}
+// On an account switch (switchAccount): the old account's answer and request are forgotten.
+function resetAffinities() {
+    userAffinities.clear();
+    affinitiesFetched = 0;
+    affinitiesLoading = null;
+}
+// Higher first; a user without an affinity after everyone with one.
+const byAffinity = field => (a, b) => (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1);
+const AFFINITIES_FRESH_MS = 60 * 60 * 1000;
+export const UserAffinitiesStore = {
+    ...listeners(),
+    getState: () => ({ lastFetched: affinitiesFetched, userAffinities: [...userAffinities.values()] }),
+    getUserAffinities: () => [...userAffinities.values()],
+    getUserAffinitiesMap: () => new Map(userAffinities),
+    getUserAffinity: id => userAffinities.get(String(id)),
+    isFetching: () => !!affinitiesLoading,
+    // Not fetched in the last hour, and not on its way.
+    shouldFetch: () => !affinitiesLoading && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
+    compare: (a, b) => byAffinity("communicationProbability")(a, b),
+    compareByDmProbability: (a, b) => byAffinity("dmProbability")(a, b),
+    // Cinder: ask Discord (unless an answer is fresh, or this account's request is on its way).
+    // Resolves to whether the store holds this account's answer now; a failed request is reported to
+    // the caller's catch. An answer that lands after an account switch is dropped (resolves false).
+    fetch(force = false) {
+        if (affinitiesLoading) return affinitiesLoading.promise;   // this account's: a switch forgets the old one
+        if (!force && !UserAffinitiesStore.shouldFetch()) return Promise.resolve(affinitiesFetched > 0);
+        const mine = { gen: accountGen };
+        mine.promise = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
+            .then(r => mine.gen === accountGen && putAffinities(r.body))
+            .finally(() => { if (affinitiesLoading === mine) affinitiesLoading = null; });
+        affinitiesLoading = mine;
+        return mine.promise;
+    },
+};
+
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
@@ -1216,10 +1286,65 @@ C.wantMessage = id => {
     if (!ch || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     if (wanted) return;
+    // For the account in now: a switch drops the timer (another may start for the new account) and
+    // an answer that lands after one.
+    const gen = accountGen;
     wanted = setTimeout(() => {
+        if (gen !== accountGen) return;
         wanted = null;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
-            .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
+            .then(r => {
+                if (gen !== accountGen) return;
+                if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
+                N.requestRedraw?.();
+            }, () => { });
     }, 300);
 };
+
+// ---- account switches ----------------------------------------------------------------------------
+// A READY for another account than the last one: everything known only through the old account is
+// dropped before the new READY fills the stores (guilds, channels, members, relationships, messages,
+// read states, settings, ...). Users stay (a user's object is the same whoever asks) and so does what
+// is not about an account. accountGeneration() goes up on each switch: work started for one account
+// (a request, a lookup) can check it when it completes and drop what is no longer for the account
+// in. A READY of the same account (a reconnect) changes nothing here.
+// Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
+// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
+let accountId = null;
+let accountGen = 0;
+export const accountGeneration = () => accountGen;
+C.accountGeneration = accountGeneration;
+// Clears the old account's state; whether it switched. accountSwitched() tells the listeners once
+// READY has set the new identity (UserStore.getCurrentUser(), the session).
+let switchedFrom = null;
+function switchAccount(id) {
+    if (accountId === null || accountId === id) { accountId = id; return false; }
+    switchedFrom = accountId;
+    accountId = id;
+    accountGen++;
+    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+    readStatesPartial = true;
+    mySessionId = null;
+    selectedChannelId = selectedGuildId = undefined;
+    paneKnown = false;
+    spotifyActivity = null;
+    spotifyToken = null;
+    favoriteEmojis = null;
+    favoritesRetryAt = 0;
+    myVoice = { channelId: null, since: 0 };
+    wanted = null;   // its timer sees the generation changed and does nothing
+    resetAffinities();
+    namesVersion++;
+    return true;
+}
+function accountSwitched() {
+    N.log("info", `stores: account switched (${switchedFrom} -> ${accountId}), per-account stores cleared`);
+    for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
+        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
+        store.emitChange?.();
+    typingChanged();
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+}
