@@ -41,7 +41,7 @@ DOWNLOADS = [
     {"os": "windows", "label": "Windows", "asset": "CinderInstaller-windows-x86_64.exe",
      "kind": "Installer (.exe)", "arch": "x64", "req": "Windows 10 or 11 on x64",
      "state": "works", "state_label": "Main platform", "shell": "PowerShell",
-     "missing": "Windows on Arm"},
+     "missing": "Windows on Arm (in progress)"},
     {"os": "macos", "label": "macOS", "asset": "CinderInstaller-macos-arm64.zip",
      "kind": "Installer app (.zip)", "arch": "Apple silicon", "req": "A Mac with Apple silicon (M1 or newer)",
      "state": "partial", "state_label": "Most things work", "shell": "Terminal",
@@ -51,6 +51,24 @@ DOWNLOADS = [
      "state": "partial", "state_label": "Early", "shell": "Terminal",
      "missing": "Linux on Arm"},
 ]
+# Platform support on the home page: one card per system, one bar per architecture. States:
+# "supported", "progress" (work has started), "planned". Keep it in step with PROGRESS.md's Platforms.
+PLATFORMS = [
+    {"group": "desktop", "name": "Windows", "icon": "windows",
+     "note": "Main platform. Every plugin status on this site is measured here.",
+     "arches": [("x64", "", "supported"), ("arm64", "a port has started", "progress")]},
+    {"group": "desktop", "name": "Linux", "icon": "linux",
+     "note": "Early: plugins, settings pages and themes work; context-menu items, slash commands and toasts don't yet.",
+     "arches": [("x86-64", "early", "supported"), ("arm64", "Discord doesn't ship it yet", "planned")]},
+    {"group": "desktop", "name": "macOS", "icon": "macos",
+     "note": "Most things work. Themes and pop-up windows from plugins are still missing.",
+     "arches": [("arm64", "Apple silicon", "supported"), ("x64", "Intel", "planned")]},
+    {"group": "mobile", "name": "Android", "icon": "android", "note": "",
+     "arches": [("arm64", "", "planned"), ("other", "", "planned")]},
+    {"group": "mobile", "name": "iOS", "icon": "ios", "note": "",
+     "arches": [("arm64", "", "planned")]},
+]
+PLATFORM_STATES = {"supported": "Supported", "progress": "In progress", "planned": "Planned"}
 # Plugins shown in the home page's preview of Cinder's Plugins page (skipped if one is gone).
 PREVIEW_PLUGINS = ["ClearURLs", "MessageLogger", "Translate", "SpotifyControls", "WhoReacted", "CharacterCounter"]
 PREVIEW_ON = {"ClearURLs", "Translate", "WhoReacted"}
@@ -529,6 +547,42 @@ def os_picker(dls, cmds, live):
             f'<div class="os-panels">{"".join(panels)}</div>')
 
 
+OS_ICONS = {   # plain shapes drawn here, not the systems' logos
+    "windows": '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15M3.5 12h17"/>',
+    "linux": '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15.5H17"/>',
+    "macos": '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 18.5h19"/>',
+    "android": '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
+    "ios": '<rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 5h3"/>',
+}
+
+
+def platform_support():
+    def card(p):
+        bars = "".join(
+            f'<li class="arch {st}"><span class="arch-bar" aria-hidden="true"></span>'
+            f'<span class="arch-name">{esc(a)}</span>'
+            + (f'<span class="arch-sub">{esc(sub)}</span>' if sub else "")
+            + f'<span class="vh">: {PLATFORM_STATES[st]}</span></li>'
+            for a, sub, st in p["arches"])
+        note = f'<p class="plat-note">{esc(p["note"])}</p>' if p["note"] else ""
+        return (f'<li class="plat"><div class="plat-head"><svg class="plat-icon" viewBox="0 0 24 24" width="28" '
+                f'height="28" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" '
+                f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{OS_ICONS[p["icon"]]}</svg>'
+                f'<h4>{esc(p["name"])}</h4></div><ul class="arches" aria-label="{esc(p["name"])} builds">{bars}</ul>'
+                f'{note}</li>')
+    groups = [("desktop", "Desktop", ""),
+              ("mobile", "Mobile, being explored", "Nothing to install on phones yet.")]
+    out = []
+    for key, label, sub in groups:
+        cards = "".join(card(p) for p in PLATFORMS if p["group"] == key)
+        s = f' <span>{esc(sub)}</span>' if sub else ""
+        out.append(f'<div class="plat-group plat-{key}"><h3 class="plat-label">{esc(label)}{s}</h3>'
+                   f'<ul class="plats">{cards}</ul></div>')
+    legend = "".join(f'<li class="arch {k}"><span class="arch-bar" aria-hidden="true"></span>{v}</li>'
+                     for k, v in PLATFORM_STATES.items())
+    return "".join(out) + f'<ul class="plat-legend" aria-label="Legend">{legend}</ul>'
+
+
 def preview_cards(plugins):
     by_name = {p["name"]: p for p in plugins}
     out = []
@@ -621,6 +675,7 @@ def build(out, offline, tag, released):
         "downloads_json": esc(json.dumps({d["os"]: {"url": d["url"], "label": d["label"]} for d in dls})),
         "download_rows": dl_rows,
         "preview_cards": preview_cards(plugins),
+        "platform_support": platform_support(),
         "plugin_cards": "".join(plugin_card(p) for p in plugins),
         "tag_options": "".join(f'<option value="{esc(t)}">{esc(t)}</option>' for t in all_tags),
         "credit_cards": "".join(credit_card(c) for c in CREDITS),

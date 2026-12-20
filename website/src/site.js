@@ -65,7 +65,7 @@
     const note = document.getElementById("get-note");
     let msg = "";
     if (guess.os === "mobile") msg = "Cinder is for Discord's desktop app on Windows, macOS and Linux. Open this page on your computer to get it.";
-    else if (guess.os === "windows" && guess.arm) msg = "There's no Cinder build for Windows on Arm yet. It is planned.";
+    else if (guess.os === "windows" && guess.arm) msg = "There's no Cinder build for Windows on Arm yet. It is in progress.";
     else if (guess.os === "macos" && guess.intelMac) msg = "Cinder's macOS build is for Apple silicon (M1 or newer). Intel Macs are planned.";
     else if (guess.os === "linux" && guess.arm) msg = "There's no Cinder build for Linux on Arm yet. It is planned.";
     if (note && msg) { note.textContent = msg; note.hidden = false; }
