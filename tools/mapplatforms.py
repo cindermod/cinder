@@ -6,8 +6,8 @@ and the patched files, as patcher/update.py writes for Windows), and how a map's
 and checked on its files. adapter(platform, arch) raises NotScannable, with the reason, for a target
 the pipeline can't make maps for yet; fetch skips those.
 
-"win" x64 and "linux" x64 are wired in, and "osx" arm64 and "ios" arm64 (symbols-only, with the
-mac finders).
+"win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
+the mac arm64 finders; android through patcher/elf_arm64.py).
 """
 import json
 import os
@@ -602,10 +602,21 @@ class Ios(MachOSymbols):
             return None
 
 
-class Android(Platform):
-    """Read an extracted arm64 shared library. Android has no desktop .distro feed."""
+class Android(Arm64Symbols):
+    """Android arm64: Phoenix's Rust core is lib/arm64-v8a/libapp.so in the arm64 split APK
+    (config.arm64_v8a.apk). The mac arm64 finders run on it through patcher/elf_arm64.py; the map
+    is symbols-only, and every symbol is optional (there is no Android runtime yet). The stock
+    folder is named phoenix-<versionCode>. Android has no desktop .distro feed."""
     name = "android"
-    not_scannable = {"arm64": "android arm64: no arm64 finders yet"}
+    EXE = "lib/arm64-v8a/libapp.so"
+
+    def unpack(self, apk, dest):
+        """An APK (a zip) into dest: just libapp.so."""
+        return unpack_zip(apk, dest, self.wants)
+
+    def image(self, path):
+        import elf_arm64
+        return elf_arm64.ElfArm64Image(path)
 
     def exe(self, stock):
         rel = "lib/arm64-v8a/libapp.so"
@@ -628,9 +639,6 @@ class Android(Platform):
         if not sections or any(fs > ms or off + fs > size for _, ms, off, fs in sections):
             raise ValueError(f"{path}: missing or invalid PT_LOAD segments")
         return sections
-
-    def scan(self, stock, work):
-        self.check("arm64")
 
 
 PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
