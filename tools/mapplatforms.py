@@ -6,15 +6,18 @@ and the patched files, as patcher/update.py writes for Windows), and how a map's
 and checked on its files. adapter(platform, arch) raises NotScannable, with the reason, for a target
 the pipeline can't make maps for yet; fetch skips those.
 
-Only "win" x64 is wired in. "linux" and "osx" are stubs for whoever ports their scan.
+"win" x64 and "linux" x64 are wired in. "osx" is a stub for whoever ports its scan.
 """
+import json
 import os
 import shutil
 import struct
 import sys
 import tarfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PATCHER = os.path.join(REPO, "patcher")
+sys.path.insert(0, PATCHER)
 import mapapply  # noqa: E402
 
 
@@ -102,6 +105,12 @@ class Platform:
         """The patched bytes of one file from its stock bytes and the map's edits for it."""
         return mapapply.apply_file(stock, edits)
 
+    def verify(self, m, stock):
+        """(problems, states) of the map against the stock folder: its file hashes and symbol heads
+        (patchmap.verify)."""
+        import patchmap
+        return patchmap.verify(m, stock, self.exe(stock), self.read_sections)
+
     def old_bytes_ok(self, data, e):
         """Whether a byte edit's old bytes are at its file offset in the stock bytes."""
         off, old = int(e["offset"], 16), bytes.fromhex(e["old"])
@@ -144,14 +153,264 @@ class Win(Platform):
 
 
 class Linux(Platform):
-    """Stub: Ray ports the Linux scan (cinder-scan, patcher/linux.py)."""
+    """Linux x64: the Phoenix binary is never patched (the runtime is preloaded), so a map is its
+    symbols and fields only, with no edits. The scan is the Rust cinder-scan when this host has it,
+    else patcher/phxpatch.py's Linux finders (the _lx_* ones; numpy, capstone and pefile); both
+    write the same map for a build (scanner/tests/golden.sh). build.json's "scanner" says which one
+    ran, and the pipeline copies it into the map's checks."""
     name = "linux"
-    not_scannable = {"x64": "linux x64: the Linux scan (cinder-scan) isn't wired into the pipeline yet"}
+    arches = ("x64",)
+    not_scannable = {"arm64": "linux arm64: no arm64 finders or runtime (and Discord ships no linux arm64 build)"}
+    EXE = "bin/discord-phoenix"
+    PY_MODULES = ("numpy", "capstone", "pefile")          # what phxpatch imports
+    SCAN_TIMEOUT = 3600
+
+    def exe(self, stock):
+        return self.EXE
+
+    def wants(self, rel):
+        return rel == self.EXE          # exact: a case variant never lands on it on a case-blind host
+
+    def native(self):
+        """(path or None, why not): the cinder-scan helper, from $CINDER_SCAN, else PATH, else
+        scanner/target/release in this checkout. As patcher/linux.py's scanner_binary does, a
+        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran)."""
+        exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
+        env = os.environ.get("CINDER_SCAN", "").strip()
+        if env and os.path.isfile(env):
+            return os.path.abspath(env), ""
+        found = shutil.which(exe)
+        if found:
+            return found, ""
+        built = os.path.join(REPO, "scanner", "target", "release", exe)
+        if os.path.isfile(built):
+            return built, ""
+        named = f"CINDER_SCAN={env} is not a file, " if env else ""
+        return None, f"{named}no {exe} on PATH or in scanner/target/release"
+
+    def python_ok(self):
+        import importlib.util
+        lacking = [m for m in self.PY_MODULES if importlib.util.find_spec(m) is None]
+        return not lacking, f"the Python finders need {', '.join(lacking)} (patcher/requirements-scan.txt)"
+
+    def scanner(self):
+        """("cinder-scan", path), ("python", None), or raise NotScannable with why neither is here."""
+        path, why = self.native()
+        if path:
+            return "cinder-scan", path
+        ok, why_py = self.python_ok()
+        if ok:
+            return "python", None
+        raise NotScannable(f"linux: needs cinder-scan ({why}; build it with cargo in scanner/), or {why_py}")
 
     def available(self):
-        if shutil.which("cinder-scan") is None:
-            return False, "linux: needs the cinder-scan helper on PATH"
+        try:
+            self.scanner()
+        except NotScannable as e:
+            return False, str(e)
         return True, ""
+
+    def scan_cmd(self, helper):
+        """The helper's command line before its arguments (tests swap in a stand-in)."""
+        return [helper]
+
+    def scan_native(self, helper, binary, sha, work):
+        """cinder-scan scan: (names, symbols, fields, errors)."""
+        import subprocess
+        out, errs = os.path.join(work, "cinder-scan-map.json"), os.path.join(work, "cinder-scan-errors.json")
+        r = subprocess.run(self.scan_cmd(helper) + ["scan", binary, "--out", out, "--errors", errs,
+                                                    "--sha256", sha, "--progress"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.SCAN_TIMEOUT)
+        if r.returncode != 0:
+            tail = r.stderr.decode("utf-8", "replace").strip().splitlines()[-5:]
+            raise RuntimeError(f"cinder-scan exited with {r.returncode}: {' / '.join(tail)}")
+        names = None
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                ev = json.loads(line)
+                if "names" in ev:
+                    names = ev["names"]
+                    break
+        if names is None:
+            raise RuntimeError("cinder-scan printed no symbol names (--progress)")
+        with open(out, encoding="utf-8") as f:
+            m = json.load(f)
+        with open(errs, encoding="utf-8") as f:
+            errors = [tuple(e) for e in json.load(f)]
+        return names, m["symbols"], m["fields"], errors
+
+    def scan_python(self, binary):
+        """patcher/phxpatch.py's Linux scan, as patcher/linux.py runs it: (names, symbols, fields,
+        errors)."""
+        import phxpatch
+        img = phxpatch.open_image(binary)
+        names = phxpatch.symbol_names(img)
+        syms, errors = phxpatch.symbols(img)
+        fields, ferrors = phxpatch.linux_fields(img)
+        return names, syms, fields, [tuple(e) for e in errors + ferrors]
+
+    def scanner_id(self, kind, helper):
+        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version), or
+        the patcher's hash as linux.py keys its scan cache by."""
+        import patchmap
+        if kind == "cinder-scan":
+            return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
+        import buildinfo
+        names = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
+        return f"python phxpatch patcher:{buildinfo.patcher_hash(PATCHER, names)}"
+
+    def scan(self, stock, work):
+        """The binary's symbols and fields into work/<phoenix-build>/ (build.json with no edits and
+        vp-symbols.json; the binary isn't copied, so its patched hash stays its stock one). A
+        required symbol not found, or a field finder that failed, fails the scan as a required
+        symbol does on Windows; an optional symbol not found goes to the map's "missing"."""
+        import patchmap
+        import cinder_symbols
+        name = os.path.basename(os.path.normpath(stock))
+        if not name.startswith("phoenix-"):
+            raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
+        binary = os.path.join(stock, *self.EXE.split("/"))
+        if not os.path.isfile(binary):
+            raise ValueError(f"{stock}: no {self.EXE}")
+        kind, helper = self.scanner()
+        sha = patchmap.sha256_file(binary)
+        if kind == "cinder-scan":
+            names, syms, fields, errors = self.scan_native(helper, binary, sha, work)
+        else:
+            names, syms, fields, errors = self.scan_python(binary)
+        required = set(cinder_symbols.required("l"))
+        optional = {n for n in names if cinder_symbols.is_declared(n) and n not in required}
+        why = {}
+        for n, e in errors:
+            why.setdefault(n, e)
+        hard, warnings = [], []
+        for n in names:
+            if n in syms:
+                continue
+            e = why.get(n, "not in this Discord build")
+            (warnings if n in optional else hard).append({"patch": f"symbol:{n}", "error": e})
+        hard += [{"patch": n, "error": e} for n, e in errors if n not in names]   # "fields"
+        folder = os.path.join(work, name)
+        os.makedirs(folder, exist_ok=True)
+        info = {"version": name, "status": "failed" if hard else "ok", "scanner": self.scanner_id(kind, helper),
+                "sources": {self.EXE: sha}, "edits": [], "errors": hard, "warnings": warnings}
+        with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(info, f, indent=2)
+        vp = {"version": f"linux-{sha[:12]}",
+              "symbols": {n: {"rva": int(s["rva"]), "head": s["head"]} for n, s in syms.items()},
+              "fields": fields}
+        with open(os.path.join(folder, "vp-symbols.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(vp, f, indent=2)
+        if hard:
+            raise RuntimeError(f"the scan of {name} failed: " + "; ".join(f"{e['patch']}: {e['error']}" for e in hard))
+        return folder
+
+    def verify(self, m, stock):
+        """patchmap.verify for the file hashes; the symbol heads are checked against the binary as
+        the scanners read it: each PT_LOAD at its address and .rela.dyn's R_X86_64_RELATIVE
+        relocations applied for a load base of 0 (phxpatch.ElfImage), so a head in the GOT or
+        .data.rel.ro matches as scanned."""
+        import patchmap
+        problems, states = patchmap.verify({**m, "symbols": {}}, stock)
+        exe = self.exe(stock)
+        path = os.path.join(stock, *exe.split("/"))
+        if not m.get("symbols"):
+            return problems, states
+        if not os.path.isfile(path):
+            return problems + [f"{exe}: missing, symbols not checked"], states
+        try:
+            img = LoadedElf(path)
+        except ValueError as e:
+            return problems + [f"{e}, symbols not checked"], states
+        wants = {n: (int(s["rva"], 0) if isinstance(s["rva"], str) else int(s["rva"]), bytes.fromhex(s["head"]))
+                 for n, s in m["symbols"].items()}
+        got = img.read_many([(rva, len(h)) for rva, h in wants.values()])
+        for (n, (rva, want)), have in zip(wants.items(), got):
+            if have is None:
+                problems.append(f"symbol {n}: rva {hex(rva)} is not in {exe}")
+            elif have != want:
+                problems.append(f"symbol {n}: bytes at {hex(rva)} are {have.hex()}, the map says {want.hex()}")
+        return problems, states
+
+
+class LoadedElf:
+    """An x86-64 ELF read as phxpatch.ElfImage maps it (PT_LOAD segments at their addresses, zero
+    past each one's file bytes, R_X86_64_RELATIVE relocations from .rela.dyn applied at load base
+    0), for a few short reads. Plain Python: no numpy, any host."""
+
+    def __init__(self, path):
+        import struct
+        self.path = path
+        with open(path, "rb") as f:
+            hdr = f.read(64)
+            # ELFCLASS64, ELFDATA2LSB, and all of e_machine (EM_X86_64 = 62): a big-endian file or
+            # another machine whose low byte is 0x3e is refused, not read with the wrong layout.
+            if (len(hdr) < 64 or hdr[:6] != b"\x7fELF\x02\x01" or
+                    struct.unpack_from("<H", hdr, 18)[0] != 62):
+                raise ValueError(f"{path}: not an x86-64 ELF64")
+            try:
+                phoff, shoff = struct.unpack_from("<QQ", hdr, 0x20)
+                phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from("<HHHHH", hdr, 0x36)
+                self.loads = []
+                for i in range(phnum):
+                    f.seek(phoff + i * phentsize)
+                    p_type, _, p_off, p_vaddr, _, p_filesz, p_memsz, _ = struct.unpack("<IIQQQQQQ", f.read(56))
+                    if p_type == 1:
+                        self.loads.append((p_vaddr, p_memsz, p_off, p_filesz))
+                self.rela = None
+                if shoff and shnum:
+                    f.seek(shoff)
+                    raw = f.read(shentsize * shnum)
+                    shdrs = [struct.unpack_from("<IIQQQQIIQQ", raw, i * shentsize) for i in range(shnum)]
+                    f.seek(shdrs[shstrndx][4])
+                    strtab = f.read(shdrs[shstrndx][5])
+                    for h in shdrs:
+                        end = strtab.find(b"\0", h[0])
+                        if strtab[h[0]:end] == b".rela.dyn":
+                            self.rela = (h[4], h[5])
+            except struct.error:
+                raise ValueError(f"{path}: cut short") from None
+
+    def _raw(self, f, va, n):
+        """n bytes at va as mapped before relocation, or None when va isn't in a segment."""
+        for v, memsz, off, filesz in self.loads:
+            if v <= va < v + memsz:
+                out = bytearray(n)
+                k = max(0, min(n, filesz - (va - v)))
+                if k:
+                    f.seek(off + va - v)
+                    out[:k] = f.read(k)
+                return out
+        return None
+
+    def read_many(self, wants):
+        """[bytes or None] for each (va, n), relocations applied."""
+        import struct
+        with open(self.path, "rb") as f:
+            got = [self._raw(f, va, n) for va, n in wants]
+            if self.rela:
+                near = {}                       # each reloc offset that could touch a read -> reads
+                for i, (va, n) in enumerate(wants):
+                    if got[i] is not None:
+                        for o in range(va - 7, va + n):
+                            near.setdefault(o, []).append(i)
+                f.seek(self.rela[0])
+                left = self.rela[1] - self.rela[1] % 24
+                while left > 0:
+                    chunk = f.read(min(left, 24 << 16))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                    for r_off, r_info, r_add in struct.iter_unpack("<QQQ", chunk[:len(chunk) - len(chunk) % 24]):
+                        if r_off in near and r_info & 0xFFFFFFFF == 8:      # R_X86_64_RELATIVE
+                            val = (r_add & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little")
+                            for i in near[r_off]:
+                                va, n = wants[i]
+                                for k in range(8):
+                                    if 0 <= r_off + k - va < n:
+                                        got[i][r_off + k - va] = val[k]
+        return [None if g is None else bytes(g) for g in got]
 
 
 class Osx(Platform):
