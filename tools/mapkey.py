@@ -1,0 +1,169 @@
+"""The patch map signing key on the map build machine (docs/map-schedule.md).
+
+    python tools/mappipeline.py key-setup [--key-store PATH]       Inimi, once, on that machine
+    python tools/mappipeline.py sign --all DIR --key-store [PATH]  the scheduled job, unattended
+
+key-setup asks for the password of the Bitwarden item "Cinder patch map signing key (Ed25519 seed
+source)" without echo, derives the seed exactly as `sign` does (SHA-256 of the UTF-8 password),
+checks that it gives PUBLIC_KEY in patcher/map_pubkey.py, and stores the seed protected for the
+user running the job; the password is not kept. Nothing prints the seed or the password.
+
+- Windows: a DPAPI blob (CryptProtectData, CurrentUser scope) in
+  %LOCALAPPDATA%\\Cinder\\map-signing\\key.dpapi: only that Windows user, on that machine, can open it.
+- Linux and macOS: the seed in base64 in a 0600 file in a 0700 folder,
+  ~/.config/cinder/map-signing/key, owned by the job's own user. load() refuses a file anyone else
+  can read or that another user owns. Under systemd, LoadCredential=cinder-map-key:<that file>
+  hands it to the job as $CREDENTIALS_DIRECTORY/cinder-map-key, which load() reads first.
+"""
+import base64
+import ctypes
+import hashlib
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "patcher"))
+import ed25519  # noqa: E402
+
+CREDENTIAL = "cinder-map-key"              # the systemd credential name
+DESCRIPTION = "Cinder patch map signing key"
+
+
+class KeyStoreError(Exception):
+    """The stored key can't be used: the reason is the message (never the key)."""
+
+
+def default_path():
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local")
+        return os.path.join(base, "Cinder", "map-signing", "key.dpapi")
+    return os.path.join(os.path.expanduser("~"), ".config", "cinder", "map-signing", "key")
+
+
+def seed_from_password(password):
+    """The signing seed: SHA-256 of the UTF-8 password, as mappipeline.sign_file derives it."""
+    return hashlib.sha256(password.encode("utf-8")).digest()
+
+
+def public_key(seed):
+    return base64.b64encode(ed25519.public_key(seed)).decode()
+
+
+def _expected(pubkey):
+    if pubkey is None:
+        from map_pubkey import PUBLIC_KEY as pubkey
+    return pubkey
+
+
+# --- Windows DPAPI (ctypes, no extra packages)
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+def _blob(data):
+    buf = ctypes.create_string_buffer(data, len(data))
+    return _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))), buf
+
+
+def _take(blob):
+    try:
+        return ctypes.string_at(blob.pbData, blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob.pbData)
+
+
+UI_FORBIDDEN = 0x1
+
+
+def dpapi_protect(data):
+    src, _keep = _blob(data)
+    out = _Blob()
+    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(src), DESCRIPTION, None, None, None,
+                                                  UI_FORBIDDEN, ctypes.byref(out)):
+        raise KeyStoreError(f"CryptProtectData failed (error {ctypes.GetLastError()})")
+    return _take(out)
+
+
+def dpapi_unprotect(data):
+    src, _keep = _blob(data)
+    out = _Blob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None,
+                                                    UI_FORBIDDEN, ctypes.byref(out)):
+        raise KeyStoreError("the stored key can't be opened by this Windows user on this machine "
+                            f"(CryptUnprotectData error {ctypes.GetLastError()}): run key-setup as the job's user")
+    return _take(out)
+
+
+# --- store and load
+
+def _write_private(path, data):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(folder, 0o700)
+    tmp = f"{path}.{os.getpid()}.part"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def store(seed, path=None, pubkey=None, dpapi=None):
+    """Store the seed protected at path (default_path()) after checking it gives the expected key.
+    dpapi: None (on Windows), True or False. Returns the path."""
+    if public_key(seed) != _expected(pubkey):
+        raise KeyStoreError("that password doesn't give the key in patcher/map_pubkey.py: nothing was stored")
+    path = path or default_path()
+    use_dpapi = (os.name == "nt") if dpapi is None else dpapi
+    data = dpapi_protect(seed) if use_dpapi else base64.b64encode(seed) + b"\n"
+    _write_private(path, data)
+    return path
+
+
+def _check_private(path):
+    """Refuse a key file other users could read or replace (POSIX only)."""
+    if os.name == "nt":
+        return
+    st = os.stat(path)
+    if st.st_uid != os.getuid():
+        raise KeyStoreError(f"{path} belongs to another user")
+    if st.st_mode & 0o077:
+        raise KeyStoreError(f"{path} can be read by others (mode {oct(st.st_mode & 0o777)}): chmod 600 it")
+    folder = os.stat(os.path.dirname(os.path.abspath(path)))
+    if folder.st_mode & 0o022:
+        raise KeyStoreError(f"{os.path.dirname(path)} can be written by others: chmod 700 it")
+
+
+def load(path=None, pubkey=None, dpapi=None, env=None):
+    """The stored seed, checked against the expected public key. Looked for in
+    $CREDENTIALS_DIRECTORY/cinder-map-key (systemd) when no path is given, else at path
+    (default_path()). Raises KeyStoreError (never with the key in it)."""
+    env = os.environ if env is None else env
+    cred = os.path.join(env["CREDENTIALS_DIRECTORY"], CREDENTIAL) if env.get("CREDENTIALS_DIRECTORY") else None
+    if path is None and cred and os.path.isfile(cred):
+        path, use_dpapi = cred, False                  # systemd gives a private copy; no mode check needed
+    else:
+        path = path or default_path()
+        use_dpapi = (os.name == "nt") if dpapi is None else dpapi
+        if not os.path.isfile(path):
+            raise KeyStoreError(f"no stored signing key at {path}: Inimi runs `mappipeline.py key-setup` once")
+        _check_private(path)
+    with open(path, "rb") as f:
+        data = f.read()
+    if use_dpapi:
+        seed = dpapi_unprotect(data)
+    else:
+        try:
+            seed = base64.b64decode(data.strip(), validate=True)
+        except ValueError:
+            raise KeyStoreError(f"{path} isn't a stored signing key")
+    if len(seed) != 32 or public_key(seed) != _expected(pubkey):
+        raise KeyStoreError(f"the key stored at {path} isn't the one in patcher/map_pubkey.py "
+                            "(rotated? run key-setup again)")
+    return seed

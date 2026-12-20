@@ -86,7 +86,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 - **`sign`** signs the map with Ed25519.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
-  - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password and the seed are never written anywhere else, in the repo or out of it.
+  - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password is never written anywhere else, in the repo or out of it; the seed is stored only on the map build machine, protected for the job's user (`key-setup`, [map-schedule.md](map-schedule.md)).
   - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
 - **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
 - **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
@@ -139,7 +139,8 @@ launches or compare installed binaries. Feed errors appear in the report and do 
   - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.
   - `--platforms` limits the run to some platforms. `--keep-downloads` keeps each `.distro` in `<work>/downloads` and reuses it on the next run while its sha256 still matches the feed (otherwise it is deleted once unpacked).
 - **Timing:** `fetch` and `build` print one stderr line per phase as it ends, `time: <channel>-<platform>-<arch>-<build> <phase> 12.3 s`, for the feed poll, `download` (with its size in MB, or `cached`), `unpack`, `scan`, `map + static gate` (with the symbol and field counts) and each target's `total`. The run ends with `time: fetch total … s, peak RAM … MB`: the peak working set of the process on Windows (with psutil installed; the win scan runs in that process), elsewhere the larger of the process's and its largest child's (cinder-scan) peak RSS.
-- **`sign`** is Inimi's step and never automatic.
+- **Signing on a schedule:** `tools/mapjob.py` runs fetch, signs what passed the static gate with a key stored on the build machine (`key-setup`, `sign --all --key-store`) and publishes: see [map-schedule.md](map-schedule.md).
+- **`sign`** by hand is Inimi's step.
   - It asks for the password of the Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", without echo. The seed is its SHA-256 and stays in memory.
   - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
   - It uses the pure-Python Ed25519 in `patcher/ed25519.py`, so it needs no PyNaCl.
