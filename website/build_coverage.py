@@ -77,7 +77,7 @@ def render():
             key = state(row)
             used.add(key)
             build = row.get('build')
-            text = build or ('HTTP 500' if key == 'absent' else 'Unavailable')
+            text = build or '–'
             info = compat.get(target, {}).get('builds', {}).get(build, {})
             if target and build:
                 result = {'partial': 'Partial', 'ok': 'Supported'}.get(info.get('status'), 'Unlisted')
@@ -90,7 +90,7 @@ def render():
                       + ''.join(cells) + '</tr>')
     legend = ''.join(f'<li>{badge(k)}<span>{desc}</span></li>'
                      for k, (_, _, desc) in STATES.items() if k in used)
-    feed_note = ('<p>A Linux Arm64 feed returned HTTP 500. The feed did not list a build. '
+    feed_note = ('<p>Discord’s Linux Arm64 feed didn’t return a build number. '
                  'This response alone cannot establish whether Discord ships one.</p>'
                  if 'absent' in used else '')
     return {'snapshot': stamp.strftime('%d %B %Y'), 'matrix': '\n'.join(output),
