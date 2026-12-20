@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 38 · 🚧 0 · ⌛ 15 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
+✅ 77 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 14 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -108,7 +108,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ImageFilename | ❌ |  | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: tooltip UI only |
 | ImageLink | ⚠️ |  | Never hide image links in messages, even if it's the only content | A message whose text is only the link to its image or gif keeps the link shown: Phoenix's check for hiding it (one embed, of type image or gifv, drawn inline, and a lone link) answers no, and so does the reply quote's own copy of that check, so replies and the message requests row show the link too. Windows only. Message checked live on 2.0.101989 (off: Phoenix hides the link; on: link and image); the reply quote and message requests not yet |
 | ImageZoom | ❌ |  | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
-| ImplicitRelationships | ⌛ | ⭐ | Shows your implicit relationships in the Friends tab. | Needs a Cinder-drawn Friends list; local relationships don't show |
+| ImplicitRelationships | ⚠️ | ⭐ | Shows your implicit relationships in the Friends tab. | The list is in the plugin's settings instead of the Friends tab (Phoenix's Friends page takes no new section): the people Discord's affinities say you talk to most who aren't friends, blocked or pending, by affinity or by name, with Message and Profile. Not checked live yet |
 | IrcColors | ➖ |  | Makes username colors in chat unique, like in IRC clients | Triage: portable by painting author names |
 | JumpToTop | ✅ |  | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Not checked live yet |
 | KeepCurrentChannel | ✅ |  | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
