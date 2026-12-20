@@ -72,7 +72,7 @@ def write(path, data):
 class Home:
     """A release install of OLD (the one-line installer's), its files in a temp folder."""
 
-    def __init__(self, mode="notify", source=None):
+    def __init__(self, mode="notify", source=None, desktop_id="none"):
         self.t = tempfile.mkdtemp()
         self.root = os.path.join(self.t, "data")
         self.paths = U.Paths(self.root)
@@ -82,8 +82,10 @@ class Home:
         write(os.path.join(self.app, "patcher", "linux.py"), "# old linux.py")
         phoenix = write(os.path.join(self.t, "phoenix", "discord"), b"\x7fELF phoenix")
         self.conf = {"phoenix": phoenix, "python": sys.executable, "cli": os.path.join(self.app, "patcher", "linux.py"),
-                     "runtime": os.path.join(self.app, "libcinder.so"), "version": OLD, "desktop_id": "none",
+                     "runtime": os.path.join(self.app, "libcinder.so"), "version": OLD,
                      "launcher": os.path.join(self.t, "bin", "cinder")}
+        if desktop_id is not None:
+            self.conf["desktop_id"] = desktop_id
         if source:
             self.conf["source"] = source
         linux.save_conf(self.root, self.conf)
@@ -110,7 +112,9 @@ class Home:
         assert env["CINDER_SELF_UPDATE"] == "1" and env["CINDER_DATA_DIR"] == self.root and "LD_PRELOAD" not in env
         bundle = os.path.dirname(os.path.dirname(cmd[1]))
         assert cmd[2] == "--install" and cmd[cmd.index("--runtime") + 1] == os.path.join(bundle, "libcinder.so")
-        assert cmd[cmd.index("--phoenix") + 1] == self.conf["phoenix"] and cmd[cmd.index("--desktop-id") + 1] == "none"
+        assert cmd[cmd.index("--phoenix") + 1] == self.conf["phoenix"]
+        # linux.json's desktop id goes on; without one, --install keeps its own (the default entry)
+        assert (cmd[cmd.index("--desktop-id") + 1] if "--desktop-id" in cmd else None) == self.conf.get("desktop_id")
         assert not os.path.exists(self.app)   # the old app is aside as app.prev
         shutil.copytree(bundle, self.app)
         conf = linux.load_conf(self.root)
@@ -261,8 +265,8 @@ def test_a_bundle_without_the_scanner_is_refused():
 
 # ---------------------------------------------------------------- apply and roll back
 
-def staged_home(mode="auto"):
-    h = Home(mode)
+def staged_home(mode="auto", **kw):
+    h = Home(mode, **kw)
     h.tick(Web(), now=1000)
     assert h.state()["state"] == "staged"
     return h
@@ -281,6 +285,19 @@ def test_apply_installs_the_new_release_and_keeps_the_old_one():
     assert open(h.conf["launcher"]).read() != old_launcher   # the new release's own
     assert h.told and "0.15.0" in h.told[-1][0]
     assert h.apply(now=2001) == 0 and len(h.runs) == 1   # nothing staged any more
+
+
+def test_the_default_menu_entry_is_kept():
+    h = staged_home(desktop_id=None)   # (linux.json without "desktop_id": the default entry)
+    assert h.apply(now=2000) == LU.EXIT_RELAUNCH and "--desktop-id" not in h.runs[0][0]
+
+
+def test_a_rollback_makes_the_next_start_scan_again():
+    h = staged_home()
+    write(os.path.join(h.root, "runtime", "stamp"), "1 2 3|4 5 6")
+    h.install_rc = 1
+    h.apply(now=2000)
+    assert not os.path.exists(os.path.join(h.root, "runtime", "stamp"))
 
 
 def test_apply_lifts_a_pause_the_new_release_supports():

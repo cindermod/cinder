@@ -344,8 +344,14 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
   so). An install cut short (`update.json` "applying", `update.lock` free) is put back at the
   next start the same way.
+- the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
+  newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
+  the release left to the updater's mode; a build that needs the newer release pauses Cinder and
+  writes an "install" request (none with updates off), as `install.ps1 -Gui` does. By hand
+  (`install.sh --check-update`, `--update`) it installs as before.
 - a fresh install (`install.sh`, `install-linux.sh`) clears `update.json`, `updates/` and
-  `app.prev`; `--uninstall` removes them.
+  `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start
+  scans with the old release again.
 
 - the Updater page (runtime/core/updater_native.cpp): Check for Updates and Update now write
   `update-request.json` and start one `linux.py --update-check` (one round at a time, under
