@@ -139,9 +139,10 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     root = tmp_path / "job"
     (root / "last-run.json").mkdir(parents=True)          # can't be replaced by a file
     logged = []
-    code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
+    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
                          log=logged.append)
-    assert code == 4
+    assert code == 4 and s["exit"] == 4                     # Astra, #202: the summary said exit 0
+    assert any("last-run.json not written" in p for p in s["problems"])
     assert not (root / "job.lock").exists() and not (root / "last-run.json.part").exists()
     assert any("last-run.json not written" in line for line in logged)
 

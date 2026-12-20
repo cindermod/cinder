@@ -198,6 +198,8 @@ def run(root, cinder_min, channels=tuple(mp.CHANNEL_DIRS), platforms=None, key_s
         except Exception as e:                   # noqa: BLE001
             log(f"problem: last-run.json not written: {type(e).__name__}: {e}")
             code = 4
+            summary["exit"] = code                # the summary run() returns says so too
+            summary["problems"].append(f"last-run.json not written: {type(e).__name__}: {e}")
             try:
                 os.remove(last + ".part")
             except OSError:
