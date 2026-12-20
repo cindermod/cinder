@@ -32,6 +32,23 @@ int main() {
     check("a space", url_ok("/x y"), false);
     check("over 4 KiB", url_ok("/" + std::string(4100, 'a')), false);
     check("RestAPI path with a query (api_path_ok)", api_path_ok("/channels/1/messages?around=2&limit=1"), true);
+    // api_path_ok (core/rest.cpp's RestAPI paths): percent-encoded dots, slashes and backslashes
+    // before the query, which a server may decode into a ".." segment
+    check("api_path_ok: ..", api_path_ok("/channels/1/../../users/@me"), false);
+    check("api_path_ok: %2e%2e", api_path_ok("/channels/1/%2e%2e/users/@me"), false);
+    check("api_path_ok: %2E%2E", api_path_ok("/channels/1/%2E%2E/users/@me"), false);
+    check("api_path_ok: .%2e", api_path_ok("/channels/1/.%2e/users/@me"), false);
+    check("api_path_ok: %2e.", api_path_ok("/channels/1/%2e./users/@me"), false);
+    check("api_path_ok: %2f", api_path_ok("/channels/1%2f..%2fusers"), false);
+    check("api_path_ok: %2F", api_path_ok("/channels/1%2Fx"), false);
+    check("api_path_ok: %5c", api_path_ok("/channels/1%5c..%5cusers"), false);
+    check("api_path_ok: %5C", api_path_ok("/channels/1%5Cx"), false);
+    check("api_path_ok: an encoded emoji reaction", api_path_ok("/channels/1/messages/2/reactions/%F0%9F%91%8D/@me"), true);
+    check("api_path_ok: a custom emoji (name%3Aid)", api_path_ok("/channels/1/messages/2/reactions/cat%3A123/@me"), true);
+    check("api_path_ok: %2f in the query is fine", api_path_ok("/channels/1/messages?url=https%3A%2F%2Fx.test%2Fa"), true);
+    check("api_path_ok: %2e in the query is fine", api_path_ok("/guilds/1/messages/search?content=a%2e%2eb"), true);
+    check("url_ok: %2f in the path", url_ok("/x/%2F/users/@me"), false);
+    check("url_ok: %5c in the path", url_ok("/x/%5c/users/@me"), false);
     // queries
     check("a query", parsed("/x?content=hello+world&slop=3"), true);
     check(".. in a query value is fine", parsed("/x?content=wait..."), true);
