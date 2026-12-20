@@ -274,6 +274,44 @@ def test_win_unpack_in_python_only():
         assert sorted(os.listdir(d)) == ["stock", "x.distro"]           # no .tar or .partial left
 
 
+def test_status_local_map(tmp_path, monkeypatch):
+    import map_pubkey
+    root = str(tmp_path)
+    path, m = mp.make_map(stock_folder(root), "stable", "0.36.0", root, scan=fake_scan())
+    target = m["discord"]
+    assert mp.local_status(root, target) == "unsigned"
+    password = "test only"
+    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
+    signed = mp.sign_file(path, password, pub)
+    assert mp.local_status(root, target) == "signed"
+    write(path, json.dumps({**signed, "status": "changed"}).encode())
+    assert mp.local_status(root, target) == "invalid-signature"
+    write(path, json.dumps({**m, "discord": {**target, "channel": "ptb"}}).encode())
+    assert mp.local_status(root, target) == "invalid-map"
+    write(path, b"{")
+    assert mp.local_status(root, target) == "invalid-map"
+
+
+def test_status_partial_feeds(tmp_path, monkeypatch, capsys):
+    def poll(channels, platforms, arches):
+        assert channels == ("stable",)
+        if platforms == ("win",):
+            raise TimeoutError("offline")
+        if platforms == ("linux",):
+            return [], [{"http": 404}]
+        return [{"build": "2.0.1" if arches == ("arm64",) else "../bad"}], []
+
+    monkeypatch.setattr(mp.dm, "poll", poll)
+    out = tmp_path / "missing"
+    assert mp.main(["status", "--out", str(out), "--channels", "stable", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 6
+    assert {r.get("error") for r in rows} == {None, "offline", "HTTP 404", "invalid build number"}
+    assert [r["map"] for r in rows if "map" in r] == ["missing"]
+    assert not out.exists()
+
+
 def make_macho(code):
     """A minimal thin arm64 Mach-O: the header, one LC_SEGMENT_64 __TEXT (vmaddr 0x100000000)
     covering the whole file, then `code` at 0x100."""
