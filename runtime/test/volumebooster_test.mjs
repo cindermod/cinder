@@ -194,7 +194,7 @@ const rand = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed
 const randomValid = () => {
     const vols = [null, 0, 100, 199.5, 200, 200.5, 250, 1000];
     const vol = () => { const v = vols[rand(vols.length)]; return v === null ? [] : f32(2, v); };
-    const settingBytes = () => [...(rand(2) ? vint(1, rand(2)) : []), ...vol(),
+    const settingBytes = () => [...(rand(2) ? vint(1, rand(2)) : []), ...vol(), ...(rand(4) ? [] : vol()),
         ...(rand(4) ? u64(3, T1 + rand(3)) : []), ...(rand(3) ? [] : vint(4, 1)), ...(rand(3) ? [] : vint(7 + rand(50), rand(300)))];
     const chunk = () => Array.from({ length: rand(4) }, () => [...entry(1 + rand(2), [U1, U2, ST][rand(3)], settingBytes()), ...(rand(4) ? [] : vint(5, 3))]).flat();
     const parts = Array.from({ length: 1 + rand(3) }, () => rand(3) ? len(16, chunk()) : rand(2) ? vint(1 + rand(40), rand(1000)) : len(3 + rand(10), [1, 2, 3]));
@@ -314,10 +314,38 @@ ready(OTHER, around());
 patch(1, u2(330, T3));
 await flush();
 check("both accounts kept their own", [stored()[SELF][`u:${U2}`].volume, stored()[OTHER][`u:${U2}`].volume], [290, 330]);
-check("an answer while requests from both accounts are in flight: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
-check("the other account's answer, now the only one in flight: put back", answer("PATCH", 1, u2(200, T3)), u2(330, T3));
+// Answers can come in any order: each marked with a second volume (B's 87, A's 61), B's first.
+const answerOf = (mark) => around(entry(1, U2, setting(200, T3)), entry(1, U1, setting(mark, T3)));
+check("requests of both accounts in flight: B's answer (first) left alone", answer("PATCH", 1, answerOf(87)), answerOf(87));
+check("and A's late answer too, not given B's volume", answer("PATCH", 1, answerOf(61)), answerOf(61));
+patch(1, u2(330, T3));
+check("once that batch is answered, B's next answer is changed again", answer("PATCH", 1, u2(200, T3)), u2(330, T3));
+// A mixed batch whose answers never come: forgotten after 2 minutes, and so is the doubt.
+const nowWas = Date.now;
+patch(1, u2(330, T3)); ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3)))); patch(1, u2(290, T3));
+check("a new mixed batch: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
+Date.now = () => nowWas() + 121_000;
+check("2 minutes on, the rest of it forgotten: an answer then is unpaired", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
+patch(1, u2(290, T3));
+check("and the next request's answer is changed again", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
+Date.now = nowWas;
+// Turned off and on in the middle of a mixed batch: starts clean.
+patch(1, u2(290, T3)); ready(OTHER, around()); patch(1, u2(330, T3));
+answer("PATCH", 1, u2(200, T3));   // (mixed)
+await restart();
+patch(1, u2(330, T3));
+check("off and on mid-batch: the next answer is changed", answer("PATCH", 1, u2(200, T3)), u2(330, T3));
 check("an answer with nothing in flight: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
 ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));   // back to this account
+
+// The reviewer's : a key's earlier entry over 200 and its later one under: the earlier is still
+// capped on the PATCH Phoenix sends (nothing kept); two volume fields in one entry: both capped.
+const earlierOver = b64([...len(16, entry(1, U2, setting(275, T1))), ...len(16, entry(1, U2, setting(150, T2)))]);
+check("PATCH with 275 then 150 for one key: goes out as 200 then 150", volumes(patch(1, earlierOver)), [`u:${U2}=200@${T1}`, `u:${U2}=150@${T2}`]);
+const twoFields = b64(len(16, entry(1, "555555555555555555", [...f32(2, 280), ...f32(2, 300), ...u64(3, T3)])));
+const twoOut = bytesOf(patch(1, twoFields));
+check("two volume fields in one entry: both go out as 200, 300 kept", [twoOut.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:555555555555555555"])], [2, { volume: 300, modifiedAt: String(T3) }]);
+answer("PATCH", 1, earlierOver); answer("PATCH", 1, twoFields);   // (their answers)
 
 // A request whose answer never comes is forgotten after 2 minutes: a later answer is unpaired.
 const realNow = Date.now;
