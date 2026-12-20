@@ -73,3 +73,13 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
 3. "Copy Sticker Link" copies the sticker's link; "Open Sticker Link" opens it. A Lottie sticker
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
+
+## NoUnblockToJump
+Needs a second account you can block and ignore, with a message from it in a channel you can see.
+1. Block it. Jump to its message from Pins, from Search and from a reply to it: each goes to the
+   message, with no "Soo... you blocked this person" dialog. The log says once "NoUnblockToJump: a
+   jump asked the rejection check, answered allowed".
+2. The message itself still shows as blocked (Phoenix's own "blocked message" row), and the account
+   is still blocked afterwards.
+3. Unblock it and ignore it instead: the same, with no "you ignored this person" dialog.
+4. Turn the plugin off: the dialog is back (the log says the plugin is off).
