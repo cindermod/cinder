@@ -7,6 +7,14 @@ their live check in the PR.
 
 Most need a second account: "the alt" below.
 
+## NoOnboardingDelay (stock: nothing to check in Cinder)
+
+Marked stock from the 2.0.101989 code (docs/priority-status.md): Phoenix's onboarding cover waits
+only for the onboarding data. To confirm it, join a server that has onboarding (or rejoin one):
+- the cover ("Welcome to ...", "Let's customize your experience") should move on as soon as the
+  subtitle replaces the spinner, with no fixed 3 s wait as on the web client.
+- If it does wait a fixed time, the row goes back to todo with what was seen.
+
 ## CopyUserURLs
 1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
    menu ends with "Copy User URL" with the link icon.
