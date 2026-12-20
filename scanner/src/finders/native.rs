@@ -405,9 +405,13 @@ fn search(s: &Scan) -> R<Native> {
     // past 0x400 (only Select is that large); its setters follow it.
     let (sel_any, sel_size) = lx_type_into_any(s, "leyline::hosted::select::Select", "ui_select")?;
     o.sym("ui_select_into_any", sel_any);
-    let Some(&inner_new) = s.lx_direct(&s.lx_body(switch_new, None)?).first() else {
-        miss!("ui_select_new: Switch::new has no calls") // Python: IndexError
-    };
+    // Select::new calls Switch::new's second callee, the builder of the inner part that takes the id
+    // (the first builds the default style, a helper Select::new does not call on 2.0.102033).
+    let sw_calls = s.lx_direct(&s.lx_body(switch_new, None)?);
+    if sw_calls.len() < 2 {
+        miss!("ui_select_new: Switch::new has fewer than 2 calls");
+    }
+    let inner_new = sw_calls[1];
     let mut news = Vec::new();
     let select_new = |&site: &u64| -> R<Option<u64>> {
         let Some(fe) = s.lx_fn(site) else { return Ok(None) };
