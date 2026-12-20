@@ -522,22 +522,27 @@ def read_scan(out, errs):
 PATCH_SOURCE = []
 
 
-def map_symbols(phoenix, exe_sha, root):
+def map_symbols(phoenix, exe_id, root):
     """{"version", "symbols", "fields"} from a signed patch map for this exact binary (its sha256 is
     the map's stock_sha256 for the binary, with no edits: on Linux the binary is never patched), or
     None. Looked for in $CINDER_MAP_URL, the release's maps/ folder and <root>/maps
-    (docs/patch-maps.md)."""
+    (docs/patch-maps.md). exe_id (phoenix_id) only names the map's version: a map is checked
+    against the file's sha256, never its build-id, which is hashed only once a map for this
+    platform turns up (with none, the build-id spares the hash)."""
     sys.path.insert(0, HERE)
     import platform
     import mapapply
     arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
     expect = {"build": None, "platform": "linux", "arch": arch, "channel": None}
     name = os.path.basename(phoenix)
+    sha = []
 
     def fits(m):
+        if not sha:
+            sha.append(phoenix_sha256(phoenix, root))
         files = {os.path.basename(k): v for k, v in m.get("files", {}).items()}
-        if (files.get(name) or {}).get("stock_sha256") != exe_sha:
-            raise mapapply.MapError(f"not for this {name} (sha256 {exe_sha[:12]})")
+        if (files.get(name) or {}).get("stock_sha256") != sha[0]:
+            raise mapapply.MapError(f"not for this {name} (sha256 {sha[0][:12]})")
         if m.get("edits"):
             raise mapapply.MapError("a Linux map has no edits")
 
@@ -550,12 +555,30 @@ def map_symbols(phoenix, exe_sha, root):
         return None
     log(f"using the signed patch map {where} ({found.get('status')}); no scan")
     PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
-    return mapapply.symbol_map(found, f"linux-{exe_sha[:12]}")
+    return mapapply.symbol_map(found, f"linux-{exe_id[:12]}")
 
 
 def scanner_runnable():
     scanner = scanner_binary()
     return bool(scanner) and os.access(scanner, os.X_OK)
+
+
+def cache_entry(cache, exe_id, size):
+    """cache[exe_id], unless it was made for a file of another size: a build-id names what the linker
+    wrote, and a file changed after the link keeps it (phoenix_build_id). symbol_map and status read
+    the cache through this, so both judge an entry alike. size None (the file cannot be read) skips
+    the check, as does an entry from before sizes were kept."""
+    hit = cache.get(exe_id)
+    if hit and size is not None and hit.get("size", size) != size:
+        return None
+    return hit
+
+
+def phoenix_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
 
 
 def cache_fresh(hit, runnable):
@@ -577,17 +600,12 @@ def cache_fresh(hit, runnable):
 def symbol_map(phoenix, cache_path, rescan=False):
     """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
     exe_sha = phoenix_id(phoenix, os.path.dirname(os.path.abspath(cache_path)))
-    try:
-        size = os.path.getsize(phoenix)
-    except OSError:
-        size = None
+    size = phoenix_size(phoenix)
     try:
         cache = json.load(open(cache_path))
     except (OSError, ValueError):
         cache = {}
-    hit = cache.get(exe_sha)
-    if hit and size is not None and hit.get("size", size) != size:
-        hit = None   # same build-id, different file: scan it again
+    hit = cache_entry(cache, exe_sha, size)   # same build-id, another size: scan it again
     sys.path.insert(0, HERE)
     import progress_text   # plain data
     # Each function looked for, found or not, for install.sh's live list (progress-detail.txt
@@ -625,7 +643,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])
         # keyed by the modules alone: a map's symbols owe nothing to the scanner (cache_fresh)
-        cache[exe_sha] = {"modules": modules_hash(), "map": m, "errors": [],
+        cache[exe_sha] = {"modules": modules_hash(), "size": size, "map": m, "errors": [],
                           "scanned": int(time.time()), "seconds": 0, "names": sorted(m["symbols"]), "optional": [],
                           "patch_map": True}
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
@@ -1235,8 +1253,8 @@ def status(root):
             print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
-            hit = cache.get(ph_hash)
-        except (OSError, ValueError):
+            hit = cache_entry(cache, ph_hash, phoenix_size(ph))
+        except (OSError, ValueError, AttributeError):
             hit = None
         if hit:
             m = hit["map"]

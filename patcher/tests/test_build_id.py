@@ -1,6 +1,7 @@
 """linux.py's phoenix_build_id and phoenix_id: a Phoenix binary's GNU build-id names its build for the
 symbol cache, read from its PT_NOTE segment without hashing the file; a binary without one (or not an
-ELF64) falls back to the sha256. A cached scan whose file size differs is not reused.
+ELF64) falls back to the sha256. A cached scan whose file size differs is not reused, by symbol_map
+or by --status.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_build_id.py`.
 """
@@ -88,6 +89,36 @@ def test_symbol_cache_is_keyed_by_build_id_and_checks_the_size():
         finally:
             linux.sha256_file, linux.run_scanner, linux.require_scanner = real_sha, real_run, real_req
             linux.scanner_binary, linux.patcher_hash = real_bin, real_ph
+
+
+def test_status_judges_the_cache_as_symbol_map_does():
+    """--status reads an entry of another size as no scan, as symbol_map does: both go through
+    cache_entry."""
+    import contextlib, io
+    with tempfile.TemporaryDirectory() as d:
+        root = os.path.join(d, "data")
+        os.makedirs(root)
+        p = os.path.join(d, "discord-phoenix")
+        with open(p, "wb") as f:
+            f.write(elf(note(3, b"GNU\0", BID)))
+        with open(os.path.join(root, "linux.json"), "w") as f:
+            json.dump({"phoenix": p, "version": "t"}, f)
+        entry = {"modules": linux.modules_hash(), "map": {"version": "linux-x", "symbols": {}, "fields": {}},
+                 "errors": [], "names": [], "patch_map": True}
+
+        def scan_line(size):
+            with open(os.path.join(root, "symbols-cache.json"), "w") as f:
+                json.dump({BID.hex(): {**entry, "size": size}}, f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                linux.status(root)
+            return next(l for l in out.getvalue().splitlines() if l.lstrip().startswith("scan"))
+
+        assert "not yet" not in scan_line(os.path.getsize(p))
+        assert "not yet" in scan_line(os.path.getsize(p) + 1)
+        assert linux.cache_entry({"a": {"size": 1}}, "a", 2) is None
+        assert linux.cache_entry({"a": {"size": 1}}, "a", None) == {"size": 1}   # unreadable file: no check
+        assert linux.cache_entry({"a": {}}, "a", 2) == {}                         # an entry from before sizes
 
 
 if __name__ == "__main__":
