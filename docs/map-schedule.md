@@ -17,8 +17,9 @@ python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,
 **Exit codes**, which Task Scheduler and systemd show as the run's result:
 - `0`: everything went well.
 - `1`: a target failed or a map is `experimental`: a finder needs fixing (look in `last-run.json` and `experimental/`).
-- `2`: signing, publishing or uploading failed, or no `--key-store` was given (the maps then wait unsigned in `maps/`, an outbox for `mappipeline.py sign --all <root>/maps`).
+- `2`: signing, publishing or uploading failed, `publish` refused a map for another reason than waiting for a signature or being below `--min-status` (a bad signature, a wrong name: `last-run.json` lists every refusal under `not_published`), or no `--key-store` was given (the maps then wait unsigned in `maps/`, an outbox for `mappipeline.py sign --all <root>/maps`).
 - `3`: another run holds the lock.
+- `4`: the run itself stopped with an error (for example `fetch` raised, or the disk filled up), or `last-run.json` couldn't be written. The error is in `last-run.json` (`problems`) when it could be written, and in the job's output. `job.lock` is removed either way.
 
 **Needs:** Python 3.11+, `brotli` (`tools/requirements-maps.txt`), `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux), and for `--to` an `rsync` or `scp` that logs in to the map server with a key, without a prompt. The job never asks for anything.
 

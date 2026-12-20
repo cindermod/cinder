@@ -85,6 +85,67 @@ def test_a_failed_upload_is_exit_2(tmp_path, monkeypatch):
     assert code == 2 and "timed out" in s["problems"][0]
 
 
+def last_run(root):
+    with open(os.path.join(root, "last-run.json")) as f:
+        return json.load(f)
+
+
+def test_a_fetch_that_raises_is_recorded(tmp_path):
+    # Astra, #202: the run used to write exit 0 / no problems to last-run.json and leave the
+    # exception to whoever reads the log
+    root = str(tmp_path / "job")
+
+    def fetch(*a, **k):
+        raise OSError("discord.com: name resolution failed")
+    logged = []
+    code, s = mapjob.run(root, "0.39.0", key_store="", fetch=fetch, load_key=lambda p: SEED, log=logged.append)
+    assert code == 4
+    last = last_run(root)
+    assert last["exit"] == 4 and any("name resolution failed" in p for p in last["problems"])
+    assert not os.path.exists(os.path.join(root, "job.lock"))
+    assert any("Traceback" in line for line in logged)
+
+
+def test_publish_refusals_are_recorded(tmp_path, monkeypatch):
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    root = tmp_path / "job"
+    (root / "maps").mkdir(parents=True)
+    # a map signed with another key, put in maps/ by hand: publish refuses it, and that isn't
+    # "waiting for a signature"
+    other = mapkey.seed_from_password("someone else")
+    m = a_map("2.0.9", "verified-static", channel="ptb")
+    import ed25519, base64
+    m["signature"] = "ed25519:" + base64.b64encode(ed25519.sign(other, mapapply.signing_bytes(m))).decode()
+    with open(root / "maps" / mapapply.map_name(m["discord"]), "w") as f:
+        json.dump(m, f)
+    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=fake_fetch([a_map("2.0.1", "verified-static")]),
+                         load_key=lambda p: SEED)
+    assert code == 2
+    assert s["published"] == ["stable-win-x64-2.0.1.json"]
+    assert any("ptb-win-x64-2.0.9.json" in n and "doesn't verify" in n for n in s["not_published"])
+    assert any("ptb-win-x64-2.0.9.json" in p for p in last_run(root)["problems"])
+
+
+def test_waiting_maps_are_listed_but_not_problems(tmp_path):
+    # without a key, the unsigned maps' refusals are expected: listed, exit 2 for the missing key only
+    root = str(tmp_path / "job")
+    code, s = mapjob.run(root, "0.39.0", fetch=fake_fetch([a_map("2.0.1", "verified-static")]))
+    assert code == 2 and len(s["problems"]) == 1 and "no --key-store" in s["problems"][0]
+    assert any("unsigned" in n for n in s["not_published"])
+
+
+def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
+    root = tmp_path / "job"
+    (root / "last-run.json").mkdir(parents=True)          # can't be replaced by a file
+    logged = []
+    code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
+                         log=logged.append)
+    assert code == 4
+    assert not (root / "job.lock").exists() and not (root / "last-run.json.part").exists()
+    assert any("last-run.json not written" in line for line in logged)
+
+
 def test_one_run_at_a_time(tmp_path):
     root = tmp_path / "job"
     root.mkdir()

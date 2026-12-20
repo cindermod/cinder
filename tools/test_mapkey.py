@@ -49,6 +49,79 @@ def test_a_key_file_others_can_read_is_refused(tmp_path):
         mapkey.load(path, pubkey=PUB, dpapi=False, env={})
 
 
+def posix_store(monkeypatch, tmp_path, path):
+    """store() as on POSIX (on any host): chmod recorded, not done; every folder ours."""
+    chmods = []
+    checked = []
+    monkeypatch.setattr(mapkey, "_posix", lambda: True)
+    monkeypatch.setattr(mapkey.os, "chmod", lambda p, mode: chmods.append((os.path.abspath(p), mode)))
+    real_check = mapkey._check_folder
+    monkeypatch.setattr(mapkey, "_check_folder", lambda f: checked.append(os.path.abspath(f)))
+    mapkey.store(SEED, path, pubkey=PUB, dpapi=False)
+    return chmods, checked, real_check
+
+
+def test_an_existing_folder_is_checked_not_chmodded(tmp_path, monkeypatch):
+    # the key put straight into a folder of the user's that holds other things (Astra, #202): its
+    # mode must stay as it is
+    home = tmp_path / "home"
+    home.mkdir()
+    chmods, checked, _ = posix_store(monkeypatch, tmp_path, str(home / "key"))
+    assert chmods == [] and checked == [str(home)]
+    assert (home / "key").exists()
+
+
+def test_a_new_folder_is_made_private(tmp_path, monkeypatch):
+    path = str(tmp_path / "a" / "map-signing" / "key")
+    chmods, checked, _ = posix_store(monkeypatch, tmp_path, path)
+    assert chmods == [(str(tmp_path / "a" / "map-signing"), 0o700)]     # the new dedicated folder only
+    assert checked == []
+
+
+def test_a_bare_file_name_goes_in_the_current_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    chmods, checked, _ = posix_store(monkeypatch, tmp_path, "key")
+    assert chmods == [] and checked == [str(tmp_path)]
+    assert (tmp_path / "key").exists()
+    monkeypatch.undo()
+    if os.name == "nt":
+        assert mapkey.load(str(tmp_path / "key"), pubkey=PUB, dpapi=False, env={}) == SEED
+
+
+def test_check_folder_refuses_shared_folders(monkeypatch):
+    from types import SimpleNamespace
+    with monkeypatch.context() as m:
+        m.setattr(mapkey, "_posix", lambda: True)
+        m.setattr(mapkey.os, "getuid", lambda: 1000, raising=False)
+        for st, why in ((SimpleNamespace(st_uid=0, st_mode=0o40700), "another user"),
+                        (SimpleNamespace(st_uid=1000, st_mode=0o40775), "written by others"),
+                        (SimpleNamespace(st_uid=1000, st_mode=0o41777), "written by others")):
+            m.setattr(mapkey.os, "stat", lambda f, st=st: st)
+            with pytest.raises(mapkey.KeyStoreError, match=why):
+                mapkey._check_folder("/somewhere")
+        m.setattr(mapkey.os, "stat", lambda f: SimpleNamespace(st_uid=1000, st_mode=0o40755))
+        mapkey._check_folder("/home/cindermaps")                       # the user's own, not writable by others
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_posix_folder_modes_for_real(tmp_path, monkeypatch):
+    own = tmp_path / "own"
+    own.mkdir(mode=0o755)
+    os.chmod(own, 0o755)
+    mapkey.store(SEED, str(own / "key"), pubkey=PUB, dpapi=False)
+    assert stat.S_IMODE(os.stat(own).st_mode) == 0o755                 # left as it was
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    os.chmod(shared, 0o777)
+    with pytest.raises(mapkey.KeyStoreError, match="written by others"):
+        mapkey.store(SEED, str(shared / "key"), pubkey=PUB, dpapi=False)
+    assert stat.S_IMODE(os.stat(shared).st_mode) == 0o777 and not (shared / "key").exists()
+    os.chmod(tmp_path, 0o700)
+    monkeypatch.chdir(own)
+    mapkey.store(SEED, "key2", pubkey=PUB, dpapi=False)
+    assert mapkey.load(str(own / "key2"), pubkey=PUB, dpapi=False, env={}) == SEED
+
+
 def test_systemd_credential_first(tmp_path):
     cred = tmp_path / "creds"
     cred.mkdir()
