@@ -87,3 +87,12 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
+
+## SpotifyCrack (keepSpotifyActivityOnIdle)
+
+Any platform, with Spotify connected to the account (normal use, nothing extra is sent).
+1. Turn on SpotifyCrack's "Keep Spotify activity playing when idling".
+2. Play a track in Spotify; the log shows `presence sent: status online, ... activities [2 "Spotify"...]`.
+3. Leave the computer alone for over 10 minutes while it plays, so Phoenix goes idle by itself.
+4. The log shows once either `Phoenix kept your Spotify activity when it went idle` or
+   `Phoenix dropped your Spotify activity when it went idle`. Post which one.
