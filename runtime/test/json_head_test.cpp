@@ -1,6 +1,21 @@
 // core/json_head.h: the first n items of a JSON array (http.cpp cuts a doubled page back with it).
 #include "core/json_head.h"
 #include <cstdio>
+#include <random>
+#include "json.hpp"
+
+// A random JSON value: strings with escapes, brackets, commas and non-ASCII; nested arrays/objects.
+static nlohmann::json random_value(std::mt19937& rng, int depth) {
+    static const char* bits[] = {"a", ",", "[", "]", "{", "}", "\"", "\\", ":", " ", "\n", "\u00e9", "x y"};
+    switch (rng() % (depth > 3 ? 4 : 6)) {
+    case 0: return (int)(rng() % 2000) - 1000;
+    case 1: return rng() % 2 == 0;
+    case 2: return nullptr;
+    case 3: { std::string t; for (int k = rng() % 6; k > 0; k--) t += bits[rng() % 13]; return t; }
+    case 4: { auto a = nlohmann::json::array(); for (int k = rng() % 4; k > 0; k--) a.push_back(random_value(rng, depth + 1)); return a; }
+    default: { auto o = nlohmann::json::object(); for (int k = rng() % 4; k > 0; k--) o["k" + std::to_string(k)] = random_value(rng, depth + 1); return o; }
+    }
+}
 
 static int bad = 0, total = 0;
 static void check(const char* what, const std::string& in, size_t n, bool want_ok, const std::string& want = "") {
@@ -35,6 +50,53 @@ int main() {
         if (i < 50) want += (i ? "," : "") + m;
     }
     check("a doubled messages page back to 50", page + "]", 50, true, want + "]");
+    // The whole body has to be one array: one cut short, or with something after it, stays as it is
+    // (cutting it would hand Phoenix a valid-looking page from a broken body).
+    check("cut short after the cut point: untouched", page, 50, false);
+    check("cut short inside an item after the cut point: untouched", "[1,2,{\"a\":3", 1, false);
+    check("an unterminated string after the cut point: untouched", "[1,2,\"abc", 1, false);
+    check("something after the array: untouched", "[1,2,3]x", 1, false);
+    check("a second array after it: untouched", "[1,2,3][4]", 1, false);
+    check("trailing whitespace after it: still cut", "[1,2,3] \n", 1, true, "[1]");
+    check("closed with a brace: untouched", "[1,2,3}", 1, false);
+    check("a nested array left open: untouched", "[1,2,[3]", 1, false);
+    // Fuzz against a real JSON parser: for random arrays, the cut parses to the first n items; for
+    // every prefix of one (a body cut short), nothing is cut unless the prefix is still whole JSON.
+    std::mt19937 rng(20261220);
+    int wrong = 0, cuts = 0, prefixes = 0;
+    for (int it = 0; it < 4000 && wrong < 5; it++) {
+        auto arr = nlohmann::json::array();
+        for (int k = rng() % 8; k > 0; k--) arr.push_back(random_value(rng, 0));
+        std::string text = arr.dump(rng() % 3 == 0 ? 1 : -1);
+        size_t n = rng() % 6;
+        std::string out;
+        bool ok = json_array_head(text, n, &out);
+        bool want = n > 0 && arr.size() > n;
+        if (ok != want) { wrong++; printf("    fuzz: %s n=%zu cut=%d\n", text.c_str(), n, ok); continue; }
+        if (ok) {
+            cuts++;
+            auto got = nlohmann::json::parse(out, nullptr, false);
+            if (got.is_discarded() || got != nlohmann::json(std::vector<nlohmann::json>(arr.begin(), arr.begin() + n))) {
+                wrong++;
+                printf("    fuzz: %s n=%zu gave %s\n", text.c_str(), n, out.c_str());
+            }
+        }
+        if (it % 8 == 0 && text.size() > 1) {
+            for (size_t len = 1; len < text.size(); len++) {
+                std::string prefix = text.substr(0, len);
+                prefixes++;
+                if (json_array_head(prefix, 1, &out) && nlohmann::json::parse(prefix, nullptr, false).is_discarded()) {
+                    wrong++;
+                    printf("    fuzz: cut a broken body %s\n", prefix.c_str());
+                    break;
+                }
+            }
+        }
+    }
+    char what[120];
+    snprintf(what, sizeof what, "fuzz: 4000 random arrays (%d cut) and %d short bodies agree with a JSON parser", cuts, prefixes);
+    total++;
+    if (wrong) { bad++; printf("FAIL %s\n", what); } else printf("PASS %s\n", what);
     printf("\n%d/%d passed\n", total - bad, total);
     return bad ? 1 : 0;
 }

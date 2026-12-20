@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 . test/sanitize.inc
 out=${TMPDIR:-/tmp}/cinder-json-head-test.$$
 # shellcheck disable=SC2086
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra $SAN_FLAGS -I. test/json_head_test.cpp -o "$out"
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra $SAN_FLAGS -I. -Ithird_party/json test/json_head_test.cpp -o "$out"
 if "$out"; then rc=0; else rc=$?; fi
 rm -f "$out"
 exit $rc

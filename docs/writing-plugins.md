@@ -392,7 +392,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
-  `req` is `{ method, path, route, status }`; for a GET, `path` ends with its query
+  `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
@@ -410,11 +410,14 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   may not have it send a query at all), and where Phoenix's query could not be read (the URL
   shown has none) a result with a query is not sent.
   `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
-  URL as `path`. Phoenix waits for the handler, so no I/O in it.
+  URL as `path` and Phoenix's own as `askedPath` (the same as `path` when no handler changed it).
+  Phoenix waits for the handler, so no I/O in it.
   A raised `limit` (NoBlockedMessages asks for older messages at twice the size) is undone on the
-  way back: Cinder cuts a JSON array response to the limit Phoenix asked for (its first items),
-  even when your `httpResponse` handler times out or its plugin stops mid-request, so Phoenix never
-  gets more than it asked for (logged as `http: <route> page cut back to limit=N`).
+  way back: after your `httpResponse` handler (or without it, when it times out or its plugin
+  stopped mid-request), Cinder cuts a JSON array response to the limit Phoenix asked for (its first
+  items), so Phoenix never gets more than it asked for (logged as `http: <route> page cut back to
+  limit=N`). So a handler only filters; it doesn't cut. A body that isn't one whole JSON array (cut
+  short, or something after it) is left as it is.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
