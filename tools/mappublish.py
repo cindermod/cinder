@@ -111,10 +111,11 @@ _FILE = re.compile(r"[a-z0-9][a-z0-9._-]{0,299}\.json\Z")   # any map_name (4 _T
 
 def stage(tree, out, pubkey=None):
     """Copy into the empty folder `out` exactly what an upload may send: tree/index.json and the maps
-    it lists, each checked again (a plain file name, in tree, the sha256 the index gives, signed with
-    the key and named as its map). Anything else in tree (a map publish() refused, a stray file) stays
-    behind. Raises UploadError, sending nothing, when the index or one of its entries doesn't check.
-    Returns the staged map names."""
+    it lists. Each map is copied first and the copy is what gets checked (a plain file name, the
+    sha256 the index gives, signed with the key and named as its map), so a publish running at the
+    same time can't change the bytes between the check and the upload. Anything else in tree (a map
+    publish() refused, a stray file) stays behind. Raises UploadError, with out emptied of what it
+    staged, when the index or one of its entries doesn't check. Returns the staged map names."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     try:
@@ -125,25 +126,33 @@ def stage(tree, out, pubkey=None):
         raise UploadError(f"{tree}: no readable {INDEX} ({e}); run publish first")
     if not isinstance(index, dict) or index.get("format") != 1 or not isinstance(index.get("maps"), list):
         raise UploadError(f"{tree}/{INDEX} is not a format 1 index")
-    names = []
-    for e in index["maps"]:
-        name = e.get("name") if isinstance(e, dict) else None
-        if not isinstance(name, str) or not _FILE.match(name) or name == INDEX or name in names:
-            raise UploadError(f"{INDEX}: bad map name {name!r}")
-        path = os.path.join(tree, name)
-        if not os.path.isfile(path) or os.path.islink(path):
-            raise UploadError(f"{INDEX} lists {name}, which isn't in {tree}")
-        if pm.sha256_file(path) != e.get("sha256"):
-            raise UploadError(f"{name} changed since {INDEX} was written; run publish again")
-        m, why = publishable(path, pubkey, "experimental")
-        if m is None:
-            raise UploadError(f"{name}: {why}")
-        names.append(name)
     os.makedirs(out, exist_ok=True)
-    for name in names:
-        shutil.copyfile(os.path.join(tree, name), os.path.join(out, name))
-    with open(os.path.join(out, INDEX), "wb") as f:
-        f.write(raw)
+    names = []
+    try:
+        for e in index["maps"]:
+            name = e.get("name") if isinstance(e, dict) else None
+            if not isinstance(name, str) or not _FILE.match(name) or name == INDEX or name in names:
+                raise UploadError(f"{INDEX}: bad map name {name!r}")
+            path = os.path.join(tree, name)
+            if not os.path.isfile(path) or os.path.islink(path):
+                raise UploadError(f"{INDEX} lists {name}, which isn't in {tree}")
+            staged = os.path.join(out, name)
+            names.append(name)
+            shutil.copyfile(path, staged)
+            if pm.sha256_file(staged) != e.get("sha256"):          # the bytes that will be sent
+                raise UploadError(f"{name} changed since {INDEX} was written; run publish again")
+            m, why = publishable(staged, pubkey, "experimental")
+            if m is None:
+                raise UploadError(f"{name}: {why}")
+        with open(os.path.join(out, INDEX), "wb") as f:
+            f.write(raw)
+    except BaseException:
+        for name in names + [INDEX]:
+            try:
+                os.remove(os.path.join(out, name))
+            except OSError:
+                pass
+        raise
     return names
 
 
