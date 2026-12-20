@@ -69,6 +69,16 @@ If anything below is not true, that is a vulnerability: please report it.
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
+  launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
+  this off) for `index.json` and the build's map. The index is not signed and is only used to find
+  the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
+  checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
+  before it is used or cached. A server that is down, slow (5 seconds in all) or has no map only
+  means the local scan runs. Only maps signed with Cinder's key are published there
+  (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
+  (Cinder then scans locally) or serve an older validly signed map for the same build, but cannot
+  get an unsigned or altered map applied.
 - **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,

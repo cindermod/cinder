@@ -2,7 +2,7 @@
 
 Part of [#173](https://github.com/InimicalPart/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
 
-So far this adds the map format, the two tools, the entry loader's edits in `build.json`, and Ed25519 signing. Publishing, the verification gate and the client side come later (see the issue).
+So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree) and the publish step. The live verification gate comes later (see the issue).
 
 ## Format 1
 
@@ -201,12 +201,13 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 
 `patcher/mapapply.py` applies a map; the installers' build step uses it before scanning.
 
-- **Where a map comes from** (for now; a hosted map server comes later):
-  1. `CINDER_MAP_URL`: a URL, a map file, or a folder of maps.
+- **Where a map comes from**, in this order:
+  1. `CINDER_MAP_URL`, when it names one map (a URL ending in `.json`, or a file) or a folder of maps.
   2. The release's `maps/` folder: next to Cinder.exe on Windows, the bundle's `maps/` on Linux.
-  3. `<builds>/maps` on Windows, `<data dir>/maps` on Linux.
+  3. `<builds>/maps` on Windows, `<data dir>/maps` on Linux. Maps taken from the hosted tree are cached here.
+  4. The hosted map tree (below), `https://cinder.inimi.dev/maps` (`mapapply.DEFAULT_MAP_BASE`), or the base URL `CINDER_MAP_URL` names (an http(s) URL not ending in `.json`). `CINDER_MAP_URL=off` (or `none`, `0`) turns remote maps off; the local folders are still read.
 
-  In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`.
+  In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`. The local folders come first because a signed map for a build is the same file wherever it comes from, so the network is only asked when nothing local fits. Both installers look for a map only when a Discord build is new to them (Windows: the build step; Linux: when the binary's symbols aren't cached), so the hosted tree is asked at most once per Discord update.
 - **A map is applied only when**:
   - its signature verifies against `patcher/map_pubkey.py`, with PyNaCl when it is installed, else with the bundled pure-Python RFC 8032 verifier (`patcher/ed25519.py`);
   - its `discord` build, platform, arch and channel match the installed Discord. On Windows the build comes from the `phoenix-<build>` folder and the channel from the install folder's name (`Discord`, `DiscordPTB`, `DiscordCanary`). Linux binaries don't name their build or channel, so those two aren't checked there; the binary's sha256 still ties the map to it;
@@ -219,9 +220,30 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
   - It writes `build.json` with `"patch_map": {...}`, which the launcher takes as a current build.
   - Maps are made without the app-access patch, so a build that asks for it (or one without the runtime) always scans.
 - **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan.
-- **If no map applies**, the local scan runs as before.
+- **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
 - **What the installers report:** after their steps, both say which way was taken:
   - "Cinder used the signed patch map for this Discord build";
   - or "Cinder scanned this Discord build itself (experimental: no signed patch map for it)".
 
   On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
+
+## Hosted maps
+
+The map server serves a static tree at `https://cinder.inimi.dev/maps` (Inimi's inimi.dev server):
+
+```
+maps/index.json
+maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for byte as signed
+```
+
+- **Making the tree:** `python tools/mappipeline.py publish <maps folder> [<more folders>] --out <tree> [--min-status verified-static] [--to user@host:/path]` (`tools/mappublish.py`).
+  - A map is published only when its signature verifies against `PUBLIC_KEY` in `patcher/map_pubkey.py` (an unsigned map, or one signed with another key, never is), its file name is its `map_name`, and its status is at least `--min-status` (default `verified-static`; the order is experimental, verified-static, verified, supported). `.debug.jsonc` files never go out.
+  - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
+  - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. Nothing is deployed unless `--to` is given.
+  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
+- **The client** (`mapapply.find_map(..., hosted=True, cache_dir=…)`, used by `update.try_map` and `linux.map_symbols`):
+  - It reads `<base>/index.json`, then the map for this Discord: on Windows `map_name` of the build, channel, platform and arch, if the index lists it as signed; on Linux, which doesn't know the build or channel, the signed entries for its platform and arch whose `files` give the binary's sha256 (at most 3, newest first).
+  - The index isn't signed and is only a hint. Map names are rebuilt from the index entry's `discord` values (lowercase letters, digits, `.` and `_` only), never taken as paths; the downloaded map's sha256 must be the index's; and the map is then checked exactly like a local one (signature, `discord` block, and for Linux the binary's hash), and its `discord` block must give the name it was served under.
+  - Everything is read in a background thread that is given up after `HOSTED_DEADLINE` (5 s) in all, DNS included, with at most 1 MiB for the index and 16 MiB for a map. Any error (no network, DNS, TLS, HTTP 404/500, a bad index) just means no hosted map.
+  - A hosted map that passes is written to the local cache (`<builds>/maps` or `<data dir>/maps`) as `map_name`, where the next lookup finds it without the network. Only the verified bytes are written.
+- Tests: `patcher/tests/test_hosted_maps.py` and `tools/test_mappublish.py` serve their tree from 127.0.0.1; `patcher/tests/conftest.py` turns the default server off for every other test.
