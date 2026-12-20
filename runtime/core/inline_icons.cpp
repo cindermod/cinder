@@ -24,6 +24,7 @@
 //   LineLayout (Arc + 0x10): +0x08 runs ptr, +0x10 runs len (0x20 each: +0x08 glyphs ptr, +0x10 len),
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
 #include "core/session_marker.h"
+#include "core/image_policy.h"
 #include "core/inline_icons.h"
 #include "core/symbols.h"
 #include "core/fetch.h"
@@ -111,7 +112,7 @@ int selector_at(const uint8_t* v, size_t n) {
 // kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
 // image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
 // instead of drawing at its own size. *room: the trailing space is there (the marker is wider).
-int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room) {
+int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room, uint32_t* generation) {
     if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
     *img = t[i + 2] == 0x87;
     int slot = selector_at(t + i + 3, n - i - 3);
@@ -119,6 +120,11 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     auto kind = *img ? session_marker::Image : session_marker::Icon;
     if (!session_marker::matches(t, n, i + 7, kind)) return -1;
     size_t e = i + 7 + session_marker::tag(kind).size();
+    if (*img) {
+        *generation = image_policy::decode(t + e, n - e);
+        if (!*generation) return -1;
+        e += 16;
+    }
     *tip = *img ? -1 : selector_at(t + e, n - e);
     if (*tip >= 0) e += 4;
     *fit = *room = false;
@@ -128,7 +134,7 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     return slot;
 }
 
-struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; };
+struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; uint32_t generation; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
@@ -154,14 +160,54 @@ PaintImage g_paint_image = nullptr;
 // older symbol map: Cinder's first layout, shift 0, without the constructor's other fields).
 int64_t g_ri_shift = -1;
 
+// All slot state is protected by g_mu. Draw records only retain a generation,
+// never a pointer to a recyclable slot.
 struct ImgSlot {
-    std::string key, url;
+    std::string key;
     float w, h, radius;
-    std::atomic<uint8_t*> arc{nullptr};   // published once decoded
-    std::atomic<int> state{0};            // 0 loading, 1 ready, 2 failed
+    uint64_t used = 0;
+    uint32_t generation = 0;
+    bool loading = false;
+    uint8_t* arc = nullptr;
+    uint8_t* pixels = nullptr;
 };
-ImgSlot* g_imgs[kSlots];
-std::atomic<int> g_img_count{0};
+ImgSlot g_imgs[kSlots];
+std::atomic<bool> g_have_images{false};
+uint64_t g_access = 0;
+uint32_t g_generation = 0;
+
+bool reusable(const ImgSlot& m) {
+    if (m.loading) return false;
+    if (!m.arc) return true;
+#ifdef _WIN32
+    // A paint borrows a strong reference under the same lock. Skip images
+    // with any outstanding references, including weak references.
+    auto* counts = reinterpret_cast<volatile LONG64*>(m.arc);
+    return InterlockedCompareExchange64(counts, 0, 0) == (1LL << 40) &&
+           InterlockedCompareExchange64(counts + 1, 0, 0) == 1;
+#else
+    return false;
+#endif
+}
+
+struct Dimensions { float w, h; };
+bool dimensions(int slot, uint32_t generation, Dimensions& size) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    auto& m = g_imgs[slot];
+    if (m.generation != generation || !m.arc) return false;
+    size = {m.w, m.h};
+    m.used = ++g_access;
+    return true;
+}
+
+uint8_t* borrow_image(const Draw& draw, float& radius) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    auto& m = g_imgs[draw.slot];
+    if (!m.arc || m.generation != draw.generation) return nullptr;
+    radius = m.radius * draw.b[2] / m.w;
+    InterlockedIncrement64((volatile LONG64*)m.arc);
+    return m.arc;
+}
 // sizeof(ShapedRun) in a LineLayout (field text_run_size; Windows: 0x20 on 2.0.101321 and
 // 2.0.101652, 0x40 on 2.0.101989; Linux: 0x28 up to 2.0.101686, 0x30 on 2.0.101989): only its
 // glyphs {ptr +8, len +0x10} are read. Linux sets it in paint_line_install.
@@ -217,9 +263,11 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         size_t mlen;
         bool img = false, fit = false, room = false;
         int tip = -1;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
+        uint32_t generation = 0;
+        Dimensions image_size{};
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room, &generation);
         if (slot < 0) continue;
-        if (img ? slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
+        if (img ? !dimensions(slot, generation, image_size)
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
         // The marker's first glyph, the glyph after it, and the row it is on.
         float x0 = -1, x1 = -1, row_x = 0;
@@ -250,14 +298,13 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             // Images draw from the marker's top-left at their own size; the element around the
             // marker reserves the room (see the <img> conversion in js/cinder/ui.js). In text
             // (fit), they are scaled into the marker's room and centred on the line.
-            ImgSlot* m = g_imgs[slot];
             Draw& d = out[got];
             d.b[0] = x + (x0 - row_x);
             d.b[1] = y + row * lh;
-            d.b[2] = m->w;
-            d.b[3] = m->h;
+            d.b[2] = image_size.w;
+            d.b[3] = image_size.h;
             if (fit) {
-                float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(m->w, m->h));
+                float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(image_size.w, image_size.h));
                 if (s < 4) { i += mlen - 1; continue; }
                 d.b[0] += (adv - s) / 2;
                 d.b[1] += (lh - s) / 2;
@@ -265,6 +312,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             }
             d.slot = slot;
             d.img = true;
+            d.generation = generation;
             d.tip = -1;
             got++;
             i += mlen - 1;
@@ -437,15 +485,14 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
     static const float kIdentity[6] = {1, 0, 0, 1, 0, 0};
     for (int i = 0; i < n; i++) {
         if (draws[i].img) {
-            ImgSlot* m = g_imgs[draws[i].slot];
-            uint8_t* arc = m->arc.load(std::memory_order_acquire);
-            if (!g_paint_image || !arc) continue;
-            InterlockedIncrement64((volatile LONG64*)arc);   // paint_image takes (and drops) one reference
-            float r = m->w > 0 ? m->radius * draws[i].b[2] / m->w : m->radius;   // scaled when fitted into text
+            if (!g_paint_image) continue;
+            float r = 0;
+            uint8_t* arc = borrow_image(draws[i], r);   // paint_image consumes the reference
+            if (!arc) continue;
             float radii[4] = {r, r, r, r};
             void* err = g_paint_image(window, draws[i].b, draws[i].b, radii, arc, 0, 0);
             if (err) {
-                if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image %s", m->url.c_str());
+                if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image");
                 (*(void (**)(void*))*(void**)err)(err);
             } else if (InterlockedIncrement(&g_img_painted) == 1) {
                 vp_log("inline icons: first image drawn (%.0fx%.0f)", draws[i].b[2], draws[i].b[3]);
@@ -585,7 +632,7 @@ bool g_line_diag = false;
 uint64_t g_diag_calls = 0, g_diag_ns = 0, g_diag_next = 0;
 
 Ret2 paint_line_hook(void* window, const uint8_t* args) {
-    if (g_count.load(std::memory_order_relaxed) || g_img_count.load(std::memory_order_relaxed)) {
+    if (g_count.load(std::memory_order_relaxed) || g_have_images.load(std::memory_order_relaxed)) {
         if (!g_line_diag) paint_line_icons(window, args);
         else {
             auto t0 = std::chrono::steady_clock::now();
@@ -636,7 +683,7 @@ void paint_line_install() {
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
     if (!g_text_paint_app) app = modal_app();   // its 4th register is not an App there
     if (pass == 1 || !window || !app) return;
-    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return;
+    if (g_count.load(std::memory_order_relaxed) == 0 && !g_have_images.load(std::memory_order_relaxed)) return;
     Draw draws[32];
     int n = collect(state, draws, 32);
     paint_draws(draws, n, window, app);
@@ -645,7 +692,7 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app) {
 int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, size_t ng, float font_size,
                               void* window, void* app, float first[5]) {
     if (!t || n < 7 || !g || !ng || !window || !app || !(font_size > 0) || font_size > 500) return 0;
-    if (g_count.load(std::memory_order_relaxed) == 0 && g_img_count.load(std::memory_order_relaxed) == 0) return 0;
+    if (g_count.load(std::memory_order_relaxed) == 0 && !g_have_images.load(std::memory_order_relaxed)) return 0;
     // The marker's room on a line of this font (no line layout here): gpui's default line height.
     const float lh = font_size * 1.25f;
     Draw draws[32];
@@ -654,9 +701,11 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         size_t mlen;
         bool img = false, fit = false, room = false;
         int tip = -1;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
+        uint32_t generation = 0;
+        Dimensions image_size{};
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room, &generation);
         if (slot < 0) continue;
-        if (img ? !fit || slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
+        if (img ? !fit || !dimensions(slot, generation, image_size)
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
         // The marker's first glyph (the EM SPACE; the variation selector may share its cluster). Its
         // room ends where the marker's last glyph ends, else at the next glyph on the same line.
@@ -676,13 +725,13 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         float mid = base - font_size * 0.35f;
         Draw& d = draws[got];
         if (img) {
-            ImgSlot* m = g_imgs[slot];
-            float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(m->w, m->h));
+            float s = (std::min)((std::min)(adv * 0.85f, lh * 0.95f), (std::min)(image_size.w, image_size.h));
             if (s < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - s) / 2;
             d.b[1] = mid - s / 2;
             d.b[2] = d.b[3] = s;
             d.img = true;
+            d.generation = generation;
         } else {
             Slot* sl = g_slots[slot];
             float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
@@ -711,9 +760,9 @@ namespace {
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
-uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id) {
+uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels) {
 #ifndef _WIN32
-    (void)bytes; (void)max_w; (void)max_h; (void)id;
+    (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
     return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
 #else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -777,6 +826,7 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         *(uint32_t*)(fm + 0x1c) = th;
         *(uint64_t*)(fm + 0x20) = 0x10d01;
         *(uint64_t*)(fm + 0x28) = 1ull << 32;
+        pixels = px;
         arc = a;
     } while (false);
     if (cv) cv->Release();
@@ -807,46 +857,55 @@ std::string fetchable(std::string url) {
 
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text) {
     if (!g_paint_image || url.empty() || url.size() > 4096 || !(w >= 1 && h >= 1 && w <= 4096 && h <= 4096)) return "";
-    if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) return "";
+    if (!image_policy::allowed(url) || !(radius >= 0 && radius <= 4096)) return "";
     std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
     int slot = -1;
-    ImgSlot* fresh = nullptr;
+    uint32_t generation;
+    bool fresh = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        int n = g_img_count.load();
-        for (int i = 0; i < n; i++) if (g_imgs[i]->key == key) { slot = i; break; }
-        if (slot < 0) {
-            if (n >= kSlots) {
-                static bool warned = false;
-                if (!warned) { warned = true; vp_log("inline icons: all %d image slots used, further images are not drawn", kSlots); }
-                return "";
-            }
-            fresh = new ImgSlot();
-            fresh->key = key;
-            fresh->url = url;
-            fresh->w = w;
-            fresh->h = h;
-            fresh->radius = radius;
-            g_imgs[n] = fresh;
-            g_img_count.store(n + 1, std::memory_order_release);
-            slot = n;
+        for (int i = 0; i < kSlots; ++i) {
+            if (g_imgs[i].key == key) { slot = i; break; }
         }
+        if (slot < 0) {
+            if (g_generation >= image_policy::limit - 1) return "";
+            slot = image_policy::oldest(g_imgs, reusable);
+            if (slot < 0) return "";
+            auto& m = g_imgs[slot];
+#ifdef _WIN32
+            if (m.arc) {
+                HeapFree(GetProcessHeap(), 0, m.pixels);
+                HeapFree(GetProcessHeap(), 0, m.arc);
+            }
+#endif
+            m = {};
+            m.key = std::move(key);
+            m.w = w;
+            m.h = h;
+            m.radius = radius;
+            m.generation = ++g_generation;
+            m.loading = fresh = true;
+            g_have_images.store(true, std::memory_order_relaxed);
+        }
+        g_imgs[slot].used = ++g_access;
+        generation = g_imgs[slot].generation;
     }
     if (fresh) {
-        // Decoded at up to 2x the drawn size, for high-DPI screens. Public URLs only: no token is sent.
         int mw = (int)(w * 2), mh = (int)(h * 2);
-        uint64_t id = (1ull << 40) + (uint64_t)slot;   // far above the ids gpui hands out
-        cinder_fetch("GET", fetchable(url), {}, "", [fresh, mw, mh, id](FetchResult r) {
-            uint8_t* arc = r.status >= 200 && r.status < 300 && !r.body.empty() ? decode_image(r.body, mw, mh, id) : nullptr;
-            if (!arc) {
-                fresh->state.store(2);
-                vp_log("inline icons: image failed (HTTP %d%s%s): %s", r.status, r.error.empty() ? "" : ", ",
-                       r.error.c_str(), fresh->url.c_str());
-                return;
+        cinder_fetch_no_redirect("GET", fetchable(url), {}, "", [slot, generation, mw, mh](FetchResult r) {
+            uint8_t* pixels = nullptr;
+            uint64_t id = (1ull << 40) + generation;
+            auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
+                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                auto& m = g_imgs[slot];   // loading slots cannot be evicted
+                m.pixels = pixels;
+                m.arc = arc;
+                m.loading = false;
             }
-            fresh->arc.store(arc, std::memory_order_release);
-            fresh->state.store(1);
-            native_page_request_redraw();
+            if (arc) native_page_request_redraw();
+            else vp_log("inline icons: image failed (HTTP %d)", r.status);
         });
     }
     uint32_t cp = 0xE0100 + slot;
@@ -854,6 +913,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F))};
     std::string out(m, sizeof m);
     out += session_marker::tag(session_marker::Image);
+    out += image_policy::encode(generation);
     if (in_text) out += "\xE2\x80\x83";   // EM SPACE: room in Phoenix's text, see marker_at
     return out;
 }

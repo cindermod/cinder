@@ -90,6 +90,8 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Inline images** only load directly over HTTPS from cdn.discordapp.com or media.discordapp.net.
+  The cache holds up to 240 images. Reused slots invalidate previous markers.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.

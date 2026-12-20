@@ -48,8 +48,8 @@ function displayName(userId: string, guildId: string | undefined) {
     return nick || user?.globalName || user?.username;
 }
 
-// An avatar marker before a name (typingDecorate): FIGURE SPACE, a variation selector, EM SPACE.
-const AVATAR_MARKER = /^\u2007[\u{E0100}-\u{E01EF}]{13}\u2003/u;
+// An avatar marker before a name (typingDecorate): FIGURE SPACE, slot, session tag, generation, EM SPACE.
+const AVATAR_MARKER = /^\u2007[\u{E0100}-\u{E01EF}]{17}\u2003/u;
 
 function typingColor(name: string) {
     name = name.replace(AVATAR_MARKER, "");
