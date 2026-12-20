@@ -3,7 +3,8 @@
 # to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
 # Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
 # release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
-# 14 days: `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
+# 14 days, with the static cinder-scan in it: `gh run download <run> -n cinder-linux-x86_64`
+# (docs/install.md, Releasing).
 name: ci
 
 # Manual-only until 2027-01-01 (Actions minutes); restore push/pull_request triggers after.
@@ -39,7 +40,7 @@ jobs:
           command -v clang++ >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q clang; }
           clang++ --version | head -1
           npm ci --prefix runtime/tools
-          # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
+          # The Python scanner's packages (requirements-scan.txt: phxpatch.py's tests), pytest, brotli
           python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
       - name: JS plugin tests
         run: node runtime/test/run_all.mjs
@@ -87,6 +88,9 @@ jobs:
         # The build above binds to ubuntu-latest's newer glibc, which --collect refuses: compile again
         # in Ubuntu 22.04 (docker) from the JS bundle already made, into runtime/out/libcinder.so.
         run: CINDER_SKIP_JS=1 sh runtime/tools/build_linux_release.sh
+      - name: Release build of cinder-scan (static, musl)
+        # --collect puts scanner/out/cinder-scan in the bundle and refuses a dynamically linked one.
+        run: sh scanner/build_release.sh
       - name: Collect the Linux release bundle
         run: python3 install/make_manifest.py --collect "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
