@@ -1612,11 +1612,13 @@ std::string cinder_js_open_link(const std::string& url) {
 }
 
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
-// httpRequest / httpResponse handlers. Returns the replacement body, or "" to keep it.
-std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body) {
+// httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
+// it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
+std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
+                           const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
-    return call_cinder("http", {key, path, std::to_string(status), body});
+    return call_cinder("http", {key, path, std::to_string(status), body, asked});
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
