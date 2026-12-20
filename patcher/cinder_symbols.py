@@ -251,8 +251,8 @@ GROUPS = [
         ("menu_chain_icon", "w", ""),
         ("menu_chain_set_click", "w", ""),
         ("menu_chain_push", "w", ""),
-        ("menu_role_item", "w", ""),
-        ("menu_role_open", "w", ""),
+        ("menu_role_item", "wl", ""),
+        ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
         ("menu_search_result_build", "wlm", ""),
@@ -333,6 +333,8 @@ LINUX_RUST_ONLY = (
     "menu_guild_item_new",
     "menu_guild_items_grow",
     "menu_search_result_build",
+    "menu_role_item",
+    "menu_role_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

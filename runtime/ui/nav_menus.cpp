@@ -700,6 +700,10 @@ R20 __fastcall emoji_build_hook(ARGS20) {
 // Its only item, "Copy Role ID", is made by `role_item(out, role id)`; the caller then puts it in a
 // one-item Vec of 0x210-byte items and opens the menu with `role_open(cx, view, x, y, &vec, ...)`,
 // whose third and fourth arguments are floats (xmm2, xmm3): the hook keeps them as floats.
+// On Linux (2.0.101686, 2.0.101989) the opener is `role_open(cx, &_, &vec, &_, x, y)`: SysV passes
+// the floats in xmm0/xmm1 and the integers in rdi, rsi, rdx, rcx, ... whatever their position, so
+// the Vec is the third integer argument (rdx) there. The hook declares the two floats after the six
+// register integers, which puts every argument back where the original reads it.
 thread_local u64 t_role = 0;
 
 R20 __fastcall role_item_hook(ARGS20) {
@@ -707,6 +711,21 @@ R20 __fastcall role_item_hook(ARGS20) {
     return g_orig[ROLE_ITEM](PASS20);
 }
 
+#if defined(__linux__)
+using role_open_t = R20 (*)(u64, u64, u64, u64, u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64,
+                            u64, u64, u64, u64, u64, u64);
+role_open_t g_role_open_orig;
+
+R20 role_open_hook(u64 a1, u64 a2, u64 vec, u64 a4, u64 a5, u64 a6, float x, float y, u64 s1, u64 s2, u64 s3,
+                   u64 s4, u64 s5, u64 s6, u64 s7, u64 s8, u64 s9, u64 s10, u64 s11, u64 s12, u64 s13, u64 s14) {
+    u64 role = t_role;
+    t_role = 0;
+    // Found by its strings and shape: no items unless role_item was given a role id.
+    if (snowflake(role) && vec && !g_failed_a) append_a((void*)vec, Ctx{"dev-context", role, 0});
+    return g_role_open_orig(a1, a2, vec, a4, a5, a6, x, y, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13,
+                            s14);
+}
+#else
 using role_open_t = u64(__fastcall*)(u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64,
                                      u64, u64, u64, u64, u64);
 role_open_t g_role_open_orig;
@@ -719,6 +738,7 @@ u64 __fastcall role_open_hook(u64 a1, u64 a2, float x, float y, u64 a5, u64 a6, 
     if (role && a5 && !g_failed_a) append_a((void*)a5, Ctx{"dev-context", role, 0});
     return g_role_open_orig(a1, a2, x, y, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20);
 }
+#endif
 
 // ---- install
 // The element size a Vec::push multiplies by: the first `imul r64, r/m64, imm32` (REX.W 69 /r with

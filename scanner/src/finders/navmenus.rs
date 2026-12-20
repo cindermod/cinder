@@ -46,6 +46,12 @@
 //!     Google", with one caller. It reads the message's id at +0x1e8 and its channel's at +0x1f0
 //!     off its second argument (where the runtime reads them), pushes items of the user/channel
 //!     menus' size (with a grow_one of its own) and returns them joined into one list in `out`.
+//!   - the role menu (right-click on a role in a profile): menu_role_item(out, role id), the one
+//!     function referring to the "Copy Role ID" label kept right before "COPY_ID_ROLE" whose one
+//!     caller opens a menu with the item: that caller allocates one item of the user/channel menus'
+//!     size, moves the item there, writes the Vec {1, ptr, 1} where the item was made and calls
+//!     menu_role_open(cx, &_, &Vec, &_, x, y) next. Windows' (cx, view, x, y, &Vec) in the SysV
+//!     ABI: the floats go in xmm0/xmm1 and the Vec is the third integer argument (rdx).
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -60,6 +66,13 @@ pub struct NavMenus {
     profile: R<u64>,
     guild: R<Guild>,
     search: R<u64>,
+    role: R<Role>,
+}
+
+#[derive(Clone)]
+pub struct Role {
+    item: u64,
+    open: u64,
 }
 
 #[derive(Clone)]
@@ -110,6 +123,8 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_guild_item_new" => m.guild.clone()?.item_new,
         "menu_guild_click" => m.guild.clone()?.click,
         "menu_search_result_build" => m.search.clone()?,
+        "menu_role_item" => m.role.clone()?.item,
+        "menu_role_open" => m.role.clone()?.open,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -250,7 +265,60 @@ fn search(s: &Scan) -> R<NavMenus> {
     let chan = chan_menus(s);
     let profile = profile_actions(s, &chan);
     let search = search_result(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search })
+    let role = role_menu(s, &chan);
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search, role })
+}
+
+/// Whether x loads a float argument from memory into `xmm`: `movss/movd xmm, dword ptr [...]`.
+fn float_load(x: &Ins, xmm: &str) -> bool {
+    (x.mnemonic == "movss" || x.mnemonic == "movd") && x.op_str.starts_with(&format!("{xmm}, dword ptr ["))
+}
+
+fn role_menu(s: &Scan, chan: &R<Chan>) -> R<Role> {
+    let grow = chan.clone().map_err(|_| Miss::Error("menu_role_item: menu_items_grow not known".into()))?.items_grow;
+    let size = grow_size(s, grow).ok_or_else(|| Miss::Error("menu_role_item: no item size".into()))?;
+    // The label's users ("Copy Role ID" is also a plain string elsewhere, without the key after it).
+    let mut users = BTreeSet::new();
+    for h in s.strings("Copy Role IDCOPY_ID_ROLE") {
+        for r in s.refs(h) {
+            if let Some((b, _)) = s.lx_fn(r) { users.insert(b); }
+        }
+    }
+    let mut found = BTreeSet::new();
+    for item in users {
+        let sites = s.call_sites(item);
+        if sites.len() != 1 { continue; }
+        let Some((cb, _)) = s.lx_fn(sites[0]) else { continue };
+        let ins = body(s, cb)?;
+        let Some(k) = ins.iter().position(|x| x.address == sites[0]) else { continue };
+        // the item made in a stack slot (rdi), into one allocated item of the menus' size
+        let Some(slot) = reg_slot(&ins, k, "rdi") else { continue };
+        let alloc = ins[k.saturating_sub(12)..k].windows(3).any(|w| w[0].mnemonic == "mov" && w[0].op_str == format!("edi, {size:#x}")
+            && w[1].mnemonic == "mov" && w[1].op_str == "esi, 8" && w[2].mnemonic == "call");
+        if !alloc { continue; }
+        // the next call given two floats (xmm0, xmm1) since the call before it: the opener, its third
+        // argument the Vec, in the item's slot, after the item's bytes are copied out
+        let mut prev = k;
+        for j in k + 1..(k + 40).min(ins.len()) {
+            if ins[j].mnemonic != "call" { continue; }
+            let win = &ins[prev + 1..j];
+            prev = j;
+            if !(win.iter().any(|x| float_load(x, "xmm0")) && win.iter().any(|x| float_load(x, "xmm1"))) { continue; }
+            let copied = ins[k + 1..j].iter().any(|x| x.mnemonic == "mov" && x.op_str == format!("edx, {size:#x}"));
+            if let (Some(open), true, true) = (call_target(&ins[j]), copied, reg_slot(&ins, j, "rdx") == Some(slot)) {
+                found.insert((item, open));
+            }
+            break;
+        }
+    }
+    let (item, open) = one(found, "menu_role_item (the role item whose one caller opens it as a menu)")?;
+    // The opener keeps its third argument and both floats first thing.
+    let head = body(s, open)?;
+    let early = |p: &str| head.iter().take(16).any(|x| rmatch(p, &format!("{} {}", x.mnemonic, x.op_str)).is_some());
+    if !(early(r"^mov r\w+, rdx$") && early(r"^movss dword ptr \[rsp \+ \w+\], xmm0$") && early(r"^movss dword ptr \[rsp \+ \w+\], xmm1$")) {
+        miss!("menu_role_open {open:#x} does not take the Vec in rdx and the position in xmm0/xmm1");
+    }
+    Ok(Role { item, open })
 }
 
 fn search_result(s: &Scan, chan: &R<Chan>) -> R<u64> {
