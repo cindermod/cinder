@@ -29,7 +29,11 @@ SHT_RELA, SHT_RELR, SHT_ANDROID_RELA, SHT_ANDROID_RELR = 4, 19, 0x60000002, 0x6F
 R_AARCH64_RELATIVE = 1027
 ALIASES = {".text": "__TEXT,__text", ".rodata": "__TEXT,__const",
            ".data.rel.ro": "__DATA_CONST,__const", ".data": "__DATA,__data"}
+# sections whose bytes are read: each must be file-backed (not SHT_NOBITS) and named only once
+READ_SECTIONS = frozenset(ALIASES) | {".eh_frame", ".gnu_debugdata", ".dynsym"}
 
+ADDR_LIMIT = 2**63                     # addresses (and address ranges) stay int64-safe
+APS2_MAX_PER_BYTE = 8                  # decoded relocations per byte of APS2 data (libapp: ~0.3)
 LEB_MAX_BYTES = 10                     # a 64-bit value needs at most 10 LEB128 bytes
 MAX_RELOCS = 2_000_000                 # decoded relocations, all sections together (libapp 359020: ~220k)
 MINI_MAX_INPUT = 64 << 20              # .gnu_debugdata, compressed (libapp 359020: 1.6 MB)
@@ -93,6 +97,8 @@ def unpack_aps2(buf, budget=None):
     offset, i = _sleb(buf, i, n)
     if not 0 <= count <= budget:
         raise ElfError(f"packed relocations: count {count} out of range (budget {budget})")
+    if count > APS2_MAX_PER_BYTE * n + 64:
+        raise ElfError(f"packed relocations: {count} relocations in {n} bytes is denser than {APS2_MAX_PER_BYTE} a byte")
     addend, out = 0, []
     BY_INFO, BY_DELTA, BY_ADDEND, HAS_ADDEND = APS2_BY_INFO, APS2_BY_DELTA, APS2_BY_ADDEND, APS2_HAS_ADDEND
     while len(out) < count:
@@ -128,7 +134,11 @@ def unpack_aps2(buf, budget=None):
             if flags & HAS_ADDEND and not flags & BY_ADDEND:
                 d, i = _sleb(buf, i, n)
                 addend += d
-            out.append((offset & (2**64 - 1), info & (2**64 - 1), addend))
+            if not 0 <= offset < 2**64:
+                raise ElfError(f"packed relocations: offset {offset:#x} is outside 0..2**64")
+            if not -2**63 <= addend < 2**63:
+                raise ElfError(f"packed relocations: addend {addend:#x} is outside the int64 range")
+            out.append((offset, info & (2**64 - 1), addend))
     return out
 
 
@@ -234,10 +244,11 @@ def eh_frame_starts(buf, va):
     return out
 
 
-def section_headers(d, what):
+def section_headers(d, what, read=READ_SECTIONS):
     """{name: (sh_name, sh_type, flags, addr, offset, size, link, info, align, entsize)} of an
     ELF64 little-endian file, with the header table, the names and every section's file range
-    (except SHT_NOBITS) checked to lie inside the file."""
+    (except SHT_NOBITS) checked to lie inside the file. The name table and every section named in
+    `read` (the ones whose bytes get read) must be file-backed, and those names unique."""
     n = len(d)
     if n < 64 or bytes(d[:6]) != b"\x7fELF\x02\x01":
         raise ElfError(f"{what}: not a little-endian ELF64 file")
@@ -251,6 +262,10 @@ def section_headers(d, what):
     for k, s in enumerate(raw):
         if s[1] != SHT_NOBITS and s[4] + s[5] > n:
             raise ElfError(f"{what}: section {k} ({s[5]:#x} bytes at {s[4]:#x}) runs past the end of the file ({n:#x})")
+        if s[3] + s[5] > ADDR_LIMIT:
+            raise ElfError(f"{what}: section {k} address range ({s[5]:#x} bytes at {s[3]:#x}) is over {ADDR_LIMIT:#x}")
+    if raw[shstrndx][1] == SHT_NOBITS:
+        raise ElfError(f"{what}: the section name table has no file bytes (SHT_NOBITS)")
     so, ssize = raw[shstrndx][4], raw[shstrndx][5]
     out = {}
     for s in raw:
@@ -259,14 +274,20 @@ def section_headers(d, what):
         e = d.find(b"\0", so + s[0], so + ssize)
         if e < 0:
             raise ElfError(f"{what}: section name at {s[0]:#x} not terminated")
-        out.setdefault(bytes(d[so + s[0]:e]).decode("ascii", "replace"), s)
+        name = bytes(d[so + s[0]:e]).decode("ascii", "replace")
+        if name in read:
+            if name in out:
+                raise ElfError(f"{what}: more than one {name} section")
+            if s[1] == SHT_NOBITS:
+                raise ElfError(f"{what}: {name} has no file bytes (SHT_NOBITS)")
+        out.setdefault(name, s)
     return out
 
 
 def _mini_eh_frame(elf):
     """The FDEs of the .eh_frame inside an uncompressed MiniDebugInfo ELF."""
-    sec = section_headers(elf, ".gnu_debugdata").get(".eh_frame")
-    if not sec or sec[1] == SHT_NOBITS:
+    sec = section_headers(elf, ".gnu_debugdata", read={".eh_frame"}).get(".eh_frame")
+    if not sec:
         return []
     return eh_frame_starts(elf[sec[4]:sec[4] + sec[5]], sec[3])
 
@@ -291,10 +312,21 @@ def decompress_mini(raw):
     return out
 
 
+def _relative_target(r_off, addend):
+    """R_AARCH64_RELATIVE: load base (0) + addend, which must be a real address."""
+    if addend < 0:
+        raise ElfError(f"relocation at {r_off:#x}: negative addend {addend} points below the load base")
+    return addend
+
+
 class ElfArm64Image(M.MachOImage):
-    def __init__(self, path):   # noqa: C901  (parsing, top to bottom)
+    def __init__(self, path, data=None):   # noqa: C901  (parsing, top to bottom)
+        """path: the library; data: its bytes, if already read (path then only names it)."""
         self.path = path
-        self.data = bytearray(open(path, "rb").read())
+        if data is None:
+            with open(path, "rb") as f:
+                data = f.read()
+        self.data = bytearray(data)
         d = self.data
         n = len(d)
         if n < 64 or d[:7] != b"\x7fELF\x02\x01\x01" or struct.unpack_from("<HH", d, 16) != (ET_DYN, EM_AARCH64):
@@ -309,16 +341,23 @@ class ElfArm64Image(M.MachOImage):
             if p_type == PT_LOAD:
                 if fs > ms or off + fs > n:
                     raise ElfError(f"{path}: PT_LOAD {k} ({fs:#x} bytes at {off:#x}) not inside the file")
+                if va + ms > ADDR_LIMIT:
+                    raise ElfError(f"{path}: PT_LOAD {k} address range ({ms:#x} bytes at {va:#x}) is over {ADDR_LIMIT:#x}")
                 self.segs[f"LOAD{k}"] = (va, ms, off, fs)
         if not self.segs:
             raise ElfError(f"{path}: no PT_LOAD segments")
         self.elf_secs = section_headers(d, path)
         self.base = 0
-        self.secs = {}
-        for n, s in self.elf_secs.items():
-            self.secs[ALIASES.get(n, n)] = (s[3], s[5], s[4])     # (rva, size, fileoff)
-        if "__TEXT,__text" not in self.secs or self.elf_secs[".text"][1] == SHT_NOBITS:
+        if ".text" not in self.elf_secs:
             raise ElfError(f"{path}: no .text")
+        # (rva, size, fileoff) of the file-backed sections, under their ELF names; the ones the
+        # finders read also under the Mach-O name, from the exact ELF name only (an ELF section
+        # that is itself called "__TEXT,__text" etc. is left out)
+        self.secs = {n: (s[3], s[5], s[4]) for n, s in self.elf_secs.items()
+                     if s[1] != SHT_NOBITS and n not in ALIASES.values()}
+        for n, alias in ALIASES.items():
+            if n in self.elf_secs:
+                self.secs[alias] = self.secs[n]
         t_rva, t_size, t_off = self.secs["__TEXT,__text"]
         self.text_rva, self.text_off = t_rva, t_off
         self.text = np.frombuffer(bytes(d[t_off:t_off + t_size - t_size % 4]), dtype="<u4")
@@ -348,7 +387,9 @@ class ElfArm64Image(M.MachOImage):
         s = self.elf_secs.get(".dynsym")
         if not s:
             return []
-        off, size = s[4], s[5]
+        off, size, entsize = s[4], s[5], s[9]
+        if size % 24 or entsize not in (0, 24):
+            raise ElfError(f".dynsym: size {size} / entsize {entsize} is not whole 24-byte symbols")
         out = []
         for k in range(size // 24):
             _name, info, _other, shndx, value, _sz = struct.unpack_from("<IBBHQQ", self.data, off + 24 * k)
@@ -385,13 +426,13 @@ class ElfArm64Image(M.MachOImage):
                     budget -= size // 24
                     for r_off, r_info, r_add in struct.iter_unpack("<QQq", buf):
                         if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
-                            out[r_off] = r_add
+                            out[r_off] = _relative_target(r_off, r_add)
                 elif sh_type == SHT_ANDROID_RELA:
                     relocs = unpack_aps2(buf, budget)
                     budget -= len(relocs)
                     for r_off, r_info, r_add in relocs:
                         if r_info & 0xFFFFFFFF == R_AARCH64_RELATIVE:
-                            out[r_off] = r_add
+                            out[r_off] = _relative_target(r_off, r_add)
                 else:
                     addrs = unpack_relr(buf, budget)
                     budget -= len(addrs)
@@ -412,18 +453,20 @@ class ElfArm64Image(M.MachOImage):
         if self._qwords is not None:
             return self._qwords
         relocs = self.relative_relocs()
-        if relocs:
-            ra = np.fromiter(relocs.keys(), dtype=np.int64, count=len(relocs))
-            rv = np.fromiter(relocs.values(), dtype=np.int64, count=len(relocs)).astype(np.uint64)
+        # addresses and targets are uint64 (Python ints in relocs), kept uint64 here: no int64 cast
+        ra = np.fromiter(relocs.keys(), dtype=np.uint64, count=len(relocs))
+        rv = np.fromiter(relocs.values(), dtype=np.uint64, count=len(relocs))
         out = []
         for name in ("__DATA_CONST,__const", "__DATA,__data"):
             if name not in self.secs:
                 continue
             rva, size, fo = self.secs[name]
             q = np.frombuffer(bytes(self.data[fo:fo + size - size % 8]), dtype="<u8").copy()
-            if relocs:
-                hit = (ra >= rva) & (ra < rva + len(q) * 8) & ((ra - rva) % 8 == 0)
-                q[(ra[hit] - rva) // 8] = rv[hit]
+            lo, hi = np.uint64(rva), np.uint64(rva + len(q) * 8)   # both <= ADDR_LIMIT
+            inside = (ra >= lo) & (ra < hi)
+            rel = ra[inside] - lo
+            aligned = rel % np.uint64(8) == 0
+            q[(rel[aligned] // np.uint64(8)).astype(np.intp)] = rv[inside][aligned]
             out.append((rva, q))
         self._qwords = out
         return out

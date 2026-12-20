@@ -261,9 +261,11 @@ def test_endless_leb():
 
 
 def test_aps2_bad_counts():
-    head = b"APS2" + sleb(1000) + sleb(0)
-    with pytest.raises(E.ElfError, match="bytes left"):     # 1000 relocations, each 2 bytes, 4 given
-        E.unpack_aps2(head + sleb(1000) + sleb(0) + b"\x01\x01\x01\x01")
+    head = b"APS2" + sleb(150) + sleb(0)
+    with pytest.raises(E.ElfError, match="bytes left"):     # 150 relocations, each 2 bytes, 4 given
+        E.unpack_aps2(head + sleb(150) + sleb(0) + b"\x01\x01\x01\x01")
+    with pytest.raises(E.ElfError, match="denser"):         # fully grouped, but too many for its size
+        E.unpack_aps2(b"APS2" + sleb(100000) + sleb(0) + sleb(100000) + sleb(1 | 2 | 4 | 8) + sleb(8) + sleb(1027) + sleb(0))
     with pytest.raises(E.ElfError, match="runs past"):      # the group header is missing
         E.unpack_aps2(b"APS2" + sleb(5) + sleb(0))
     with pytest.raises(E.ElfError, match="out of range"):
@@ -271,7 +273,7 @@ def test_aps2_bad_counts():
     with pytest.raises(E.ElfError, match="out of range"):
         E.unpack_aps2(b"APS2" + sleb(-1) + sleb(0))
     with pytest.raises(E.ElfError, match="group size"):
-        E.unpack_aps2(head + sleb(0) + sleb(0))
+        E.unpack_aps2(b"APS2" + sleb(5) + sleb(0) + sleb(0) + sleb(0))
     with pytest.raises(E.ElfError, match="group size"):
         E.unpack_aps2(b"APS2" + sleb(2) + sleb(0) + sleb(3) + sleb(1 | 2) + sleb(8) + sleb(1027))
 
@@ -375,3 +377,217 @@ def test_aps2_bad_flags(flags, match):
     stream = b"APS2" + sleb(1) + sleb(0) + sleb(1) + sleb(flags) + sleb(8) + sleb(1027) + sleb(0) + sleb(0)
     with pytest.raises(E.ElfError, match=match):
         E.unpack_aps2(stream)
+
+
+# --- mutation fuzz: seeded byte flips, truncations and length-field bumps over the fixtures.
+# Only ElfError (a ValueError) may come out, and every case must be quick.
+
+def _mini_lib():
+    import lzma
+    return make_lib(extra=[(".gnu_debugdata", 0x5800, 1, lzma.compress(make_lib("none"), format=lzma.FORMAT_XZ)),
+                           (".dynsym", 0x4400, 11, DYNSYM)])
+
+
+EDGE = [0, 1, 3, 4, 7, 8, 0x40, 0x7F, 0x80, 0xFF, 0x7FFF, 0xFFFF, 0x7FFFFFFF, 0xFFFFFFFF, 2**32, 2**63 - 1, 2**63, 2**64 - 1]
+
+
+def _mutate(rng, data):
+    d = bytearray(data)
+    for _ in range(rng.randint(1, 4)):
+        kind = rng.random()
+        if kind < 0.45:                                            # byte flips
+            i = rng.randrange(len(d))
+            d[i] ^= 1 << rng.randrange(8) if rng.random() < 0.5 else rng.randrange(1, 256)
+        elif kind < 0.6:                                           # truncation
+            d = d[:rng.randrange(len(d))]
+            if not d:
+                return d
+        else:                                                      # a length/offset field bumped
+            fmt = rng.choice(["<H", "<I", "<Q"])
+            size = struct.calcsize(fmt)
+            if len(d) < size:
+                continue
+            # header fields and section header entries most of the time, anywhere otherwise
+            (shoff,) = struct.unpack_from("<Q", d, 0x28) if len(d) >= 0x30 else (0,)
+            if rng.random() < 0.6 and 0 < shoff < len(d):
+                i = shoff + rng.randrange(0, len(d) - shoff) // size * size
+            elif rng.random() < 0.5:
+                i = rng.randrange(0, min(64, len(d) - size + 1))
+            else:
+                i = rng.randrange(0, len(d) - size + 1)
+            if i + size > len(d):
+                continue
+            v = rng.choice(EDGE + [len(d), len(d) + 1, rng.randrange(2**(8 * size))])
+            struct.pack_into(fmt, d, i, v & (2**(8 * size) - 1))
+    return d
+
+
+def _exercise(data):
+    img = E.ElfArm64Image("fuzz.so", bytes(data))
+    img.relative_relocs()
+    img.qwords()
+    img._build_funcs()
+
+
+@pytest.mark.parametrize("fixture", ["rela", "aps2", "relr", "mini"])
+def test_mutation_fuzz(fixture):
+    import random
+    import time
+    rng = random.Random({"rela": 1, "aps2": 2, "relr": 3, "mini": 4}[fixture])
+    base = _mini_lib() if fixture == "mini" else make_lib(fixture)
+    worst = 0.0
+    for case in range(500):
+        data = _mutate(rng, base)
+        t = time.perf_counter()
+        try:
+            _exercise(data)
+        except E.ElfError:
+            pass
+        except Exception as e:                                     # noqa: BLE001  (the point of the test)
+            pytest.fail(f"case {case}: {type(e).__name__}: {e}")
+        worst = max(worst, time.perf_counter() - t)
+        assert worst < 0.5, f"case {case} took {worst:.2f} s"
+
+
+@pytest.mark.parametrize("target", ["eh_frame", "aps2", "relr", "xz"])
+def test_parser_fuzz(target):
+    """The standalone parsers on mutated inputs."""
+    import lzma
+    import random
+    import time
+    rng = random.Random({"eh_frame": 11, "aps2": 12, "relr": 13, "xz": 14}[target])
+    base, call = {
+        "eh_frame": (eh_frame(0x5000, [(0x1000, 0x10), (0x1010, 0x20), (0x1030, 0x8)]),
+                     lambda b: E.eh_frame_starts(bytes(b), 0x5000)),
+        "aps2": (b"APS2" + sleb(3) + sleb(0x100) + sleb(2) + sleb(1 | 2 | 8) + sleb(8) + sleb(1027) + sleb(5)
+                 + sleb(-2) + sleb(1) + sleb(0) + sleb(0x40) + sleb(257), E.unpack_aps2),
+        "relr": (struct.pack("<QQQ", 0x1000, 0b1011, 0x2000), E.unpack_relr),
+        "xz": (lzma.compress(make_lib(), format=lzma.FORMAT_XZ), lambda b: E._mini_eh_frame(E.decompress_mini(bytes(b)))),
+    }[target]
+    for case in range(300):
+        data = bytearray(base)
+        for _ in range(rng.randint(1, 3)):
+            if rng.random() < 0.8 and data:
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            elif data:
+                data = data[:rng.randrange(len(data))]
+        t = time.perf_counter()
+        try:
+            call(data)
+        except E.ElfError:
+            pass
+        except Exception as e:                                     # noqa: BLE001
+            pytest.fail(f"case {case}: {type(e).__name__}: {e}")
+        assert time.perf_counter() - t < 0.5, f"case {case} too slow"
+
+
+def test_addresses_stay_int64(tmp_path):
+    """Section and segment address ranges over 2**63 are refused."""
+    data = bytearray(make_lib())
+    struct.pack_into("<Q", data, _shdr(data, _sec_index(data, b".rodata")) + 16, 2**63)
+    with pytest.raises(E.ElfError, match="address range"):
+        _open(tmp_path, data)
+    data = bytearray(make_lib())
+    struct.pack_into("<Q", data, 0x40 + 16, 2**64 - 0x1000)          # PT_LOAD p_vaddr
+    with pytest.raises(E.ElfError, match="address range"):
+        _open(tmp_path, data)
+
+
+def test_high_bit_relocations(tmp_path):
+    """Offsets and targets use the whole uint64 range without a cast to int64: offsets 2**63 and
+    2**64 - 8, the largest addend, and a RELR word of 2**64 - 1 in place."""
+    far = (struct.pack("<QQq", 2**64 - 8, E.R_AARCH64_RELATIVE, 2**63 - 1)
+           + struct.pack("<QQq", 2**63, E.R_AARCH64_RELATIVE, 1)
+           + struct.pack("<QQq", 0x3008, E.R_AARCH64_RELATIVE, 2**63 - 1))
+    img = _open(tmp_path, make_lib(extra=[(".rela.plt", 0x4400, E.SHT_RELA, far)]))
+    assert img.relative_relocs() == {0x3000: 0x2000, 2**64 - 8: 2**63 - 1, 2**63: 1, 0x3008: 2**63 - 1}
+    ((rva, q),) = img.qwords()
+    assert rva == 0x3000 and int(q[0]) == 0x2000 and int(q[1]) == 2**63 - 1
+    img = _open(tmp_path, make_lib("relr", extra=[(".relr.plt", 0x4400, E.SHT_RELR, struct.pack("<Q", 0x3008))]))
+    img.data[0x3008:0x3010] = struct.pack("<Q", 2**64 - 1)          # RELR: the value is in place
+    assert img.relative_relocs()[0x3008] == 2**64 - 1
+    ((_, q),) = img.qwords()
+    assert int(q[1]) == 2**64 - 1
+
+
+def test_out_of_range_relocations_refused(tmp_path):
+    neg = struct.pack("<QQq", 0x3008, E.R_AARCH64_RELATIVE, -16)
+    with pytest.raises(E.ElfError, match="negative addend"):
+        _open(tmp_path, make_lib(extra=[(".rela.plt", 0x4400, E.SHT_RELA, neg)])).relative_relocs()
+    with pytest.raises(E.ElfError, match="offset"):               # running offset past 2**64
+        E.unpack_aps2(b"APS2" + sleb(2) + sleb(2**63 - 1) + sleb(2) + sleb(2 | 1) + sleb(2**63 - 1) + sleb(1027) + sleb(0) * 2)
+    with pytest.raises(E.ElfError, match="offset"):               # and below 0
+        E.unpack_aps2(b"APS2" + sleb(1) + sleb(0) + sleb(1) + sleb(2 | 1) + sleb(-8) + sleb(1027))
+    with pytest.raises(E.ElfError, match="addend"):               # running addend past int64
+        E.unpack_aps2(b"APS2" + sleb(2) + sleb(0) + sleb(2) + sleb(1 | 2 | 8) + sleb(8) + sleb(1027)
+                      + sleb(2**63 - 1) + sleb(2**63 - 1))
+    with pytest.raises(E.ElfError, match="negative addend"):
+        aps2 = b"APS2" + sleb(1) + sleb(0x2FF8) + sleb(1) + sleb(1 | 2 | 8) + sleb(8) + sleb(1027) + sleb(-1)
+        _open(tmp_path, make_lib("none", extra=[(".rela.dyn", 0x4000, E.SHT_ANDROID_RELA, aps2)])).relative_relocs()
+
+
+DYNSYM = struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0) + struct.pack("<IBBHQQ", 1, 0x12, 0, 1, 0x1008, 8)
+
+
+def test_dynsym_starts_and_records(tmp_path):
+    img = _open(tmp_path, make_lib(extra=[(".dynsym", 0x4400, 11, DYNSYM)]))
+    assert img.func_of(0x100C) == (0x1008, 0x1010)
+    with pytest.raises(E.ElfError, match="24-byte symbols"):
+        _open(tmp_path, make_lib(extra=[(".dynsym", 0x4400, 11, DYNSYM + b"\0" * 8)])).func_of(0x1004)
+    data = bytearray(make_lib(extra=[(".dynsym", 0x4400, 11, DYNSYM)]))
+    struct.pack_into("<Q", data, _shdr(data, _sec_index(data, b".dynsym")) + 56, 16)   # sh_entsize
+    with pytest.raises(E.ElfError, match="24-byte symbols"):
+        _open(tmp_path, data).func_of(0x1004)
+
+
+@pytest.mark.parametrize("name", [".text", ".rodata", ".data.rel.ro", ".eh_frame", ".dynsym", ".gnu_debugdata"])
+def test_read_sections_must_be_file_backed(tmp_path, name):
+    import lzma
+    body = {".dynsym": DYNSYM, ".gnu_debugdata": lzma.compress(b"x", format=lzma.FORMAT_XZ)}.get(name, b"\0" * 16)
+    extra = [] if name in (".text", ".rodata", ".data.rel.ro", ".eh_frame") else [(name, 0x5800, 1, body)]
+    data = bytearray(make_lib(extra=extra))
+    struct.pack_into("<I", data, _shdr(data, _sec_index(data, name.encode())) + 4, E.SHT_NOBITS)
+    with pytest.raises(E.ElfError, match="SHT_NOBITS"):
+        _open(tmp_path, data)
+
+
+def test_nobits_name_table(tmp_path):
+    data = bytearray(make_lib())
+    (shstrndx,) = struct.unpack_from("<H", data, 62)
+    struct.pack_into("<I", data, _shdr(data, shstrndx) + 4, E.SHT_NOBITS)
+    with pytest.raises(E.ElfError, match="name table"):
+        _open(tmp_path, data)
+
+
+def test_mini_debuginfo_nobits_eh_frame():
+    mini = bytearray(make_lib())
+    struct.pack_into("<I", mini, _shdr(mini, _sec_index(mini, b".eh_frame")) + 4, E.SHT_NOBITS)
+    with pytest.raises(E.ElfError, match="SHT_NOBITS"):
+        E._mini_eh_frame(bytes(mini))
+
+
+def test_text_by_its_elf_name(tmp_path):
+    """.text is found by its own name: a section called "__TEXT,__text" doesn't stand in for it or
+    override it, and a second .text is refused."""
+    decoy = [("__TEXT,__text", 0x4400, 1, struct.pack("<I", RET) * 4)]
+    img = _open(tmp_path, make_lib(extra=decoy))
+    assert img.text_rva == 0x1000 and img.secs["__TEXT,__text"][0] == 0x1000
+    data = bytearray(make_lib(extra=decoy))
+    struct.pack_into("<I", data, _shdr(data, _sec_index(data, b".text")), _sec_name_off(data, b"__TEXT,__text"))
+    with pytest.raises(E.ElfError, match="no .text"):
+        _open(tmp_path, data)
+    data = bytearray(make_lib(extra=[(".text2", 0x4400, 1, b"\0" * 16)]))
+    struct.pack_into("<I", data, _shdr(data, _sec_index(data, b".text2")), _sec_name_off(data, b".text"))
+    with pytest.raises(E.ElfError, match="more than one .text"):
+        _open(tmp_path, data)
+
+
+def _sec_name_off(data, name):
+    (shstrndx,) = struct.unpack_from("<H", data, 62)
+    so, size = struct.unpack_from("<QQ", data, _shdr(data, shstrndx) + 24)
+    return bytes(data[so:so + size]).index(b"\0" + name + b"\0") + 1
+
+
+def test_image_from_bytes():
+    img = E.ElfArm64Image("libapp.so", make_lib())
+    assert img.func_of(0x1004) == (0x1000, 0x1010)
