@@ -196,6 +196,8 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
+        ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts

@@ -40,7 +40,7 @@ fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02
 /// patcher/tests/dump_index.py's output for the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
-    let img = Elf::open(path, cinder_scan::finders::default_threads())?;
+    let img = Elf::open(path, cinder_scan::finders::scan_threads(None)?)?;
     let t_open = t.elapsed().as_secs_f64();
     let mut out = serde_json::Map::new();
     let (b, e) = img.funcs()?;
@@ -91,14 +91,15 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
 /// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
 /// hits come as finders end, after their look.
-/// --threads N: how many threads the scan uses, all told (default $CINDER_SCAN_THREADS, else the
-/// usable CPUs, at most 16; a number given is used as is). The finder chains and the sweeps and
-/// par_maps inside them share that budget rather than each starting N. The output is the same
-/// for any N; 1 uses least memory. --profile: index, finder and regex times on stderr.
+/// --threads N: how many threads the scan uses, all told, 1 to 256 (default $CINDER_SCAN_THREADS,
+/// held to the same range, else the usable CPUs, at most 16; finders::threads). The finder chains
+/// and the sweeps and par_maps inside them share that budget rather than each starting N. The
+/// output is the same for any N; 1 uses least memory. --profile: index, finder and regex times
+/// on stderr.
 fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let path = &args[0];
     let (mut only, mut out, mut errs, mut progress, mut given_sha) = (None, None, None, false, None::<String>);
-    let (mut profile, mut threads) = (false, cinder_scan::finders::default_threads());
+    let (mut profile, mut threads_flag) = (false, None::<String>);
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--progress" { progress = true; i += 1; continue; }
@@ -110,13 +111,14 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "--errors" => errs = Some(v),
             // the binary's sha256 when the caller already has it (linux.py keeps it cached)
             "--sha256" => given_sha = Some(v.to_ascii_lowercase()),
-            // how many threads the scan uses (default: the CPUs this process may use, at most 16)
-            "--threads" => threads = v.parse().map_err(|_| "--threads needs a number")?,
+            // how many threads the scan uses (1 to 256; default: the CPUs this process may use, at most 16)
+            "--threads" => threads_flag = Some(v),
             a => return Err(format!("unknown option {a}").into()),
         }
         i += 2;
     }
     if progress && out.is_none() { return Err("--progress needs --out".into()); }
+    let threads = cinder_scan::finders::scan_threads(threads_flag.as_deref())?;
     let t = Instant::now();
     // The file's own hash (the mapping has the relocations applied), as linux.py names the build:
     // given, or read on a thread of its own while the finders run.
@@ -159,7 +161,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let at = if *at < 0.0 { "   before".to_string() } else { format!("at {at:6.3}") };
             eprintln!("  {d:7.3} s  {at}  {:5.1}%  {n}", 100.0 * d / sum);
         }
-        let st = cinder_scan::finders::util::SCAN_STATS.lock().unwrap().clone();
+        let st = cinder_scan::finders::util::SCAN_STATS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (re, tot): (f64, f64) = st.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2));
         eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
         for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
@@ -178,7 +180,7 @@ fn main() {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
             std::process::exit(2)
         }
     };

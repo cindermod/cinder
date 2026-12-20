@@ -331,7 +331,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `{ id, channelId, guildId }`, others get the payload with camelCase keys). Handlers observe;
   they cannot change what Phoenix sees. Voice changes also come as Discord's
   `VOICE_STATE_UPDATES` (`{ voiceStates: [{ userId, channelId, oldChannelId, sessionId, selfMute, ... }] }`),
-  with the channel the user was in before.
+  with the channel the user was in before. Since 2.0.101989 the guild being viewed comes as
+  `INITIAL_GUILD` (before READY, which then leaves its channels out) where it was a
+  `GUILD_CREATE`: `GUILD_CREATE` handlers and `FluxDispatcher` subscribers get it as one, unless
+  the plugin handles `INITIAL_GUILD` itself. `gateway:` handlers are not aliased: name both there.
 - `contextMenus: { message(children, props) {...} }`: `children` holds Phoenix's stock items as
   `{ props: { id } }` in groups (ids: `reply`, `forward`, `thread`, `copy-text`, `copy-link`,
   `tts`, `mark-unread`, `bookmark`, `report`, `copy-id`, ... see `core/context_menu.h`).

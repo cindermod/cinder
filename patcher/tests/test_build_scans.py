@@ -34,6 +34,7 @@ EXPECTED = {
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
             "masked_link_download_attachment_ret": 0xf1262d8,
+            "dm_list_heights": 0x161a5d7,
             "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
@@ -44,7 +45,7 @@ EXPECTED = {
             "user_panels_child_call": 0x660f599,
         },
         # the user menu of item kinds is 2.0.101989's
-        "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
@@ -65,6 +66,7 @@ EXPECTED = {
             "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
             "masked_link_download_attachment_ret": 0x109acec2,
+            "dm_list_heights": 0x18946b6,
             "char_counter_render": 0x6bb2d3b, "dm_order_update": 0xb98b4e0, "profile_roles_section": 0x13e9601,
             "rtc_panel_text": 0x8f0a58d, "spotify_auto_pause_poll": 0x1125bc30,
             "ui_switch_new": 0xde9be1b, "ui_button_new": 0x9036a07, "ui_select_new": 0xd48ae97,
@@ -76,7 +78,7 @@ EXPECTED = {
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
-        "absent": ["message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
@@ -100,6 +102,7 @@ EXPECTED = {
             "masked_link_domain_trusted_ret2": 0x10c2c413,
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
             "masked_link_download_attachment_ret": 0x10c2b79b,
+            "dm_list_heights": 0x1594ecd, "dm_list_keys": 0x159522b,
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,

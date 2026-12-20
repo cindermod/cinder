@@ -541,16 +541,18 @@
         return url === path ? "" : url;
     }
 
-    function runFlux(type, makeAction) {
-        for (const _ of runFluxSteps(type, makeAction)) { }
+    // skip(owner): leaves out the handlers and subscribers of that plugin (or shared module).
+    function runFlux(type, makeAction, skip) {
+        for (const _ of runFluxSteps(type, makeAction, skip)) { }
     }
     // The same, one handler or listener per step: a big event (READY) is handed over in slices
     // (core/flux_slices.h), and other threads may run JS between two steps.
-    function* runFluxSteps(type, makeAction) {
+    function* runFluxSteps(type, makeAction, skip) {
         const handlers = [];
-        for (const p of plugins) if (p.started && p.flux?.[type]) handlers.push([p, p.flux[type]]);
-        const subs = fluxListeners.get(type);
-        if (!handlers.length && !subs?.size) return;
+        for (const p of plugins) if (p.started && p.flux?.[type] && !skip?.(p.name)) handlers.push([p, p.flux[type]]);
+        let subs = fluxListeners.get(type);
+        if (skip && subs) subs = [...subs].filter(fn => !skip(ownerOf(fn)));
+        if (!handlers.length && !(subs?.size ?? subs?.length)) return;
         const action = makeAction();
         for (const [p, fn] of handlers) {
             try {
@@ -1160,6 +1162,14 @@
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
+    // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
+    function ownsInitialGuild(name) {
+        const p = byName.get(name);
+        if (p?.started && p.flux?.INITIAL_GUILD) return true;
+        for (const fn of fluxListeners.get("INITIAL_GUILD") ?? []) if (ownerOf(fn) === name) return true;
+        return false;
+    }
+
     // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
     function fluxIn(type, frameText) {
         let d;
@@ -1179,6 +1189,10 @@
         }
         yield;
         yield* runFluxSteps(type, () => fluxAction(type, d));
+        // Since 2.0.101989 the guild being viewed comes as INITIAL_GUILD (before READY, which then
+        // leaves its channels out), where it was a GUILD_CREATE: GUILD_CREATE handlers and
+        // subscribers get it as one, unless their plugin handles INITIAL_GUILD itself.
+        if (type === "INITIAL_GUILD") yield* runFluxSteps("GUILD_CREATE", () => fluxAction("GUILD_CREATE", d), ownsInitialGuild);
         if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
@@ -1432,6 +1446,18 @@
         // which replaces this when a plugin uses it).
         runCommand() { return false; },
         hasCommand() { return false; },
+
+        // Any text sent from the message box (ui/composer.cpp), before commands: a plugin's
+        // refuseSend(channelId, text) returning true keeps it from being sent (Phoenix clears the box).
+        refuseSend(text, channelId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.refuseSend !== "function") continue;
+                try {
+                    if (runAs(p.name, p.refuseSend, p, channelId, text) === true) return true;
+                } catch (e) { report(`${p.name} refuseSend`, e); }
+            }
+            return false;
+        },
 
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
