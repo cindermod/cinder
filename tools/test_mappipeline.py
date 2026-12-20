@@ -133,13 +133,13 @@ def test_fetch_unpacks_and_builds():
 
 def test_adapter_registry():
     import mapplatforms as mpl
-    assert set(mpl.PLATFORMS) == {"win", "linux", "osx", "android"}
+    assert set(mpl.PLATFORMS) == {"win", "linux", "osx", "ios", "android"}
     win = mpl.adapter("win", "x64")
     assert win.name == "win" and win.exe("x") == "Discord.exe"
     assert mpl.PLATFORMS["osx"].exe("x") == "Discord.app/Contents/MacOS/Discord"
     assert mpl.adapter("linux", "x64", need_scan=False).exe("x") == "bin/discord-phoenix"   # tools/test_maplinux.py
     for platform, arch, why in (("win", "arm64", "no ARM64 finders/runtime yet"),
-                                ("osx", "arm64", "macOS scan"), ("osx", "x64", "arm64-only"),
+                                ("osx", "x64", "arm64-only"), ("ios", "x64", "no scan for this arch"),
                                 ("linux", "arm64", "no arm64 finders or runtime"), ("beos", "x64", "no adapter")):
         with pytest.raises(mpl.NotScannable) as e:
             mpl.adapter(platform, arch)
@@ -164,10 +164,6 @@ def test_android_missing_library(tmp_path):
 def test_android_sections(tmp_path):
     import mapplatforms as mpl
     android = mpl.PLATFORMS["android"]
-    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
-        mpl.adapter("android", "arm64")
-    with pytest.raises(mpl.NotScannable, match="no arm64 finders yet"):
-        android.scan("stock", "work")
     path = tmp_path / "lib/arm64-v8a/libapp.so"
     path.parent.mkdir(parents=True)
     data = bytearray(make_elf(HEAD))
@@ -216,20 +212,22 @@ def test_fetch_skips_unscannable_and_survives_failures():
     with tempfile.TemporaryDirectory() as d:
         import mapplatforms as mpl
         orig, avail, lavail = mpl.Win.unpack, mpl.Win.available, mpl.Linux.available
-        mpl.Win.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
-        mpl.Win.available = lambda self: (True, "")
+        oorig, oavail = mpl.Osx.unpack, mpl.Osx.available
+        mpl.Win.unpack = mpl.Osx.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
+        mpl.Win.available = mpl.Osx.available = lambda self: (True, "")
         mpl.Linux.available = lambda self: (False, "linux: needs cinder-scan (no cinder-scan here)")   # a host without it
         try:
             done = dict(mp.fetch(os.path.join(d, "out"), os.path.join(d, "work"), ("stable", "ptb"), "0.36.0",
                                  poll, download))
         finally:
             mpl.Win.unpack, mpl.Win.available, mpl.Linux.available = orig, avail, lavail
+            mpl.Osx.unpack, mpl.Osx.available = oorig, oavail
     assert seen["asked"][1:] == (("win", "linux", "osx"), ("x64", "arm64"))
-    assert downloads == [("stable", "win", "x64"), ("ptb", "win", "x64")]     # only scannable targets
+    assert downloads == [("stable", "win", "x64"), ("stable", "osx", "arm64"), ("ptb", "win", "x64")]   # scannable only
     assert done["stable-win-arm64-2.0.101989.json"].startswith("not scannable: win arm64")
     assert done["stable-linux-x64-2.0.101989.json"] == "not scannable: linux: needs cinder-scan (no cinder-scan here)"
     assert done["stable-osx-x64-2.0.101989.json"].startswith("not scannable: osx x64")
-    assert done["stable-osx-arm64-2.0.101989.json"].startswith("not scannable: osx arm64")
+    assert done["stable-osx-arm64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["stable-win-x64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["ptb-win-x64-2.0.101989.json"] == "failed: OSError: connection reset"
 
@@ -274,3 +272,109 @@ def test_win_unpack_in_python_only():
         assert got == ["Discord.exe", "modules/discord_clips-0/discord_clips/discord_clips.exe"]
         assert open(os.path.join(dest, "Discord.exe"), "rb").read() == b"exe"
         assert sorted(os.listdir(d)) == ["stock", "x.distro"]           # no .tar or .partial left
+
+
+def make_macho(code):
+    """A minimal thin arm64 Mach-O: the header, one LC_SEGMENT_64 __TEXT (vmaddr 0x100000000)
+    covering the whole file, then `code` at 0x100."""
+    raw = bytearray(0x100)
+    struct.pack_into("<7I", raw, 0, 0xFEEDFACF, 0x0100000C, 0, 6, 1, 72, 0)
+    size = 0x100 + len(code)
+    struct.pack_into("<2I16s4Q4I", raw, 32, 0x19, 72, b"__TEXT", 0x100000000, size, 0, size, 5, 5, 0, 0)
+    return bytes(raw) + code
+
+
+class FakeImg:
+    def __init__(self, path):
+        self.data = open(path, "rb").read()
+
+    def rva_to_off(self, rva):
+        return rva
+
+
+def test_macho_sections(tmp_path):
+    import mapplatforms as mpl
+    p = tmp_path / "bin"
+    p.write_bytes(make_macho(HEAD))
+    assert mpl.macho_sections(str(p)) == [(0, 0x110, 0, 0x110)]
+    p.write_bytes(b"\x7fELF" + b"\0" * 60)
+    with pytest.raises(ValueError, match="arm64 Mach-O"):
+        mpl.macho_sections(str(p))
+
+
+@pytest.mark.parametrize("platform", ["ios", "osx"])
+def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
+    """ios and osx maps: the mac finders' symbols, no edits, the binary's patched hash its stock one,
+    and the heads checked against the Mach-O's segments."""
+    import mapplatforms as mpl
+    plat = mpl.PLATFORMS[platform]
+    stock = tmp_path / "phoenix-359.0"
+    write(os.path.join(stock, *plat.EXE.split("/")), make_macho(b"\0" * 0x40 + HEAD))
+    if platform == "ios":
+        import plistlib
+        write(os.path.join(stock, *plat.PLIST.split("/")), plistlib.dumps({"CFBundleVersion": "127764"}))
+    monkeypatch.setattr(type(plat), "image", lambda self, path: FakeImg(path))
+    monkeypatch.setattr(type(plat), "find", lambda self, img: ({"gateway_poll": 0x140}, {"rest_future_size": 8},
+                                                               ["rest_request: not here"], ["gateway_poll", "rest_request"]))
+    monkeypatch.setattr(type(plat), "REQUIRED_KEY", None)
+    out = tmp_path / "out"
+    path, m = mp.make_map(str(stock), "stable", "0.39.0", str(out), platform, "arm64", str(tmp_path / "work"),
+                          scan=plat.scan)
+    assert os.path.basename(path) == f"stable-{platform}-arm64-359.0.json"
+    assert m["status"] == "verified-static" and m["edits"] == []
+    assert m["symbols"] == {"gateway_poll": {"rva": "0x140", "head": HEAD.hex()}}
+    assert m["fields"] == {"rest_future_size": 8} and m["missing"] == ["rest_request"]
+    (h,) = m["files"].values()
+    assert h["patched_sha256"] == h["stock_sha256"]
+    assert m["discord"].get("app_build") == ("127764" if platform == "ios" else None)
+    assert m["checks"]["scanner"].startswith("python mac finders")
+    # a head that doesn't match fails the gate
+    exe = os.path.join(stock, *plat.EXE.split("/"))
+    b = bytearray(open(exe, "rb").read())
+    b[0x140] ^= 1
+    write(exe, bytes(b))
+    ok, why = mp.static_gate(m, str(stock), plat)
+    assert not ok and "gateway_poll" in why
+
+
+def test_ios_unpack_zip(tmp_path):
+    import zipfile
+    import mapplatforms as mpl
+    ios = mpl.PLATFORMS["ios"]
+    ipa = tmp_path / "x.ipa"
+    with zipfile.ZipFile(ipa, "w") as z:
+        z.writestr(ios.EXE, b"macho")
+        z.writestr(ios.PLIST, b"plist")
+        z.writestr("Payload/Discord.app/Discord", b"not needed")
+        z.writestr("Payload/../" + ios.EXE, b"escape")
+        link = zipfile.ZipInfo("Payload/Discord.app/Info.plist2")
+        link.external_attr = 0o120777 << 16
+        z.writestr(link, "/etc/passwd")
+    dest = ios.unpack(str(ipa), str(tmp_path / "phoenix-359.0"))
+    got = sorted(os.path.relpath(os.path.join(r, f), dest).replace(os.sep, "/") for r, _, fs in os.walk(dest) for f in fs)
+    assert got == sorted([ios.EXE, ios.PLIST])
+    assert open(os.path.join(dest, *ios.EXE.split("/")), "rb").read() == b"macho"
+
+
+def test_android_map_from_the_arm64_finders(tmp_path):
+    """The real scan (mac finders through elf_arm64) on a made-up libapp.so: a symbols-only map
+    with libapp.so's stock hash, and an APK unpack that keeps only libapp.so."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("capstone")
+    import zipfile
+    import mapplatforms as mpl
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher", "tests"))
+    from test_elf_arm64 import make_lib
+    android = mpl.PLATFORMS["android"]
+    apk = tmp_path / "config.arm64_v8a.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("lib/arm64-v8a/libapp.so", make_lib())
+        z.writestr("lib/arm64-v8a/libother.so", b"other")
+    stock = android.unpack(str(apk), str(tmp_path / "phoenix-359020"))
+    assert os.listdir(os.path.join(stock, "lib", "arm64-v8a")) == ["libapp.so"]
+    path, m = mp.make_map(stock, "stable", "0.39.0", str(tmp_path / "out"), "android", "arm64", str(tmp_path / "work"))
+    assert os.path.basename(path) == "stable-android-arm64-359020.json"
+    assert m["status"] == "verified-static" and m["edits"] == []
+    (h,) = m["files"].values()
+    assert h["patched_sha256"] == h["stock_sha256"]
+    assert "gateway_poll" in m["missing"]
