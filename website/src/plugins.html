@@ -1,7 +1,7 @@
 <section class="page-head">
   <div class="wrap">
     <h1>Plugins</h1>
-    <p class="lead">{{plugin_count}} plugins come with Cinder: {{works_count}} work fully and {{partial_count}} work with some parts missing. Turn them on in Discord under User Settings, Cinder, Plugins.</p>
+    <p class="lead">{{plugin_count}} bundled plugins. Compatibility varies by platform: the statuses below are the Windows baseline, and a plugin's note says where macOS or Linux differ. Turn plugins on in Discord under User Settings, Cinder, Plugins.</p>
   </div>
 </section>
 
@@ -22,16 +22,17 @@
       </select>
     </div>
     <fieldset class="chips">
-      <legend>Status</legend>
+      <legend>Status on Windows</legend>
       <div class="chip-row" id="status">
         <button type="button" class="chip" data-status="" aria-pressed="true">All <span class="n">{{plugin_count}}</span></button>
-        <button type="button" class="chip" data-status="works" aria-pressed="false"><span class="state works">Works</span> <span class="n">{{works_only_count}}</span></button>
+        <button type="button" class="chip" data-status="works" aria-pressed="false"><span class="state works">Works</span> <span class="n">{{works_count}}</span></button>
         <button type="button" class="chip" data-status="partial" aria-pressed="false"><span class="state partial">Partial</span> <span class="n">{{partial_count}}</span></button>
-        <button type="button" class="chip" data-status="core" aria-pressed="false"><span class="state core">Always on</span> <span class="n">{{core_count}}</span></button>
+        <button type="button" class="chip" data-status="untested" aria-pressed="false"><span class="state untested">Not tested live</span> <span class="n">{{untested_count}}</span></button>
+        <button type="button" class="chip" data-status="core" aria-pressed="false"><span class="state core">Built in</span> <span class="n">{{core_count}}</span></button>
       </div>
     </fieldset>
   </form>
-  <p class="platform-note">Statuses are for Windows. On macOS (Apple silicon) most plugins work with some parts missing, and Linux support is early. A plugin's note says when it differs.</p>
+  <p class="platform-note"><b>Works</b>: ported and working. <b>Partial</b>: works with parts missing, the note says which. <b>Not tested live</b>: ported, but its note says it has not been tried in a running Discord yet. <b>Built in</b>: part of Cinder itself, always on. All for Windows; on macOS (Apple silicon) most plugins work with some parts missing, and Linux support is early.</p>
   <p class="result-count" id="count" aria-live="polite">{{plugin_count}} plugins</p>
   <ul class="plugins" id="plugins">{{plugin_cards}}</ul>
   <p class="empty" id="empty" hidden>No plugin matches that. Try another word, or <button type="button" id="reset">clear the filters</button>.</p>

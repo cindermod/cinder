@@ -2,11 +2,12 @@
   <div class="wrap hero-grid">
     <div class="hero-text">
       <h1>Plugins for Discord's new desktop app.</h1>
-      <p class="lead">Cinder adds {{plugin_count}} plugins, most of them ported from Vencord, plus themes and its own settings pages to the native Discord app on Windows, macOS and Linux.</p>
+      <p class="lead">Cinder adds {{plugin_count}} bundled plugins, most of them ported from Vencord, plus themes and its own settings pages to Discord's native desktop app, Discord Phoenix, on Windows, macOS and Linux.</p>
+      {{hero_cta}}
       {{release_note}}
       <div class="get" id="get" data-downloads="{{downloads_json}}">
-        {{os_picker}}
         <p class="get-note" id="get-note" hidden></p>
+        {{os_picker}}
       </div>
       <p class="hero-links"><a href="install.html">Install guide</a><a href="#downloads">All downloads</a><a href="faq.html#unsigned">Why your system may warn you</a></p>
     </div>
@@ -44,12 +45,12 @@
     <div class="split-head">
       <h2 id="adds">What Cinder adds</h2>
       <p>What you had with Vencord on the old Discord app, rebuilt for the new one.</p>
-      <a class="btn btn-ghost" href="plugins.html">See all {{plugin_count}} plugins</a>
+      <a class="btn btn-ghost" href="plugins.html">Explore all {{plugin_count}} plugins</a>
     </div>
     <ul class="features">
       <li class="feature feature-lead">
-        <h3>{{plugin_count}} plugins</h3>
-        <p>Most are ported from Vencord and keep their names, descriptions and authors, from ClearURLs to MessageLogger. {{works_count}} work fully today and the other {{partial_count}} work with some parts missing. Turn each on or off and change its settings; a few core ones are always on.</p>
+        <h3>{{plugin_count}} bundled plugins</h3>
+        <p>Most are ported from Vencord and keep their names, descriptions and authors, from ClearURLs to MessageLogger. Turn each on or off and change its settings; a few core ones are always on. How well each works depends on the system: the <a href="plugins.html">plugin list</a> shows the Windows baseline and notes where macOS and Linux differ.</p>
       </li>
       <li class="feature">
         <h3>Settings inside Discord</h3>
@@ -165,6 +166,7 @@
   <div class="wrap">
     <h2 id="downloads">All downloads</h2>
     <ul class="dl-list">{{download_rows}}</ul>
+    {{release_note}}
     <p class="small">Every release, its notes and its files are on <a href="{{releases_url}}">GitHub Releases</a>. The downloads are not code-signed; <a href="install.html#unsigned">here is what that means</a>.</p>
   </div>
 </section>
@@ -174,7 +176,7 @@
     <span class="cta-mark">{{logo_svg}}</span>
     <div>
       <h2>Find your plugins</h2>
-      <p>Search all {{plugin_count}} and see how well each one works today.</p>
+      <p>Search all {{plugin_count}} and see how each one does on Windows today.</p>
     </div>
     <a class="btn btn-primary" href="plugins.html">Browse plugins</a>
   </div>

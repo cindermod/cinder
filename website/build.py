@@ -54,25 +54,34 @@ DOWNLOADS = [
 # Plugins shown in the home page's preview of Cinder's Plugins page (skipped if one is gone).
 PREVIEW_PLUGINS = ["ClearURLs", "MessageLogger", "Translate", "SpotifyControls", "WhoReacted", "CharacterCounter"]
 PREVIEW_ON = {"ClearURLs", "Translate", "WhoReacted"}
-CREDITS = [  # same people as kCredits in runtime/ui/native_page.cpp
-    {"name": "Inimi", "role": "Creator", "github": "InimicalPart", "site": "https://inimi.dev"},
-    {"name": "Ray", "role": "Contributor", "github": "1rb", "site": None},
-    {"name": "Soul", "role": "Contributor", "github": "soulthread2597", "site": "https://soulthread.dev"},
-    {"name": "Nathan", "role": "Contributor", "github": "narphaaa", "site": None},
+# Same people as kCredits in runtime/ui/native_page.cpp, with the display names and profile pictures they
+# use on Discord (as they asked). "avatar": a picture in website/src/img/
+# (square, at least 104 px; .webp, .png or .jpg), copied into the site. Without one the card shows the
+# name's first letter. Never link a picture on another host.
+CREDITS = [
+    {"name": "Inimi", "role": "Creator", "github": "InimicalPart", "site": "https://inimi.dev", "avatar": "credits-inimi.webp"},
+    {"name": "Ray", "role": "Contributor", "github": "1rb", "site": None, "avatar": "credits-ray.webp"},
+    {"name": "Soul", "role": "Contributor", "github": "soulthread2597", "site": "https://soulthread.dev", "avatar": None},
+    {"name": "nathan", "role": "Contributor", "github": "narphaaa", "site": None, "avatar": "credits-nathan.webp"},
 ]
 # Nothing on the site may point at ways around Discord's access gate, or at placeholder hosts.
 FORBIDDEN = ["phoenixpatcher", "phoenix-patcher", "vendicated.workers", "gate-only", "app-access", "app_access",
              "-gate ", "--gate", "access gate only", "cinder.example", "bypass", "unlocker", "unlock phoenix"]
 PAGES = ["index", "plugins", "install", "faq", "credits", "404"]
 ASSETS = ["style.css", "site.js", "plugins.js"]   # copied from src/ to dist/assets/
+IMG = os.path.join(SRC, "img")   # pictures (credits avatars), copied to dist/img/
 
-STATUS = {  # PROGRESS.md legend -> what the site shows
+STATUS = {  # PROGRESS.md legend -> what the site shows (statuses are for Windows unless a note says otherwise)
     "✅": ("works", "Works"),
     "⚠️": ("partial", "Partial"),
-    "🧩": ("works", "Built in"),
+    "🧩": ("core", "Built in"),
     "🚧": ("partial", "In progress"),
     "⌛": ("partial", "Waiting"),
 }
+# Shown for a plugin with no row in PROGRESS.md, and for a "works" row whose note says it was not
+# tried in a running Discord yet ("not checked live", "not live").
+UNTESTED = ("untested", "Not tested live")
+NOT_LIVE = re.compile(r"not checked live|\bnot live\b", re.I)
 
 warnings = []
 
@@ -367,11 +376,13 @@ def collect_plugins():
         if not row:
             warn(f"{p['name'] or p['folder']}: no row in PROGRESS.md's Plugins table")
             row = {"status": "", "note": "", "star": False}
-        cls, label = STATUS.get(row["status"], ("partial", "Untested"))
+        cls, label = STATUS.get(row["status"], UNTESTED)
         if row["status"] and row["status"] not in STATUS:
             warn(f"{p['name']}: status {row['status']} in PROGRESS.md for a plugin that ships")
+        if cls == "works" and NOT_LIVE.search(row["note"]):
+            cls, label = UNTESTED
         if p["required"]:
-            cls, label = "core", "Always on"
+            cls, label = "core", "Built in"
         p.update(status=cls, statusLabel=label, note=clean_note(row["note"]))
         text = p["note"].lower()
         p["platformNote"] = [x for x in ("macOS", "Linux") if x.lower() in text]
@@ -472,31 +483,40 @@ def icon(name, size=20):
             f'{ICONS[name]}</svg>')
 
 
-def cmd_box(cmd, label=""):
+def cmd_box(cmd, label="", live=True):
+    """A command with a Copy button; before the first public release (live=False) it is shown
+    greyed out, without the button, since the script it fetches isn't there yet."""
     lab = f'<p class="cmd-label">{esc(label)}</p>' if label else ""
+    if not live:
+        return (f'<div class="cmd cmd-off">{lab}<div class="cmd-box"><code tabindex="0">{esc(cmd)}</code>'
+                f'<span class="cmd-wait">After release</span></div></div>')
     return (f'<div class="cmd">{lab}<div class="cmd-box"><code tabindex="0">{esc(cmd)}</code>'
             f'<button class="copy" type="button" aria-label="Copy command">{icon("copy", 18)}'
             f'<span class="copy-text">Copy</span></button></div></div>')
 
 
-def os_picker(dls, cmds):
+def os_picker(dls, cmds, live):
     tabs, panels = [], []
     for i, d in enumerate(dls):
         o = d["os"]
+        sel = 'aria-selected="true"' if i == 0 else 'aria-selected="false" tabindex="-1"'
         tabs.append(f'<button type="button" role="tab" class="os-tab" id="tab-{o}" data-os="{o}" '
-                    f'aria-controls="panel-{o}" aria-selected="{"true" if i == 0 else "false"}"'
-                    f'{"" if i == 0 else " tabindex=\"-1\""}>'
+                    f'aria-controls="panel-{o}" {sel}>'
                     f'<span class="os-name">{esc(d["label"])}</span><span class="os-arch">{esc(d["arch"])}</span></button>')
         size = f', {d["size"]}' if d["size"] else ""
-        button = (f'<a class="btn btn-primary btn-big" href="{esc(d["url"])}">{icon("download", 22)}'
-                  f'<span>Download for {esc(d["label"])}</span></a>')
+        if live:
+            button = (f'<a class="btn btn-primary btn-big" href="{esc(d["url"])}">{icon("download", 22)}'
+                      f'<span>Download for {esc(d["label"])}</span></a>')
+        else:
+            button = (f'<span class="btn btn-big btn-off" role="link" aria-disabled="true">{icon("download", 22)}'
+                      f'<span>Download for {esc(d["label"])}</span></span>')
         meta = (f'<p class="os-meta">{esc(d["kind"])}{esc(size)}. {esc(d["req"])}.</p>')
-        cmd = cmd_box(cmds[o], ("Or paste this into " if o != "linux" else "Paste this into a ") + d["shell"]
-                      if o != "linux" else "Paste this into a terminal")
+        cmd = cmd_box(cmds[o], "Or paste this into " + d["shell"] if o != "linux" else "Paste this into a terminal",
+                      live)
         if o == "linux":   # the one-line installer is the easy way on Linux; the tarball is what it fetches
             body = (cmd + f'<p class="os-meta">It downloads the release, checks it and sets up a <code>cinder</code> '
                     f'command and a menu entry. {esc(d["req"])}. '
-                    f'<a href="{esc(d["url"])}">The tarball itself</a>{esc(size)}.</p>')
+                    + (f'<a href="{esc(d["url"])}">The tarball itself</a>{esc(size)}.</p>' if live else "</p>"))
         else:
             body = f'<div class="os-get">{button}{meta}</div>{cmd}'
         panels.append(
@@ -538,12 +558,14 @@ def plugin_card(p):
 
 
 def build(out, offline, tag, released):
+    released_flag = released
     plugins, updated = collect_plugins()
     release = None if offline else fetch_release(tag)
     dls = downloads(release)
     version = (release or {}).get("tag_name", "")
+    live = bool(version) or released_flag   # a public release exists: links and commands work
 
-    counts = {k: sum(1 for p in plugins if p["status"] == k) for k in ("works", "partial", "core")}
+    counts = {k: sum(1 for p in plugins if p["status"] == k) for k in ("works", "partial", "untested", "core")}
     all_tags = sorted({t for p in plugins for t in p["tags"]}, key=str.lower)
     all_authors = sorted({a for p in plugins for a in p["authors"]}, key=str.lower)
     cmds = {"windows": f"irm {INSTALL_BASE}/install.ps1 | iex",
@@ -555,37 +577,42 @@ def build(out, offline, tag, released):
     if version:
         release_note = (f'<p class="release ok">{icon("check", 18)}<span>Latest release: <b>{esc(version)}</b>. '
                         f'Free, and the source is on GitHub.</span></p>')
-    elif released:
+    elif released_flag:
         release_note = (f'<p class="release ok">{icon("check", 18)}<span>Downloads come straight from the latest '
                         f'release on GitHub.</span></p>')
     else:
         release_note = ('<p class="release soon"><span class="spark" aria-hidden="true"></span><span><b>Not released yet.</b> '
-                        'Cinder is in testing. These downloads and commands start working with its first public '
+                        'Cinder is in testing. Downloads and the install commands open with its first public '
                         'release.</span></p>')
 
     dl_rows = "".join(
-        f'<li><a class="dl-row" data-os="{d["os"]}" href="{esc(d["url"])}">{icon("download", 20)}'
-        f'<span class="dl-os">{esc(d["label"])} <span>{esc(d["arch"])}</span></span>'
-        f'<span class="dl-kind">{esc(d["kind"])}{", " + esc(d["size"]) if d["size"] else ""}</span></a></li>'
+        (f'<li><a class="dl-row" data-os="{d["os"]}" href="{esc(d["url"])}">' if live else
+         f'<li><span class="dl-row dl-off" data-os="{d["os"]}">')
+        + f'{icon("download", 20)}<span class="dl-os">{esc(d["label"])} <span>{esc(d["arch"])}</span></span>'
+        f'<span class="dl-kind">{esc(d["kind"])}{", " + esc(d["size"]) if d["size"] else ""}'
+        f'{"" if live else ", after release"}</span>' + ("</a></li>" if live else "</span></li>")
         for d in dls)
+    hero_cta = "" if live else (
+        '<p class="hero-cta"><a class="btn btn-primary btn-big" href="plugins.html">Explore plugins</a>'
+        '<a class="btn btn-ghost btn-big" href="install.html">How installing works</a></p>')
     values = {
         "repo_url": f"https://github.com/{REPO}",
         "releases_url": f"https://github.com/{REPO}/releases/latest",
         "issues_url": f"https://github.com/{REPO}/issues",
         "site_url": SITE_URL,
-        "os_picker": os_picker(dls, cmds),
+        "os_picker": os_picker(dls, cmds, live),
         "release_note": release_note,
-        "cmd_ps1": cmd_box(cmds["windows"]),
-        "cmd_sh": cmd_box(cmds["linux"]),
-        "cmd_ps1_update": cmd_box(ps1_flag + " -Update"),
-        "cmd_ps1_uninstall": cmd_box(ps1_flag + " -Uninstall"),
-        "cmd_sh_update": cmd_box(sh_flag + " --update"),
-        "cmd_sh_uninstall": cmd_box(sh_flag + " --uninstall"),
-        "cmd_linux_status": cmd_box("cinder --status"),
+        "hero_cta": hero_cta,
+        "cmd_ps1": cmd_box(cmds["windows"], live=live),
+        "cmd_sh": cmd_box(cmds["linux"], live=live),
+        "cmd_ps1_update": cmd_box(ps1_flag + " -Update", live=live),
+        "cmd_ps1_uninstall": cmd_box(ps1_flag + " -Uninstall", live=live),
+        "cmd_sh_update": cmd_box(sh_flag + " --update", live=live),
+        "cmd_sh_uninstall": cmd_box(sh_flag + " --uninstall", live=live),
         "plugin_count": len(plugins),
-        "works_count": counts["works"] + counts["core"],
-        "works_only_count": counts["works"],
+        "works_count": counts["works"],
         "partial_count": counts["partial"],
+        "untested_count": counts["untested"],
         "core_count": counts["core"],
         "author_count": len([a for a in all_authors if a != "Cinder"]),
         "progress_updated": esc(updated),
@@ -608,8 +635,8 @@ def build(out, offline, tag, released):
     titles = {"index": "Cinder: plugins and themes for Discord's new desktop app", "plugins": "Plugins | Cinder",
               "install": "Install | Cinder", "faq": "FAQ | Cinder", "credits": "Credits | Cinder",
               "404": "Not found | Cinder"}
-    descs = {"index": f"Cinder adds {len(plugins)} plugins, most of them ported from Vencord, themes and its own settings pages to Discord's new desktop app on Windows, macOS and Linux.",
-             "plugins": f"All {len(plugins)} plugins that come with Cinder, with what works and what is partial.",
+    descs = {"index": f"Cinder adds {len(plugins)} bundled plugins, most of them ported from Vencord, themes and its own settings pages to Discord's new desktop app (Discord Phoenix) on Windows, macOS and Linux.",
+             "plugins": f"All {len(plugins)} plugins bundled with Cinder, with how each one does on Windows today.",
              "install": "How to install, update and uninstall Cinder on Windows, macOS and Linux.",
              "faq": "Questions about Cinder: which Discord it works with, No Access, safety, updates and unsigned downloads.",
              "credits": "The people behind Cinder and the projects it builds on.",
@@ -629,6 +656,8 @@ def build(out, offline, tag, released):
             f.write(doc)
     for name in ASSETS:
         shutil.copy(os.path.join(SRC, name), os.path.join(out, "assets", name))
+    if os.path.isdir(IMG):
+        shutil.copytree(IMG, os.path.join(out, "img"), ignore=shutil.ignore_patterns("README*", ".*"))
     with open(os.path.join(out, "assets", "logo.svg"), "w", encoding="utf-8") as f:
         f.write(logo_svg(tile=True))
     with open(os.path.join(out, "favicon.svg"), "w", encoding="utf-8") as f:
@@ -646,8 +675,9 @@ def build(out, offline, tag, released):
         f.write("</urlset>\n")
 
     check_output(out)
-    print(f"built {out}: {len(PAGES)} pages, {len(plugins)} plugins "
-          f"({values['works_count']} working, {counts['partial']} partial), release: {version or 'none'}")
+    print(f"built {out}: {len(PAGES)} pages, {len(plugins)} plugins ({counts['works']} works, "
+          f"{counts['partial']} partial, {counts['untested']} not tested live, {counts['core']} built in), "
+          f"release: {version or ('assumed (--released)' if released_flag else 'none')}")
     if warnings:
         print(f"{len(warnings)} warning(s), see above", file=sys.stderr)
 
@@ -656,8 +686,16 @@ def credit_card(c):
     links = [f'<a href="https://github.com/{esc(c["github"])}">GitHub<span class="vh"> profile of {esc(c["name"])}</span></a>']
     if c["site"]:
         links.append(f'<a href="{esc(c["site"])}">{esc(c["site"].split("//", 1)[1])}</a>')
-    initial = esc(c["name"][0])
-    return (f'<li class="person"><span class="avatar" aria-hidden="true">{initial}</span>'
+    pic = c.get("avatar")
+    if pic and not os.path.isfile(os.path.join(IMG, pic)):
+        warn(f"credits: {c['name']}'s avatar website/src/img/{pic} is missing, showing the initial")
+        pic = None
+    if pic:
+        avatar = (f'<img class="avatar" src="img/{esc(pic)}" alt="" width="52" height="52" '
+                  f'loading="lazy" decoding="async">')
+    else:
+        avatar = f'<span class="avatar" aria-hidden="true">{esc(c["name"][0])}</span>'
+    return (f'<li class="person">{avatar}'
             f'<div><h3>{esc(c["name"])}</h3><p class="role">{esc(c["role"])}</p>'
             f'<p class="links">{"".join(links)}</p></div></li>')
 
@@ -667,6 +705,8 @@ def check_output(out):
     for root, _, files in os.walk(out):
         for fn in files:
             path = os.path.join(root, fn)
+            if not fn.endswith((".html", ".css", ".js", ".json", ".svg", ".txt", ".xml")):
+                continue   # pictures
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             low = text.lower()
