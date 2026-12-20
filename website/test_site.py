@@ -43,7 +43,8 @@ class SiteTests(unittest.TestCase):
                 self.assertGreaterEqual(about.count('<details>'), 100)
                 self.assertIn('Zerebos', about)
                 self.assertEqual(about.count('<img width="92"'), 4)
-                for label in ('Inimi on GitHub', 'Ray on GitHub', 'SoulThread on GitHub',
+                self.assertEqual(about.count('href="mailto:contact@inimi.dev"'), 1)
+                for label in ('Email Inimi at contact@inimi.dev', 'Inimi on GitHub', 'Ray on GitHub', 'SoulThread on GitHub',
                               'nathan on GitHub', 'Inimi&#x27;s website', 'SoulThread&#x27;s website'):
                     self.assertIn(f'aria-label="{label}" title="{label}"><svg', about)
                 for html in ['<a href="#missing">', '<a download href="index.html">',

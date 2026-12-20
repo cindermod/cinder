@@ -107,6 +107,11 @@ GLOBE = (
     '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.25" ry="10"/>'
     '<path d="M2 12h20"/></svg>'
 )
+EMAIL = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+    'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">'
+    '<rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>'
+)
 
 
 def profile_link(url, label, icon):
@@ -128,6 +133,8 @@ def team():
         links = profile_link(f'https://github.com/{handle}', f'{name} on GitHub', GITHUB)
         if site:
             links += profile_link(site, f"{name}'s website", GLOBE)
+        if handle == 'InimicalPart':
+            links += profile_link('mailto:contact@inimi.dev', 'Email Inimi at contact@inimi.dev', EMAIL)
         cards.append(f'<li><img width="92" height="92" src="static/{escape(photo)}" alt="">'
                      f'<h3>{escape(name)}</h3><span>{escape(role)}</span><div>{links}</div></li>')
     return ''.join(cards)
@@ -195,6 +202,8 @@ def check_preview():
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
+                    continue
+                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
                     continue
                 repo = 'https://github.com/InimicalPart/cinder/blob/main/'
                 if name == 'developers.html' and link.startswith(repo):
