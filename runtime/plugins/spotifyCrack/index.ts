@@ -16,9 +16,10 @@
  * which drops your Spotify activity while you are AFK. Whether Phoenix drops it at all is not known
  * (its presence code has no anchors on 2.0.101989), and re-adding it from here would be wrong: while
  * idle Phoenix sends no next track, and Cinder can't send a presence, so a song that ended would
- * stay up. So for now the setting only logs (debug) what each presence Phoenix sends carries,
- * activity types and names only, and once whether Phoenix kept Spotify when it went idle. A live
- * check with Spotify connected reads that (docs/live-checks.md).
+ * stay up. So for now the setting only logs (debug) what each presence Phoenix sends carries
+ * (status, afk, activity type numbers, whether one is Spotify: no names, a game's can be anything),
+ * and once per session whether Phoenix kept Spotify when it went idle. A live check with Spotify
+ * connected reads that (docs/live-checks.md).
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -47,25 +48,30 @@ const settings = definePluginSettings({
 // user picks goes out with neither (as plugins/customIdle).
 const isAutoIdle = (p: any) => p?.status === "idle" && (p.afk === true || (typeof p.since === "number" && p.since > 0));
 const isSpotify = (a: any) => a?.type === 2 && (a.name === "Spotify" || (typeof a.party?.id === "string" && a.party.id.startsWith("spotify:")));
-const shortName = (n: unknown) => typeof n === "string" ? JSON.stringify(n.length > 40 ? n.slice(0, 40) + "..." : n) : "?";
+const STATUSES = ["online", "idle", "dnd", "invisible", "offline"];
 
-// What each presence carried, for the log: never the activity's details, state or ids.
+// What each presence carried, for the log: only fixed words and numbers, nothing a user or a game
+// named (no activity names, details, state or ids).
 export function summary(p: any) {
     const acts = Array.isArray(p?.activities) ? p.activities : [];
-    return `status ${String(p?.status)}${isAutoIdle(p) ? " (auto idle)" : ""}, afk ${p?.afk === true}, activities [${acts.map((a: any) => `${typeof a?.type === "number" ? a.type : "?"} ${shortName(a?.name)}`).join(", ")}]`;
+    const status = STATUSES.includes(p?.status) ? p.status : "other";
+    const types = acts.map((a: any) => Number.isInteger(a?.type) && a.type >= 0 && a.type < 100 ? a.type : "?");
+    return `status ${status}${isAutoIdle(p) ? " (auto idle)" : ""}, afk ${p?.afk === true}, activity types [${types.join(", ")}], spotify ${acts.some(isSpotify)}`;
 }
 
 let lastHadSpotify = false, lastIdle = false;   // the presence before
-const told = new Set<boolean>();   // each verdict logged once
-export function observe(p: any) {
+const told = new Set<boolean>();   // each verdict logged once a session
+// fresh: an IDENTIFY (a new gateway session): a baseline, not a change from the last presence.
+export function observe(p: any, fresh = false) {
     if (!settings.store.keepSpotifyActivityOnIdle || !p || typeof p.status !== "string") return;
-    logger.debug(`presence sent: ${summary(p)}`);
+    logger.debug(`presence ${fresh ? "at connect" : "sent"}: ${summary(p)}`);
     const idle = isAutoIdle(p), spotify = Array.isArray(p.activities) && p.activities.some(isSpotify);
-    if (idle && !lastIdle && lastHadSpotify && !told.has(spotify)) {
+    if (fresh) told.clear();
+    else if (idle && !lastIdle && lastHadSpotify && !told.has(spotify)) {
         told.add(spotify);
         logger.info(spotify
-            ? "Phoenix kept your Spotify activity when it went idle (keepSpotifyActivityOnIdle is its own behaviour; logged once)"
-            : "Phoenix dropped your Spotify activity when it went idle (logged once)");
+            ? "Phoenix kept your Spotify activity when it went idle (keepSpotifyActivityOnIdle is its own behaviour; logged once a session)"
+            : "Phoenix dropped your Spotify activity when it went idle (logged once a session)");
     }
     lastHadSpotify = spotify;
     lastIdle = idle;
@@ -80,7 +86,7 @@ export default definePlugin({
 
     // Only observed: what goes out is never changed.
     gatewaySend: {
-        IDENTIFY(d: any) { observe(d?.presence); },
+        IDENTIFY(d: any) { observe(d?.presence, true); },
         PRESENCE_UPDATE(d: any) { observe(d); },
     },
 });
