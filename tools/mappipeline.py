@@ -22,8 +22,9 @@ sign: Inimi's step. Asks for the password of the Bitwarden item "Cinder patch ma
 unless the key is the one in patcher/map_pubkey.py.
 
 Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
-or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned:
-tools/mapplatforms.py has one adapter per platform, and the others say why they can't be scanned yet.
+or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
+arm64 builds of osx, ios, android and win (symbols only): tools/mapplatforms.py has an adapter per
+platform (and per arch where they differ), and the others say why they can't be scanned yet.
 """
 import argparse
 import getpass
@@ -61,7 +62,7 @@ def static_gate(m, stock, plat=None):
     """(ok, why): the map applied to the stock files must give the patched hashes, and every stock
     hash, edit's old bytes and symbol head must match. plat: the mapplatforms adapter (default:
     the map's platform)."""
-    plat = plat or mapplatforms.PLATFORMS[m["discord"]["platform"]]
+    plat = plat or mapplatforms.adapter(m["discord"]["platform"], m["discord"]["arch"], need_scan=False)
     problems, states = plat.verify(m, stock)
     problems += [f"{rel}: is the patched build, not stock" for rel, st in states.items() if st != "stock"]
     if problems:

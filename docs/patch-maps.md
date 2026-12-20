@@ -143,7 +143,7 @@ python tools/mappipeline.py index maps/
   - `scan(stock, work)`, which returns a folder with `build.json` and `vp-symbols.json`. A symbols-only platform may leave the edits empty; its files then keep their stock hash as the patched one;
   - `apply_file(stock, edits)` and `old_bytes_ok(data, edit)` for the gate.
 - **Which targets are wired in:**
-  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
+  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 is too, symbols only, with the mac arm64 finders (below). A platform can have one adapter per arch: `ARCH_PLATFORMS` maps (platform, arch) to its adapter, and `adapter()` and the static gate pick it from the map's arch.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
   - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
@@ -163,6 +163,20 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Nothing is required, because there is no iOS runtime yet.
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
+
+### The win arm64 adapter
+
+Discord ships Windows on ARM64 as its own build in the same feed (`arch=arm64`): the same Phoenix, compiled for AArch64 (`Discord.exe` is an `IMAGE_FILE_MACHINE_ARM64` PE, not ARM64X). The mac finders run on it through `patcher/pe_arm64.py`, which gives a PE the `MachOImage` interface:
+- **Addresses** are RVAs. `Discord.exe` (515 MB) is memory-mapped, not read; `.text` and `.rdata` are numpy views of the mapping.
+- **Function starts:** the `.pdata` entries (ARM64 `RUNTIME_FUNCTION`s; packed Flag 2 fragments left out), every BL target (leaf functions have no `.pdata` entry), the first instruction after a `.pdata` function's range when it isn't padding, and every code address a base-relocated pointer holds (vtable slots of leaf functions). A function ends where the next one starts.
+- **Range-extension thunks:** `.text` (287 MB) is larger than a BL's reach, so the linker puts `adrp x16; add x16; br x16` thunks between functions (40,559 on 2.0.101989). `callers()`, `call_index()` and `disasm()` see through them: a branch to a thunk counts as one to its target, and the thunk's own ADRP + ADD isn't a reference.
+- **Pointers** are absolute on disk; `qwords()` turns every `IMAGE_REL_BASED_DIR64` slot of `.rdata` and `.data` into the RVA it points at.
+- **Section names:** `.text` answers to `__TEXT,__text`, `.rdata` to `__TEXT,__const` and `__DATA_CONST,__const`, `.data` to `__DATA,__data`.
+- **Paths:** Rust source paths are Windows paths with mixed separators (`…/discord-desktop/src\platform\rpc_modals.rs`); `strings()` matches a `/`-separated `.rs` path against either.
+- **The map:** symbols and fields only (no edits), every symbol optional: there is no ARM64 runtime or entry loader yet. The unpack keeps only the channel's exe (`Discord.exe`, `DiscordPTB.exe` or `DiscordCanary.exe`); the stock folder is `phoenix-<build>` as on x64. `read_sections` refuses a non-ARM64 PE.
+- **Coverage on stable 2.0.101989:** 55 of the 129 names the mac finders look for (the osx map of the same build has 66). The ones the mac finds and win arm64 doesn't are build differences, not the backend: struct offsets and register choices the mac locators match on (`ws_buffer_frame_*`, `toast_show`, `ui_field_state_text`, `click_hitbox_is_hovered`, ...), and tokio's thread-local access, which is a Mach-O TLV call on the mac and a TEB read on Windows. They need win-arm64 locators.
+
+Malformed input fails with `PeError` (a `MachOError` and a `ValueError`); `patcher/tests/test_pe_arm64.py` has a made-up ARM64 PE, the malformed cases and a seeded mutation fuzz.
 
 ### The android adapter
 
