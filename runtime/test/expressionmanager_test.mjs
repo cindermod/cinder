@@ -3,27 +3,7 @@
 // it there. Server candidates and sticker slots against Vencord's getGuildCandidates /
 // getGuildMaxStickerSlots, slot counts kept current by GUILD_STICKERS_UPDATE. Run:
 // node runtime/test/expressionmanager_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-expressionmanager-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { getGuildCandidates, getGuildMaxStickerSlots } from ${JSON.stringify(path.join(R, "plugins/expressionManager/index.tsx"))};`,
-    `export { renderAll } from "cinder/ui";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 // Vencord's own (src/plugins/expressionManager/stickers.tsx), on a Discord Guild record.
 const VencordLimits = { 0: 5, 1: 15, 2: 30, 3: 60 };
@@ -36,8 +16,9 @@ const rests = [], toasts = [], uiSlots = new Map();
 let answer = () => [200, "{}", ""];
 let now = 1000;
 const stored = new Map();
-globalThis.__native = new Proxy({
-    now: () => now, pluginEnabled: () => true, log: () => { }, toast: msg => { toasts.push(msg); return true; },
+delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, toast: msg => { toasts.push(msg); return true; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
@@ -51,20 +32,10 @@ globalThis.__native = new Proxy({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer));
         return true;
     },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { getGuildCandidates, getGuildMaxStickerSlots, renderAll } = await import(pathToFileURL(bundle).href);
+}, { allowErrors: /Failed to clone wavy to guild full 400/ });   // the API error the test answers with
+const [{ getGuildCandidates, getGuildMaxStickerSlots }, { renderAll }] = await bundle(["plugins/expressionManager/index.tsx", "cinder/ui"]);
 C.sync();
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 
 // ---- 1. sticker slots: Vencord's table ------------------------------------------------------------
@@ -141,6 +112,4 @@ C.flux("GUILD_STICKERS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_STICKERS_UPDAT
 await open(menu({ sticker_items: [png, gif] }).find(i => i.label === "Clone Sticker (dance)"));
 check("dialog: a known sticker is not fetched", [rests.length, text(tree()).includes("Clone dance")], [0, true]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

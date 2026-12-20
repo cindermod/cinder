@@ -2,40 +2,18 @@
 // how answers and errors come back (toasts), the message menu item, and Auto Translate. The
 // expected requests are what Vencord's Translate sends. Run: node test/translate_test.mjs
 // (needs tools/npm install).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-translate-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, [
-    `export { default as Translate } from ${JSON.stringify(path.join(R, "plugins/translate/index.tsx"))};`,
-    `export * as common from "@webpack/common";`,
-].join("\n"));
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({
-    entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, jsx: "transform", jsxFactory: "__cinder.h",
-    jsxFragment: "__cinder.Fragment", alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error",
-});
-
-const { URL, URLSearchParams } = await import(pathToFileURL(path.join(R, "js/cinder/url.js")).href);
+const { URL, URLSearchParams } = await import("../js/cinder/url.js");
 globalThis.URL = URL; globalThis.URLSearchParams = URLSearchParams;
 
 const stored = new Map(), toasts = [];
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     toast: (message, kind) => { toasts.push([message, kind]); return true; },
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Translate, common } = await import(pathToFileURL(bundle).href);
+});
+const [{ default: Translate }, common] = await bundle(["plugins/translate/index.tsx", "@webpack/common"]);
 C.sync();
 const s = Translate.settings.store;
 
@@ -50,13 +28,6 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const google = (sourceLanguage, translation) => ({ status: 200, json: { sourceLanguage, translation } });
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const run = async p => { try { return await p; } catch (e) { return { threw: typeof e === "string" ? e : e.message }; } };
 const reset = () => { requests.length = 0; answers.length = 0; toasts.length = 0; };
 const googleUrl = (from, to, text) => "https://translate-pa.googleapis.com/v1/translate?" + new URLSearchParams({
@@ -154,6 +125,4 @@ reset(); answers.push(google("en", "bonjour"));
 await Translate.onBeforeMessageSend("1", msg);
 check("Auto Translate: sent translated, with the sent languages", [msg.content, requests[0].url], ["bonjour", googleUrl("auto", "fr", "hello")]);
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

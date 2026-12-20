@@ -1,7 +1,8 @@
 """The symbol declarations (patcher/cinder_symbols.py) against every registry and the runtime.
 
 No Phoenix binary is needed: this reads the patchers' registries and the runtime's sources.
-It needs the patcher's packages (numpy, pefile, capstone) to import phxpatch. Run with
+The registry checks need the patcher's packages (numpy, pefile, capstone) to import phxpatch and
+are skipped, saying so, without them. Run with
 `python -m pytest patcher/tests` or, without pytest, `python patcher/tests/test_symbol_decls.py`.
 
 Checked:
@@ -12,7 +13,7 @@ Checked:
     a declared name (the check a generated C++ name header would give, without changing the
     runtime).
 """
-import ast, glob, os, re, sys
+import ast, glob, os, re, sys, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -30,14 +31,18 @@ UNDECLARED_LOOKUPS = {
 
 
 def _phxpatch():
-    import phxpatch
+    try:
+        import phxpatch
+    except ImportError as e:   # numpy, pefile or capstone missing
+        raise unittest.SkipTest(f"needs the patcher's packages: {e}") from None
     return phxpatch
 
 
 def mac_core_names():
-    """The names mac_symbols.build_map writes itself (not through native_anchors or mac_ui_symbols)."""
+    """The names mac_symbols.build_map_image (build_map's body) writes itself (not through
+    native_anchors or mac_ui_symbols)."""
     tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map_image")
     # keys of a finder's result (rest_future(img)["poll"]) are not names
     keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
     out = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)
@@ -199,6 +204,8 @@ if __name__ == "__main__":  # minimal runner when pytest is not installed
             try:
                 fn()
                 print(f"ok    {name}")
+            except unittest.SkipTest as e:
+                print(f"skip  {name}: {e}")
             except AssertionError as e:
                 failed += 1
                 print(f"FAIL  {name}: {e}")

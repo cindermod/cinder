@@ -5,11 +5,11 @@
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
 one folder, no console), add vpcore.dll next to it, pack that folder into payload.bin (format in
 installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
-Needs: pip install pyinstaller pillow numpy pefile capstone brotli; MSVC (vcvars64).
+Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vcvars64).
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
 PowerShell 5.1 with no other brotli decoder, so a Cinder.exe without it is not built.
 """
-import os, struct, subprocess, sys, shutil
+import os, re, struct, subprocess, sys, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -48,6 +48,31 @@ def draw_icon(path):
     im.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
+def requirements(path):
+    """The package names in a pip requirements file, with the files it includes (-r)."""
+    names = []
+    for line in open(path):
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("-r"):
+            names += requirements(os.path.join(os.path.dirname(path), line[2:].strip()))
+        elif line:
+            names.append(re.split(r"[<>=!~;\[ ]", line, maxsplit=1)[0])
+    return names
+
+
+def need_requirements():
+    """Every package of requirements-build.txt (the scanner's, frozen into Cinder.exe, and the build's)."""
+    from importlib import metadata
+    missing = []
+    for name in requirements(os.path.join(HERE, "requirements-build.txt")):
+        try:
+            metadata.version(name)
+        except metadata.PackageNotFoundError:
+            missing.append(name)
+    if missing:
+        sys.exit(f"missing {', '.join(missing)}: pip install -r installer/requirements-build.txt")
+
+
 def need_brotli():
     try:
         import brotli  # noqa: F401
@@ -63,7 +88,19 @@ def check_brotli(app):
     sys.exit(f"{app} has no _brotli*.pyd: Cinder.exe --expand-brotli would not work")
 
 
+def patcher_data():
+    """--add-data for every file in buildinfo.PATCHER_FILES: the frozen launcher hashes exactly
+    these (buildinfo.patcher_hash) to tell when a build is stale."""
+    sys.path.insert(0, os.path.join(REPO, "patcher"))
+    import buildinfo
+    out = []
+    for name in buildinfo.PATCHER_FILES:
+        out += ["--add-data", f"{os.path.join(REPO, 'patcher', name)};patcher"]
+    return out
+
+
 def freeze(icon):
+    need_requirements()
     need_brotli()
     work = os.path.join(OUT, "pyi")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Cinder",
@@ -71,12 +108,9 @@ def freeze(icon):
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'phxpatch.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'update.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'native_patterns.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'fields.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'native_fields.py')};patcher",
-                    "--add-data", f"{os.path.join(REPO, 'patcher', 'cinder_symbols.py')};patcher",
+                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
+                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
+                    *patcher_data(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 

@@ -33,3 +33,5 @@ installer/out/
 
 # imported Vencord settings (may hold private values)
 sandbox/cinder/import-vencord.json
+# Rust scanner build output
+scanner/target/

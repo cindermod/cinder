@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p out
-${CXX:-g++} -O1 -std=c++20 -w -I. -Iplatform/linux/include test/linux_notify_test.cpp platform/linux/os.cpp -ldl -pthread -o out/linux_notify_test
+. test/sanitize.inc
+${CXX:-g++} -O1 -std=c++20 -w $SAN_FLAGS -I. -Iplatform/linux/include test/linux_notify_test.cpp platform/linux/os.cpp -ldl -pthread -o out/linux_notify_test
 fake=$(mktemp -d)
 trap 'rm -rf "$fake"' EXIT
 cat > "$fake/notify-send" <<'FAKE'

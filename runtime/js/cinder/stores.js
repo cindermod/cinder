@@ -1,6 +1,8 @@
 // Discord's Flux stores, rebuilt from the gateway (Phoenix has no JS stores to borrow).
 // Fed by core gateway dispatches (READY, GUILD_*, CHANNEL_*, MESSAGE_*, ...) whether or not any
 // plugin is enabled; @webpack/common re-exports them under Vencord's names.
+// Timers here are the stores', not a plugin's (cinder/timers).
+import { setTimeout, setInterval, clearInterval } from "cinder/timers";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
@@ -114,18 +116,20 @@ const memberColorProps = {
 };
 
 // Voice states (Vencord's VoiceStateStore): guildId ("@me" for calls) -> Map(userId -> state).
-// When this account joined its current voice channel (CallTimer): N.now() at the change, 0 if none.
+// When this client joined its current voice channel (CallTimer): N.now() at the change, 0 if none.
+// An account has one voice state: when it is another session's (the phone joined), this client is
+// not in voice, as getVoiceChannelId says.
 let myVoice = { channelId: null, since: 0 };
-function trackMyVoice(uid, channelId) {
+function trackMyVoice(uid, channelId, sessionId) {
     if (!me || uid !== me.id) return;
-    channelId = channelId || null;
+    channelId = mySessionId && sessionId && sessionId !== mySessionId ? null : channelId || null;
     if (channelId !== myVoice.channelId) myVoice = { channelId, since: channelId ? N.now() : 0 };
 }
 
 function putVoiceState(v, guildId) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
-    trackMyVoice(uid, v.channel_id);
+    trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
@@ -317,7 +321,7 @@ const typingListeners = new Set();
 let typingEarly = null;   // the interceptors' remove functions
 let typingTimer = null;
 function typingChanged() {
-    for (const fn of typingListeners) { try { fn(); } catch (e) { C.report("TypingStore listener", e); } }
+    for (const fn of typingListeners) { try { C.callOwned(fn); } catch (e) { C.report("TypingStore listener", e); } }
 }
 function stopTyping(channelId, userId) {
     if (typing.get(channelId)?.delete(userId)) {
@@ -342,7 +346,7 @@ const isFavorite = e => {
     return e.id ? f.includes(String(e.id)) : f.includes(e.name) || (!!e.surrogates && f.includes(e.surrogates));
 };
 export const EmojiStore = {
-    addChangeListener: fn => favoriteListeners.add(fn),
+    addChangeListener: fn => favoriteListeners.add(C.claim(fn)),
     removeChangeListener: fn => favoriteListeners.delete(fn),
     getDisambiguatedEmojiContext: () => ({
         favoriteEmojisWithoutFetchingLatest: favorites(),
@@ -360,9 +364,10 @@ export const EmojiStore = {
 
 function typingEarlyOn(on) {
     if (on && !typingEarly) {
+        // The store's own interceptors, even when a plugin's addChangeListener adds them.
         typingEarly = [
-            addGatewayInterceptor("TYPING_START", d => { handlers.TYPING_START(d); }),
-            addGatewayInterceptor("MESSAGE_CREATE", d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); }),
+            watchGatewayDispatch("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
+            watchGatewayDispatch("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
         ];
     } else if (!on && typingEarly) {
         for (const off of typingEarly) off();
@@ -371,7 +376,7 @@ function typingEarlyOn(on) {
 }
 
 export const TypingStore = {
-    addChangeListener: fn => { typingListeners.add(fn); typingEarlyOn(true); },
+    addChangeListener: fn => { typingListeners.add(C.claim(fn)); typingEarlyOn(true); },
     removeChangeListener: fn => { typingListeners.delete(fn); typingEarlyOn(typingListeners.size > 0); },
     // Past deadlines count as stopped even before the 1 s sweep removes them.
     getTypingUsers: channelId => { const now = N.now(); return Object.fromEntries([...typing.get(channelId) ?? []].filter(([, at]) => at > now)); },
@@ -416,6 +421,8 @@ export const UserGuildSettingsStore = {
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
 let favoritesLoading = false;
+let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
+let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function fromBase64(str) {
@@ -451,20 +458,23 @@ function favoritesFromProto(base64) {
     return protoFields(b, fav.start, fav.end).filter(f => f.field === 1).map(f => dec.decode(b.subarray(f.start, f.end)));
 }
 function setFavorites(list) {
+    favoritesSeq++;
     favoriteEmojis = list;
-    for (const fn of favoriteListeners) try { fn(); } catch (e) { C.report("EmojiStore listener", e); }
+    for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
 function loadFavorites() {
     if (favoritesLoading) return;
     favoritesLoading = true;
+    const seq = favoritesSeq;
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
         favoritesLoading = false;
+        if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoriteEmojis ??= []; });
+    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && !favoritesLoading) setTimeout(loadFavorites, 0);
+    if (favoriteEmojis === null && !favoritesLoading && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
     return favoriteEmojis ?? [];
 }
 
@@ -609,7 +619,17 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
-C.paneChannel = id => { paneKnown = true; if (id !== selectedChannelId) { C.setSelected(id); C.uiSchedule?.(); } };
+// A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
+// the first report of a channel: Phoenix's own fetches can have moved the selection there already,
+// and nothing dispatched for that.
+C.paneChannel = id => {
+    const first = !paneKnown;
+    paneKnown = true;
+    if (id === selectedChannelId && !(first && id)) return;
+    C.setSelected(id);
+    C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
+    C.uiSchedule?.();
+};
 // Once the pane has said which channel is open, traffic no longer moves the selection, but it can
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
 // isn't known yet.
@@ -634,11 +654,13 @@ setTimeout(function preloadFavorites() {
 }, 5000);
 
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
+// A change listener runs under the owner that added it (js/cinder.js "owners"): one plugin's
+// change must not run another plugin's listener as the first plugin's code.
 const listeners = () => {
     const set = new Set();
     return {
-        addChangeListener: fn => set.add(fn), removeChangeListener: fn => set.delete(fn),
-        emitChange() { for (const fn of [...set]) try { fn(); } catch (e) { console.error(e); } },
+        addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
+        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error(e); } },
     };
 };
 
@@ -658,6 +680,8 @@ export const ChannelStore = {
     getDMChannelFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid)),
     getSortedPrivateChannels: () => [...channels.values()].filter(c => c.type === 1 || c.type === 3),
     getMutableGuildChannelsForGuild: gid => Object.fromEntries([...channels.values()].filter(c => c.guild_id === gid).map(c => [c.id, c])),
+    // Every server channel (Discord's getMutableGuildChannels): one pass, for a scan of all servers.
+    getMutableGuildChannels: () => Object.fromEntries([...channels.values()].filter(c => c.guild_id).map(c => [c.id, c])),
 };
 
 export const GuildStore = {
@@ -959,6 +983,37 @@ export const DraftStore = {
     getName: () => "DraftStore",
 };
 C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
+// Vencord's UploadAttachmentStore and UploadManager, for the files of commands' ATTACHMENT options
+// (DraftType.SlashCommand): Phoenix's message box cannot take a file for a Cinder command, so
+// @api/Commands asks for it with the system Open dialog when the command runs and keeps it here
+// until the command is done, as Discord clears them. An upload is { id, filename, mimeType, isImage,
+// isVideo, spoiler, description, item: { file, platform } }, its file a File.
+const uploads = new Map();   // "channelId:draftType" -> Map(option name -> upload)
+const uploadKey = (channelId, draftType) => `${channelId}:${draftType ?? DraftType.ChannelMessage}`;
+export const UploadAttachmentStore = {
+    ...listeners(),
+    getUpload: (channelId, name, draftType) => uploads.get(uploadKey(channelId, draftType))?.get(name),
+    getUploads: (channelId, draftType) => [...(uploads.get(uploadKey(channelId, draftType))?.values() ?? [])],
+    getFirstUpload: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType)[0] ?? null,
+    hasAdditionalUploads: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length > 1,
+    getUploadCount: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length,
+    getName: () => "UploadAttachmentStore",
+};
+export const UploadManager = {
+    clearAll(channelId, draftType) {
+        if (uploads.delete(uploadKey(channelId, draftType))) UploadAttachmentStore.emitChange?.();
+    },
+    remove(channelId, name, draftType) {
+        if (uploads.get(uploadKey(channelId, draftType))?.delete(name)) UploadAttachmentStore.emitChange?.();
+    },
+};
+// Cinder: @api/Commands adds the file it asked for.
+export function addUpload(channelId, name, draftType, upload) {
+    const k = uploadKey(channelId, draftType);
+    if (!uploads.has(k)) uploads.set(k, new Map());
+    uploads.get(k).set(name, upload);
+    UploadAttachmentStore.emitChange?.();
+}
 // The voice channel this client is in: this account's voice state from this session (another
 // client of the account, say the phone, can be in voice too); any session before READY says which.
 function myVoiceChannelId() {
@@ -1044,7 +1099,7 @@ C.findMessage = id => {
 // (guilds without channels or roles, no private channels, only the read states that changed).
 // Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
 // would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
-import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewaySendInterceptor, watchGatewayDispatch } from "@api/Gateway";
 import { RestAPI } from "cinder/rest";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;

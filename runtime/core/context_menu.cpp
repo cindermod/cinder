@@ -26,6 +26,11 @@
 // grows its own Vec. The builder takes &ctx there (one more pointer), and an item is 0x218 bytes;
 // its disabled flag is at +0x1fb (the user menu's "Mark As Read", inlined at 0x179d610), variant at
 // +0x206: on both builds disabled = variant - 0xb.
+// 2.0.101989 keeps message_menu_collect but its list holds 16-byte entries (kind at +0, flag at +1,
+// a payload at +8 that only copy-project-id reads), and the builder (message_menu_entry_item) takes
+// a pointer to one: (out, &ctx, &entry). The hooks then pass entries instead of pairs: Phoenix's own
+// as they are, ours (and the donors') as {kind, flag, 0...}. Items are 0x220 bytes; the kinds moved
+// (0 is add-reaction there), so kKindTable is disproved by the first ids learned and stays off.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
 // stock reply and report items; anything that does not match turns that part off.
 #include "core/context_menu.h"
@@ -53,12 +58,13 @@ static ULONGLONG GetTickCount64() { return clock_gettime_nsec_np(CLOCK_UPTIME_RA
 #include <mutex>
 #include <set>
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void click_actions_note_menu(uint8_t* ctx);   // ui/click_actions.cpp
 
 namespace {
 
 using build_t = uint8_t*(__fastcall*)(uint8_t* out, uint8_t* ctx, uint8_t kind, uint32_t flag);
+using build_ref_t = uint8_t*(__fastcall*)(uint8_t* out, uint8_t* ctx, const uint8_t* entry);
 using next_t = uint8_t*(__fastcall*)(uint8_t* out, uint8_t* iter);
 
 constexpr uint64_t kNone = ~0ull;
@@ -73,12 +79,24 @@ constexpr size_t kIterPtr = 0x8, kIterEnd = 0x18, kIterCtx = 0x20;
 constexpr uint8_t kExtraKind = 0xc0;   // Phoenix's kinds stay below kKinds
 constexpr size_t kMaxExtra = 0x100 - kExtraKind;
 bool g_ctx_indirect = false;           // the builder gets &ctx instead of ctx
+constexpr size_t kEntryMax = 16;
+size_t g_entry = 2;                    // bytes per menu entry: (kind, flag) pairs, or 16 (by reference)
 constexpr size_t kScan = 0x210;   // bytes of a built item searched for its fields
 constexpr uint8_t kSmolStatic = 24, kSmolInlineMax = 23;
 constexpr int kKinds = 64;
 const char* const kDonors[] = {"reply", "copy-text", "copy-link", "tts", "copy-id", "report"};
 
 build_t g_build_orig = nullptr;
+build_ref_t g_build_ref_orig = nullptr;   // 2.0.101989: the builder takes &entry
+
+// Phoenix's builder for one kind, in whichever form this build has.
+uint8_t* call_build(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
+    if (!g_build_ref_orig) return g_build_orig(out, arg, kind, flag);
+    alignas(16) uint8_t entry[kEntryMax] = {};
+    entry[0] = kind;
+    entry[1] = (uint8_t)flag;
+    return g_build_ref_orig(out, arg, entry);
+}
 next_t g_next_orig = nullptr;
 next_t g_collect_orig = nullptr;   // same signature, `out` is a Vec
 
@@ -417,11 +435,15 @@ void learn(uint8_t* out, uint8_t kind) {
         if (!g_layout_ok) return;
     }
     char id[24];
+    // Off for good: without g_items_seen < 0 the next item would run discover() again and could
+    // turn the patches back on with a layout this item just disproved.
     if (!read_inline_id(out, id)) {
+        g_items_seen = -1000000;
         if (g_layout_ok.exchange(false)) vp_log("menu: item id of kind %u is not an inline SmolStr, menu patches off", kind);
         return;
     }
     if (out[kLabel] != kSmolStatic) {
+        g_items_seen = -1000000;
         if (g_layout_ok.exchange(false)) vp_log("menu: label of kind %u (%s) is not a static SmolStr, menu patches off", kind, id);
         return;
     }
@@ -466,9 +488,9 @@ thread_local uint8_t t_last_kind = 0xff;   // kind of the last item the builder 
 
 bool build_extra(uint8_t* out, uint8_t* arg, size_t n);
 
-// `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
-uint8_t* ctx_of(uint8_t* arg) {
-    if (!g_ctx_indirect) return arg;
+// The context `arg` points to; null on a fault. A function of its own so that ctx_of's `arg`,
+// which it also returns as is, does not live across the guard (core/seh.h).
+uint8_t* read_ctx_ptr(uint8_t* arg) {
 #ifndef __APPLE__
     SEH_TRY { return *(uint8_t**)arg; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 #else
@@ -477,13 +499,18 @@ uint8_t* ctx_of(uint8_t* arg) {
 #endif
 }
 
-uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
+// `arg` is what Phoenix passes the builder: the menu context, or a pointer to it (g_ctx_indirect).
+uint8_t* ctx_of(uint8_t* arg) { return g_ctx_indirect ? read_ctx_ptr(arg) : arg; }
+
+// `entry`: Phoenix's own entry when the builder takes one (passed on as it is), else null.
+uint8_t* build_common(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag, const uint8_t* entry) {
+    auto orig = [&] { return entry ? g_build_ref_orig(out, arg, entry) : call_build(out, arg, kind, flag); };
     if (kind >= kExtraKind) {   // ours (collect_hook); Phoenix's jump table has no such kind
         if (!build_extra(out, arg, kind - kExtraKind)) *(uint64_t*)out = kNone;
         return out;
     }
     uint8_t* ctx = ctx_of(arg);
-    if (!ctx) return g_build_orig(out, arg, kind, flag);
+    if (!ctx) return orig();
 #ifndef __APPLE__
     click_actions_note_menu(ctx);
 #endif
@@ -494,7 +521,7 @@ uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_
             return out;
         }
     }
-    uint8_t* r = g_build_orig(out, arg, kind, flag);
+    uint8_t* r = orig();
     if (*(uint64_t*)out != kNone) t_last_kind = kind;
     if (kind < kKinds && !g_kind_seen[kind]) {
         learn(out, kind);
@@ -504,6 +531,14 @@ uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_
         learn(out, kind);
     }
     return r;
+}
+
+uint8_t* __fastcall build_hook(uint8_t* out, uint8_t* arg, uint8_t kind, uint32_t flag) {
+    return build_common(out, arg, kind, flag, nullptr);
+}
+
+[[maybe_unused]] uint8_t* __fastcall build_hook_ref(uint8_t* out, uint8_t* arg, const uint8_t* entry) {
+    return build_common(out, arg, entry[0], entry[1], entry);
 }
 
 // Turn a freshly built donor item into `item`.
@@ -544,7 +579,7 @@ bool build_donor(uint8_t* out, uint8_t* arg) {
         int k = 0;
         while (k < kKinds && !(g_kind_seen[k] && g_kind_id[k] == id)) k++;
         if (k == kKinds) continue;
-        g_build_orig(out, arg, (uint8_t)k, g_kind_flag[k]);
+        call_build(out, arg, (uint8_t)k, g_kind_flag[k]);
         if (*(uint64_t*)out == 2) return true;
         // tag 1 (row/submenu) items are not donors; leave none and try the next kind
         *(uint64_t*)out = kNone;
@@ -620,29 +655,32 @@ bool build_extra(uint8_t* out, uint8_t* arg, size_t n) {
 
 constexpr size_t kMaxPairs = kKinds;
 
-// Copies the iterator's pairs; returns their number, 0 if they are not as expected.
+// Copies the iterator's entries (g_entry bytes each); returns their number, 0 if they are not as
+// expected.
 #ifndef __APPLE__
-size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
+size_t read_pairs(const uint8_t* iter, uint8_t* buf /*g_entry * kMaxPairs*/) {
+    const size_t E = g_entry;
     SEH_TRY {
         const uint8_t* p = *(const uint8_t* const*)(iter + kIterPtr);
         const uint8_t* e = *(const uint8_t* const*)(iter + kIterEnd);
-        if (!p || e <= p || (e - p) % 2 || (size_t)(e - p) > 2 * kMaxPairs) return 0;
-        size_t n = (e - p) / 2;
-        memcpy(buf, p, 2 * n);
-        for (size_t i = 0; i < n; i++) if (buf[2 * i] >= kKinds) return 0;
+        if (!p || e <= p || (e - p) % E || (size_t)(e - p) > E * kMaxPairs) return 0;
+        size_t n = (e - p) / E;
+        memcpy(buf, p, E * n);
+        for (size_t i = 0; i < n; i++) if (buf[E * i] >= kKinds) return 0;
         return n;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 #else
-size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
+size_t read_pairs(const uint8_t* iter, uint8_t* buf /*g_entry * kMaxPairs*/) {
+    const size_t E = g_entry;
     const uint8_t* pe[3];   // iter+8: cur, iter+0x10, iter+0x18: end
     if (!mac_safe_read(pe, iter + kIterPtr, sizeof pe)) return 0;
     const uint8_t* p = pe[0];
     const uint8_t* e = pe[(kIterEnd - kIterPtr) / 8];
-    if (!p || e <= p || (e - p) % 2 || (size_t)(e - p) > 2 * kMaxPairs) return 0;
-    size_t n = (e - p) / 2;
-    if (!mac_safe_read(buf, p, 2 * n)) return 0;
-    for (size_t i = 0; i < n; i++) if (buf[2 * i] >= kKinds) return 0;
+    if (!p || e <= p || (e - p) % E || (size_t)(e - p) > E * kMaxPairs) return 0;
+    size_t n = (e - p) / E;
+    if (!mac_safe_read(buf, p, E * n)) return 0;
+    for (size_t i = 0; i < n; i++) if (buf[E * i] >= kKinds) return 0;
     return n;
 }
 #endif
@@ -650,10 +688,11 @@ size_t read_pairs(const uint8_t* iter, uint8_t* buf /*2 * kMaxPairs*/) {
 uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
     // Must live until the original returns. The iterator frees its own buffer (start and capacity,
     // which stay as they are), not the range it walks.
-    uint8_t pairs[2 * (kMaxPairs + kMaxExtra)];
+    const size_t E = g_entry;
+    alignas(16) uint8_t pairs[kEntryMax * kMaxPairs];
     size_t n = read_pairs(iter, pairs);
     int mains = 0;
-    for (size_t i = 0; i < n; i++) mains += is_main_kind(pairs[2 * i]);
+    for (size_t i = 0; i < n; i++) mains += is_main_kind(pairs[E * i]);
     uint8_t* ctx = mains >= 2 && g_layout_ok ? read_iter_ctx(iter) : nullptr;
     uint64_t message = ctx ? read_message_id(ctx) : 0;
     size_t extra = message ? menu_for(message).menu.add.size() : 0;
@@ -673,19 +712,26 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
     // Each plugin item goes right after the stock item it follows in the plugin's tree (MenuItem::after:
     // Translate after copy-text, as Vencord splices it); one whose anchor is not in this group (or
     // hidden) goes at the end, as before.
-    uint8_t ordered[2 * (kMaxPairs + kMaxExtra)];
+    // Phoenix's entries are copied whole (a 16-byte entry may carry a payload); ours are {kind, 0...}.
+    alignas(16) uint8_t ordered[kEntryMax * (kMaxPairs + kMaxExtra)];
     bool placed[kMaxExtra] = {};
     const std::vector<MenuItem>& add = menu_for(message).menu.add;
     size_t m = 0;
-    auto put = [&](size_t i) { ordered[2 * m] = (uint8_t)(kExtraKind + i); ordered[2 * m + 1] = 0; m++; placed[i] = true; };
+    auto put = [&](size_t i) {
+        memset(ordered + E * m, 0, E);
+        ordered[E * m] = (uint8_t)(kExtraKind + i);
+        m++;
+        placed[i] = true;
+    };
     for (size_t k = 0; k < n; k++) {
-        ordered[2 * m] = pairs[2 * k]; ordered[2 * m + 1] = pairs[2 * k + 1]; m++;
-        const char* id = kind_id(pairs[2 * k]);
+        memcpy(ordered + E * m, pairs + E * k, E);
+        m++;
+        const char* id = kind_id(pairs[E * k]);
         if (*id) for (size_t i = 0; i < extra && i < add.size(); i++) if (!placed[i] && add[i].after == id) put(i);
     }
     for (size_t i = 0; i < extra; i++) if (!placed[i]) put(i);
     *(uint8_t**)(iter + kIterPtr) = ordered;
-    *(uint8_t**)(iter + kIterEnd) = ordered + 2 * m;
+    *(uint8_t**)(iter + kIterEnd) = ordered + E * m;
     Extra saved = t_extra;
     t_extra = Extra{message, extra};
     uint8_t* r = g_collect_orig(vec, iter);
@@ -715,7 +761,9 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 bool context_menu_layout_known() { return kLabel && kId; }
 
 void context_menu_note_item_size(size_t size) {
-    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : 0;
+    // 2.0.101989 (0x220): the template's tail moved 8 bytes on, the flag's `mov word [item+0x1e3], 0`
+    // with it (+0x20 in the item: 0x203).
+    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : size == 0x220 ? 0x203 : 0;
     g_disabled_by_size = off;
     if (!off) vp_log("menu: item size %#zx unknown, disabled items keep the normal style", size);
 }
@@ -808,6 +856,20 @@ bool context_menu_install() {
         g_style_fixed = true;
         g_layout_ok = true;
         g_table_ok = true;
+    }
+    if (!cinder_symbol_opt("message_menu_item") && cinder_symbol_opt("message_menu_entry_item")) {
+        // 2.0.101989: 16-byte entries, passed by reference; only message_menu_collect walks them.
+        if (!cinder_symbol_opt("message_menu_collect")) {
+            vp_log("menu: message_menu_entry_item without message_menu_collect, plugin menu items off");
+            return false;
+        }
+        g_entry = 16;
+        g_ctx_indirect = true;
+        bool ok = cinder_hook("message_menu_entry_item", (void*)&build_hook_ref, (void**)&g_build_ref_orig) &&
+                  cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig);
+        vp_log(ok ? "menu: message menu entries are 16 bytes, passed by reference: hooks on"
+                  : "menu: message context menu hooks missing, plugin menu items off");
+        return ok;
     }
     const bool collect = !cinder_symbol_opt("message_menu_next") && cinder_symbol_opt("message_menu_collect");
     g_ctx_indirect = collect;

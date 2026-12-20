@@ -31,7 +31,7 @@
 #include "json.hpp"
 
 using json = nlohmann::json;
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

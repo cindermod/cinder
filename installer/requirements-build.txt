@@ -1,0 +1,6 @@
+# What installer/build.py needs to freeze Cinder.exe: the scanner's packages (frozen into it) and the
+# build's own. pip install -r installer/requirements-build.txt; build.py checks them before building.
+-r ../patcher/requirements-scan.txt
+pyinstaller
+pillow
+brotli

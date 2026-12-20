@@ -1,0 +1,62 @@
+// core/http_url.h's checks, as core/http.cpp uses them on the URL a "url:" HTTP handler gives
+// (the JS side, js/cinder.js urlOk, mirrors them: test/httpurl_test.mjs). Run from runtime/:
+//   test\http_url_test.cmd  or  sh test/http_url_test.sh
+#include <cstdio>
+#include <string>
+#include "core/http_url.h"
+
+static int fails = 0, total = 0;
+static void check(const char* name, bool got, bool want) {
+    total++;
+    if (got != want) { fails++; printf("FAIL %s: got %d, want %d\n", name, got, want); }
+    else printf("PASS %s\n", name);
+}
+using Pairs = std::vector<std::pair<std::string, std::string>>;
+static bool parsed(const std::string& url) {
+    Pairs p;
+    size_t q = url.find('?');
+    return url_ok(url) && parse_query(q == std::string::npos ? "" : url.substr(q), &p);
+}
+
+int main() {
+    // paths
+    check("an API path", url_ok("/channels/1/messages/search"), true);
+    check("another host", url_ok("https://evil.test/x"), false);
+    check("scheme-relative", url_ok("//evil.test/x"), false);
+    check("relative", url_ok("relative"), false);
+    check("..", url_ok("/x/../users/@me"), false);
+    check("%2e%2e", url_ok("/x/%2E%2e/users/@me"), false);
+    check("a fragment", url_ok("/x#frag"), false);
+    check("a backslash", url_ok("/x\\y"), false);
+    check("a NUL", url_ok(std::string("/x\0y", 4)), false);
+    check("a space", url_ok("/x y"), false);
+    check("over 4 KiB", url_ok("/" + std::string(4100, 'a')), false);
+    check("RestAPI path with a query (api_path_ok)", api_path_ok("/channels/1/messages?around=2&limit=1"), true);
+    // queries
+    check("a query", parsed("/x?content=hello+world&slop=3"), true);
+    check(".. in a query value is fine", parsed("/x?content=wait..."), true);
+    check("32 pairs", parsed([] { std::string u = "/x?"; for (int i = 0; i < 32; i++) u += (i ? "&k" : "k") + std::to_string(i) + "=1"; return u; }()), true);
+    check("33 pairs", parsed([] { std::string u = "/x?"; for (int i = 0; i < 33; i++) u += (i ? "&k" : "k") + std::to_string(i) + "=1"; return u; }()), false);
+    check("an uppercase key", parsed("/x?Content=x"), false);
+    check("a key over 64 bytes", parsed("/x?" + std::string(65, 'k') + "=1"), false);
+    check("a 64-byte key", parsed("/x?" + std::string(64, 'k') + "=1"), true);
+    check("a bad escape", parsed("/x?q=%zz"), false);
+    check("a cut escape", parsed("/x?q=%4"), false);
+    check("a control character", parsed("/x?q=%0A"), false);
+    check("DEL", parsed("/x?q=%7F"), false);
+    check("invalid UTF-8", parsed("/x?q=%FF"), false);
+    check("an overlong encoding", parsed("/x?q=%C0%AF"), false);
+    check("an encoded surrogate", parsed("/x?q=%ED%A0%80"), false);
+    check("a cut sequence", parsed("/x?q=%C3"), false);
+    check("non-ASCII", parsed("/x?q=h%C3%A9llo%F0%9F%98%80"), true);
+    check("a 2 KiB value", parsed("/x?q=" + std::string(2048, 'a')), true);
+    check("a value over 2 KiB", parsed("/x?q=" + std::string(2049, 'a')), false);
+    check("an empty value, a key without =, empty parts", parsed("/x?q=&flag&&a=1"), true);
+    check("an empty key", parsed("/x?=1"), false);
+    Pairs p;
+    bool ok = parse_query("?content=a+b%20c&slop=3&flag", &p);
+    check("decoded pairs", ok && p.size() == 3 && p[0] == Pairs::value_type{"content", "a b c"} && p[1].second == "3" && p[2] == Pairs::value_type{"flag", ""}, true);
+    check("no query: no pairs", parse_query("", &p) && p.empty(), true);
+    printf("\n%d/%d passed\n", total - fails, total);
+    return fails ? 1 : 0;
+}
