@@ -115,6 +115,7 @@ EXPECTED = {
             "menu_profile_actions_build": 0x14d54b0,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
             "user_panels_child_call": 0x8d5ae01,
+            "pending_friends_row": 0xcb8f8b0, "pending_home_total": 0xccecba0, "message_requests_count": 0xcbc2280,
         },
         # absent by design as on 2.0.101652
         # the account panel is a frame region: its cards go in through user_panels_child_call
