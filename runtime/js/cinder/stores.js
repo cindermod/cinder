@@ -27,12 +27,20 @@ let mySessionId = null;   // this client's gateway session (READY), as Authentic
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
 
+// Goes up when a name already known changes or goes away (a user's or channel's renamed, a role
+// renamed or deleted, a guild or channel deleted): cinder/markdown.js drops its cached text then.
+let namesVersion = 0;
+C.namesVersion = () => namesVersion;
+const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
+
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
+    const before = prev.id ? userName(prev) : null;
     const user = Object.assign(prev, u);
     user.globalName = user.global_name ?? user.globalName ?? null;
+    if (before !== null && before !== userName(user)) namesVersion++;
     user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     user.isBot ??= () => !!user.bot;
@@ -46,7 +54,9 @@ function putUser(u) {
 
 function putChannel(c, guildId) {
     if (!c?.id) return undefined;
-    const ch = Object.assign(channels.get(c.id) ?? {}, c);
+    const old = channels.get(c.id);
+    if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     ch.isDM ??= () => ch.type === 1;
@@ -146,10 +156,14 @@ function putVoiceState(v, guildId) {
 function putGuild(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
+    const oldRoles = guilds.get(g.id)?.roles;
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
-    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+    if (g.roles || !guild.roles) {
+        guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+        if (oldRoles && Object.entries(oldRoles).some(([id, r]) => guild.roles[id]?.name !== r?.name)) namesVersion++;   // renamed or gone
+    }
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
@@ -529,9 +543,9 @@ const handlers = {
     GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
+    CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
         const g = guilds.get(d.guild_id);
@@ -539,8 +553,13 @@ const handlers = {
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
     GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_UPDATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_DELETE(d) { delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
+    GUILD_ROLE_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (!g || !d.role) return;
+        if (g.roles?.[d.role.id] && g.roles[d.role.id].name !== d.role.name) namesVersion++;
+        (g.roles ??= {})[d.role.id] = withRoleColor(d.role);
+    },
+    GUILD_ROLE_DELETE(d) { if (guilds.get(d.guild_id)?.roles?.[d.role_id]) namesVersion++; delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
     GUILD_MEMBER_REMOVE(d) {
         members.get(d.guild_id)?.delete(d.user?.id);
         const g = guilds.get(d.guild_id);
