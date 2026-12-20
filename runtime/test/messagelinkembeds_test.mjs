@@ -19,7 +19,8 @@ const C = bootCinder({
         return true;
     },
 });
-const { default: Plugin, messageCache, plainText } = await bundle("plugins/messageLinkEmbeds/index.tsx");
+const { default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } = await bundle("plugins/messageLinkEmbeds/index.tsx");
+const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; };
@@ -77,9 +78,36 @@ await settle();
 check("fetched once, around the message", requests, ["GET /channels/100000000000000010/messages?around=400000000000000003&limit=1"]);
 v = view(fetching);
 check("fetched: image fitted into 400 x 300", v?.img.slice(2), ["https://media.discordapp.net/attachments/1/2/cat.png"]);
-check("no text, a file besides the image: Vencord's [no content] line", !!v?.text.includes("[no content, 2 attachments]"), true);
+check("no text, a file besides the image: the file is listed once, no [no content] line repeating it",
+    [v?.text.some?.(t => t.includes("[no content")) ?? String(v?.text).includes("[no content"), v?.text.filter?.(t => t.includes("notes.txt")).length], [false, 1]);
 const fitted = (() => { const el = Plugin.renderMessageAccessory({ message: fetching }); let found; (function walk(e) { if (!e || typeof e !== "object") return; if (Array.isArray(e)) return e.forEach(walk); if (typeof e.type === "function") return walk(e.type(e.props)); if (e.type === "img" && e.props.src.includes("cat.png")) found = [e.props.width, e.props.height]; walk(e.props?.children); })(el); return found; })();
 check("fitted size", fitted, [400, 200]);
+check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
+check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", size: 1536, content_type: "application/zip" }, { filename: "b.png", content_type: "image/png" }] }), ["\u{1F4CE} a.zip (1.5 KB)"]);
+
+// Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
+const pic = { attachments: [{ content_type: "image/png" }], embeds: [] };
+check("only images: the small embed can show it", requiresRichEmbed(pic), false);
+check("a file: needs the rich one", requiresRichEmbed({ attachments: [{ content_type: "text/plain" }] }), true);
+check("a link embed: needs the rich one", requiresRichEmbed({ embeds: [{ type: "rich" }] }), true);
+check("an image embed or a non-Tenor gifv: small is fine", requiresRichEmbed({ embeds: [{ type: "image" }, { type: "gifv", url: "https://giphy.com/x" }] }), false);
+check("a Tenor gifv: rich", requiresRichEmbed({ embeds: [{ type: "gifv", url: "https://tenor.com/view/x" }] }), true);
+check("components: rich", requiresRichEmbed({ components: [{}] }), true);
+check("modes: never / always / prefer", [useAutomod(pic, "never"), useAutomod({ embeds: [{ type: "rich" }] }, "always"), useAutomod(pic, "prefer"), useAutomod({ attachments: [{}] }, "prefer")], [false, true, true, false]);
+// What Phoenix is given (describe(), Cinder's UI layer): the automod card is a 400 px row whose first
+// child is the 4 px bar, stretched to the card's height.
+const nodes = n => n ? [n, ...(n.c ?? []).flatMap(nodes)] : [];
+const automodCard = el => nodes(describe(el)).find(n => n.dir === "row" && n.st?.w === 400 && n.c?.[0]?.st?.w === 4);
+const automodBar = el => {
+    const card = automodCard(el);
+    return !!card && card.st.align === 6 && !!card.c[0].st.bg && !nodes(describe(el)).some(n => n.st?.fullWidth);
+};
+check("default (never): the rich card", automodBar(Plugin.renderMessageAccessory({ message: linking })), false);
+Plugin.settings.store.automodEmbeds = "always";
+check("always: the small card, same text", [automodBar(Plugin.renderMessageAccessory({ message: linking })), view(linking).text.includes("hello @bob in #general :blob: @mods")], [true, true]);
+Plugin.settings.store.automodEmbeds = "prefer";
+check("prefer, a file besides the image: the rich card", automodBar(Plugin.renderMessageAccessory({ message: fetching })), false);
+Plugin.settings.store.automodEmbeds = "never";
 
 // A message that can't be fetched: asked for once, then nothing.
 requests.length = 0;
@@ -117,4 +145,7 @@ messageCache.clear();
 view(gone); await settle();
 check("clearing the cache asks for a missing message again", requests.length, 1);
 
+check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
+    fileLines({ attachments: [{ filename: "a", size: 2048 }, { filename: "b", size: 5 * 1048576 }, { filename: "c", size: 2 * 1073741824 }] }).map(l => l.match(/[\d.]+ [KMG]?B/)?.[0]),
+    ["2.0 KB", "5.0 MB", "2.0 GB"]);
 done();

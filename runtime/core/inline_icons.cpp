@@ -3,6 +3,8 @@
 //
 // Text can't carry an icon, so a decorator's icon becomes a marker in its text:
 //     U+2003 EM SPACE, U+E0100+n (variation selector 17+n: the icon's slot), U+2009 THIN SPACE
+// An icon with a tooltip has a second selector after the first, U+E0100+k: its text's slot in a pool
+// of its own (g_tips), so tooltip texts never take icon slots.
 // The spaces reserve room (about 1.2em) and draw nothing; the selector is invisible. When gpui's
 // TextLayout paints a line (text_paint, see plugins/messageLogger/render.cpp, ctx 0) we find the
 // marker's glyph and paint the slot's SVG there with gpui's Window::paint_svg, tinted like
@@ -43,6 +45,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "ui/tooltip.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -64,6 +67,10 @@ struct Slot {
 Slot* g_slots[kSlots];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
+// Tooltip texts (the Tooltip around an icon, shown on hover, ui/tooltip.cpp): a pool of their own,
+// published as icon slots are. Never freed (a marker in a cached line may still name one).
+std::string* g_tips[kSlots];
+std::atomic<int> g_tip_count{0};
 volatile LONG g_errors = 0, g_faults = 0, g_painted = 0, g_img_painted = 0;
 
 void rgb_to_hsla(uint32_t rgba, float out[4]) {
@@ -91,25 +98,34 @@ bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
     return false;
 }
 
-// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ optional
-// THIN SPACE). Returns the slot or -1; *img says which kind. An image marker followed by an EM SPACE
-// is an image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as
-// icons are, instead of drawing at its own size.
-int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit) {
-    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
-    *img = t[i + 2] == 0x87;
-    const uint8_t* v = t + i + 3;
-    if (v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
+// A variation selector U+E0100..U+E01EF at v (4 bytes, n left): its index, or -1.
+int selector_at(const uint8_t* v, size_t n) {
+    if (n < 4 || v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
     uint32_t cp = ((v[0] & 0x07u) << 18) | ((v[1] & 0x3Fu) << 12) | ((v[2] & 0x3Fu) << 6) | (v[3] & 0x3Fu);
-    if (cp < 0xE0100 || cp >= 0xE0100 + kSlots) return -1;
-    *len = 7;
-    *fit = false;
-    if (i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x89) *len = 10;
-    else if (*img && i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x83) { *len = 10; *fit = true; }
-    return (int)(cp - 0xE0100);
+    return cp >= 0xE0100 && cp < 0xE0100 + (uint32_t)kSlots ? (int)(cp - 0xE0100) : -1;
 }
 
-struct Draw { float b[4]; int slot; float hsla[4]; bool img; };
+// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ an icon's
+// tooltip text, a second selector) (+ optional THIN SPACE). Returns the slot or -1; *img says which
+// kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
+// image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
+// instead of drawing at its own size. *room: the trailing space is there (the marker is wider).
+int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room) {
+    if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
+    *img = t[i + 2] == 0x87;
+    int slot = selector_at(t + i + 3, n - i - 3);
+    if (slot < 0) return -1;
+    size_t e = i + 7;
+    *tip = *img ? -1 : selector_at(t + e, n - e);
+    if (*tip >= 0) e += 4;
+    *fit = *room = false;
+    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) { e += 3; *room = true; }
+    else if (*img && e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x83) { e += 3; *room = *fit = true; }
+    *len = e - i;
+    return slot;
+}
+
+struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
@@ -123,9 +139,17 @@ constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size agai
 //     normal path, +0xf0 ImageId (the sprite atlas key), +0xf8 frame count (SmallVec, inline when 1),
 //     +0x100 Frame (0x38): Vec<u8> {cap, ptr, len} of BGRA pixels (straight alpha), u32 width,
 //     u32 height, then 0x10d01 and Ratio {0, 1} as Phoenix's decoder leaves them.
+//   RenderImage::new (inlined, 2.0.101652 0xa5e7f00) also sets +0x50 (byte) 2, +0xe4 (u32) -1 and
+//     +0x138 (f32) 1.0; Cinder sets them too when the patcher has read that constructor.
+//   2.0.101989: every field sits 8 bytes later (field render_image_shift = 8): RenderImage starts
+//     with a new field, an Arc of nothing (counts 1 and 1, 0x10 bytes) that the constructor always
+//     sets. paint_image takes its address, so Cinder gives its images one of its own (never freed).
 using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
                              size_t frame, uint8_t grayscale);
 PaintImage g_paint_image = nullptr;
+// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor (an
+// older symbol map: Cinder's first layout, shift 0, without the constructor's other fields).
+int64_t g_ri_shift = -1;
 
 struct ImgSlot {
     std::string key, url;
@@ -188,8 +212,9 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < cap; i++) {
         size_t mlen;
-        bool img = false, fit = false;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit);
+        bool img = false, fit = false, room = false;
+        int tip = -1;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
         if (slot < 0) continue;
         if (img ? slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
@@ -237,6 +262,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
             }
             d.slot = slot;
             d.img = true;
+            d.tip = -1;
             got++;
             i += mlen - 1;
             continue;
@@ -253,6 +279,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         d.b[2] = d.b[3] = size;
         d.slot = slot;
         d.img = false;
+        d.tip = tip;
         memcpy(d.hsla, s->hsla, 16);
         if (d.hsla[3] == 0 && !run_color(v, i, d.hsla)) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         got++;
@@ -324,6 +351,11 @@ bool inline_icons_init(uint8_t* exe) {
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
     uint8_t* pi = cinder_symbol_opt("paint_image");
+    g_ri_shift = cinder_field_opt("render_image_shift", -1);
+    if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
+        vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
+        pi = nullptr;
+    }
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
 #ifdef __linux__
@@ -335,9 +367,14 @@ bool inline_icons_init(uint8_t* exe) {
 bool inline_icons_available() { return g_paint != nullptr; }
 
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size) {
+    return inline_icon_marker_tip(path, svg, rgba, size, std::string());
+}
+
+std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
+                                   const std::string& tip) {
     if (!g_paint || (path.empty() && svg.empty())) return "";
     std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4));
-    int slot = -1;
+    int slot = -1, tip_slot = -1;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         int n = g_count.load();
@@ -360,12 +397,34 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
             g_count.store(n + 1, std::memory_order_release);
             slot = n;
         }
+        // The tooltip text: its own slot, shared by every icon with the same text. When the pool is
+        // full the icon is drawn without it.
+        if (!tip.empty()) {
+            int nt = g_tip_count.load();
+            for (int i = 0; i < nt; i++) if (*g_tips[i] == tip) { tip_slot = i; break; }
+            if (tip_slot < 0 && nt < kSlots) {
+                g_tips[nt] = new std::string(tip);
+                g_tip_count.store(nt + 1, std::memory_order_release);
+                tip_slot = nt;
+            }
+            if (tip_slot < 0) {
+                static bool warned = false;
+                if (!warned) { warned = true; vp_log("inline icons: all %d tooltip texts used, further icons are drawn without theirs", kSlots); }
+            }
+        }
     }
-    uint32_t cp = 0xE0100 + slot;
-    char m[10] = {'\xE2', '\x80', '\x83',
-                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)),
-                  '\xE2', '\x80', '\x89'};
-    return std::string(m, sizeof m);
+    auto selector = [](std::string& out, int k) {
+        uint32_t cp = 0xE0100 + k;
+        out += (char)0xF3;
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    };
+    std::string m = "\xE2\x80\x83";   // EM SPACE
+    selector(m, slot);
+    if (tip_slot >= 0) selector(m, tip_slot);
+    m += "\xE2\x80\x89";             // THIN SPACE
+    return m;
 }
 
 namespace {
@@ -403,6 +462,8 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
         } else if (InterlockedIncrement(&g_painted) == 1) {
             vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
         }
+        int tip = draws[i].tip;   // hover shows it
+        if (!err && tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) cinder_tooltip_region(draws[i].b, *g_tips[tip], window, app);
     }
 }
 
@@ -587,8 +648,9 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < 32; i++) {
         size_t mlen;
-        bool img = false, fit = false;
-        int slot = marker_at(t, n, i, &mlen, &img, &fit);
+        bool img = false, fit = false, room = false;
+        int tip = -1;
+        int slot = marker_at(t, n, i, &mlen, &img, &fit, &tip, &room);
         if (slot < 0) continue;
         if (img ? !fit || slot >= g_img_count.load(std::memory_order_acquire) || g_imgs[slot]->state.load() != 1
                 : slot >= g_count.load(std::memory_order_acquire)) { i += mlen - 1; continue; }
@@ -604,7 +666,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         if (!(x1 > x0))
             for (size_t k = k0 + 1; k < ng; k++)
                 if (g[k].idx >= i + mlen && g[k].x > x0 && g[k].y == base) { x1 = g[k].x; break; }
-        float adv = x1 > x0 ? x1 - x0 : font_size * (mlen == 10 ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
+        float adv = x1 > x0 ? x1 - x0 : font_size * (room ? 1.2f : 1.0f);   // EM SPACE (+ THIN SPACE)
         // Centred where text_paint centres it: on the line box, whose middle sits about 0.35em above
         // the baseline for Discord's fonts (gg sans: ascent ~0.93em, descent ~0.24em).
         float mid = base - font_size * 0.35f;
@@ -632,6 +694,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
             if (d.hsla[3] == 0) { d.hsla[0] = 0; d.hsla[1] = 0; d.hsla[2] = 0.8f; d.hsla[3] = 1; }
         }
         d.slot = slot;
+        d.tip = img ? -1 : tip;
         if (got == 0 && first) { memcpy(first, d.b, 16); first[4] = base; }
         got++;
         i += mlen - 1;
@@ -680,14 +743,29 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
         if (!px) break;
         if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
-        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150);
+        size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
         if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
         *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
         *(uint64_t*)(a + 0x08) = 1;            // weak
         uint8_t* d = a + 0x10;
-        *(uint64_t*)(d + 0xf0) = id;
-        *(uint64_t*)(d + 0xf8) = 1;
-        uint8_t* fm = d + 0x100;
+        if (sh) {   // the first field: an Arc of nothing, never freed either
+            static uint64_t* unit = [] {
+                uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
+                if (u) { u[0] = 1ull << 40; u[1] = 1; }
+                return u;
+            }();
+            if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); break; }
+            *(uint64_t**)d = unit;
+        }
+        if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
+            *(uint8_t*)(d + 0x50 + sh) = 2;
+            *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
+            *(float*)(d + 0x138 + sh) = 1.0f;
+        }
+        *(uint64_t*)(d + 0xf0 + sh) = id;
+        *(uint64_t*)(d + 0xf8 + sh) = 1;
+        uint8_t* fm = d + 0x100 + sh;
         *(uint64_t*)(fm + 0x00) = len;
         *(uint8_t**)(fm + 0x08) = px;
         *(uint64_t*)(fm + 0x10) = len;

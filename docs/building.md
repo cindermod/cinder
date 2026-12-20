@@ -105,12 +105,29 @@ A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the pl
 Commit titles aren't checked in CI; run `node tools/commit-title.mjs --range origin/main..HEAD`
 before pushing.
 
+## Linux: the scanner, `scanner/` (cinder-scan)
+
+```
+cargo build --release --locked --manifest-path scanner/Cargo.toml   # scanner/target/release/cinder-scan
+sh scanner/build_release.sh                                         # the release one: scanner/out/cinder-scan
+```
+
+The Linux scan (which of Discord's functions are where) is `cinder-scan`, in Rust; `linux.py` runs it
+and needs only Python's standard library. `./install-linux.sh` builds it with the first command and
+copies it into `~/.local/share/cinder/app`. It needs Rust 1.85 or newer (`rust-version` in
+`scanner/Cargo.toml`); Debian and Ubuntu LTS ship an older one, so there it comes from
+https://rustup.rs. The release build is a static musl binary made in an Alpine container (docker),
+so it runs on any x86-64 Linux; `make_manifest.py --collect` refuses one that is dynamically linked
+or not x86-64. Its licenses (the crates it links, mimalloc, Capstone, musl) are in
+`THIRD_PARTY_NOTICES.md`, which goes into the release bundle with it; `patcher/tests/test_notices.py`
+checks that every crate in `scanner/Cargo.lock` that the binary links is named there.
+
 ## Python packages
 
 One list per role, read by every place that installs or checks them:
 
 | File | For | Read by |
 |---|---|---|
-| `patcher/requirements-scan.txt` | the scanner (`phxpatch.py`) | `patcher/linux.py` (the Linux venv; copied into the install and the release bundle) |
+| `patcher/requirements-scan.txt` | the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
 | `patcher/requirements-test.txt` | the Python tests and installer dry runs | CI (`pip install -r`) |
 | `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |

@@ -29,6 +29,7 @@
 
 #include "core/log.h"
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
+void cinder_channel_list_rows_set(int rows);                                                           // core/js.cpp
 
 namespace {
 
@@ -95,6 +96,7 @@ u64 swap_label(label_t orig, const char* key, ARGS8) {
     std::string name;
     if (!read_arc_str(a3, a4, &name)) {
         g_failed = true;
+        cinder_channel_list_rows_set(0);
         vp_log("channel list: unexpected name layout, plugin channel names off");
         return orig(PASS8);
     }
@@ -198,10 +200,12 @@ bool channel_list_install() {
     uint8_t* target = cinder_symbol_opt("channel_list_label");
     if (!g_dealloc) { vp_log("channel list: rust_dealloc not found, plugin channel names off"); return false; }
     MH_STATUS st = MH_ERROR_NOT_INITIALIZED;
+    int rows = 0;   // bit 1 voice rows, bit 2 text rows (channelListRows in JS)
     if (target) {
         st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
         if (st == MH_OK) st = MH_EnableHook(target);
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+        if (st == MH_OK) rows |= 1;
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
     uint8_t* item = cinder_symbol_opt("channel_list_item");
     // The item's fields moved on 2.0.101652 (name +0x28 -> +0x68, id +0x70 -> +0xc8): read per build.
@@ -212,7 +216,8 @@ bool channel_list_install() {
         MH_STATUS si = MH_CreateHook(item, (void*)&item_hook, (void**)&g_item_orig);
         if (si == MH_OK) si = MH_EnableHook(item);
         vp_log("channel list: sidebar item hook @ +%#llx: %s", (unsigned long long)(item - exe), MH_StatusToString(si));
-        if (si == MH_OK) return true;
+        if (si == MH_OK) rows |= 2;
     } else vp_log("channel list: sidebar item builder not found, plugin names on text rows off");
-    return st == MH_OK;
+    cinder_channel_list_rows_set(rows);
+    return rows != 0;
 }

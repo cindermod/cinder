@@ -131,4 +131,12 @@ Plugin.settings.store.ignoredChannels = "";
 await settle();
 check("…and unignoring after it still blurs loaded messages again", injected.filter(f => f.d.channel_id === "200" && f.d.attachments?.[0]?.flags === 8).length > 0, true);
 
+// 2.0.101989: the guild being viewed comes as INITIAL_GUILD (where it was a GUILD_CREATE), and
+// READY leaves its channels out: with no other NSFW channel known, that one still hooks messages.
+gw("CHANNEL_DELETE", { id: "200", guild_id: "1", type: 0 });
+check("no NSFW channel left: no message hook", hooked(), 0);
+gw("INITIAL_GUILD", { id: "9", name: "viewed", channels: [{ id: "910", type: 0, name: "late-night", nsfw: true }] });
+check("an NSFW channel of the guild sent as INITIAL_GUILD: hooked again", hooked(), 2);
+check("...and blurred", names(gw("MESSAGE_CREATE", msg("90", "910")).attachments), [["a90.png", 8]]);
+
 done();
