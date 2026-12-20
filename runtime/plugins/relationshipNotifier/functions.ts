@@ -24,19 +24,26 @@ import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
 import { deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, notify } from "./utils";
 
-let manuallyRemovedFriend: string | undefined;
-let manuallyRemovedGuild: string | undefined;
-let manuallyRemovedGroup: string | undefined;
+// Cinder: the removals you make yourself, each by id for a minute. Vencord keeps only the last id,
+// so a second removal before the first one's event came reported the first as done to you, and the
+// marker of a request that failed stayed until that id was removed for real.
+const MINE_MS = 60_000;
+const manuallyRemovedFriends = new Map<string, number>();
+const manuallyRemovedGuilds = new Map<string, number>();
+const manuallyRemovedGroups = new Map<string, number>();
+const mark = (m: Map<string, number>, id: string) => { m.set(id, Date.now()); };
+function wasMine(m: Map<string, number>, id: string) {
+    const at = m.get(id);
+    m.delete(id);
+    return at !== undefined && Date.now() - at < MINE_MS;
+}
 
-export const removeFriend = (id: string) => manuallyRemovedFriend = id;
-export const removeGuild = (id: string) => manuallyRemovedGuild = id;
-export const removeGroup = (id: string) => manuallyRemovedGroup = id;
+export const removeFriend = (id: string) => mark(manuallyRemovedFriends, id);
+export const removeGuild = (id: string) => mark(manuallyRemovedGuilds, id);
+export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
-    if (manuallyRemovedFriend === id) {
-        manuallyRemovedFriend = undefined;
-        return;
-    }
+    if (wasMine(manuallyRemovedFriends, id)) return;
 
     const user = await UserUtils.getUser(id)
         .catch(() => null);
@@ -66,9 +73,8 @@ export function onGuildDelete({ guild: { id, unavailable } }: GuildDelete) {
     if (!settings.store.servers) return;
     if (unavailable || GuildAvailabilityStore.isUnavailable(id)) return;
 
-    if (manuallyRemovedGuild === id) {
+    if (wasMine(manuallyRemovedGuilds, id)) {
         deleteGuild(id);
-        manuallyRemovedGuild = undefined;
         return;
     }
 
@@ -83,9 +89,8 @@ export function onChannelDelete({ channel: { id, type } }: ChannelDelete) {
     if (!settings.store.groups) return;
     if (type !== ChannelType.GROUP_DM) return;
 
-    if (manuallyRemovedGroup === id) {
+    if (wasMine(manuallyRemovedGroups, id)) {
         deleteGroup(id);
-        manuallyRemovedGroup = undefined;
         return;
     }
 

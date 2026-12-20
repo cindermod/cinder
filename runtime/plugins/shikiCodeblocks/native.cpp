@@ -20,7 +20,7 @@
 #include <vector>
 #include "core/plugins.h"
 
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 

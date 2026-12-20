@@ -9,7 +9,7 @@
 #include "MinHook.h"
 #include "core/js.h"
 #include "core/link_schemes.h"
-extern void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 using ShellExecuteW_t = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);

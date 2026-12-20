@@ -3,5 +3,6 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p out
-${CXX:-g++} -O1 -std=c++20 -I. -Iplatform/linux/include test/linux_image_test.cpp platform/linux/image.cpp -ldl -o out/linux_image_test
+. test/sanitize.inc
+${CXX:-g++} -O1 -std=c++20 $SAN_FLAGS -I. -Iplatform/linux/include test/linux_image_test.cpp platform/linux/image.cpp -ldl -o out/linux_image_test
 exec out/linux_image_test

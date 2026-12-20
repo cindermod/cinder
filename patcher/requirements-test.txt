@@ -1,0 +1,6 @@
+# The Python tests (launcher/tests, patcher/tests, tools/test_version.py) and the installer dry runs
+# (install/tests: the stub Cinder.exe unpacks with brotli). CI: pip install -r this file.
+-r requirements-scan.txt
+-r ../tools/requirements-maps.txt
+pytest
+brotli

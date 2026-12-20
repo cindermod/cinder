@@ -13,10 +13,10 @@
 #include <string>
 #include <unordered_map>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
-std::unordered_map<std::string, unsigned> g_event_counts;
+std::unordered_map<std::string, unsigned> g_event_counts, g_rewrite_counts;
 std::mutex g_events_mu;
 std::deque<std::string> g_kept;   // replacement frames, newest at the back
 std::mutex g_kept_mu;
@@ -82,7 +82,10 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     }
     if (repl.empty()) repl = std::move(js);
     if (repl.empty()) return nullptr;
-    vp_log("rewrite: %s -> %zu bytes", name.c_str(), repl.size());
+    // Logged like the events (first few, then powers of two): vp_log writes and flushes the log
+    // file, and MessageLogger rewrites every edit and delete it sees.
+    { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_rewrite_counts[name]; }
+    if (n <= 3 || (n & (n - 1)) == 0) vp_log("rewrite: %s -> %zu bytes (#%u)", name.c_str(), repl.size(), n);
     return cinder_gateway_keep(std::move(repl));
 }
 
@@ -139,6 +142,11 @@ void cinder_gateway_diag_report() {
     for (auto& [k, t] : v) { all += t.total_us; n += t.n; }
     vp_log("diag: time in Cinder on the gateway thread: %u frames, %.1f ms total (js rewrite %.1f, js hand-off %.1f, "
            "MessageLogger %.1f ms)", n, all / 1000, g_diag_step[0] / 1000, g_diag_step[1] / 1000, g_diag_step[2] / 1000);
+    unsigned waits = 0, skipped = 0;
+    double wait_max = 0, ready_max = 0;
+    cinder_js_gateway_wait_stats(&waits, &wait_max, &ready_max, &skipped);
+    vp_log("diag:   js lock: %u rewrite(s) waited, longest %.2f ms (READY %.2f ms); %u passed on unchanged since start",
+           waits, wait_max, ready_max, skipped);
     for (size_t i = 0; i < v.size() && i < 8; i++)
         vp_log("diag:   %-28s n=%-5u total %8.2f ms  avg %7.1f us  max %8.1f us (%zu bytes)", v[i].first.c_str(),
                v[i].second.n, v[i].second.total_us / 1000, v[i].second.total_us / v[i].second.n, v[i].second.max_us,
