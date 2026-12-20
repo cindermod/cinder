@@ -1,0 +1,23 @@
+<div class="rail inner builds">
+  <h1>Discord builds</h1>
+  <p class="lead">Match your device and Discord channel to Cinder’s latest checks. Installers are still in testing.</p>
+  <div class="meta"><span>As of @@snapshot@@</span><a href="#key">How to read this table</a></div>
+  <table>
+    <caption class="sr">Desktop devices, latest Discord versions, patch maps and Cinder compatibility</caption>
+    <thead><tr><th scope="col">Device</th><th scope="col">Stable</th><th scope="col">PTB</th><th scope="col">Canary</th></tr></thead>
+    <tbody>@@matrix@@</tbody>
+  </table>
+  <section class="phones">
+    <h2>Phones and tablets</h2>
+    <p><strong>Android and iOS</strong> · Being explored. There’s nothing to install on either platform, including Arm64 devices.</p>
+  </section>
+  <section id="key">
+    <h2>Reading the results</h2>
+    <p>Each cell shows Discord’s build number, then the state of its patch map or platform port. The compatibility line comes from Cinder’s installer data. A signed map can exist for a build where some features are missing.</p>
+    <ul class="legend">@@legend@@</ul>
+    <p><strong>Supported</strong> means the installer lists the build as working. <strong>Partial</strong> means some features are off. <strong>Unlisted</strong> means there’s no recorded result for that build. The installer may pause Cinder or try the build according to platform policy.</p>
+    <p>A signed map can shorten setup by skipping a scan. Cinder checks its signature and the target files before use. Windows and Linux can use a local scan when a map is missing. The current Mac launcher scans locally even when a map is being prepared.</p>
+    @@feed_note@@
+    <a class="textlink" href="security.html#maps">How patch maps are checked</a>
+  </section>
+</div>

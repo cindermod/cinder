@@ -1,0 +1,41 @@
+"""Run from website/ with python3 -m unittest."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import build
+import build_coverage as coverage
+
+
+class SiteTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = json.loads((build.HERE / 'data/builds.json').read_text(encoding='utf-8'))
+
+    def test_complete_matrix(self):
+        self.assertEqual(len(coverage.matrix(self.rows)), 18)
+        for rows in (self.rows[:-1], self.rows[:-1] + self.rows[:1],
+                     self.rows[1:] + [dict(self.rows[0], build='../invalid')]):
+            with self.assertRaises(ValueError):
+                coverage.matrix(rows)
+
+    def test_distinct_feed_and_map_states(self):
+        row = dict(platform='linux', arch='x64')
+        for field, value, expected in [('map', 'signed', 'signed'), ('map', 'unsigned', 'unsigned'),
+                                       ('map', 'missing', 'scan'), ('error', 'HTTP 500', 'unknown'),
+                                       ('map', 'invalid-signature', 'unknown')]:
+            self.assertEqual(coverage.state({**row, field: value}), expected)
+        self.assertEqual(coverage.state(dict(row, arch='arm64', error='HTTP 500')), 'absent')
+
+    def test_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'preview'
+            with patch.object(build, 'OUTPUT', out):
+                build.build()
+                self.assertEqual((out / 'builds.html').read_text(encoding='utf-8').count('<td>'), 18)
+                for html in ['<a href="#missing">', '<a download href="index.html">',
+                             '<a href="missing.html">', '<img src="https://example.org/a.png">']:
+                    (out / 'extra.html').write_text(html, encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        build.check_preview()

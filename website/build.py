@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
+import build_coverage
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -149,7 +150,8 @@ def build():
     values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
               'platforms': systems(), 'team': team()}
     template = (HERE / 'frame.html').read_text(encoding='utf-8')
-    pages = {'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
+    values.update(build_coverage.render())
+    pages = {'builds': 'Discord builds and support', 'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
              'project': 'About Cinder', 'install': 'Install Cinder',
              'security': 'Security and privacy'}
     for key, title in pages.items():

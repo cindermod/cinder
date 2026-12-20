@@ -316,3 +316,40 @@ nav .install-link:hover { background:#ffd094 }
   nav a { font-size:.91rem }
   .welcome { padding-top:20px }
 }
+
+.builds table { width:100%; table-layout:fixed; border-spacing:0; text-align:left }
+.builds th,.builds td { padding:20px 14px; vertical-align:top; border-bottom:1px solid var(--line) }
+.builds thead th { background:var(--panel); font-size:.96rem; padding-block:14px }
+.builds thead th:first-child { border-radius:12px 0 0 0 }
+.builds thead th:last-child { border-radius:0 12px 0 0 }
+.builds th span,.builds small { display:block; font-size:.88rem; font-weight:450; color:var(--sub); margin-top:5px }
+.builds code { color:var(--text); font-size:1.04rem; display:block; margin-bottom:5px }
+.badge { display:flex; align-items:center; gap:7px; color:#d5d9ef; font-size:.9rem; font-weight:650 }
+.badge i { font: bold 1.15rem/1 system-ui; width:1em; flex-shrink:0; text-align:center }
+.signed { color:#91e4bf }
+.unsigned { color:#ffcb86 }
+.scan { color:#9fd7ff }
+.progress { color:#d7bafa }
+.unknown { color:#ffaba2 }
+.channel { display:none }
+.phones { margin:28px 0 56px; padding:24px; background:var(--panel); border-radius:14px }
+.phones h2 { font-size:1.25rem; margin-bottom:8px }
+#key { max-width:76ch }
+#key h2 { font-size:1.9rem }
+#key p { margin-block:18px }
+.legend li { display:grid; grid-template-columns:210px 1fr; gap:14px; border-top:1px solid var(--line); padding-block:14px; color:var(--sub) }
+@media(max-width:850px) {
+  .builds table, .builds tbody, .builds th, .builds tr { display:block }
+  .builds thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .builds tbody th { background:var(--panel); padding:14px; border-radius:10px; margin-top:22px }
+  .builds th span { display:inline; margin-left:10px }
+  .builds td { display:grid; grid-template-columns:22% 1fr; gap:8px; padding:14px 6px }
+  .channel { display:block; color:var(--sub); font-size:.92rem }
+  .legend li { grid-template-columns:1fr; gap:5px }
+}
+@media(max-width:650px) {
+  nav { grid-template-columns:repeat(5,auto); column-gap:5px }
+  nav .brand { grid-column:1/4; justify-self:start }
+  nav .install-link { grid-column:4/6 }
+  nav a { font-size:clamp(.8rem, 3.8vw, .94rem) }
+}
