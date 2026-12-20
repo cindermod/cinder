@@ -155,6 +155,25 @@ done
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
 before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
+# A release install that updates itself (app/patcher/linux_update.py): from the launcher (--gui)
+# install.sh never installs; the launcher's updater does (docs/updater.md, Linux). This Cinder
+# (0.8.1) supports the build (the release says 0.8.0 or newer): the pause goes, nothing is asked.
+for su in home-linux-paused-su home-linux-paused-su-old; do
+   rm -rf "$out/$su" && cp -R "$out/home-linux-paused" "$out/$su"
+   mkdir -p "$out/$su/.local/share/cinder/app/patcher" && printf '' >"$out/$su/.local/share/cinder/app/patcher/linux_update.py"
+done
+lrun linux-selfupdate-gui linux x86_64 home-linux-paused-su 0 --check-update --gui --verbose
+has linux-selfupdate-gui "the launcher's updater installs it"
+lacks linux-selfupdate-gui "Updating Cinder"
+has linux-selfupdate-gui "would run: rm -f $out/home-linux-paused-su/.local/share/cinder/paused"
+lacks linux-selfupdate-gui "update-request.json"
+# A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
+sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
+   mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
+lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+has linux-selfupdate-old "paused until the launcher's updater installs it"
+has linux-selfupdate-old "would write $out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
+lacks linux-selfupdate-old "Updating Cinder"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose

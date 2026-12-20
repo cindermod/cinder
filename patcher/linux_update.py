@@ -346,6 +346,10 @@ def _put_back(root, lx):
         shutil.rmtree(bad, ignore_errors=True)
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
+    # The failed install's scan may have left the new runtime in <data>/runtime: the next start
+    # scans again with the old one instead of trusting a stamp that may still match it.
+    with contextlib.suppress(OSError):
+        os.remove(os.path.join(root, "runtime", "stamp"))
     conf = lx.load_conf(root)
     if conf.get("python") and conf.get("cli") and conf.get("phoenix") and conf.get("runtime"):
         launcher = lx.write_launcher(conf, root)
@@ -416,7 +420,9 @@ def _apply(paths, root, lx, s, run, now, tell):
     os.replace(app, prev)
     U.update_state(paths, lambda st: st["applying"].__setitem__("swapped", True))
     cmd = [sys.executable, os.path.join(bundle, "patcher", "linux.py"), "--install",
-           "--runtime", os.path.join(bundle, "libcinder.so"), "--desktop-id", conf.get("desktop_id") or "none"]
+           "--runtime", os.path.join(bundle, "libcinder.so")]
+    if "desktop_id" in conf:   # (without it --install keeps linux.json's: the default menu entry)
+        cmd += ["--desktop-id", conf["desktop_id"]]
     if conf.get("phoenix"):
         cmd += ["--phoenix", conf["phoenix"]]
     if conf.get("launcher"):

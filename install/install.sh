@@ -2165,7 +2165,30 @@ do_check_update() {
       say "Discord $target is supported by Cinder $release ($cp_status)."
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
-      if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
+      if [ -n "$need_cinder" ] && [ -n "$gui" ] && [ "$os" = linux ] && [ -f "$state_dir/app/patcher/linux_update.py" ] &&
+         { [ -z "$offered" ] || [ "$offered" = "$current" ]; }; then
+         # From the launcher: a release install updates itself (patcher/linux_update.py: modes, a
+         # rollback, a release given up after failed installs). Never install here; ask it.
+         # Asked only when this Discord build needs the newer release (as install.ps1 -Gui does);
+         # otherwise the updater's mode decides.
+         # A Discord build the installed Cinder does not support pauses it until that release is in
+         # (linux_update.py lifts the pause), as install.ps1 -Gui does.
+         mine=${installed_version%%[+-]*}
+         if [ -n "$cp_cinder" ] && ! version_ge "$mine" "$cp_cinder"; then
+            pause_for "$target"
+            if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
+               say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
+            else
+               write_file "$state_dir/update-request.json" 644 "{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+               say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+            fi
+         else
+            say "Cinder $release is out; the launcher's updater installs it (launcher.json \"updates\")."
+            unpause   # (this Cinder supports $target too)
+            conf_set discord_build "$target"
+            repatch
+         fi
+      elif [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
          say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
