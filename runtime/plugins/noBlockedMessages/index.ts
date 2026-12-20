@@ -16,8 +16,9 @@
  * short at the real start of the channel, or when more than half of it was blocked (logged as
  * "filtered N from a full page"). Pages around or after a message are left at their size.
  * The bigger page is asked for through httpUrl (Windows only: Cinder rewrites no URLs on Linux or
- * macOS, where pages stay at their size and may come back short), and Cinder itself cuts the
- * response back to the limit Phoenix asked for, should the response handler here not run in time.
+ * macOS, where pages stay at their size and may come back short). The response handler here only
+ * filters; Cinder itself cuts the page back to the limit Phoenix asked for (core/http.cpp), also
+ * when this handler runs late or the plugin stopped mid-request.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -47,10 +48,7 @@ function limitOf(path: string) {
 }
 // A page that ends at the newest message or before one: newest first, so the newest `limit` of a
 // bigger page are the page Phoenix asked for. (after/around pages are other windows: left alone.)
-const backwards = (q: URLSearchParams | Record<string, string>) => {
-    const get = (k: string) => q instanceof URLSearchParams ? q.get(k) : q[k];
-    return get("after") == null && get("around") == null;
-};
+const backwards = (q: URLSearchParams) => !q.has("after") && !q.has("around");
 
 const settings = definePluginSettings({
     ignoreMessages: {
@@ -108,20 +106,19 @@ export default definePlugin({
         },
     },
 
+    // Blocked users' messages out. A page httpUrl doubled is cut back to the size Phoenix asked for
+    // by Cinder itself (core/http.cpp, after this handler, or without it if it runs late), so this
+    // only filters. req.path is what was sent (limit=100 for a doubled page), req.askedPath what
+    // Phoenix asked for.
     httpResponse: {
-        "GET /channels/:id/messages"(body: any, req: { path: string; }) {
+        "GET /channels/:id/messages"(body: any, req: { path: string; askedPath?: string; }) {
             if (!Array.isArray(body)) return;
-            const query = queryOf(req.path);   // what Phoenix asked for (req.path is its query)
-            const limit = limitOf(req.path);
-            // Only a page the request hook doubled comes back bigger than asked (Cinder also cuts
-            // it back natively, should this handler not run in time); others are kept whole.
-            const doubled = doubles(query);
-            let kept = body.filter(m => !this.shouldIgnoreMessage(m));
-            if (doubled && kept.length > limit) kept = kept.slice(0, limit);
+            const kept = body.filter(m => !this.shouldIgnoreMessage(m));
             if (kept.length === body.length) return;
-            // A full page (of the size actually fetched) that still came up short once filtered.
-            const fetched = doubled ? Math.min(MAX_LIMIT, limit * 2) : limit;
-            if (body.length >= fetched && kept.length < limit) logger.info(`filtered ${body.length - kept.length} from a full page`);
+            // A page that came back full (the size actually fetched) but, filtered, is shorter than
+            // Phoenix asked for: more than half of a doubled page was blocked.
+            if (body.length >= limitOf(req.path) && kept.length < limitOf(req.askedPath ?? req.path))
+                logger.info(`filtered ${body.length - kept.length} from a full page`);
             return kept;
         },
     },
