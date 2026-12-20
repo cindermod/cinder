@@ -139,6 +139,18 @@ def test_group_commits():
     assert "https://cinder.inimi.dev/dl/install.sh" in notes and "\u2014" not in notes
 
 
+def test_update_notes():
+    msgs = ["feat(installer): one-line installers", "plugin(NoTrack): block science", "fix: keep the map", "docs: x"]
+    assert release.update_notes(msgs) == ("New:\n- One-line installers (installer)\n\nPlugins:\n- NoTrack: Block science"
+                                          "\n\nFixed:\n- Keep the map")
+    assert release.update_notes(["docs: only docs", "chore: tidy"]) is None
+    long = release.update_notes([f"fix: change number {i} with a fairly long subject line" for i in range(500)])
+    assert len(long) <= make_manifest.NOTES_MAX and long.endswith("(the full list is on the release page)")
+    assert "\n- Change number 0 " in long and "**" not in long
+    # what make_manifest.py accepts (it refuses more than NOTES_MAX)
+    assert len(release.update_notes(["fix: " + "x" * 5000])) <= make_manifest.NOTES_MAX
+
+
 def _tree(root):
     out = []
     for d, _, fs in os.walk(root):
@@ -175,7 +187,11 @@ def test_dry_run_and_dl_out(tmp_path):
     want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
-    make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED)
+    # release.py adds the changelog the updater shows (from the commits since the last tag)
+    got = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
+    assert got["notes_url"] == f"https://github.com/InimicalPart/cinder/releases/tag/v{VERSION}"
+    make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
+                       notes_url=got["notes_url"])
     for rel in want:
         assert filecmp.cmp(os.path.join(ref, rel), os.path.join(dl_out, rel), shallow=False), rel
         assert filecmp.cmp(os.path.join(out, "dl", rel), os.path.join(dl_out, rel), shallow=False), rel
