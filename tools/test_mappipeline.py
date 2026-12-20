@@ -418,6 +418,29 @@ def test_android_map_from_the_arm64_finders(tmp_path):
     assert "gateway_poll" in m["missing"]
 
 
+def test_win_unpack_keeps_the_ptb_and_canary_exe():
+    """PTB and canary builds name the app exe after the channel: fetch must unpack it (and the
+    packaging file that names it), or update.build finds no install to scan."""
+    brotli = pytest.importorskip("brotli")
+    import mapplatforms as mpl
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for name, data in (("files/DiscordCanary.exe", b"exe"), ("files/discord-packaging.json",
+                           b'{"runtime_executable": "DiscordCanary.exe"}'), ("files/DiscordHookHelper.exe", b"no")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    with tempfile.TemporaryDirectory() as d:
+        distro = os.path.join(d, "x.distro")
+        write(distro, brotli.compress(buf.getvalue()))
+        win = mpl.PLATFORMS["win"]
+        dest = win.unpack(distro, os.path.join(d, "stock", "DiscordCanary", "phoenix-2.0.102033"))
+        assert sorted(os.listdir(dest)) == ["DiscordCanary.exe", "discord-packaging.json"]
+        assert win.exe(dest) == "DiscordCanary.exe"
+        import buildinfo
+        assert buildinfo.installed_versions(os.path.dirname(dest)) == [((2, 0, 102033), "phoenix-2.0.102033")]
+
+
 def test_fetch_times_each_phase_and_reuses_kept_downloads():
     brotli = pytest.importorskip("brotli")
     with tempfile.TemporaryDirectory() as d:
