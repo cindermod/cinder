@@ -1,0 +1,523 @@
+"""Cinder's own updates on Linux (patcher/linux_update.py): check, stage, apply, roll back.
+
+Only temp folders and a fake web: nothing is downloaded, no notification is shown, the new
+release's `linux.py --install` is a stand-in that puts its app in place (or fails), and no process
+list is read. On Linux the launcher script's two calls are run too, with a stand-in linux.py.
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
+"""
+import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(PATCHER)
+sys.path.insert(0, PATCHER)
+import linux  # noqa: E402
+import linux_update as LU  # noqa: E402
+U = LU.U
+
+BASE = "https://example.test/dl"
+OLD, NEW = "0.14.0+abc", "0.15.0+def"
+DISCORD = "2.0.101989"
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def bundle_tar(version=NEW, extra=(), drop=()):
+    z = io.BytesIO()
+    with tarfile.open(fileobj=z, mode="w:gz") as t:
+        for name, data in [("VERSION", (version + "\n").encode()), ("libcinder.so", b"\x7fELF new"),
+                           ("cinder-scan", b"\x7fELF scan"), ("patcher/linux.py", b"# new linux.py"),
+                           ("patcher/updater.py", b"# new updater.py")] + list(extra):
+            if name in drop:
+                continue
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return z.getvalue()
+
+
+class Web:
+    def __init__(self, version="0.15.0", build=NEW, builds=(DISCORD,), unlisted="try", tar=None, **extra):
+        self.files = {"cinder-linux-x86_64.tar.gz": tar or bundle_tar(build), "install.sh": b"#!/bin/sh\n# install.sh " + version.encode()}
+        roles = {"cinder-linux-x86_64.tar.gz": ("linux", "x86_64", "bundle"), "install.sh": ("any", "any", "script")}
+        self.manifest = {
+            "schema": 1, "name": "cinder", "version": version, "build": build,
+            "files": [{"name": n, "os": roles[n][0], "arch": roles[n][1], "role": roles[n][2], "size": len(d),
+                       "sha256": sha(d), "url": f"{version}/{n}" if roles[n][2] != "script" else n} for n, d in self.files.items()],
+            "discord": {"linux-x86_64": {"unlisted": unlisted, "builds": {b: {"status": "ok"} for b in builds}}},
+            "notes": "Fixes the crash at start.",
+        }
+        self.manifest.update(extra)
+        self.asked = []
+
+    def open(self, url, timeout=60):
+        self.asked.append(url)
+        if url == BASE + "/manifest.json":
+            return io.BytesIO(json.dumps(self.manifest).encode()), url
+        rel = url[len(BASE) + 1:]
+        for f in self.manifest["files"]:
+            if f["url"] == rel:
+                return io.BytesIO(self.files[f["name"]]), url
+        raise OSError(f"404 {url}")
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb" if isinstance(data, bytes) else "w") as f:
+        f.write(data)
+    return path
+
+
+class Home:
+    """A release install of OLD (the one-line installer's), its files in a temp folder."""
+
+    def __init__(self, mode="notify", source=None):
+        self.t = tempfile.mkdtemp()
+        self.root = os.path.join(self.t, "data")
+        self.paths = U.Paths(self.root)
+        self.app = os.path.join(self.root, "app")
+        write(os.path.join(self.app, "VERSION"), OLD + "\n")
+        write(os.path.join(self.app, "libcinder.so"), b"\x7fELF old")
+        write(os.path.join(self.app, "patcher", "linux.py"), "# old linux.py")
+        phoenix = write(os.path.join(self.t, "phoenix", "discord"), b"\x7fELF phoenix")
+        self.conf = {"phoenix": phoenix, "python": sys.executable, "cli": os.path.join(self.app, "patcher", "linux.py"),
+                     "runtime": os.path.join(self.app, "libcinder.so"), "version": OLD, "desktop_id": "none",
+                     "launcher": os.path.join(self.t, "bin", "cinder")}
+        if source:
+            self.conf["source"] = source
+        linux.save_conf(self.root, self.conf)
+        linux.write_launcher(self.conf, self.root)
+        write(os.path.join(self.root, "install.sh"), "#!/bin/sh\n# install.sh old\n")
+        write(os.path.join(self.root, "install.conf"),
+              f"version={OLD}\nmode=replace\nbase_url={BASE}\ndiscord_build={DISCORD}\nchannel=stable\n")
+        U.write_json(self.paths.config, {"updates": mode})
+        self.told, self.runs = [], []
+        self.install_rc = 0
+
+    def lx(self, running=False):
+        """linux with what touches the system replaced."""
+        ns = {k: getattr(linux, k) for k in dir(linux) if not k.startswith("__")}
+        ns.update(discord_running=lambda p: running, notify=lambda *a: self.told.append(a))
+        return types.SimpleNamespace(**ns)
+
+    def tick(self, web, now=None):
+        return LU.tick(self.root, self.lx(), opener=web.open, now=now, tell=lambda *a: self.told.append(a))
+
+    def install(self, cmd, env):
+        """The new release's `linux.py --install`, as far as the updater can see it: app/ from the bundle."""
+        self.runs.append((cmd, env))
+        assert env["CINDER_SELF_UPDATE"] == "1" and env["CINDER_DATA_DIR"] == self.root and "LD_PRELOAD" not in env
+        bundle = os.path.dirname(os.path.dirname(cmd[1]))
+        assert cmd[2] == "--install" and cmd[cmd.index("--runtime") + 1] == os.path.join(bundle, "libcinder.so")
+        assert cmd[cmd.index("--phoenix") + 1] == self.conf["phoenix"] and cmd[cmd.index("--desktop-id") + 1] == "none"
+        assert not os.path.exists(self.app)   # the old app is aside as app.prev
+        shutil.copytree(bundle, self.app)
+        conf = linux.load_conf(self.root)
+        conf["version"] = open(os.path.join(self.app, "VERSION")).read().strip()
+        linux.save_conf(self.root, conf)
+        with open(self.conf["launcher"], "w") as f:
+            f.write("#!/bin/sh\n# the new release's launcher\n")
+        return self.install_rc
+
+    def apply(self, running=False, now=None):
+        return LU.apply_staged(self.root, self.lx(running), run=self.install, now=now, tell=lambda *a: self.told.append(a))
+
+    def state(self):
+        return U.load_state(self.paths)
+
+    def read(self, *parts):
+        with open(os.path.join(self.root, *parts)) as f:
+            return f.read()
+
+
+# ---------------------------------------------------------------- pieces
+
+def test_assets_need_the_bundle_and_install_sh():
+    w = Web()
+    assert set(LU.assets(w.manifest)) == {"bundle", "script"}
+    for drop in ("bundle", "script"):
+        m = dict(w.manifest, files=[f for f in w.manifest["files"] if f["role"] != drop])
+        with contextlib.suppress(ValueError):
+            LU.assets(m)
+            raise AssertionError(f"accepted a release without its {drop}")
+    m = json.loads(json.dumps(w.manifest))
+    m["files"][0]["name"] = "../x.tar.gz"
+    with contextlib.suppress(ValueError):
+        LU.assets(m)
+        raise AssertionError("accepted a file name with a path")
+
+
+def test_only_a_release_install_is_updated():
+    h = Home(source="/src/cinder")
+    w = Web()
+    assert h.tick(w) == 0 and not w.asked
+    assert "cinder --update" in h.state()["error"]
+    assert h.apply() == 0 and not h.runs
+
+
+# ---------------------------------------------------------------- check and stage
+
+def test_notify_mode_says_a_new_release_once_and_downloads_nothing():
+    h = Home("notify")
+    w = Web()
+    h.tick(w, now=1000)
+    st = h.state()
+    assert st["state"] == "available" and st["latest"] == "0.15.0" and st["current"] == OLD and st["notes"]
+    assert len(h.told) == 1 and "0.15.0" in h.told[0][0] and "--update-now" in h.told[0][1]
+    assert w.asked == [BASE + "/manifest.json"] and not os.path.isdir(h.paths.updates)
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert len(h.told) == 1   # once per release
+
+
+def test_a_check_waits_its_interval():
+    h = Home("notify")
+    w = Web()
+    h.tick(w, now=1000)
+    h.tick(w, now=1000 + 60)
+    assert len(w.asked) == 1
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert len(w.asked) == 2
+
+
+def test_auto_mode_stages_the_bundle():
+    h = Home("auto")
+    w = Web()
+    h.tick(w, now=1000)
+    st = h.state()
+    assert st["state"] == "staged" and not h.told, st
+    d = h.paths.stage("0.15.0")
+    assert open(os.path.join(d, "bundle", "VERSION")).read().strip() == NEW
+    assert open(os.path.join(d, "install.sh"), "rb").read() == w.files["install.sh"]
+    assert U.read_json(os.path.join(d, "staged.json"))["discord_builds"] == [DISCORD]
+    assert not os.path.exists(os.path.join(d, "files", "cinder-linux-x86_64.tar.gz"))   # unpacked, gone
+
+
+def test_an_install_request_stages_in_notify_mode():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(Web(), now=1000)
+    st = h.state()
+    assert st["state"] == "staged" and st["wanted"] is True and not os.path.exists(h.paths.request)
+
+
+def test_off_checks_only_when_asked():
+    h = Home("off")
+    w = Web()
+    h.tick(w, now=1000)
+    assert not w.asked and h.state().get("mode") == "off"
+    U.write_json(h.paths.request, {"action": "check"})
+    h.tick(w, now=1001)
+    assert w.asked and h.state()["state"] == "available"
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(w, now=1002)
+    assert h.state()["state"] == "available" and not h.state().get("wanted")
+
+
+def test_never_an_older_or_the_same_release():
+    for version, build in (("0.14.0", OLD), ("0.13.9", "0.13.9+x")):
+        h = Home("auto")
+        h.tick(Web(version=version, build=build), now=1000)
+        assert h.state()["state"] == "idle" and not os.path.isdir(h.paths.updates)
+
+
+def test_a_release_that_does_not_list_this_discord_waits():
+    h = Home("auto")
+    h.tick(Web(builds=("2.0.999999",), unlisted="pause"), now=1000)
+    st = h.state()
+    assert st["state"] == "available" and DISCORD in st["error"] and not os.path.isdir(h.paths.updates)
+
+
+def test_a_bad_download_is_not_staged():
+    h = Home("auto")
+    w = Web()
+    w.files["cinder-linux-x86_64.tar.gz"] = w.files["cinder-linux-x86_64.tar.gz"][:-1] + b"X"   # same size, other bytes
+    h.tick(w, now=1000)
+    st = h.state()
+    assert st["state"] == "failed" and "SHA-256" in st["error"] and LU.staged(h.paths, "0.15.0") is None
+
+
+def test_a_bundle_with_a_path_outside_or_a_link_is_refused():
+    for tar in (bundle_tar(extra=[("../escape", b"x")]), ):
+        h = Home("auto")
+        h.tick(Web(tar=tar), now=1000)
+        assert h.state()["state"] == "failed" and "outside" in h.state()["error"], h.state()
+        assert not os.path.exists(os.path.join(h.paths.updates, "escape"))
+    z = io.BytesIO()
+    with tarfile.open(fileobj=z, mode="w:gz") as t:
+        info = tarfile.TarInfo("libcinder.so")
+        info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        t.addfile(info)
+    h = Home("auto")
+    h.tick(Web(tar=z.getvalue()), now=1000)
+    assert h.state()["state"] == "failed" and "not a plain file" in h.state()["error"], h.state()
+
+
+def test_a_bundle_without_the_scanner_is_refused():
+    h = Home("auto")
+    h.tick(Web(tar=bundle_tar(drop=("cinder-scan",))), now=1000)
+    assert h.state()["state"] == "failed" and "cinder-scan" in h.state()["error"]
+
+
+# ---------------------------------------------------------------- apply and roll back
+
+def staged_home(mode="auto"):
+    h = Home(mode)
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged"
+    return h
+
+
+def test_apply_installs_the_new_release_and_keeps_the_old_one():
+    h = staged_home()
+    old_launcher = open(h.conf["launcher"]).read()
+    assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
+    assert h.read("app", "VERSION").strip() == NEW and h.read("app.prev", "VERSION").strip() == OLD
+    assert f"version={NEW}" in h.read("install.conf").splitlines() and "base_url=" + BASE in h.read("install.conf")
+    assert "# install.sh 0.15.0" in h.read("install.sh")
+    st = h.state()
+    assert st["state"] == "idle" and st["current"] == NEW and st["last"]["result"] == "ok" and "applying" not in st
+    assert not os.path.exists(h.paths.stage("0.15.0")) and not os.path.exists(os.path.join(h.root, "linux.json.prev"))
+    assert open(h.conf["launcher"]).read() != old_launcher   # the new release's own
+    assert h.told and "0.15.0" in h.told[-1][0]
+    assert h.apply(now=2001) == 0 and len(h.runs) == 1   # nothing staged any more
+
+
+def test_apply_lifts_a_pause_the_new_release_supports():
+    h = staged_home()
+    write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
+    h.apply(now=2000)
+    assert not os.path.exists(os.path.join(h.root, "paused"))
+    h = Home("auto")
+    h.tick(Web(builds=("2.0.5",), unlisted="pause"), now=1000)   # (a release that lists another build only)
+    write(os.path.join(h.root, "paused"), "2.0.4\n1 2 3\n")
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(Web(builds=("2.0.5", DISCORD), unlisted="pause"), now=1001)
+    h.apply(now=2000)
+    assert os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
+    h = staged_home()
+    h.install_rc = 1
+    before = h.read("linux.json")
+    assert h.apply(now=2000) == 0
+    assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.prev"))
+    assert h.read("linux.json") == before and "linux.py --install" in open(h.conf["launcher"]).read()
+    assert f"version={OLD}" in h.read("install.conf") and "# install.sh old" in h.read("install.sh")
+    st = h.state()
+    assert st["state"] == "staged" and st["last"]["result"] == "retry" and st["attempts"]["count"] == 1
+    assert h.apply(now=2010) == 0 and len(h.runs) == 1   # held off
+    h.apply(now=2000 + LU.RETRY_EVERY + 1)
+    h.apply(now=2000 + 2 * LU.RETRY_EVERY + 2)
+    assert len(h.runs) == LU.APPLY_TRIES
+    st = h.state()
+    assert st["state"] == "idle" and st["last"]["result"] == "rolled-back" and st["last"]["discord"] == DISCORD
+    # not offered again for this Discord build
+    h.tick(Web(), now=2000 + 3 * LU.RETRY_EVERY + LU.CHECK_EVERY)
+    assert h.state()["state"] == "idle" and "rolled back" in h.state()["error"]
+
+
+def test_an_install_that_puts_in_the_wrong_version_is_rolled_back():
+    h = staged_home()
+    shutil.rmtree(os.path.join(h.paths.stage("0.15.0"), "bundle"))
+    os.makedirs(os.path.join(h.paths.stage("0.15.0"), "bundle"))
+    with tarfile.open(fileobj=io.BytesIO(bundle_tar("0.14.5+zzz"))) as t:
+        t.extractall(os.path.join(h.paths.stage("0.15.0"), "bundle"), **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    assert h.apply(now=2000) == 0 and h.read("app", "VERSION").strip() == OLD
+
+
+def test_no_install_while_discord_runs_or_when_not_asked():
+    h = staged_home()
+    assert h.apply(running=True, now=2000) == 0 and not h.runs and h.state()["state"] == "staged"
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+    assert h.apply(now=2000) == 0 and not h.runs   # available, not downloaded, not asked
+    h = staged_home()
+    U.write_json(h.paths.config, {"updates": "off"})
+    assert h.apply(now=2000) == 0 and not h.runs
+
+
+def test_no_install_while_another_start_holds_the_lock():
+    h = staged_home()
+    with U.file_lock(h.paths.lock):
+        assert h.apply(now=2000) == 0 and not h.runs
+
+
+def test_an_install_cut_short_is_put_back():
+    h = staged_home()
+    # killed after app went aside and before the new one was in
+    shutil.copy2(os.path.join(h.root, "linux.json"), os.path.join(h.root, "linux.json.prev"))
+    os.replace(h.app, os.path.join(h.root, "app.prev"))
+    U.update_state(h.paths, lambda st: st.update(state="applying", attempts={"version": "0.15.0", "count": 1},
+                                                 applying={"version": "0.15.0", "from": OLD, "swapped": True}))
+    assert LU.finish_interrupted(h.root, h.lx(), now=3000)
+    assert h.read("app", "VERSION").strip() == OLD and h.state()["state"] == "staged"
+    assert h.state()["last"]["result"] == "retry" and "cut short" in h.state()["last"]["why"]
+    # killed after the new app was in, before it was recorded: the old one comes back too
+    h = staged_home()
+    os.replace(h.app, os.path.join(h.root, "app.prev"))
+    shutil.copytree(os.path.join(h.paths.stage("0.15.0"), "bundle"), h.app)
+    U.update_state(h.paths, lambda st: st.update(state="applying", applying={"version": "0.15.0", "from": OLD}))
+    assert LU.finish_interrupted(h.root, h.lx(), now=3000) and h.read("app", "VERSION").strip() == OLD
+    # nothing under way: nothing done
+    assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
+
+
+def test_update_now_and_the_mode_from_the_command_line():
+    h = Home("notify")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        assert LU.want(h.root, h.lx(), opener=Web().open, tell=lambda *a: h.told.append(a)) == 0
+    assert "0.15.0 is ready" in out.getvalue() and h.state()["state"] == "staged" and h.state()["wanted"]
+    assert h.apply(now=time.time()) == LU.EXIT_RELAUNCH   # notify mode, but asked for
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        LU.want(h.root, h.lx(), opener=Web().open)
+    assert NEW + " is up to date" in out.getvalue(), out.getvalue()
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert LU.set_mode(h.root, "auto") == 0
+    assert U.read_json(h.paths.config)["updates"] == "auto"
+    with contextlib.suppress(SystemExit):
+        LU.set_mode(h.root, "sometimes")
+        raise AssertionError("took a mode that is not one")
+    c = Home(source="/src/cinder")
+    with contextlib.suppress(SystemExit):
+        LU.want(c.root, c.lx(), opener=Web().open)
+        raise AssertionError("a checkout install was offered a release")
+
+
+# ---------------------------------------------------------------- linux.py around it
+
+def test_launcher_text():
+    with tempfile.TemporaryDirectory() as t:
+        conf = {"python": "/usr/bin/python3", "cli": "/a/linux.py", "phoenix": "/p/discord", "runtime": "/a/libcinder.so",
+                "launcher": os.path.join(t, "cinder"), "desktop_id": "none"}
+        text = open(linux.write_launcher(conf, t)).read()
+    assert "--apply-staged" in text and f"[ $? = {LU.EXIT_RELAUNCH} ]" in text and linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
+    assert f"-mmin -{LU.CHECK_EVERY // 60}" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
+    assert "|--update-now|--updates|" in text
+    # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
+    assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
+
+
+def test_the_bundle_carries_the_shared_updater():
+    sys.path.insert(0, os.path.join(REPO, "install"))
+    import make_manifest
+    with tempfile.TemporaryDirectory() as t:
+        for rel, data in (("runtime/out/libcinder.so", b"\x7fELF\x02\x01" + b"\0" * 58), ("scanner/out/cinder-scan",
+                          b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x02\x00\x3e\x00" + b"\0" * 44), ("LICENSE", b"l"),
+                          ("THIRD_PARTY_NOTICES.md", b"n"), ("patcher/linux.py", b"#"), ("patcher/linux_update.py", b"#"),
+                          ("launcher/updater.py", b"# shared")):
+            write(os.path.join(t, rel), data)
+        saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
+        make_manifest.REPO, make_manifest.cinder_version = t, (lambda: ("0.9.0", "0.9.0+test"))
+        sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                make_manifest.collect(os.path.join(t, "dist"))
+        finally:
+            make_manifest.REPO, make_manifest.cinder_version = saved[:2]
+            if saved[2] is None:
+                sys.modules.pop("check_linux_abi", None)
+        with tarfile.open(os.path.join(t, "dist", "cinder-linux-x86_64.tar.gz")) as tf:
+            names = tf.getnames()
+            assert "patcher/updater.py" in names and "patcher/linux_update.py" in names, names
+            assert tf.extractfile("patcher/updater.py").read() == b"# shared"
+
+
+def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
+    sys.path.insert(0, os.path.join(PATCHER, "tests"))
+    import test_linux_install as T
+    for keep in (False, True):
+        with T.temp_home() as th:
+            for d in ("app.prev", "updates"):
+                os.makedirs(os.path.join(th.root, d, "x"))
+            for f in ("update.json", "update-request.json", "linux.json.prev"):
+                write(os.path.join(th.root, f), "{}")
+            if keep:
+                os.environ["CINDER_SELF_UPDATE"] = "1"
+            with contextlib.redirect_stderr(io.StringIO()):
+                T.fake_install(th, checkout=False)
+            there = [n for n in ("app.prev", "updates", "update.json", "update-request.json", "linux.json.prev")
+                     if os.path.exists(os.path.join(th.root, n))]
+            assert there == ([] if not keep else ["app.prev", "updates", "update.json", "update-request.json", "linux.json.prev"]), (keep, there)
+            # the installed app can import linux_update's shared half
+            assert os.path.isfile(os.path.join(th.root, "app", "patcher", "updater.py"))
+
+
+def test_uninstall_removes_the_self_update_files():
+    sys.path.insert(0, os.path.join(PATCHER, "tests"))
+    import test_linux_install as T
+    with T.temp_home() as th:
+        with contextlib.redirect_stderr(io.StringIO()):
+            T.fake_install(th, checkout=True)
+        for d in ("app.prev", "updates/0.15.0"):
+            os.makedirs(os.path.join(th.root, d))
+        for f in ("update.json", "update.json.lock", "update-request.json", "update.lock", "launcher.json"):
+            write(os.path.join(th.root, f), "{}")
+        saved = linux.discord_running
+        linux.discord_running = lambda p: False
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.uninstall(th.root, purge=False, force=False)
+        finally:
+            linux.discord_running = saved
+        left = set(os.listdir(th.root))
+        assert not left & {"app.prev", "updates", "update.json", "update.json.lock", "update-request.json", "update.lock",
+                           "launcher.json"}, left
+
+
+# ---------------------------------------------------------------- the launcher script (Linux)
+
+STAND_IN = """import os, sys
+log = os.path.join(os.environ["T"], "calls")
+with open(log, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:] == ["--apply-staged"] and not os.path.exists(os.path.join(os.environ["T"], "applied")):
+    open(os.path.join(os.environ["T"], "applied"), "w").close()
+    sys.exit(6)
+"""
+
+
+def test_shell_applies_then_starts_again_and_checks_in_the_background():
+    if sys.platform != "linux" or not shutil.which("sh"):
+        raise unittest.SkipTest("the shell launcher runs on Linux")
+    with tempfile.TemporaryDirectory() as t:
+        root = os.path.join(t, "data")
+        phoenix = write(os.path.join(t, "discord"), "#!/bin/sh\necho ran >>\"$T/runs\"\n")
+        os.chmod(phoenix, 0o755)
+        runtime = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "stamp"), linux.stamp(phoenix, runtime))
+        write(os.path.join(root, "install.sh"), "#!/bin/sh\nexit 0\n")
+        write(os.path.join(root, "update.json"), json.dumps({"state": "staged"}, indent=1))
+        cli = write(os.path.join(t, "stand_in.py"), STAND_IN)
+        conf = {"launcher": os.path.join(t, "cinder"), "python": sys.executable, "cli": cli, "phoenix": phoenix,
+                "runtime": runtime, "desktop_id": "none"}
+        launcher = linux.write_launcher(conf, root)
+        env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "CINDER_DATA_DIR")}
+        env.update(T=t, HOME=t)
+        os.utime(os.path.join(root, "update.json"), (time.time() - 7 * 3600, time.time() - 7 * 3600))
+        r = subprocess.run([launcher], env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and open(os.path.join(t, "runs")).read() == "ran\n", r
+        deadline = time.time() + 10
+        while time.time() < deadline and "--update-check" not in open(os.path.join(t, "calls")).read():
+            time.sleep(0.1)
+        calls = open(os.path.join(t, "calls")).read().splitlines()
+        # applied (exit 6: the script starts again), applied again (nothing to do), the check in the background
+        assert calls.count("--apply-staged") == 2 and "--update-check" in calls, calls
+
+
+if __name__ == "__main__":  # minimal runner when pytest is not installed
+    failed = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"ok    {name}")
+            except unittest.SkipTest as e:
+                print(f"skip  {name}: {e}")
+            except Exception as e:
+                failed += 1
+                print(f"FAIL  {name}: {type(e).__name__}: {e}")
+    sys.exit(1 if failed else 0)
