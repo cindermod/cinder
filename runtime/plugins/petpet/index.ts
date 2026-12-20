@@ -1,18 +1,25 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's petpet (Devs.Ven, Devs.u32).
  *
  * Same command, options, frames and drawing; the GIF is encoded with gifenc as in Vencord. Phoenix
  * has no <canvas>, so the frames are drawn with Cinder's canvas (cinder/canvas, images decoded by
  * Windows). The GIF is sent to the channel right away (Vencord adds it to the message box first).
- * Typed as "/petpet user:@someone" or "/petpet url:https://...". The "image" (attachment) option is
- * not available: Phoenix's command box cannot take a file for Cinder's commands.
+ * Typed as "/petpet user:@someone", "/petpet url:https://..." or "/petpet image": the "image"
+ * (attachment) option opens the system Open dialog for the picture when the command runs, since
+ * Phoenix's message box cannot take a file for Cinder's commands (@api/Commands).
  */
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { sendFiles } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { GuildMemberStore, UserUtils } from "@webpack/common";
+import { DraftType, GuildMemberStore, UploadAttachmentStore, UploadManager, UserUtils } from "@webpack/common";
 import { Canvas, loadImage } from "cinder/canvas";
 import { GIFEncoder, nearestColorIndex, quantize } from "gifenc";
 
@@ -31,11 +38,19 @@ const getFrames = () => frames ??= Promise.all(
 // PNG versions of Discord avatar URLs (Windows cannot always decode WebP).
 const asPng = (url: string) => url.replace(/\.(webp|gif)(\?|$)/, ".png$2");
 
-async function resolveImage(options: any[], ctx: any, noServerPfp: boolean): Promise<string | null> {
+async function resolveImage(options: any[], ctx: any, noServerPfp: boolean): Promise<File | string | null> {
     for (const opt of options) {
         switch (opt.name) {
             case "image":
-                throw "The image option is not available on Cinder yet: use url or user.";
+                const upload = UploadAttachmentStore.getUpload(ctx.channel.id, opt.name, DraftType.SlashCommand);
+                if (upload) {
+                    if (!upload.isImage) {
+                        UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
+                        throw "Upload is not an image";
+                    }
+                    return upload.item.file;
+                }
+                break;
             case "url":
                 return opt.value;
             case "user":
@@ -47,10 +62,12 @@ async function resolveImage(options: any[], ctx: any, noServerPfp: boolean): Pro
                     return asPng(user.getAvatarURL(undefined, 2048)).replace(/\?size=\d+$/, "?size=2048");
                 } catch (err) {
                     console.error("[petpet] Failed to fetch user\n", err);
+                    UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
                     throw "Failed to fetch user. Check the console for more info.";
                 }
         }
     }
+    UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
     return null;
 }
 
@@ -75,8 +92,9 @@ function applyPaletteTransparent(data: Uint8Array | Uint8ClampedArray, palette: 
     return index;
 }
 
-export async function makePetpet(source: string | ArrayBuffer, delay = DEFAULT_DELAY, resolution = DEFAULT_RESOLUTION): Promise<Uint8Array> {
-    const [frameImages, avatar] = await Promise.all([getFrames(), loadImage(source)]);
+export async function makePetpet(source: string | ArrayBuffer | Blob, delay = DEFAULT_DELAY, resolution = DEFAULT_RESOLUTION): Promise<Uint8Array> {
+    const image = source instanceof Blob ? await source.arrayBuffer() : source;
+    const [frameImages, avatar] = await Promise.all([getFrames(), loadImage(image)]);
 
     const gif = GIFEncoder();
 
@@ -163,11 +181,12 @@ export default definePlugin({
             ],
             execute: async (opts: any[], cmdCtx: any) => {
                 const noServerPfp = findOption(opts, "no-server-pfp", false);
-                let url: string | null;
+                let url: File | string | null;
                 try {
                     url = await resolveImage(opts, cmdCtx, noServerPfp);
                     if (!url) throw "No Image specified!";
                 } catch (err) {
+                    UploadManager.clearAll(cmdCtx.channel.id, DraftType.SlashCommand);
                     sendBotMessage(cmdCtx.channel.id, {
                         content: String(err),
                     });
@@ -179,6 +198,7 @@ export default definePlugin({
                 if (delay < 20) return sendBotMessage(cmdCtx.channel.id, { content: "Delay must be at least 20." });
 
                 const resolution = findOption(opts, "resolution", DEFAULT_RESOLUTION);
+                UploadManager.clearAll(cmdCtx.channel.id, DraftType.SlashCommand);
                 const gif = await makePetpet(url, delay, resolution);
                 await sendFiles(cmdCtx.channel.id, [{ name: "petpet.gif", data: gif }]);
             },

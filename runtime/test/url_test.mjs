@@ -1,12 +1,9 @@
 // Node test: js/cinder/url.js (Cinder's URL and URLSearchParams) against node's own, which follow the
 // WHATWG URL Standard as browsers do. Every getter is compared, and the href after each setter and
 // searchParams change. Run: node test/url_test.mjs [count]  (count: fuzz cases, default 20000)
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WebURL = globalThis.URL, WebParams = globalThis.URLSearchParams;
-const { URL: CURL, URLSearchParams: CParams } = await import(pathToFileURL(path.join(R, "js/cinder/url.js")).href);
+const { URL: CURL, URLSearchParams: CParams } = await import("../js/cinder/url.js");
 globalThis.URL = WebURL; globalThis.URLSearchParams = WebParams;
 
 let seed = 20261218;

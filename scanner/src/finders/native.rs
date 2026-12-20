@@ -1,0 +1,750 @@
+//! Ports `_linux_native` (phxpatch.py): the native settings page builders (LINUX_NATIVE_NAMES).
+//! What runtime/ui/native_page.cpp builds Cinder's settings pages from, on Linux: GPUI's Div
+//! builders and Discord's Switch, Button and Select, plus the text field parts
+//! (`_linux_native_text`). See the Python docstrings for the why of each search.
+use super::util::{par_map, bre, esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use crate::dis::Ins;
+use crate::miss;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hash;
+use std::sync::Arc;
+
+pub struct Native {
+    syms: Vec<(&'static str, u64)>,
+    fields: Fields,
+    /// `cache["_text_error"]`: why the optional text field parts were not found.
+    text_error: Option<String>,
+}
+
+pub fn symbol(s: &Scan, name: &str) -> R<u64> {
+    let n = find(s)?;
+    if let Some(&(_, v)) = n.syms.iter().find(|p| p.0 == name) { return Ok(v); }
+    // Python raises KeyError here (the text part failed); report its error instead.
+    match &n.text_error {
+        Some(e) => Err(Miss::Error(e.clone())),
+        None => Err(Miss::Error(format!("_linux_native has no {name}"))),
+    }
+}
+
+/// `_linux_native(img)["fields"]`.
+pub fn fields(s: &Scan) -> R<Fields> { Ok(find(s)?.fields.clone()) }
+
+/// `_linux_native(img)`: found once per scan, its error remembered too.
+pub fn find(s: &Scan) -> R<Arc<Native>> {
+    s.memo("_linux_native", || search(s))
+}
+
+/// An insertion-ordered `collections.Counter`.
+struct Counter<K> { order: Vec<K>, n: HashMap<K, usize> }
+
+impl<K: Hash + Eq + Clone> Counter<K> {
+    fn new() -> Self { Counter { order: Vec::new(), n: HashMap::new() } }
+    fn add(&mut self, k: K) {
+        let c = self.n.entry(k.clone()).or_insert(0);
+        if *c == 0 { self.order.push(k); }
+        *c += 1;
+    }
+    fn get(&self, k: &K) -> usize { self.n.get(k).copied().unwrap_or(0) }
+    fn is_empty(&self) -> bool { self.order.is_empty() }
+    fn len(&self) -> usize { self.order.len() }
+    /// `most_common()`: by count, ties in insertion order (stable).
+    fn most_common(&self) -> Vec<(K, usize)> {
+        let mut v: Vec<(K, usize)> = self.order.iter().map(|k| (k.clone(), self.n[k])).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v
+    }
+}
+
+/// Python's `max(items, key=key)`: the first maximal item.
+fn pymax<T: Copy, K: Ord>(items: impl IntoIterator<Item = T>, key: impl Fn(T) -> K) -> Option<T> {
+    let mut best: Option<(T, K)> = None;
+    for x in items {
+        let k = key(x);
+        if best.as_ref().map_or(true, |b| k > b.1) { best = Some((x, k)); }
+    }
+    best.map(|b| b.0)
+}
+
+/// `max(items, key=key)` over a Python set, whose order among equal keys is the set's hash order,
+/// not one this port can repeat: the one item with the greatest key (None for no items), or a
+/// miss naming two that tie for it, rather than a silent pick that may not be Python's.
+fn max_unique<T: Copy + std::fmt::LowerHex, K: Ord + std::fmt::Display>(
+    items: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, what: &str,
+) -> R<Option<T>> {
+    let (mut best, mut tie): (Option<(T, K)>, Option<T>) = (None, None);
+    for x in items {
+        let k = key(x);
+        match best.as_ref().map(|b| k.cmp(&b.1)) {
+            None | Some(std::cmp::Ordering::Greater) => { best = Some((x, k)); tie = None; }
+            Some(std::cmp::Ordering::Equal) => { tie.get_or_insert(x); }
+            Some(std::cmp::Ordering::Less) => {}
+        }
+    }
+    if let (Some((b, k)), Some(t)) = (&best, tie) { miss!("{what}: {b:#x} and {t:#x} tie with {k} each"); }
+    Ok(best.map(|b| b.0))
+}
+
+/// Python's `d[a:b]` (negative indices count from the end; out-of-range ones are clamped).
+fn pyslice(d: &[u8], a: i64, b: i64) -> &[u8] {
+    let n = d.len() as i64;
+    let norm = |i: i64| if i < 0 { (i + n).max(0) } else { i.min(n) };
+    let (a, b) = (norm(a), norm(b));
+    if a >= b { &d[0..0] } else { &d[a as usize..b as usize] }
+}
+
+/// `int.from_bytes(raw, "little", signed=True)` for up to 8 bytes.
+fn from_le_signed(raw: &[u8]) -> i64 {
+    if raw.is_empty() { return 0; }
+    let mut v: u64 = 0;
+    for (i, &b) in raw.iter().enumerate() { v |= (b as u64) << (8 * i); }
+    let bits = 8 * raw.len() as u32;
+    if bits < 64 && v & (1 << (bits - 1)) != 0 { (v as i64) - (1i64 << bits) } else { v as i64 }
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool { memchr::memmem::find(hay, needle).is_some() }
+
+/// Python's `hex(n)` / `f"{n:#x}"` for any sign.
+fn pyhex(n: i64) -> String { if n < 0 { format!("-{:#x}", -n) } else { format!("{n:#x}") } }
+
+/// `int(s, 0)` for capstone's immediates ("0x1f" or "12").
+fn int0(s: &str) -> Option<i64> {
+    if s.starts_with("0x") { parse_int(s) } else { s.parse().ok() }
+}
+
+/// `call_target(img, rva)`: target of the rel32 call/jmp (or GOT call) at rva, or None.
+fn call_target(s: &Scan, rva: u64) -> Option<u64> {
+    let op = s.img.byte(rva)?;
+    if op == 0xFF { return s.img.got_target(rva); }
+    if op != 0xE8 && op != 0xE9 { return None; }
+    let raw = s.img.read(rva + 1, 4);
+    Some((rva as i64 + 5 + from_le_signed(&raw)) as u64)
+}
+
+/// `_lx_moves(ins, size)`: a move of `size` bytes, `mov edx, size` before memcpy.
+fn lx_moves(ins: &[Ins], size: i64) -> bool {
+    let want = format!("edx, {}", pyhex(size));
+    ins.iter().any(|x| x.mnemonic == "mov" && x.op_str == want)
+}
+
+/// `_lx_most_called(img, cands, what)`: the candidate with the most callers (lowest on ties).
+fn lx_most_called(s: &Scan, cands: impl IntoIterator<Item = u64>, what: &str) -> R<u64> {
+    let set: BTreeSet<u64> = cands.into_iter().collect();
+    if set.is_empty() { miss!("{what}: not found"); }
+    Ok(pymax(set.iter().copied(), |f| s.lx_ncallers(f)).unwrap())
+}
+
+/// The function around a call site if it is under 0x100 bytes and moves a 0x88-byte value (a
+/// Div::child::<T> for some T): the test of the `Div::child` loops.
+fn small_mover(s: &Scan, site: u64) -> R<Option<u64>> {
+    let Some(fe) = s.lx_fn(site) else { return Ok(None) };
+    Ok((fe.1 - fe.0 < 0x100 && lx_moves(&s.disasm(fe.0, fe.1)?, 0x88)).then_some(fe.0))
+}
+
+/// `_lx_rc_slot(img, size, what)`: offset of the Rc<dyn Fn> slot Phoenix's setters fill most often
+/// on a value of `size` bytes.
+fn lx_rc_slot(s: &Scan, size: i64, what: &str) -> R<i64> {
+    let d = s.img.text_bytes();
+    let mut c: Counter<i64> = Counter::new();
+    let pat = r"[\x48\x4c]\x89[\x83\x8b\x93\x9b\xa3\xab\xb3\xbb](....)\x48\x8d\x05....\x48\x89\x83(....)";
+    let mut tail = vec![0xBAu8];
+    tail.extend_from_slice(&le32(size, what)?);
+    // Fixed length (21 bytes): the captures are bytes 3..7 and the last 4; plain matches are the
+    // same and much faster than captures.
+    for m in bre(pat).find_iter(d) {
+        let (start, end) = (m.start(), m.end());
+        let a = u32::from_le_bytes(d[start + 3..start + 7].try_into().unwrap()) as i64;
+        let b = u32::from_le_bytes(d[end - 4..end].try_into().unwrap()) as i64;
+        if b == a + 8 && a < size && contains(&d[end..(end + 8).min(d.len())], &tail) {
+            c.add(a);
+        }
+    }
+    if c.is_empty() { miss!("{what}: no Rc setter on a {}-byte value", pyhex(size)); }
+    let mc = c.most_common();
+    let (slot, n) = mc[0];
+    if mc.len() > 1 && mc[1].1 * 4 > n {
+        miss!("{what}: slots {} ({n}) and {} ({}) are close", pyhex(slot), pyhex(mc[1].0), mc[1].1);
+    }
+    Ok(slot)
+}
+
+/// `_lx_type_into_any(img, type_name, what)`: (into_any, size), the short AnyElement::new::<T>
+/// that names T and moves the T in.
+fn lx_type_into_any(s: &Scan, type_name: &str, what: &str) -> R<(u64, i64)> {
+    let mut found = Vec::new();
+    for (f, e) in s.funcs_referencing(type_name)? {
+        if e - f > 0xa0 { continue; }
+        let ins = s.disasm(f, e)?;
+        let size = ins.iter().find(|x| x.mnemonic == "mov" && rmatch(r"^edx, 0x[0-9a-f]+$", &x.op_str).is_some())
+            .map(|x| parse_int(x.op_str.split(", ").nth(1).unwrap()).unwrap());
+        if let Some(sz) = size { found.push((f, sz)); }
+    }
+    if found.len() != 1 { miss!("{what}: expected 1 short into_any naming {type_name}, found {}", found.len()); }
+    Ok(found[0])
+}
+
+/// Python's `S` (name -> rva, in insertion order) and `F` (fields, dict order).
+struct Out { s: Vec<(&'static str, u64)>, f: Fields }
+
+impl Out {
+    fn sym(&mut self, k: &'static str, v: u64) {
+        match self.s.iter_mut().find(|p| p.0 == k) { Some(p) => p.1 = v, None => self.s.push((k, v)) }
+    }
+    fn field(&mut self, k: &str, v: i64) {
+        match self.f.iter_mut().find(|p| p.0 == k) { Some(p) => p.1 = v, None => self.f.push((k.to_string(), v)) }
+    }
+}
+
+/// `_linux_native_find(img, cache)`.
+fn search(s: &Scan) -> R<Native> {
+    let mut o = Out { s: Vec::new(), f: Vec::new() };
+    let d = s.img.text_bytes();
+    let t0 = s.img.text.0;
+
+    // Div::flex / flex_col: `mov rax, [div + 8]; mov rax, [rax + box]; mov byte [rax + 0x277|0x278], 1`.
+    let style_setter = |field: &str, what: &str| -> R<(u64, i64)> {
+        let hits = s.lx_scan(&format!(r"\x48\x8b\x80(..)\x00\x00\xc6\x80{field}\x00\x00\x01"), Some(0x100), None);
+        let mut kept = BTreeMap::new();
+        for (f, v) in hits {
+            if lx_moves(&s.lx_body(f, None)?, 0x88) { kept.insert(f, v); }
+        }
+        let f = one(kept.keys().copied(), what)?;
+        let raw = s.img.read(kept[&f][0] + 3, 2);
+        Ok((f, u16::from_le_bytes([raw[0], raw[1]]) as i64))
+    };
+    let (flex, bx) = style_setter(r"\x77\x02", "ui_flex")?;
+    let (flex_col, bx2) = style_setter(r"\x78\x02", "ui_flex_col")?;
+    o.sym("ui_flex", flex);
+    o.sym("ui_flex_col", flex_col);
+    if bx != bx2 { miss!("ui_flex: style box {} vs {}", pyhex(bx), pyhex(bx2)); }
+    o.field("ui_style_box", bx);
+
+    // div(out, &Location): the call right before most Div::flex calls.
+    let mut c: Counter<u64> = Counter::new();
+    let sites: Vec<u64> = s.lx_callers(flex).into_iter().take(3000).collect();
+    for prev in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x40, site).map(|ins| s.lx_direct(&ins).last().copied())) {
+        if let Some(p) = prev? { c.add(p); }
+    }
+    let mc = c.most_common();
+    // Python: unpacking most_common(2) raises ValueError with fewer than two; a miss here.
+    if mc.len() < 2 { miss!("ui_div: no clear call before Div::flex"); }
+    let (div, n, n2) = (mc[0].0, mc[0].1, mc[1].1);
+    if n < 3 * n2 { miss!("ui_div: no clear call before Div::flex"); }
+    o.sym("ui_div", div);
+
+    // items_center / gap: style_mut(div) then a store, then the 0x88-byte move.
+    let mut ic = Vec::new();
+    let fs: Vec<u64> = s.lx_scan(r"\xc6\x80\x79\x02\x00\x00\x04", Some(0x80), None).into_keys().collect();
+    for (&f, ok) in fs.iter().zip(par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|b| lx_moves(&b, 0x88)))) {
+        if ok? { ic.push(f); }
+    }
+    let items_center = lx_most_called(s, ic, "ui_items_center")?;
+    o.sym("ui_items_center", items_center);
+    let Some(&style_mut) = s.lx_direct(&s.lx_body(items_center, None)?).first() else {
+        miss!("ui_items_center: no calls") // Python: IndexError
+    };
+    let mut gap = Vec::new();
+    let fs: Vec<u64> = s.lx_scan(r"\x48\x89.\xb8\x01\x00\x00\x48\x89.\xc0\x01\x00\x00", Some(0x80), None).into_keys().collect();
+    let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| s.lx_direct(&body).contains(&style_mut) && lx_moves(&body, 0x88)));
+    for (&f, ok) in fs.iter().zip(oks) {
+        if ok? { gap.push(f); }
+    }
+    o.sym("ui_gap", lx_most_called(s, gap, "ui_gap")?);
+
+    // spacing(token) -> f32: `push rax; movzx eax, dil; cvtsi2ss xmm0, eax`, scaled by a thread local.
+    let sp: Vec<u64> = bre(&esc(b"\x50\x40\x0f\xb6\xc7\xf3\x0f\x2a\xc0")).find_iter(d).map(|m| t0 + m.start() as u64).collect();
+    let spacing = one(sp, "ui_spacing")?;
+    o.sym("ui_spacing", spacing);
+
+    // Div::child::<T>(out, parent, child): into_any::<T>, push onto [parent + 0x40], move 0x88.
+    let mut pc: Counter<u64> = Counter::new();
+    for m in bre(r"\x48\x8d\x7b\x40\x48\x89\xe6(?:\xe8|\xff\x15)").find_iter(d) {
+        if let Some(t) = call_target(s, t0 + m.start() as u64 + 7) {
+            if t != 0 { pc.add(t); }
+        }
+    }
+    if pc.is_empty() { miss!("ui_child_div: no Div child push"); }
+    let push = pc.most_common()[0].0;
+    let mut kids: Vec<(u64, Vec<u64>)> = Vec::new(); // dict: first position kept
+    let kid = |&site: &u64| -> R<Option<(u64, Vec<u64>)>> {
+        let Some(fe) = s.lx_fn(site) else { return Ok(None) };
+        if fe.1 - fe.0 > 0xa0 { return Ok(None); }
+        let ins = s.disasm(fe.0, fe.1)?;
+        let calls = s.lx_direct(&ins);
+        Ok(calls.iter().position(|&t| t == push).filter(|&i| lx_moves(&ins, 0x88) && i >= 1).map(|i| (fe.0, calls[..i].to_vec())))
+    };
+    for r in par_map(s.img.pool(), &s.lx_callers(push), kid) {
+        if let Some((f, v)) = r? {
+            match kids.iter_mut().find(|k| k.0 == f) { Some(k) => k.1 = v, None => kids.push((f, v)) }
+        }
+    }
+    let intos: BTreeSet<u64> = kids.iter().map(|k| *k.1.last().unwrap()).collect();
+    let mut div_any = Vec::new();
+    for &t in &intos {
+        if lx_moves(&s.lx_body(t, Some(0x80))?, 0x88) { div_any.push(t); }
+    }
+    let div_into_any = one(div_any, "ui_div_into_any")?;
+    o.sym("ui_div_into_any", div_into_any);
+    o.sym("ui_child_div", lx_most_called(s, kids.iter().filter(|k| k.1 == [div_into_any]).map(|k| k.0), "ui_child_div")?);
+    // child::<String> converts to a SharedString, then calls child::<SharedString>'s into_any.
+    let str_any = one(kids.iter().filter(|k| k.1.len() == 2 && k.1[1] != div_into_any).map(|k| k.1[1]),
+                      "ui_child_str (into_any of a SharedString)")?;
+    o.sym("ui_child_str", lx_most_called(s, kids.iter().filter(|k| k.1 == [str_any]).map(|k| k.0), "ui_child_str")?);
+
+    // child::<AnyElement>: copy the 0x20-byte element, push it onto the Div itself, move 0x88.
+    let ident = b"\x48\x89\xf8\x0f\x10\x06\x0f\x10\x4e\x10\x0f\x11\x4f\x10\x0f\x11\x07\xc3";
+    let idents: BTreeSet<u64> = bre(&esc(ident)).find_iter(d).map(|m| t0 + m.start() as u64).collect();
+    let mut anys = Vec::new();
+    let pairs: Vec<(u64, u64)> = idents.iter().flat_map(|&t| s.lx_callers(t).into_iter().map(move |site| (t, site))).collect();
+    let any = |&(t, site): &(u64, u64)| -> R<Option<u64>> {
+        let Some(fe) = s.lx_fn(site) else { return Ok(None) };
+        if fe.1 - fe.0 > 0xa0 { return Ok(None); }
+        let ins = s.disasm(fe.0, fe.1)?;
+        let calls = s.lx_direct(&ins);
+        Ok((lx_moves(&ins, 0x88) && calls.len() >= 2 && calls[0] == t && calls[1] != push
+            && ins.iter().any(|x| x.op_str == "rdi, rbx")).then_some(fe.0))
+    };
+    for r in par_map(s.img.pool(), &pairs, any) {
+        if let Some(f) = r? { anys.push(f); }
+    }
+    o.sym("ui_child_any", lx_most_called(s, anys, "ui_child_any")?);
+
+    // Switch::new(out, id: &'static str, checked: cl): id as a static SharedString (tag 0x18) from
+    // rsi/rdx; checked at +C, +C+3 = 2; the inner part (moved with `mov edx, inner`) at 0.
+    let mut sw: Vec<(u64, i64, i64)> = Vec::new();
+    let cands: Vec<(u64, Vec<u64>)> = s.lx_scan(r"\xc6\x83(..)\x00\x00\x02", Some(0x300), None).into_iter().collect();
+    let switch = |(f, sites): &(u64, Vec<u64>)| -> R<Option<(u64, i64, i64)>> {
+        let ins = s.lx_body(*f, None)?;
+        let ops: Vec<&str> = ins.iter().take(16).map(|x| x.op_str.as_str()).collect();
+        if !(ops.contains(&"ebp, ecx") && ops.iter().any(|o| o.ends_with(", 0x18") && o.starts_with("byte ptr [rsp"))
+            && ops.iter().any(|o| o.ends_with("], rsi")) && ops.iter().any(|o| o.ends_with("], rdx")))
+        {
+            return Ok(None);
+        }
+        let raw = s.img.read(sites[0] + 2, 2);
+        let two = u16::from_le_bytes([raw[0], raw[1]]) as i64;
+        let want = format!("byte ptr [rbx + {}], bpl", pyhex(two - 3));
+        let chk = ins.iter().any(|x| x.op_str == want);
+        let inner = ins.iter().find(|x| x.mnemonic == "mov" && rmatch(r"^edx, 0x1[0-9a-f]{2}$", &x.op_str).is_some())
+            .map(|x| parse_int(&x.op_str[5..]).unwrap());
+        Ok(if let (true, Some(inner)) = (chk, inner) { Some((*f, two - 3, inner)) } else { None })
+    };
+    for r in par_map(s.img.pool(), &cands, switch) {
+        if let Some(w) = r? { sw.push(w); }
+    }
+    if sw.is_empty() { miss!("ui_switch_new: not found"); }
+    let switch_new = lx_most_called(s, sw.iter().map(|w| w.0), "ui_switch_new")?;
+    let &(_, checked, inner) = sw.iter().find(|w| w.0 == switch_new).unwrap();
+    o.sym("ui_switch_new", switch_new);
+    let sw_size = (checked + 4 + 7) & !7;
+    let slot = checked - 0x10;
+    let (z, r) = (format!("qword ptr [rbx + {}], 0", pyhex(slot)), format!("qword ptr [rbx + {}], rax", pyhex(slot)));
+    if !s.lx_body(switch_new, None)?.iter().any(|x| x.op_str == z || x.op_str == r) {
+        miss!("ui_switch_new: on_change slot {} is not cleared", pyhex(slot));
+    }
+    o.field("ui_switch_size", sw_size);
+    o.field("ui_switch_inner", inner);
+    o.field("ui_switch_slot", slot);
+
+    // Switch::label/description are inlined; their setters on the inner part are called with the
+    // whole Switch moved right after (`mov edx, sw_size`).
+    let size_le = le32(sw_size, "ui_switch size")?;
+    let inner_setter = |pattern: &str, extra: &dyn Fn(u64) -> bool, what: &str| -> R<u64> {
+        let cands: Vec<u64> = s.lx_scan(pattern, None, Some(0x40)).into_keys().filter(|&f| extra(f)).collect();
+        let score = |f: u64| s.lx_callers(f).into_iter()
+            .filter(|&c| { let a = c as i64 - t0 as i64; contains(pyslice(d, a, a + 0xa0), &size_le) }).count();
+        // sorted(((score(f), f) ...), reverse=True)[0]: the top score, then the highest f
+        let best = cands.iter().map(|&f| (score(f), f)).max();
+        match best {
+            Some((sc, f)) if sc != 0 => Ok(f),
+            _ => miss!("{what}: not found"),
+        }
+    };
+    o.sym("ui_switch_inner_label", inner_setter(&esc(b"\x0f\xb6\x86\x98\x00\x00\x00\x3c\xff"), &|_| true, "ui_switch_inner_label")?);
+    o.sym("ui_switch_inner_description", inner_setter(
+        r"[\x48\x4c]\x8d[\x86\x8e\x96\x9e\xa6\xae\xb6\xbe]\xb0\x00\x00\x00",
+        &|f| { let a = f as i64 - t0 as i64; contains(pyslice(d, a, a + 0x80), b"\x48\xc7\x43\x30\xff\xff\xff\xff") },
+        "ui_switch_inner_description")?);
+
+    // The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in.
+    let mut rows = Vec::new();
+    let row = |&site: &u64| -> R<Option<u64>> {
+        let Some(fe) = s.lx_fn(site) else { return Ok(None) };
+        if fe.1 - fe.0 > 0x200 { return Ok(None); }
+        let ins = s.disasm(fe.0, fe.1)?;
+        let calls = s.lx_direct(&ins);
+        Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size))
+            .then_some(fe.0))
+    };
+    for r in par_map(s.img.pool(), &s.lx_callers(div), row) {
+        if let Some(f) = r? { rows.push(f); }
+    }
+    o.sym("ui_switch_row", lx_most_called(s, rows, "ui_switch_row")?);
+
+    // Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
+    let (btn_any, btn_size) = lx_type_into_any(s, "mana_gpui::components::button::Button", "ui_button")?;
+    let mut cb = Vec::new();
+    for r in par_map(s.img.pool(), &s.lx_callers(btn_any), |&site| small_mover(s, site)) {
+        if let Some(f) = r? { cb.push(f); }
+    }
+    o.sym("ui_child_button", lx_most_called(s, cb, "ui_child_button")?);
+    // Button::new(out, id, id_len, label: rcx): a leaf that starts with the label's move.
+    let bn: Vec<u64> = s.lx_scan(r"\x48\x89\xf8\x48\x8b\x79\x10\x48\x89\xb8..\x00\x00\x0f\x10\x01\x0f\x11\x80", Some(0x300), None)
+        .into_keys()
+        .filter(|&f| s.lx_fn(f).map(|fe| fe.0) == Some(f))
+        .filter(|&f| &s.img.read(f, 3)[..] == b"\x48\x89\xf8")
+        .collect();
+    let button_new = lx_most_called(s, bn, "ui_button_new")?;
+    o.sym("ui_button_new", button_new);
+    o.field("ui_button_size", btn_size);
+    o.field("ui_button_slot", lx_rc_slot(s, btn_size, "ui_button on_click")?);
+    if let Ok(style) = lx_button_style(s, button_new, btn_size) {
+        for (k, v) in style { o.field(k, v); }
+    } // optional: plain buttons
+
+    // Select: into_any names the type; Select::new is the &str constructor that also writes fields
+    // past 0x400 (only Select is that large); its setters follow it.
+    let (sel_any, sel_size) = lx_type_into_any(s, "leyline::hosted::select::Select", "ui_select")?;
+    o.sym("ui_select_into_any", sel_any);
+    let Some(&inner_new) = s.lx_direct(&s.lx_body(switch_new, None)?).first() else {
+        miss!("ui_select_new: Switch::new has no calls") // Python: IndexError
+    };
+    let mut news = Vec::new();
+    let select_new = |&site: &u64| -> R<Option<u64>> {
+        let Some(fe) = s.lx_fn(site) else { return Ok(None) };
+        if fe.1 - fe.0 > 0x400 { return Ok(None); }
+        let ins = s.disasm(fe.0, fe.1)?;
+        let ops: Vec<&str> = ins.iter().take(12).map(|x| x.op_str.as_str()).collect();
+        let hi = ins.iter().filter_map(|x| rmatch(r"^\w+ ptr \[rbx \+ (0x[0-9a-f]+)\]", &x.op_str).map(|m| parse_int(&m[1]).unwrap())).max();
+        Ok((ops.iter().any(|o| o.ends_with(", 0x18")) && ops.iter().any(|o| o.ends_with("], rsi"))
+            && ops.iter().any(|o| o.ends_with("], rdx")) && hi.is_some_and(|h| 0x400 <= h && h < sel_size))
+            .then_some(fe.0))
+    };
+    for r in par_map(s.img.pool(), &s.lx_callers(inner_new), select_new) {
+        if let Some(f) = r? { news.push(f); }
+    }
+    let new = lx_most_called(s, news, "ui_select_new")?;
+    o.sym("ui_select_new", new);
+    let (mut label, mut value, mut options): (Option<u64>, Option<u64>, Option<u64>) = (None, None, None);
+    let mut opt_size: i64 = 0;
+    let mut a = s.func_of(new)?.1;
+    while a < new + 0x2000 {
+        let Some(fe) = s.lx_fn(a) else { a += 1; continue };
+        let ins = s.disasm(fe.0, fe.1)?;
+        a = fe.1;
+        if fe.1 - fe.0 > 0x200 || !lx_moves(&ins, sel_size) { continue; }
+        let ops: Vec<(&str, &str)> = ins.iter().take(12).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
+        if value.is_none() && ops.contains(&("mov", "bpl, byte ptr [rdx]")) && ops.contains(&("cmp", "bpl, 0xff")) {
+            value = Some(fe.0);
+        } else if options.is_none()
+            && ops.iter().any(|&(m, o)| m == "imul" && rmatch(r"^rcx, qword ptr \[rdx \+ 0x10\], 0x[0-9a-f]+$", o).is_some())
+        {
+            options = Some(fe.0);
+            let first = ops.iter().find(|p| p.0 == "imul").unwrap().1; // the first imul, as Python's next()
+            opt_size = parse_int(first.rsplit(", ").next().unwrap()).unwrap();
+        } else if label.is_none()
+            && ops.iter().take(10).any(|&(m, o)| m == "lea" && rmatch(r"^r\w+, \[rsi \+ 0x[0-9a-f]+\]$", o).is_some())
+            && ops.contains(&("mov", "r15, rdx")) && !ops.iter().any(|p| p.1.contains("rcx"))
+        {
+            label = Some(fe.0);
+        }
+    }
+    let (Some(label), Some(value), Some(options)) = (label, value, options) else {
+        let p = |v: Option<u64>| v.map_or("None".to_string(), |x| x.to_string());
+        miss!("ui_select setters: label {}, value {}, options {}", p(label), p(value), p(options));
+    };
+    o.sym("ui_select_label", label);
+    o.sym("ui_select_value", value);
+    o.sym("ui_select_options", options);
+    // SelectOption::new(out, value: &str, label: &str): both converted to SharedStrings, value at
+    // +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
+    if opt_size < 8 { miss!("ui_select_option_new_str: option size {}", pyhex(opt_size)); } // Python: OverflowError
+    let mut pat = b"\x66\xc7\x83".to_vec();
+    pat.extend_from_slice(&le32(opt_size - 8, "ui_select_option_new_str: option size - 8")?);
+    pat.extend_from_slice(b"\xff\xff");
+    let mut so = Vec::new();
+    let fs: Vec<u64> = s.lx_scan(&esc(&pat), Some(0x140), None).into_keys().collect();
+    let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x28], xmm0")
+        && body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x40], xmm0")));
+    for (&f, ok) in fs.iter().zip(oks) {
+        if ok? { so.push(f); }
+    }
+    o.sym("ui_select_option_new_str", lx_most_called(s, so, "ui_select_option_new_str")?);
+    o.field("ui_select_size", sel_size);
+    o.field("ui_select_option_size", opt_size);
+    o.field("ui_select_slot", lx_rc_slot(s, sel_size, "ui_select on_change")?);
+
+    // Text fields are optional: without them the pages just have no search box or text options.
+    let mut text_error = None;
+    if let Err(e) = linux_native_text(s, &mut o) {
+        o.field("ui_text_error", 1);
+        text_error = Some(e.msg().to_string());
+    }
+    Ok(Native { syms: o.s, fields: o.f, text_error })
+}
+
+/// `_lx_button_style(img, new, size)`: the Button style fields Phoenix's call sites write right
+/// after Button::new (icon u16, scale u8, variant u8).
+fn lx_button_style(s: &Scan, new: u64, size: i64) -> R<Vec<(&'static str, i64)>> {
+    let (mut ffff, mut twos) = (BTreeSet::new(), BTreeSet::new());
+    let mut reg: HashMap<String, i64> = HashMap::new();
+    let (b, e) = s.func_of(new)?;
+    for x in s.disasm(b, e)? {
+        if x.mnemonic != "mov" { continue; }
+        if let Some(m) = rmatch(r"^(\w+), (0x[0-9a-f]+|\d+)$", &x.op_str) {
+            if let Some(v) = int0(&m[2]) { reg.insert(m[1].to_string(), v); }
+        }
+        if let Some(m) = rmatch(r"^(byte|word) ptr \[rax \+ (0x[0-9a-f]+)\], (\w+)$", &x.op_str) {
+            let g3 = &m[3];
+            let v = if g3.starts_with("0x") || g3.bytes().all(|c| c.is_ascii_digit()) { int0(g3) } else { reg.get(g3).copied() };
+            let off = parse_int(&m[2]).unwrap();
+            if &m[1] == "word" && v == Some(0xffff) {
+                ffff.insert(off);
+            } else if &m[1] == "byte" && v == Some(2) {
+                twos.insert(off);
+            }
+        }
+    }
+    let mut words: Counter<i64> = Counter::new();
+    // defaultdict(Counter), in insertion order
+    let mut bytes_: Vec<(i64, Counter<i64>)> = Vec::new();
+    let mut callers = s.lx_callers(new);
+    callers.sort();
+    for site in callers.into_iter().take(600) {
+        let mut a: Option<i64> = None;
+        let mut regs: HashMap<String, i64> = HashMap::new();
+        for x in s.disasm(site - 0x40, site + 0x140)? {
+            if x.address < site {
+                if x.mnemonic == "lea" {
+                    if let Some(m) = rmatch(r"^rdi, \[rsp(?: \+ (0x[0-9a-f]+))?\]$", &x.op_str) {
+                        a = Some(m.get(1).map_or(0, |g| parse_int(g.as_str()).unwrap()));
+                    }
+                }
+                continue;
+            }
+            let Some(base) = a else { continue };
+            if x.address == site { continue; }
+            if x.mnemonic == "lea" {
+                if let Some(m) = rmatch(r"^(r\w+), \[rsp(?: \+ (0x[0-9a-f]+))?\]$", &x.op_str) {
+                    regs.insert(m[1].to_string(), m.get(2).map_or(0, |g| parse_int(g.as_str()).unwrap()));
+                }
+            }
+            if x.mnemonic == "mov" {
+                if let Some(m) = rmatch(r"^(byte|word) ptr \[(r\w+)(?: \+ (0x[0-9a-f]+))?\], (0x[0-9a-f]+|\d+)$", &x.op_str) {
+                    let r = &m[2];
+                    let mut off = m.get(3).map_or(0, |g| parse_int(g.as_str()).unwrap());
+                    if r == "rsp" {
+                        off -= base;
+                    } else if let Some(&rv) = regs.get(r) {
+                        off += rv - base;
+                    } else {
+                        continue;
+                    }
+                    let v = int0(&m[4]).unwrap();
+                    if 0 <= off && off < size {
+                        if &m[1] == "word" {
+                            words.add(off);
+                        } else {
+                            match bytes_.iter_mut().find(|p| p.0 == off) {
+                                Some(p) => p.1.add(v),
+                                None => { let mut c = Counter::new(); c.add(v); bytes_.push((off, c)); }
+                            }
+                        }
+                    }
+                }
+            }
+            if x.mnemonic == "call" && !x.op_str.contains("rip") { break; }
+        }
+    }
+    // max over sets (Python: hash order on ties): a tie is a miss. The style fields are optional
+    // and the caller goes on without them, so the tie is noted (--errors lists it under "fields").
+    let tie = |e: &Miss| s.note("fields", &format!("{} (the button style fields are left out)", e.msg()));
+    let icon = max_unique(ffff.iter().copied(), |o| words.get(&o), "ui_button_icon").inspect_err(tie)?;
+    // `bytes_[o][1]` inserts an empty Counter for each o in twos (defaultdict)
+    for &t in &twos {
+        if !bytes_.iter().any(|p| p.0 == t) { bytes_.push((t, Counter::new())); }
+    }
+    let byte_count = |o: i64, v: i64| bytes_.iter().find(|p| p.0 == o).map_or(0, |p| p.1.get(&v));
+    let scale = max_unique(twos.iter().copied(), |o| byte_count(o, 1), "ui_button_scale").inspect_err(tie)?;
+    let variant = pymax(bytes_.iter().map(|p| p.0), |o| {
+        bytes_.iter().find(|p| p.0 == o).unwrap().1.order.iter().filter(|&&v| v < 16).count()
+    });
+    let (Some(icon), Some(scale), Some(variant)) = (icon, scale, variant) else { miss!("ui_button style fields not found") };
+    let nvar = bytes_.iter().find(|p| p.0 == variant).unwrap().1.len();
+    if words.get(&icon) == 0 || byte_count(scale, 1) == 0 || nvar < 4
+        || icon == scale || icon == variant || scale == variant
+    {
+        miss!("ui_button style fields not found");
+    }
+    Ok(vec![("ui_button_icon", icon), ("ui_button_scale", scale), ("ui_button_variant", variant)])
+}
+
+/// `_linux_native_text(img, S, F)`: a leyline TextInput element over an Entity<FieldState> that
+/// owns the text. What it finds before a miss stays in `o`, as in Python.
+fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
+    let d = s.img.text_bytes();
+    let t0 = s.img.text.0;
+    let (ti_any, ti_size) = lx_type_into_any(s, "leyline::hosted::text_input::TextInput", "ui_text_input")?;
+    o.field("ui_text_input_size", ti_size);
+    let mut cti = Vec::new();
+    for r in par_map(s.img.pool(), &s.lx_callers(ti_any), |&site| small_mover(s, site)) {
+        if let Some(f) = r? { cti.push(f); }
+    }
+    let child = lx_most_called(s, cti, "ui_child_text_input")?;
+    o.sym("ui_child_text_input", child);
+
+    // TextInput::new(out, &entity) and .placeholder(out, self, s): called right before the child.
+    let mut near: Counter<u64> = Counter::new();
+    let sites: Vec<u64> = s.lx_callers(child).into_iter().take(400).collect();
+    for calls in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x100, site).map(|ins| s.lx_direct(&ins))) {
+        let calls = calls?;
+        for &t in &calls[calls.len().saturating_sub(6)..] { near.add(t); }
+    }
+    let (mut new, mut ph) = (None, None);
+    for (t, _) in near.most_common().into_iter().take(40) {
+        let head = s.img.read(t, 16);
+        if new.is_none() && head.starts_with(b"\x53\x48\x89\xfb\x48\x81\xc7\x98\x02\x00\x00") {
+            new = Some(t);
+        }
+        if ph.is_none() {
+            let ins = s.lx_body(t, Some(0x60))?;
+            if ins.iter().take(10).any(|x| x.mnemonic == "lea" && rmatch(r"^r\w+, \[rsi \+ 0x1d8\]$", &x.op_str).is_some())
+                && lx_moves(&s.lx_body(t, None)?, ti_size)
+            {
+                ph = Some(t);
+            }
+        }
+    }
+    let (Some(new), Some(ph)) = (new, ph) else {
+        let p = |v: Option<u64>| v.map_or("None".to_string(), |x| x.to_string());
+        miss!("ui_text_input: new {}, placeholder {}", p(new), p(ph));
+    };
+    o.sym("ui_text_input_new", new);
+    o.sym("ui_text_input_placeholder", ph);
+
+    // cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window).
+    let named: Vec<(u64, u64)> = s.funcs_referencing("mana_gpui::field_state::FieldState")?.into_iter()
+        .filter(|&(b, e)| 0x40 <= e - b && e - b <= 0xc0).collect();
+    if named.is_empty() { miss!("ui_field_state_new: no FieldState helper"); }
+    // max over a Python set of tuples (hash order on ties): a tie is a miss
+    let helper = max_unique(named.iter().map(|p| p.0), |b| s.lx_ncallers(b), "ui_field_state_new: FieldState helper")?.unwrap();
+    let thunks: BTreeSet<u64> = bre(&esc(b"\x53\x48\x89\xd1\x48\x89\xf2\x48\x89\xfb\x31\xf6\xe8")).find_iter(d)
+        .map(|m| t0 + m.start() as u64).collect();
+    let mut fsn = Vec::new();
+    for c in s.lx_callers(helper) {
+        let Some(fe) = s.lx_fn(c) else { continue };
+        if 0x120 <= fe.1 - fe.0 && fe.1 - fe.0 <= 0x400 && s.lx_direct(&s.disasm(fe.0, fe.1)?).iter().any(|t| thunks.contains(t)) {
+            fsn.push(fe.0);
+        }
+    }
+    let fsn = lx_most_called(s, fsn, "ui_field_state_new")?;
+    o.sym("ui_field_state_new", fsn);
+
+    // FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the
+    // RichTextState, then a copy of its text (ptr +0x38, len +0x40).
+    let mut ft = Vec::new();
+    for (b, e) in s.funcs_referencing("mana_gpui::components::rich_text::state::RichTextState")? {
+        if e - b > 0x300 { continue; }
+        let ins = s.disasm(b, e.min(b + 0x80))?;
+        let has = |t: &str| ins.iter().any(|x| x.op_str == t);
+        if has("rdi, [rdx + 0x28]") && has("eax, dword ptr [rsi + 0xb0]")
+            && ins.iter().any(|x| rmatch(r"^r\w+, qword ptr \[r\w+ \+ 0x38\]$", &x.op_str).is_some())
+            && ins.iter().any(|x| rmatch(r"^r\w+, qword ptr \[r\w+ \+ 0x40\]$", &x.op_str).is_some())
+        {
+            ft.push(b);
+        }
+    }
+    let ftext = lx_most_called(s, ft, "ui_field_state_text")?;
+    o.sym("ui_field_state_text", ftext);
+    let Some(&emg) = s.lx_direct(&s.lx_body(ftext, None)?).first() else {
+        miss!("ui_entity_map_get: FieldState::text has no calls") // Python: IndexError
+    };
+    o.sym("ui_entity_map_get", emg);
+
+    // Discord's set_value closure (call_mut): takes its String (cap := -1), checks FieldState's
+    // TypeId (the constant field_state_new stores in the handle), calls FieldState::set_value.
+    let mut tid: Option<Vec<u8>> = None;
+    for x in s.lx_body(fsn, None)? {
+        if x.mnemonic.starts_with("mov") && x.op_str.contains("xmm") && x.op_str.contains("rip") {
+            let Some(t) = rip_target(&x) else { miss!("ui_field_set_value_call: FieldState TypeId not found") };
+            tid = Some(s.img.read(t, 16).to_vec());
+            break;
+        }
+    }
+    let Some(tid) = tid else { miss!("ui_field_set_value_call: FieldState TypeId not found") };
+    let rts: BTreeSet<u64> = s.strings("mana_gpui::components::rich_text::state::RichTextState").into_iter().collect();
+    let (begs, ends) = s.img.funcs()?;
+    let setv = bre(r"[\x48\x49]\xc7[\x00-\x07]\xff\xff\xff\xff|\x48\x83[\x08-\x0f]\xff");
+    let mut found: Vec<(u64, u64)> = Vec::new();
+    for (&b, &e) in begs.iter().zip(ends.iter()) {
+        let (b, e) = (b as u64, e as u64);
+        if !(0x80 <= e - b && e - b <= 0x180) { continue; }
+        let w = pyslice(d, b as i64 - t0 as i64, e as i64 - t0 as i64);
+        let Some(j) = memchr::memmem::find(w, b"\x66\x0f\x74\x05") else { continue };
+        let c = b as i64 + j as i64 + 8 + from_le_signed(&w[(j + 4).min(w.len())..(j + 8).min(w.len())]);
+        if c < 0 || s.img.read(c as u64, 16)[..] != tid[..] { continue; }
+        if !setv.is_match(&w[..w.len().min(0x60)]) { continue; }
+        let ins = s.disasm(b, e)?;
+        if !ins.iter().any(|x| x.op_str == "byte ptr [rax], 1") { continue; } // *done = 1
+        for t in s.lx_direct(&ins) {
+            // FieldState::set_value: large, names RichTextState, 2+ callers
+            let Some(fe) = s.lx_fn(t) else { continue };
+            if 0x180 <= fe.1 - fe.0 && fe.1 - fe.0 <= 0x600 && s.lx_ncallers(t) >= 2
+                && s.disasm(fe.0, fe.1)?.iter().any(|x| x.mnemonic == "lea" && x.op_str.contains("rip")
+                    && rip_target(x).is_some_and(|r| rts.contains(&r)))
+            {
+                found.push((e - b, b));
+                break;
+            }
+        }
+    }
+    let Some(&(_, call)) = found.iter().min() else { miss!("ui_field_set_value_call: not found") };
+    o.sym("ui_field_set_value_call", call);
+    // Its FnMut vtable {drop, size 0x18, align 8, call_once, call_mut} and App::update_entity,
+    // called with that vtable in r9 and the type name's length (0x22) in ecx.
+    let mut vts = Vec::new();
+    for at in s.qword_hits(call) {
+        let vt = at.wrapping_sub(0x20);
+        if s.qword(vt + 8) == 0x18 && s.qword(vt + 16) == 8 { vts.push(vt); }
+    }
+    let vt = one(vts, "ui_field_set_value vtable")?;
+    o.field("ui_field_set_value_vtable", vt as i64);
+    let mut ue = BTreeSet::new();
+    for site in s.refs(vt) {
+        let ins: Vec<Ins> = s.disasm(site, site + 0x30)?.into_iter().take(6).collect();
+        if !ins.is_empty() && ins[0].op_str.starts_with("r9, ") && ins.iter().any(|x| x.op_str == "ecx, 0x22") {
+            ue.extend(s.lx_direct(&ins));
+        }
+    }
+    o.sym("ui_update_entity", one(ue, "ui_update_entity")?);
+    // gpui App::notify(app: rdi, entity id: esi lo, edx hi), what a view's cx.notify() calls.
+    let mut notify = BTreeSet::new();
+    let outer: BTreeSet<u64> = s.lx_direct(&s.lx_body(call, None)?).into_iter().collect();
+    for t in outer {
+        let Ok(body) = s.lx_body(t, None) else { continue };
+        let inner: BTreeSet<u64> = s.lx_direct(&body).into_iter().collect();
+        for u in inner {
+            if s.lx_ncallers(u) < 1000 { continue; }
+            let head: Vec<Ins> = s.disasm(u, u + 0x40)?.into_iter().take(16).collect();
+            let lo = head.iter().any(|x| x.mnemonic == "mov" && x.op_str == "dword ptr [rsp], esi");
+            let hi = head.iter().any(|x| x.mnemonic == "mov" && rmatch(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", &x.op_str).is_some());
+            if lo && hi && head.iter().any(|x| x.op_str == "ecx, edx") { notify.insert(u); }
+        }
+    }
+    o.sym("ui_app_notify", one(notify, "ui_app_notify")?);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_unique_misses_on_a_tie() {
+        assert_eq!(max_unique([3u64, 5, 4], |x| x, "x"), Ok(Some(5)));
+        assert_eq!(max_unique(Vec::<u64>::new(), |x| x, "x"), Ok(None));
+        // a tie below the maximum is no matter
+        assert_eq!(max_unique([0x10i64, 0x20, 0x30], |o| if o == 0x30 { 2 } else { 1 }, "x"), Ok(Some(0x30)));
+        assert_eq!(max_unique([0x10i64, 0x20, 0x30], |o| if o == 0x10 { 1 } else { 2 }, "ui_button_icon"),
+                   Err(Miss::Error("ui_button_icon: 0x20 and 0x30 tie with 2 each".into())));
+    }
+}

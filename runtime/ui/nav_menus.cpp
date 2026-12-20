@@ -27,6 +27,7 @@
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/symbols.h"
 #include "core/context_menu.h"
+#include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
 #include "core/seh.h"
@@ -41,8 +42,7 @@
 #include <vector>
 #include "MinHook.h"
 
-extern void vp_log(const char* fmt, ...);
-extern uint8_t* cinder_exe_base();
+#include "core/log.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
@@ -61,7 +61,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
-          GROW_A, GROW_B, ITEM_INNER, kFns };
+          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
     "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
@@ -84,6 +84,11 @@ const char* const kDef[kFns] = {
     // (out, &label, flag, flag, u64 on the stack): the constructor menu_item_new_u64 wraps, called
     // directly where there is no wrapper (2.0.101652)
     "menu_item_new_inner",
+    // 2.0.101989 builds the user menu from a list of item kinds. The per-kind builder collects its
+    // submenus with menu_user_collect, so plugin items go in only outside it (t_kind_depth). Besides
+    // menu_user_build two builders loop over the kinds themselves, (out, user, guild, ...): the one
+    // menu_user_build is registered with, and the guild settings members page's.
+    "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -188,16 +193,49 @@ static_assert(sizeof(ProfileRequest) == 0x48);
 const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
 const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
 
+// The request size user_profile_open expects, in qwords: it copies the request with
+// `mov ecx, N` + `rep movsq` near its start. 9 (0x48) is the layout above; 2.0.101652 and 989 copy
+// 13 (0x68) and renumbered the kinds, so the old request is not handed to those (it would read
+// past it). -1: the copy wasn't found.
+int profile_request_words() {
+    static int words = -2;
+    if (words != -2) return words;
+    words = -1;
+    uint8_t code[0x80];
+    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return words; }
+    for (size_t i = 0; i + 5 <= sizeof code; i++) {
+        if (code[i] != 0xB9) continue;
+        uint32_t n;
+        memcpy(&n, code + i + 1, 4);
+        for (size_t j = i + 5; j + 3 <= sizeof code && j < i + 17; j++)
+            if (code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == 0xA5) { words = (int)n; return words; }
+    }
+    return words;
+}
+// Whether Cinder's 0x48-byte request fits this build's opener (logged once when it doesn't).
+bool profile_request_fits() {
+    int w = profile_request_words();
+    if (w == (int)(sizeof(ProfileRequest) / 8)) return true;
+    static bool told = false;
+    if (!told) {
+        told = true;
+        vp_log("menus: Phoenix's profile request is %d qwords on this build, not Cinder's %d: opening profiles is off",
+               w, (int)(sizeof(ProfileRequest) / 8));
+    }
+    return false;
+}
+
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = j.is_object() ? j.value("type", "") : "";
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
     if (type == "openUserProfile" && g_fn[PROFILE_OPEN]) {
+        if (!profile_request_fits()) return;
         u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
         if (!user) return;
         ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
-        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), user, guild);
+        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
         return;
     }
@@ -350,17 +388,26 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
 
 namespace {
 
+bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
+
 template <int I>
 u64 __fastcall build_hook(ARGS20) {
-    Ctx saved = t_ctx;
+    // t_ctx is put back however the builder returns (as kind_build_hook's depth): a menu built
+    // inside this one (a submenu) must not leave its context behind.
+    struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
     switch (I) {
     case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
+    case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
+    case USER_BUILD_MEMBERS:   // found by shape on 2.0.101989 only: no menu unless a2 is a user id
+        t_ctx = snowflake(a2) ? Ctx{"user-context", a2, snowflake(a3) ? a3 : 0} : Ctx{};
+        break;
     case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
     case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
     }
+    bool menu = t_ctx.nav != nullptr;
     u64 r = g_orig[I](PASS20);
-    t_ctx = saved;
+    if (menu) tooltip_note_menu();   // a menu is open: no hover tooltips over it
     return r;
 }
 
@@ -371,9 +418,17 @@ u64 __fastcall profile_actions_hook(ARGS20) {
     return r;
 }
 
-// (out, Vec<item>*): the user menu's item list, inside the user builder.
+// Depth of the user menu's per-kind builder (2.0.101989): its submenus are collected inside it.
+thread_local int t_kind_depth = 0;
+
+u64 __fastcall kind_build_hook(ARGS20) {
+    struct Depth { Depth() { t_kind_depth++; } ~Depth() { t_kind_depth--; } } depth;
+    return g_orig[KIND_BUILD](PASS20);
+}
+
+// (out, Vec<item>*): the user menu's item list, inside the user builder (not a submenu's).
 u64 __fastcall user_collect_hook(ARGS20) {
-    if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
+    if (t_ctx.nav && !t_ctx.done && t_kind_depth == 0 && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
         t_ctx.done = true;
         append_a((void*)a2, t_ctx);
     }
@@ -425,8 +480,12 @@ u64 __fastcall finish_a_hook(ARGS20) {
 
 // ---- server menu (0x488-byte records, clicks by id)
 // A record's disabled flag ("Mark As Read" with nothing unread stores !unread there): +0x476 of
-// 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9).
-size_t guild_disabled_offset() { return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : 0; }
+// 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
+// 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
+// three such sites on 2.0.101652).
+size_t guild_disabled_offset() {
+    return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
+}
 std::mutex g_guild_mu;
 struct GuildAction { std::string plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
@@ -676,11 +735,11 @@ size_t grow_stride(const uint8_t* fn) {
 
 // How items get onto a menu's list: Phoenix's push function (2.0.101321), else where the builders
 // push inline, Cinder's push with the list's grow_one, its item size one of the sizes Cinder knows
-// (`known`: the baseline's and 2.0.101652's).
-bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& inline_push, const char* what) {
+// (`known`: the baseline's, 2.0.101652's and 2.0.101989's).
+bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& inline_push, const char* what) {
     if (g_fn[push]) {
         if (!learn_stride(g_fn[push], size, what)) return false;
-        if (size == known[0] || size == known[1]) return true;
+        if (size == known[0] || size == known[1] || size == known[2]) return true;
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, size);
         return false;
     }
@@ -689,7 +748,7 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[2], bool& 
         vp_log("menus: %s: no push function and no grow_one with an item size, those menus off", what);
         return false;
     }
-    if (v != known[0] && v != known[1]) {
+    if (v != known[0] && v != known[1] && v != known[2]) {
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, v);
         return false;
     }
@@ -740,6 +799,12 @@ bool nav_menus_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
     int found = 0;
+    // The patcher reads off the code how the user menu is built (field menu_user_by_kind): 0 in one
+    // function with its own collector (2.0.101321, 2.0.101652), 1 kind by kind (2.0.101989), where
+    // the per-kind builder (KIND_BUILD) must be found too or plugin items could land in a submenu.
+    // Without the field (an older map) it is required everywhere but on the baseline.
+    const int64_t by_kind = cinder_field_opt("menu_user_by_kind", cinder_is_baseline() ? 0 : -1);
+    const bool kinds_optional = by_kind == 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
         // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
@@ -750,13 +815,15 @@ bool nav_menus_install() {
             if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
         }
         if (g_fn[f]) found++;
-        else vp_log("menus: %s not found on this build", kDef[f]);
+        else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
     g_inner = !g_fn[ITEM_NEW] && g_fn[ITEM_INNER];
     g_check = !cinder_is_baseline();
-    static const size_t kSizesA[2] = {0x210, 0x218}, kSizesB[2] = {0x488, 0x498};
+    // 2.0.101989: 0x220 and 0x4b0 (the item template grew at its end; label, id, click and the
+    // server record's id and label are where they were, checked by reading each item back).
+    static const size_t kSizesA[3] = {0x210, 0x218, 0x220}, kSizesB[3] = {0x488, 0x498, 0x4b0};
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
     g_ok_a = a;
@@ -765,9 +832,19 @@ bool nav_menus_install() {
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
-        if (g_fn[USER_BUILD] && g_fn[USER_COLLECT] && hook(USER_COLLECT, (void*)&user_collect_hook) &&
-            hook(USER_BUILD, (void*)&build_hook<USER_BUILD>))
+        bool user = g_fn[USER_BUILD] && g_fn[USER_COLLECT];
+        if (user && !g_fn[KIND_BUILD] && !kinds_optional) {
+            vp_log(by_kind < 0 ? "menus: the map does not say how the user menu is built and its per-kind builder "
+                                 "is not found, user menu items off"
+                               : "menus: the user menu's per-kind builder not found on this build, user menu items off");
+            user = false;
+        }
+        if (user && g_fn[KIND_BUILD] && !hook(KIND_BUILD, (void*)&kind_build_hook)) user = false;
+        if (user && hook(USER_COLLECT, (void*)&user_collect_hook) && hook(USER_BUILD, (void*)&build_hook<USER_BUILD>)) {
             menus++;
+            if (g_fn[KIND_BUILD] && g_fn[USER_BUILD_GUILD]) hook(USER_BUILD_GUILD, (void*)&build_hook<USER_BUILD_GUILD>);
+            if (g_fn[KIND_BUILD] && g_fn[USER_BUILD_MEMBERS]) hook(USER_BUILD_MEMBERS, (void*)&build_hook<USER_BUILD_MEMBERS>);
+        }
         if (g_fn[CHAN_BUILD] && hook(CHAN_BUILD, (void*)&build_hook<CHAN_BUILD>)) menus++;
         if (g_fn[GDM_BUILD] && hook(GDM_BUILD, (void*)&build_hook<GDM_BUILD>)) menus++;
     }
@@ -794,9 +871,9 @@ bool nav_menus_install() {
 // Phoenix's full profile of a user, as the user menu's "Profile" item opens it, from a click
 // handler of Cinder's own (a settings page button: its event, window and app, the same three
 // arguments a menu item's click gets). ui/native_page.cpp's credits use it.
-bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr; }
+bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr && profile_request_fits(); }
 bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
-    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app) return false;
+    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app || !profile_request_fits()) return false;
     ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
     // A menu item's closure gets a Context (its first field the App*), not the App itself:
     // user_profile_open starts with `mov r14, [r9]` (2.0.101652). A Button's click gets App*, so

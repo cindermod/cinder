@@ -243,6 +243,11 @@ def test_paused_names_one_discord_build(tmp_path):
     p.write_text("2.0.5\n")
     assert cm.is_paused("phoenix-2.0.5", str(p))
     assert not cm.is_paused("phoenix-2.0.6", str(p))
+    # the file install.sh pause_for writes: the build, then a line for the binary (empty on macOS)
+    p.write_text("2.0.5\n\n")
+    assert cm.is_paused("phoenix-2.0.5", str(p))
+    p.write_text("2.0.5\n1 2 3\n")
+    assert cm.is_paused("phoenix-2.0.5", str(p))
 
 
 def test_check_update_runs_the_saved_installer_once(tmp_path):

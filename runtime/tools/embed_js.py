@@ -47,5 +47,16 @@ for i, (path, data) in enumerate(files):
     lines.append(f'    {{"{path}", (const char*)f{i}, {len(data)}}},')
 lines.append("    {nullptr, nullptr, 0},")
 lines.append("};")
-open(os.path.join(out, "js_bundle.cpp"), "w").write("\n".join(lines) + "\n")
-print(f"embedded {len(files)} js files")
+text = "\n".join(lines) + "\n"
+# Rewritten only when it changes, so an incremental build (build.sh) does not recompile it.
+target = os.path.join(out, "js_bundle.cpp")
+try:
+    with open(target) as f:
+        same = f.read() == text
+except OSError:
+    same = False
+if not same:
+    with open(target + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(target + ".tmp", target)
+print(f"embedded {len(files)} js files" + (" (unchanged)" if same else ""))

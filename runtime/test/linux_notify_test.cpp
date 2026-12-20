@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/notify.h"
+#include "core/log.h"
 
 void vp_log(const char*, ...) {}
 

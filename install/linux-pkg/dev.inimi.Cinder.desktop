@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cinder
+GenericName=Discord with plugins
+Comment=Install Cinder, then open Discord with it
+Exec=cinder-setup %U
+Icon=dev.inimi.Cinder
+Categories=Network;InstantMessaging;
+Terminal=false

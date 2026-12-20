@@ -12,7 +12,7 @@
 #include "core/platform.h"
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 // core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
@@ -26,8 +26,11 @@ void cinder_set_key_listener(void (*)(int, int, bool)) {}
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_can_write_draft() { return false; }
 void ui_inject_append_draft(const std::string&) {}
+void ui_inject_replace_draft(const std::string&, const std::string&) {}
 void ui_inject_set_draft_listener(void (*)(bool)) {}
 void ui_inject_set_channel_listener(void (*)(uint64_t)) {}
+// ui/navigate.cpp (no deep link handler symbol on macOS: core/js.cpp gives the link to the OS)
+bool ui_open_deep_link(const std::string&) { return false; }
 // ui/modal.cpp
 bool modal_ready() { return false; }
 void modal_capture(void*, void*) {}
@@ -42,6 +45,8 @@ void themes_apply(void*) {}
 std::vector<ThemeInfo> themes_list() { return {}; }
 void themes_set_enabled(const std::string&, bool) {}
 std::wstring themes_dir() { return {}; }
+std::string themes_defaults_json() { return {}; }
+int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
 // ui/click_actions.cpp
 bool click_actions_last_press(float*, float*) { return false; }
 void click_actions_run_later(const std::string&) {}

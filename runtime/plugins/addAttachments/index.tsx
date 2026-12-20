@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2025 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's AddAttachments (Devs.Lumap).
  *
  * Vencord adds an "Add Attachments" button to the hover bar of your own messages and takes files

@@ -30,7 +30,7 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "gdiplus.lib")
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 // ui/native_page.cpp: runs the option's onChange (and hidden()) in JS, as Vencord does for every change.
 void native_page_setting_changed(const std::string& plugin, const std::string& key);
 

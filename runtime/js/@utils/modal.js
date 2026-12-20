@@ -1,3 +1,9 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2022 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 // Vencord: src/utils/modal.tsx (and openModal / closeModal from @webpack/common).
 //
 // Phoenix has its own modal layer (backdrop, centring, closing on a backdrop click); Cinder opens
@@ -27,7 +33,7 @@ export const ModalTransitionState = { ENTERING: 0, ENTERED: 1, EXITING: 2, EXITE
 // Discord's newer Modal takes sm/md/lg/xl.
 const WIDTH = { small: 440, medium: 600, large: 800, sm: 440, md: 600, lg: 800, xl: 960 };
 
-const open = new Map();   // key -> { renderer, onCloseCallback }
+const open = new Map();   // key -> { renderer, onCloseCallback, owner }
 let nextKey = 1;
 
 function cleanup(key) {
@@ -35,7 +41,7 @@ function cleanup(key) {
     if (!m) return;
     open.delete(key);
     removeSlotRenderer("modal:" + key, m.renderer);
-    try { m.onCloseCallback?.(); } catch (e) { C.report?.("modal", e); }
+    try { if (typeof m.onCloseCallback === "function") C.runAs(m.owner, m.onCloseCallback); } catch (e) { C.report?.("modal", e); }
 }
 
 // From the native side: Phoenix closed the modal (closeModal, or a click on the backdrop).
@@ -50,7 +56,8 @@ export function openModal(render, options = {}) {
     if (open.has(key)) return key;
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
     const renderer = () => render(props);
-    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback });
+    // The modal renders (and its onCloseCallback runs) under the owner that opened it.
+    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, owner: C.currentOwner() });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
     if (!N.modalOpen?.(key)) {
@@ -62,8 +69,9 @@ export function openModal(render, options = {}) {
 }
 
 export async function openModalLazy(factory, options) {
+    const owner = C.currentOwner();   // the await below (native here) drops it
     const render = await factory();
-    return openModal(render, options);
+    return C.runAs(owner, openModal, undefined, render, options);
 }
 
 export function closeModal(key) {

@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's ValidReply (Devs.newwares).
  *
  * Phoenix draws the reply preview natively, so there is no "Message could not be loaded" text to

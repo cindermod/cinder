@@ -37,7 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);

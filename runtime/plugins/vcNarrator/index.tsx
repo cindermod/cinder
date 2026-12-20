@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2023 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder port of Vencord's VcNarrator (Devs.Ven).
  * Says who joins, leaves or moves in your voice channel, and your own mute and deafen, with the
  * system's narrator. Vencord speaks with the browser's speechSynthesis; Phoenix has none, so the
@@ -312,6 +318,9 @@ export default definePlugin({
                 const { userId, channelId, oldChannelId } = state;
                 const isMe = userId === myId;
                 if (isMe && state.sessionId !== AuthenticationStore.getSessionId()) continue;
+                // Moved by someone else: the next mute toggle is sent with the new channel, so
+                // lastSent follows (its mute and deafen stay what this client last sent).
+                if (isMe) lastSent = channelId ? { selfMute: !!state.selfMute, selfDeaf: !!state.selfDeaf, ...lastSent, channelId } : null;
                 if (!isMe) {
                     if (!myChanId) continue;
                     if (channelId !== myChanId && oldChannelId !== myChanId) continue;

@@ -29,7 +29,7 @@
 #include <mutex>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 void cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);   // platform/mac/http_mac.cpp
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
