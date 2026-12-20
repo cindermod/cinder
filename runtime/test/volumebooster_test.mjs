@@ -3,48 +3,22 @@
 // the entry still has the modified_at that was sent. Only those floats change: every other byte of
 // the proto is kept, and one that doesn't parse goes through as it is.
 // Run: node runtime/test/volumebooster_test.mjs (needs npm install in runtime/tools).
-import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
+import { check, done, ok } from "./harness.mjs";
+import { client, key, len, f32, u64, vint, varint, setting, entry, b64, bytesOf, around, U1, U2, ST, T1, T2, T3, SELF, OTHER } from "./volumebooster_env.mjs";
 
-let enabled = true, data = "{}", now = 1000;
-const logs = [];
-const C = bootCinder({
-    now: () => now, pluginEnabled: () => enabled,
-    log: (level, msg) => logs.push(`${level} ${msg}`),
-    dataLoad: () => data, dataSave: v => { data = v; },
-});
-const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
-C.sync();
-// Promises settle, then time passes (the DataStore saves 250 ms after a change).
-const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick(); };
-await flush();
+const { Plugin, S, C, logs, flush, ready, update, stored, sync, ...raw } = await client();
+// Settings requests not answered yet (while on), so a section can answer them all and start clean.
+const pending = { GET: 0, PATCH: 0 };
+let on = true;
+const patch = (n, proto) => { if (on && n === 1) pending.PATCH++; return raw.patch(n, proto); };
+const getReq = n => { if (on && n === 1) pending.GET++; return raw.getReq(n); };
+const answer = (method, n, proto) => { if (on && n === 1 && pending[method]) pending[method]--; return raw.answer(method, n, proto); };
+const drain = () => { for (const m of ["GET", "PATCH"]) while (pending[m]) answer(m, 1, around()); };
+const turn = async v => { on = v; pending.GET = pending.PATCH = 0; await raw.turn(v); };
 
-// A protobuf writer of its own (not sync.ts's reader).
-const varint = n => { const o = []; n = BigInt(n); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; o.push(b); } while (n); return o; };
-const key = (f, wt) => varint(f * 8 + wt);
-const len = (f, bytes) => [...key(f, 2), ...varint(bytes.length), ...bytes];
-const f32 = (f, v) => { const b = Buffer.alloc(4); b.writeFloatLE(v); return [...key(f, 5), ...b]; };
-const u64 = (f, v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return [...key(f, 1), ...b]; };
-const vint = (f, v) => [...key(f, 0), ...varint(v)];
-// AudioContextSetting { muted 1, volume 2, modified_at 3, soundboard_muted 4 }; volume null: none.
-const setting = (volume, at, extra = []) => [...vint(1, 0), ...(volume === null ? [] : f32(2, volume)), ...(at === null ? [] : u64(3, at)), ...extra];
-const entry = (map, id, s) => len(map, [...u64(1, id), ...len(2, s)]);   // map 1: user, 2: stream
-const b64 = bytes => Buffer.from(bytes).toString("base64");
-const bytesOf = s => [...Buffer.from(s, "base64")];
 const volumes = s => S.audioContexts(Uint8Array.from(bytesOf(s))).map(e => `${e.key}=${e.volume}@${e.modifiedAt}`);
 // Indexes where two protos differ.
 const diff = (a, b) => { const x = bytesOf(a), y = bytesOf(b); return x.length !== y.length ? "length" : x.flatMap((v, i) => v === y[i] ? [] : [i]); };
-
-const U1 = "111111111111111111", U2 = "222222222222222222", ST = "333333333333333333";
-const T1 = 1734700000000, T2 = 1734700099999;
-// Other settings around field 16, as Phoenix sends them: versions (1), a packed list, status (11),
-// an unknown varint field, a second field 16 (protobuf merges repeated messages).
-const around = (...audio) => b64([
-    ...len(1, [...vint(1, 5), ...vint(2, 1)]),
-    ...len(3, [...varint(300), ...varint(1), ...varint(70000)]),
-    ...len(11, len(1, len(1, [...Buffer.from("dnd")]))),
-    ...audio.flatMap(a => len(16, a)),
-    ...vint(999, 12345),
-]);
 
 // ---- the codec
 check("base64: strict and canonical only", [S.decodeB64("AAEC") !== null, S.decodeB64("AAE="), S.decodeB64("AAE"), S.decodeB64("A A="), S.decodeB64("AAF="), S.decodeB64(7)].map(v => v === null ? null : v === true ? true : [...v]),
@@ -231,30 +205,6 @@ check(`and the valid ones (${valid}) come out with exactly their volumes over 20
 ok("and they mean something (valid, with volumes, over 200, several)", valid > 1000 && withFloats > 600 && withOver > 300 && repeated > 300, JSON.stringify({ valid, withFloats, withOver, repeated }));
 
 // ---- the plugin, through Cinder
-const SELF = "999999999999999999", OTHER = "888888888888888888";
-const ready = (user, proto) => {
-    const frame = JSON.stringify({ op: 0, t: "READY", d: { user: { id: user }, user_settings_proto: proto, guilds: [] } });
-    const r = C.intercept("READY", frame);
-    const outFrame = r && r !== "DROP" ? r : frame;
-    C.flux("READY", outFrame);
-    return JSON.parse(outFrame).d.user_settings_proto;
-};
-const update = (proto, partial = false, type = 1) => {
-    const frame = JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE", d: { settings: { type, proto }, partial } });
-    const r = C.intercept("USER_SETTINGS_PROTO_UPDATE", frame);
-    return (r ? JSON.parse(r) : JSON.parse(frame)).d.settings.proto;
-};
-const patch = (n, proto) => {
-    const r = C.http("req:PATCH /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", JSON.stringify({ settings: proto }));
-    return r ? JSON.parse(r).settings : proto;
-};
-const getReq = n => C.http("req:GET /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", "");
-const answer = (method, n, proto) => {
-    const r = C.http(`res:${method} /users/@me/settings-proto/:id`, `/users/@me/settings-proto/${n}`, "200", JSON.stringify({ settings: proto }));
-    return r ? JSON.parse(r).settings : proto;
-};
-// The DataStore file: idb-keyval's default store, then the key.
-const stored = () => Object.values(JSON.parse(data)).find(b => b && "VolumeBooster_syncedVolumes" in b)?.VolumeBooster_syncedVolumes ?? null;
 
 ok("plugin named VolumeBooster, keeps its slider setting", Plugin.name === "VolumeBooster" && Plugin.settings.def.multiplier.default === 2);
 check("nothing kept yet: READY goes through as it is", ready(SELF, out.proto), out.proto);
@@ -297,8 +247,9 @@ ready(OTHER, around());
 await flush();
 check("another account signing in leaves this one's records", Object.keys(stored()[SELF] ?? {}), [`u:${U1}`]);
 ready(SELF, around(entry(1, U1, setting(200, T1))));
-const restart = async () => { enabled = false; C.sync(); await flush(); enabled = true; C.sync(); await flush(); };   // (no requests in flight after)
-await restart();
+// Turning the plugin off and on during a session, and requests that never get an answer, are in
+// volumebooster_restart_test.mjs (they stop answers being changed until Discord restarts).
+drain();
 
 // Astra's (hub 801): set 255% then 310%, and a late echo of the first change comes after.
 const u2 = (v, at) => around(entry(1, U2, setting(v, at)));
@@ -312,8 +263,7 @@ check("the newer echo: 310% back", update(u2(200, T2), true), u2(310, T2));
 
 // Astra's (hub 801): an answer to this account's PATCH arriving after a switch to another account
 // that kept the same id and modified_at.
-await restart();
-const T3 = T2 + 5000;
+drain();
 patch(1, u2(290, T3));
 ready(OTHER, around());
 patch(1, u2(330, T3));
@@ -325,37 +275,8 @@ check("requests of both accounts in flight: B's answer (first) left alone", answ
 check("and A's late answer too, not given B's volume", answer("PATCH", 1, answerOf(61)), answerOf(61));
 patch(1, u2(330, T3));
 check("once that batch is answered, B's next answer is changed again", answer("PATCH", 1, u2(200, T3)), u2(330, T3));
-// A mixed batch whose answers never come: forgotten after 2 minutes, and so is the doubt.
-const nowWas = Date.now;
-patch(1, u2(330, T3)); ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3)))); patch(1, u2(290, T3));
-check("a new mixed batch: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
-Date.now = () => nowWas() + 121_000;
-check("2 minutes on, the rest of it forgotten: an answer then is unpaired", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
-patch(1, u2(290, T3));
-check("a request got lost: from then on answers are left alone (its answer could still come)", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
-Date.now = nowWas;
-ok("logged", logs.some(l => /PATCH settings: a request got no answer in 2 minutes/.test(l)));
-await restart();
-patch(1, u2(290, T3));
-check("until the plugin restarts", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
-// Astra's (hub 813): A's request at 0 s, a switch, B's at 119 s, A's answer at 120.001 s.
-let clock = nowWas();
-Date.now = () => clock;
-patch(1, u2(290, T3)); ready(OTHER, around(entry(1, U2, setting(200, T3))));
-clock += 119_000; patch(1, u2(330, T3));
-clock += 1_001;
-check("A's answer after A's request expired: left alone, not given B's volume", answer("PATCH", 1, answerOf(61)), answerOf(61));
-Date.now = nowWas;
-ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));
-await restart();
-// Turned off and on in the middle of a mixed batch: starts clean.
-patch(1, u2(290, T3)); ready(OTHER, around()); patch(1, u2(330, T3));
-answer("PATCH", 1, u2(200, T3));   // (mixed)
-await restart();
-patch(1, u2(330, T3));
-check("off and on mid-batch: the next answer is changed", answer("PATCH", 1, u2(200, T3)), u2(330, T3));
-check("an answer with nothing in flight: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
 ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));   // back to this account
+drain();
 
 // Astra's (hub 809): a key's earlier entry over 200 and its later one under: the earlier is still
 // capped on the PATCH Phoenix sends (nothing kept); two volume fields in one entry: both capped.
@@ -374,15 +295,6 @@ const sv2 = bytesOf(patch(1, splitValue([...f32(2, 280), ...u64(3, T3)], f32(2, 
 check("two value messages with 280 then 300: both capped, 300 kept", [sv2.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:666666666666666666"])], [2, { volume: 300, modifiedAt: String(T3) }]);
 answer("PATCH", 1, b64(sv)); answer("PATCH", 1, b64(sv2));
 
-// A request whose answer never comes is forgotten after 2 minutes: a later answer is unpaired.
-const realNow = Date.now;
-patch(1, u2(200, T3));
-Date.now = () => realNow() + 121_000;
-check("an answer 2 minutes after the last request seen: left alone", answer("PATCH", 1, u2(200, T3)), u2(200, T3));
-Date.now = realNow;
-await restart();
-patch(1, u2(200, T3));
-check("one in time (after a restart): put back", answer("PATCH", 1, u2(200, T3)), u2(290, T3));
 // Without a modified_at a capped volume is sent as 200 but not kept (it could never be matched).
 patch(1, around(entry(1, "444444444444444444", setting(300, null))));
 await flush();
@@ -395,15 +307,15 @@ check("warned once", logs.slice(before).filter(l => /did not parse/.test(l)).len
 check("a body with no settings string: untouched", C.http("req:PATCH /users/@me/settings-proto/:id", "/users/@me/settings-proto/1", "0", JSON.stringify({ settings: 5 })), "");
 
 // Off: nothing is touched.
-enabled = false; C.sync(); await flush();
+await turn(false);
 check("plugin off: 250% goes out as 250%", patch(1, both), both);
 check("plugin off: READY untouched", ready(SELF, sent), sent);
 
 // Off then on again before the DataStore read finishes: one READY watcher, records loaded once.
-enabled = true; C.sync(); enabled = false; C.sync(); enabled = true; C.sync(); await flush();
+sync(true); sync(false); await turn(true);
 check("on, off, on: works again, kept records come back", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(300, T1))));
-enabled = false; C.sync(); await flush();
-enabled = true; C.sync(); enabled = false; C.sync(); await flush();
+await turn(false);
+sync(true); await turn(false);
 check("off with a start() still waiting: nothing restored after", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(200, T1))));
 
 done();
