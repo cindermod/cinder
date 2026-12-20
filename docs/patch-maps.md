@@ -115,7 +115,15 @@ python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linu
 python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary]
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
+python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
 ```
+
+`status` polls only the latest desktop manifests. It reads matching local files directly, without
+downloading packages or changing the index. Each row gives the build and local map state
+(`missing`, `unreadable`, `invalid-map`, `unsigned`, `invalid-signature` or `signed`) or a feed error.
+`signed` means the signature verifies with the bundled public key. This inventory does not test
+launches or compare installed binaries. Feed errors appear in the report and do not stop the command.
+
 
 - **`build`** runs the platform adapter's scan on the stock folder into a temp folder (win: `patcher/update.py`, maps off, a placeholder runtime; linux: below), then makes the map and its `.debug.jsonc` with `build_map`.
 - **The static gate** then checks the map against the stock files, in memory:

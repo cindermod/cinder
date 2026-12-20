@@ -30,6 +30,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -233,6 +234,49 @@ def sign_file(path, password, pubkey=None):
     return signed
 
 
+def local_status(out, target):
+    """Report one exact local map, without trusting a possibly stale index."""
+    from map_pubkey import PUBLIC_KEY
+    try:
+        with open(os.path.join(out, map_name(target)), encoding="utf-8") as f:
+            m = json.load(f)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unreadable"
+    except (ValueError, RecursionError):
+        return "invalid-map"
+    if (not isinstance(m, dict) or m.get("format") != pm.FORMAT or
+            m.get("discord") != target or not isinstance(m.get("status"), str)):
+        return "invalid-map"
+    if m.get("signature") is None:
+        return "unsigned"
+    return "signed" if pm.check_signature(m, PUBLIC_KEY) else "invalid-signature"
+
+
+def status(out, channels):
+    """One row per feed target. A failed request must not hide the other targets."""
+    for channel in channels:
+        for platform in dm.PLATFORMS:
+            for arch in dm.ARCHES:
+                row = dict(channel=channel, platform=platform, arch=arch)
+                try:
+                    builds, skipped = dm.poll((channel,), (platform,), (arch,))
+                except OSError as e:
+                    yield dict(row, error=str(e))
+                    continue
+                if skipped:
+                    skip = skipped[0]
+                    yield dict(row, error=skip.get("error") or f"HTTP {skip.get('http')}")
+                    continue
+                build = builds[0]["build"]
+                if not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", build):
+                    yield dict(row, error="invalid build number")
+                    continue
+                row["build"] = build
+                yield dict(row, map=local_status(out, row))
+
+
 # --- CLI
 
 def main(argv=None):
@@ -255,7 +299,24 @@ def main(argv=None):
     s.add_argument("map")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
+    report = sub.add_parser("status", help="compare current Discord feeds with local maps (read only)")
+    report.add_argument("--out", required=True, help="local maps directory")
+    report.add_argument("--channels", default=",".join(CHANNEL_DIRS))
+    report.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "status":
+        channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
+        if not all(c in CHANNEL_DIRS for c in channels):
+            ap.error("--channels expects stable,ptb,canary or a subset")
+        rows = list(status(a.out, channels))
+        if a.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            print("CHANNEL  PLATFORM ARCH   BUILD            LOCAL MAP / FEED ERROR")
+            for r in rows:
+                print(f"{r['channel']:8} {r['platform']:8} {r['arch']:6} {r.get('build', '-'):16} "
+                      f"{r.get('map') or r.get('error')}")
+        return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
         print(f"{path}: {m['status']} ({m['checks']['static']})")
