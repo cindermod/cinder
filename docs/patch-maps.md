@@ -145,9 +145,24 @@ python tools/mappipeline.py index maps/
 - **Which targets are wired in:**
   - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
-  - `osx` is a stub that raises `NotScannable` until its scan is ported. osx arm64 maps will be symbols and fields only, with Mach-O segments for `read_sections`. osx x64 isn't possible yet, because `patcher/macho.py` and the runtime are arm64-only.
+  - `osx` arm64 and `ios` arm64 are wired in, with the mac finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
 - Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download; `tools/test_maplinux.py` for the linux adapter.
+
+### The osx and ios adapters
+
+Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps are symbols and fields only: `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`. The app itself is patched on the device.
+- **`read_sections`:** the Mach-O's file-backed segments, with RVAs counted from `__TEXT`'s vmaddr as `macho.py` counts them. The gate checks the heads against those segments.
+- **osx:**
+  - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro`; the unpack keeps it and `Info.plist`.
+  - The mac runtime's required symbols (`cinder_symbols.required("m")`) must be found, as the launcher requires.
+- **ios:**
+  - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in a decrypted IPA.
+  - `unpack` reads the IPA (a zip) in Python and keeps only that binary and `Payload/Discord.app/Info.plist`.
+  - The stock folder is named `phoenix-<app version>`, for example `phoenix-359.0`. The app's `CFBundleVersion` becomes the map's `discord.app_build`. A map is keyed by the app version (its name), that build, and the binary's sha256 (`files`).
+  - Nothing is required, because there is no iOS runtime yet.
+  - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
+- `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
 
 ### The linux adapter
 
