@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 14 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
+✅ 78 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 13 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -151,7 +151,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | oneko | ❌ |  | Cat follow mouse (real) | Triage: overlay DOM |
 | OnePingPerDM | ✅ |  | If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit | Later DM messages marked silent while the DM is unread |
 | OpenInApp | ✅ | ⭐ | Open links in their respective apps instead of your browser | Ported |
-| OverrideForumDefaults | ⌛ |  | Allows you to override default forum layout/sort order. you can still change it on a per-channel basis | Needs a native hook on the forum default getter |
+| OverrideForumDefaults | ✅ |  | Allows you to override default forum layout/sort order. you can still change it on a per-channel basis | Native: Phoenix's forum default getters answer with the settings, as Vencord; Windows only (not portable yet); not checked live yet |
 | PauseInvitesForever | ✅ | ⭐ | Brings back the option to pause invites indefinitely that stupit Discord removed. | Ported |
 | PermissionFreeWill | ⌛ |  | Disables the client-side restrictions for channel permission management. | Needs hooks on the server settings lockout guards |
 | PermissionsViewer | ✅ | ⭐ | View the permissions a user or channel has, and the roles of a server | Modal from user, channel and server menus; no View As Role |
