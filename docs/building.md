@@ -60,7 +60,8 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   MinHook's create-then-enable model, the detour is a per-hook gate (`ldr x16, cell; br x16`)
   whose pointer cell holds the trampoline while the hook is off and the detour while it is on, and
   enabling or disabling swaps that pointer. `runtime\test\minhook_detours_test.cmd` runs the
-  layer's tests on this machine's arch (x64 here; the gate's ARM64 encoding needs an ARM64 run).
+  layer's tests on x64; `minhook_detours_test.cmd arm64` builds them for ARM64 (and runs them on an
+  ARM64 machine), the only check of the gate's ARM64 encoding.
 - **What runs.** Every Phoenix hook is written for the x64 Rust ABI (a result pointer as the
   first argument, where AArch64 Rust passes it in x8, and x64 code stubs), so on ARM64
   `core/vpcore.cpp` loads the symbol map, starts the hook library, settings, the settings window
