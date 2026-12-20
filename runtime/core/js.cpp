@@ -33,6 +33,7 @@ bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
+#include "core/http_url.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
@@ -698,14 +699,25 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 5) return JS_FALSE;
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
     std::vector<std::pair<std::string, std::string>> headers;
+    bool bad_header = false;
     json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
     if (h.is_object())
-        for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
+        for (auto& [k, v] : h.items()) {
+            if (!v.is_string()) continue;
+            if (!header_ok(k, v.get_ref<const std::string&>())) bad_header = true;   // CR/LF: a header (or body) of its own
+            headers.emplace_back(k, v.get<std::string>());
+        }
     auto done = [id](FetchResult r) {
         post([id, r = std::move(r)] {
             call_cinder_bin("fetchDone", {id, std::to_string(r.status), r.error, r.headers}, r.body);
         });
     };
+    if (bad_header) {   // the whole request is refused, as a browser's fetch throws
+        FetchResult r;
+        r.error = "bad header name or value (CR, LF or NUL)";
+        done(std::move(r));
+        return JS_TRUE;
+    }
     // fetch's redirect: "manual" (6th argument): the 3xx itself, with its Location header.
     if (argc > 5 && arg_str(ctx, argv[5]) == "manual") {
 #ifdef __APPLE__
