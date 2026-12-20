@@ -97,11 +97,35 @@ def dpapi_unprotect(data):
 
 # --- store and load
 
+def _posix():
+    return os.name != "nt"
+
+
+def _check_folder(folder):
+    """An existing folder may hold the key only if it is the job user's own and nobody else can
+    write to it (POSIX). It is checked, never changed: the key may sit in a folder of the user's that
+    holds other things (a bare file name puts it in the current folder)."""
+    if not _posix():
+        return
+    st = os.stat(folder)
+    if st.st_uid != os.getuid():
+        raise KeyStoreError(f"{folder} belongs to another user: choose a folder of your own (nothing was stored)")
+    if st.st_mode & 0o022:
+        raise KeyStoreError(f"{folder} can be written by others (mode {oct(st.st_mode & 0o777)}): "
+                            "choose a private folder (nothing was stored)")
+
+
 def _write_private(path, data):
-    folder = os.path.dirname(path)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    if os.name != "nt":
-        os.chmod(folder, 0o700)
+    """Write data to path as a 0600 file. A missing folder is made as a new dedicated one (0700, the
+    folders above it as usual); an existing one, including the current folder for a bare file name,
+    is only checked (_check_folder)."""
+    folder = os.path.dirname(path) or os.curdir
+    if os.path.isdir(folder):
+        _check_folder(folder)
+    else:
+        os.makedirs(folder, mode=0o700)
+        if _posix():
+            os.chmod(folder, 0o700)                 # the new folder only, whatever the umask
     tmp = f"{path}.{os.getpid()}.part"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:

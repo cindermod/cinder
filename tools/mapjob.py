@@ -19,8 +19,10 @@ work/stock, write last-run.json.
 
 Without --key-store the maps stay unsigned in maps/ (an outbox for `mappipeline.py sign --all`), and
 nothing new is published. Exit codes: 0 all went well; 1 a target failed or a map is experimental
-(a finder needs fixing); 2 signing, publishing or uploading failed, or no key was given; 3 another
-run holds the lock.
+(a finder needs fixing); 2 signing, publishing or uploading failed, publish refused a map for
+something other than waiting for a signature, or no key was given; 3 another run holds the lock;
+4 the run itself stopped with an error (fetch raised, the disk filled up, ...) or last-run.json
+couldn't be written. Whatever happens, last-run.json is attempted and job.lock is removed.
 """
 import argparse
 import json
@@ -28,6 +30,7 @@ import os
 import shutil
 import sys
 import time
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -98,6 +101,68 @@ def prune_stock(work):
     return removed
 
 
+# publish() refusing these is expected: a map waiting for a signature, or below --min-status
+_EXPECTED_REFUSALS = ("unsigned", "status ")
+
+
+def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, to, min_status,
+           fetch, load_key, upload, log, summary):
+    """The job's steps, filling summary; returns the exit code (run() handles errors and the lock)."""
+    code = 0
+    for d in (maps, tree, work):
+        os.makedirs(d, exist_ok=True)
+    summary["retried"] = set_aside_experimental(maps, os.path.join(root, "experimental"))
+    kw = {"platforms": tuple(platforms)} if platforms else {}
+    results = (fetch or mp.fetch)(maps, work, tuple(channels), cinder_min, **kw)
+    for name, what in results:
+        summary["targets"][name] = what
+        log(f"{name}: {what}")
+        if what == "experimental" or what.startswith("failed"):
+            code = max(code, 1)
+    set_aside_experimental(maps, os.path.join(root, "experimental"))
+    waiting = [p for p, st in mp.unsigned_maps(maps) if st in mp.SIGNABLE]
+    if key_store is None:
+        if waiting:
+            summary["problems"].append(f"{len(waiting)} map(s) wait unsigned in {maps}: no --key-store")
+            code = 2
+    else:
+        import mapkey
+        try:
+            seed = (load_key or mapkey.load)(key_store or None)
+        except mapkey.KeyStoreError as e:
+            summary["problems"].append(f"signing: {e}")
+            seed, code = None, 2
+        if seed is not None:
+            try:
+                for path, what in mp.sign_all(maps, seed):
+                    log(f"{os.path.basename(path)}: {what}")
+                    if what == "signed":
+                        summary["signed"].append(os.path.basename(path))
+                    elif "status" not in what:
+                        summary["problems"].append(f"{os.path.basename(path)}: {what}")
+                        code = 2
+            finally:
+                del seed
+    try:
+        done, refused = mappublish.publish([maps], tree, min_status=min_status)
+        summary["published"] = done
+        summary["not_published"] = [f"{os.path.relpath(p, root)}: {why}" for p, why in refused]
+        log(f"published {len(done)} map(s) into {tree}")
+        for p, why in refused:
+            log(f"not published: {os.path.relpath(p, root)}: {why}")
+            if not why.startswith(_EXPECTED_REFUSALS):
+                summary["problems"].append(f"not published: {os.path.relpath(p, root)}: {why}")
+                code = 2
+        if to:
+            (upload or mappublish.upload)(tree, to)
+            log(f"uploaded {tree} to {to}")
+    except Exception as e:                   # noqa: BLE001  (publish/upload must show in the code)
+        summary["problems"].append(f"publish: {type(e).__name__}: {e}")
+        code = 2
+    summary["pruned"] = prune_stock(work)
+    return code
+
+
 def run(root, cinder_min, channels=tuple(mp.CHANNEL_DIRS), platforms=None, key_store=None, to=None,
         min_status="verified-static", fetch=None, load_key=None, upload=None, log=print):
     """One run of the job (see the module doc). key_store: None (no signing), "" (the default
@@ -113,60 +178,35 @@ def run(root, cinder_min, channels=tuple(mp.CHANNEL_DIRS), platforms=None, key_s
     summary = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "targets": {}, "signed": [], "problems": []}
     code = 0
     try:
-        for d in (maps, tree, work):
-            os.makedirs(d, exist_ok=True)
-        summary["retried"] = set_aside_experimental(maps, os.path.join(root, "experimental"))
-        kw = {"platforms": tuple(platforms)} if platforms else {}
-        results = (fetch or mp.fetch)(maps, work, tuple(channels), cinder_min, **kw)
-        for name, what in results:
-            summary["targets"][name] = what
-            log(f"{name}: {what}")
-            if what == "experimental" or what.startswith("failed"):
-                code = max(code, 1)
-        set_aside_experimental(maps, os.path.join(root, "experimental"))
-        waiting = [p for p, st in mp.unsigned_maps(maps) if st in mp.SIGNABLE]
-        if key_store is None:
-            if waiting:
-                summary["problems"].append(f"{len(waiting)} map(s) wait unsigned in {maps}: no --key-store")
-                code = 2
-        else:
-            import mapkey
-            try:
-                seed = (load_key or mapkey.load)(key_store or None)
-            except mapkey.KeyStoreError as e:
-                summary["problems"].append(f"signing: {e}")
-                seed, code = None, 2
-            if seed is not None:
-                try:
-                    for path, what in mp.sign_all(maps, seed):
-                        log(f"{os.path.basename(path)}: {what}")
-                        if what == "signed":
-                            summary["signed"].append(os.path.basename(path))
-                        elif "status" not in what:
-                            summary["problems"].append(f"{os.path.basename(path)}: {what}")
-                            code = 2
-                finally:
-                    del seed
         try:
-            done, refused = mappublish.publish([maps], tree, min_status=min_status)
-            summary["published"] = done
-            log(f"published {len(done)} map(s) into {tree}")
-            if to:
-                (upload or mappublish.upload)(tree, to)
-                log(f"uploaded {tree} to {to}")
-        except Exception as e:                   # noqa: BLE001  (publish/upload must show in the code)
-            summary["problems"].append(f"publish: {type(e).__name__}: {e}")
-            code = 2
-        summary["pruned"] = prune_stock(work)
+            code = _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, to, min_status,
+                          fetch, load_key, upload, log, summary)
+        except BaseException as e:               # noqa: BLE001  (the summary must say the run failed)
+            summary["problems"].append(f"run stopped: {type(e).__name__}: {e}")
+            code = 4
+            log(traceback.format_exc().rstrip())
+            if not isinstance(e, Exception):
+                raise                            # Ctrl+C and the like still stop the process
     finally:
         summary["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         summary["exit"] = code
-        with open(os.path.join(root, "last-run.json"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(summary, indent=1) + "\n")
         try:
-            os.remove(os.path.join(root, "job.lock"))
-        except OSError:
-            pass
+            last = os.path.join(root, "last-run.json")
+            with open(last + ".part", "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(summary, indent=1) + "\n")
+            os.replace(last + ".part", last)
+        except Exception as e:                   # noqa: BLE001
+            log(f"problem: last-run.json not written: {type(e).__name__}: {e}")
+            code = 4
+            try:
+                os.remove(last + ".part")
+            except OSError:
+                pass
+        finally:
+            try:
+                os.remove(os.path.join(root, "job.lock"))
+            except OSError:
+                pass
     for p in summary["problems"]:
         log(f"problem: {p}")
     return code, summary
