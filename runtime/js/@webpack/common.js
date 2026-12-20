@@ -7,6 +7,7 @@
 // Vencord: src/webpack/common. Phoenix has no webpack; these are Cinder's native equivalents.
 const C = globalThis.__cinder;
 const N = globalThis.__native;
+let jumpUnplaced = 0;   // jumps to a channel no store could place (logged once)
 
 export const Menu = C.Menu;
 // Vencord's ContextMenuApi: openContextMenu(event, render) opens the rendered Menu as a Phoenix menu
@@ -77,6 +78,7 @@ export function showToast(message, type) {
     Toasts.show(message && typeof message === "object" ? message : { message, type });
 }
 
+export { Parser } from "cinder/markdown";
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
@@ -200,6 +202,9 @@ export const MessageActions = {
     jumpToMessage({ channelId, messageId }) {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
+        // A guild channel the stores can't place goes to the DM route, which may not open it.
+        if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", `jumpToMessage: channel ${channelId} isn't known, opening it as a DM`);
+        C.noteNavigate?.();
         N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
     },
     deleteMessage(channelId, messageId) {

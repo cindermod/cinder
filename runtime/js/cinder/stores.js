@@ -26,13 +26,22 @@ let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
+const guildOf = new Map();   // channel id -> guild id, for channels not in `channels` (see C.channelGuild)
+
+// Goes up when a name already known changes or goes away (a user's or channel's renamed, a role
+// renamed or deleted, a guild or channel deleted): cinder/markdown.js drops its cached text then.
+let namesVersion = 0;
+C.namesVersion = () => namesVersion;
+const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
+    const before = prev.id ? userName(prev) : null;
     const user = Object.assign(prev, u);
     user.globalName = user.global_name ?? user.globalName ?? null;
+    if (before !== null && before !== userName(user)) namesVersion++;
     user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     user.isBot ??= () => !!user.bot;
@@ -46,7 +55,9 @@ function putUser(u) {
 
 function putChannel(c, guildId) {
     if (!c?.id) return undefined;
-    const ch = Object.assign(channels.get(c.id) ?? {}, c);
+    const old = channels.get(c.id);
+    if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     ch.isDM ??= () => ch.type === 1;
@@ -151,10 +162,14 @@ const STEP = 256;
 function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
+    const oldRoles = guilds.get(g.id)?.roles;
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
-    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+    if (g.roles || !guild.roles) {
+        guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+        if (oldRoles && Object.entries(oldRoles).some(([id, r]) => guild.roles[id]?.name !== r?.name)) namesVersion++;   // renamed or gone
+    }
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
@@ -476,7 +491,7 @@ function loadFavorites() {
         favoritesLoading = false;
         if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
+    }, () => { favoritesLoading = false; if (seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
@@ -506,6 +521,7 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        if (d.user?.id) switchAccount(String(d.user.id));
         me = putUser(d.user);
         dropAffinitiesOf(me?.id);
         mySessionId = d.session_id ?? null;
@@ -545,18 +561,26 @@ const handlers = {
     GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
+    CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
         const g = guilds.get(d.guild_id);
         if (g && typeof g.member_count === "number") g.member_count++;
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    // A guild's active threads, sent when its channel list is opened (threads made before READY
+    // that READY didn't list).
+    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_UPDATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_DELETE(d) { delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
+    GUILD_ROLE_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (!g || !d.role) return;
+        if (g.roles?.[d.role.id] && g.roles[d.role.id].name !== d.role.name) namesVersion++;
+        (g.roles ??= {})[d.role.id] = withRoleColor(d.role);
+    },
+    GUILD_ROLE_DELETE(d) { if (guilds.get(d.guild_id)?.roles?.[d.role_id]) namesVersion++; delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
     GUILD_MEMBER_REMOVE(d) {
         members.get(d.guild_id)?.delete(d.user?.id);
         const g = guilds.get(d.guild_id);
@@ -602,6 +626,11 @@ const handlers = {
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
+        // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
+        if (d?.channel_id && d.guild_id && !channels.get(d.channel_id)?.guild_id && !guildOf.has(d.channel_id)) {
+            if (guildOf.size >= 10000) guildOf.clear();
+            guildOf.set(d.channel_id, d.guild_id);
+        }
         if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
         if (d?.channel_id && d.id && !((d.flags ?? 0) & 64)) {   // ephemeral (local bot) messages never count as the last message
             const prev = lastMessageIds.get(d.channel_id);
@@ -1059,8 +1088,11 @@ export const SelectedChannelStore = { ...listeners(), getChannelId: () => select
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
-// The server a channel belongs to (messages loaded over REST carry no guild_id).
-C.channelGuild = id => channels.get(id)?.guild_id;
+// The server a channel belongs to (messages loaded over REST carry no guild_id). For a channel the
+// stores don't have, the guild a gateway message in it named, or, for the open channel, the guild
+// the selection found (from Phoenix's guild traffic).
+C.channelGuild = id => channels.get(id)?.guild_id ?? guildOf.get(id) ?? (id && id === selectedChannelId && !channels.has(id) ? selectedGuildId : undefined);
+C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
@@ -1253,3 +1285,42 @@ C.wantMessage = id => {
             .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
     }, 300);
 };
+
+// ---- account switches ----------------------------------------------------------------------------
+// A READY for another account than the last one: everything known only through the old account is
+// dropped before the new READY fills the stores (guilds, channels, members, relationships, messages,
+// read states, settings, ...). Users stay (a user's object is the same whoever asks) and so does what
+// is not about an account. accountGeneration() goes up on each switch: work started for one account
+// (a request, a lookup) can check it when it completes and drop what is no longer for the account
+// in. A READY of the same account (a reconnect) changes nothing here.
+// Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
+// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
+let accountId = null;
+let accountGen = 0;
+export const accountGeneration = () => accountGen;
+C.accountGeneration = accountGeneration;
+function switchAccount(id) {
+    if (accountId === null || accountId === id) { accountId = id; return; }
+    const from = accountId;
+    accountId = id;
+    accountGen++;
+    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+    readStatesPartial = true;
+    mySessionId = null;
+    selectedChannelId = selectedGuildId = undefined;
+    paneKnown = false;
+    spotifyActivity = null;
+    spotifyToken = null;
+    favoriteEmojis = null;
+    favoritesSeq++;   // a favourites request on its way is for the old account
+    favoritesRetryAt = 0;
+    namesVersion++;
+    N.log("info", `stores: account switched (${from} -> ${id}), per-account stores cleared`);
+    for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
+        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore])
+        store.emitChange?.();
+    typingChanged();
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+}

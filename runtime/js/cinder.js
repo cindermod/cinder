@@ -649,9 +649,32 @@
         }
         return out;
     }
+    // A plugin whose keys only start a reply or edit (keybindsNeedMessageClicks: true) leaves them to
+    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once. That
+    // can also happen later (message clicks turn off after a fault): its keys are given back then.
+    const releaseKeys = p => { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; };
+    const clicksOff = p => p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false;
+    // The keypress whose reply/edit may still be waiting to run (natively, after a jump settles):
+    // dropped if the channel changes or a plugin that queued it stops first.
+    let pendingKeyCmds = null;   // { channelId, owners: Set of plugin names }
+    const dropKeyCmds = why => {
+        if (!pendingKeyCmds) return;
+        pendingKeyCmds = null;
+        if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
+    };
     pluginHooks.add({
-        start(p) { if (p.keybinds) for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true); },
-        stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
+        start(p) {
+            if (!p.keybinds) return;
+            if (clicksOff(p)) {
+                console.info(`[${p.name}] keybinds left to Phoenix: message clicks are off on this build, so replies and edits can't start`);
+                return;
+            }
+            for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true);
+        },
+        stop(p) {
+            releaseKeys(p);
+            if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
+        },
     });
     // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
@@ -662,10 +685,19 @@
         // Commands for Phoenix (reply/edit, see queueUiCommand) queued while the handlers run are
         // returned as messageClick's are; "" = none.
         const cmds = [];
+        const owners = new Set();
         uiQueue = cmds;
+        uiNavigated = false;
         try {
             for (const p of plugins) {
                 if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+                if (clicksOff(p)) {
+                    // This press is lost (already taken from Phoenix); the next ones go to Phoenix.
+                    releaseKeys(p);
+                    console.info(`[${p.name}] keybinds given back to Phoenix: message clicks turned off, so replies and edits can't start`);
+                    continue;
+                }
+                const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
                     ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
@@ -675,11 +707,15 @@
                     const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
                     if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
+                if (cmds.length > before) owners.add(p.name);
             }
         } finally {
             uiQueue = null;
         }
-        return cmds.length ? JSON.stringify({ cmds }) : "";
+        // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
+        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
+        // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
+        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -877,6 +913,8 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
+    let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
+    const UI_SETTLE_MS = 400;
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
@@ -1260,7 +1298,11 @@
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
         // handlers and FluxDispatcher subscribers.
-        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
+        dispatchFlux: (type, action) => {
+            if (type === "CHANNEL_SELECT" && pendingKeyCmds && pendingKeyCmds.channelId !== (action?.channelId ?? null))
+                dropKeyCmds("the channel changed");
+            return runFlux(type, () => ({ type, ...action }));
+        },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
@@ -1381,8 +1423,10 @@
         // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
-        // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
-        http(key, path, status, text) {
+        // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
+        // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
+        // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
@@ -1396,7 +1440,7 @@
             if (!fns.length) return "";
             let body = text, json = false;
             try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
+            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1490,6 +1534,8 @@
             }
             return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
         },
+        // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
+        noteNavigate() { if (uiQueue) uiNavigated = true; },
         queueUiCommand(c) {
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);
