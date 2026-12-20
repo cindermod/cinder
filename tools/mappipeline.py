@@ -411,7 +411,11 @@ def main(argv=None):
             print(f"not published: {path}: {why}")
         print(f"published {len(done)} map(s) into {a.out}")
         if a.to:
-            mappublish.upload(a.out, a.to)
+            try:
+                mappublish.upload(a.out, a.to)
+            except mappublish.UploadError as e:
+                print(f"not uploaded: {e}", file=sys.stderr)
+                return 2
             print(f"uploaded {a.out} to {a.to}")
         return 0
     if a.cmd == "build":

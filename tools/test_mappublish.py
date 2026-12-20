@@ -78,32 +78,114 @@ def test_old_maps_stay_and_bad_ones_never_get_indexed(tmp_path):
     assert names == ["canary-win-x64-2.0.102033.json", "stable-win-x64-2.0.101989.json"]
 
 
+def published_tree(tmp_path):
+    """A tree publish() made from one signed map, next to an unsigned one it refused."""
+    src, tree = str(tmp_path / "src"), str(tmp_path / "tree")
+    put(src, signed(a_map()))
+    put(src, a_map(channel="ptb", build="2.0.101966"))
+    done, refused = mappublish.publish([src], tree, pubkey=PUB)
+    assert done == ["stable-win-x64-2.0.101989.json"] and len(refused) == 1
+    return tree
+
+
+def sent(cmds):
+    """The basenames each command sends (its arguments between the options and the destination)."""
+    return [sorted(os.path.basename(a) for a in c[1:-1] if not a.startswith("-")) for c in cmds]
+
+
+def upload(tree, have_rsync, **kw):
+    ran, seen = [], []
+
+    def run(c, check):
+        ran.append(c)
+        # what the command would send: the staged files, read while the staging folder exists
+        for a in c[1:-1]:
+            if os.path.isfile(a):
+                seen.append(os.path.basename(a))
+    mappublish.upload(tree, "maps@example.com:/srv/maps", run=run, have_rsync=have_rsync, pubkey=PUB, **kw)
+    return ran, seen
+
+
 def test_upload_sends_the_index_last(tmp_path):
-    tree = str(tmp_path / "tree")
-    put(tree, signed(a_map()))
-    with open(os.path.join(tree, "index.json"), "w") as f:
+    tree = published_tree(tmp_path)
+    for rsync in (True, False):
+        ran, _ = upload(tree, rsync)
+        assert [c[0] for c in ran] == ["rsync" if rsync else "scp"] * 2
+        assert sent(ran) == [["stable-win-x64-2.0.101989.json"], ["index.json"]]
+        assert ran[0][-1] == "maps@example.com:/srv/maps/"
+
+
+def test_upload_sends_only_what_the_index_lists(tmp_path):
+    # the unsigned ptb map publish() refused, copied into the tree by hand, and a stray file: neither is
+    # in index.json, so neither is sent (by name for scp, nor by a wildcard for rsync)
+    tree = published_tree(tmp_path)
+    put(tree, a_map(channel="ptb", build="2.0.101966"))
+    with open(os.path.join(tree, "notes.json"), "w") as f:
         f.write("{}")
-    ran = []
-    mappublish.upload(tree, "maps@example.com:/srv/maps", run=lambda c, check: ran.append(c), have_rsync=True)
-    assert ran[0][0] == "rsync" and "--exclude" in ran[0] and ran[0][-1] == "maps@example.com:/srv/maps/"
-    assert ran[1][-2].endswith("index.json") and len(ran) == 2
-    ran.clear()
-    mappublish.upload(tree, "maps@example.com:/srv/maps", run=lambda c, check: ran.append(c), have_rsync=False)
-    assert ran[0][0] == "scp" and ran[0][-2].endswith("stable-win-x64-2.0.101989.json")
-    assert ran[-1][-2].endswith("index.json")
+    for rsync in (True, False):
+        ran, seen = upload(tree, rsync)
+        assert sent(ran) == [["stable-win-x64-2.0.101989.json"], ["index.json"]]
+        assert "ptb-win-x64-2.0.101966.json" not in seen and "notes.json" not in seen
+        assert not any("*" in a for c in ran for a in c)            # no wildcard, no --include/--exclude
+        assert all(os.path.dirname(a) != os.path.abspath(tree) for c in ran for a in c[1:-1] if os.path.isabs(a))
+
+
+def test_upload_takes_every_name_a_map_can_have(tmp_path):
+    long = "2." + "9" * 62                                   # a build as long as mapapply._TOKEN allows
+    src, tree = str(tmp_path / "src"), str(tmp_path / "tree")
+    put(src, signed(a_map(build=long, channel="c" * 64)))
+    done, _ = mappublish.publish([src], tree, pubkey=PUB)
+    assert len(done) == 1
+    ran, _ = upload(tree, True)
+    assert sent(ran) == [done, ["index.json"]]
+
+
+def test_upload_refuses_a_tree_whose_index_does_not_check(tmp_path):
+    tree = published_tree(tmp_path)
+    index = os.path.join(tree, "index.json")
+    good = open(index).read()
+    cases = {
+        "no index": None,
+        "not an index": "{}",
+        "a map changed after publish": good,
+        "a name with a path": good.replace('"stable-win-x64-2.0.101989.json"', '"../stable-win-x64-2.0.101989.json"'),
+        "an unsigned map listed": None,
+    }
+    for why, text in cases.items():
+        t = str(tmp_path / why.replace(" ", "-"))
+        import shutil
+        shutil.copytree(tree, t)
+        idx = os.path.join(t, "index.json")
+        if why == "no index":
+            os.remove(idx)
+        elif why == "a map changed after publish":
+            with open(os.path.join(t, "stable-win-x64-2.0.101989.json"), "a") as f:
+                f.write(" ")
+        elif why == "an unsigned map listed":
+            path = put(t, a_map(channel="ptb", build="2.0.101966"))
+            m = json.load(open(idx))
+            m["maps"].append(mappublish.index_entry(os.path.basename(path), a_map(channel="ptb", build="2.0.101966"), path))
+            with open(idx, "w") as f:
+                json.dump(m, f)
+        else:
+            with open(idx, "w") as f:
+                f.write(text)
+        ran = []
+        with pytest.raises(mappublish.UploadError):
+            mappublish.upload(t, "h:/x", run=lambda c, check: ran.append(c), have_rsync=True, pubkey=PUB)
+        assert ran == [], why                                         # nothing sent, not even part of it
 
 
 def test_upload_failure_stops_before_the_index(tmp_path):
     import subprocess
-    tree = str(tmp_path / "tree")
-    put(tree, signed(a_map()))
+    tree = published_tree(tmp_path)
     ran = []
 
     def run(c, check):
         ran.append(c)
         raise subprocess.CalledProcessError(1, c)
     with pytest.raises(subprocess.CalledProcessError):
-        mappublish.upload(tree, "h:/x", run=run, have_rsync=True)
+        mappublish.upload(tree, "h:/x", run=run, have_rsync=True, pubkey=PUB)
     assert len(ran) == 1
 
 
