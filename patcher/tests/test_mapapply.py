@@ -287,7 +287,13 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     assert got == {"version": f"linux-{sha(STOCK)[:12]}", "symbols": {"gateway_peek": {"rva": 0x1040, "head": "4157"}},
                    "fields": {"x": 1}}
     assert "signed patch map" in linux.PATCH_SOURCE[0]
-    assert linux.map_symbols(str(phoenix), "0" * 64, str(tmp_path)) is None          # another binary
+    # The id (a build-id here) only names the version: the map is matched on the file's sha256.
+    got = linux.map_symbols(str(phoenix), "ab" * 20, str(tmp_path))
+    assert got is not None and got["version"] == "linux-" + "ab" * 6
+    other = tmp_path / "other" / "Discord"
+    other.parent.mkdir()
+    other.write_bytes(STOCK + b"\0")
+    assert linux.map_symbols(str(other), sha(STOCK), str(tmp_path)) is None         # another binary, same id
     assert "experimental" in linux.PATCH_SOURCE[0]
     path.write_text(json.dumps(sign({**m, "edits": [{"file": "Discord", "patch": "x", "offset": "0x0", "old": "00",
                                                        "new": "01"}]})))
