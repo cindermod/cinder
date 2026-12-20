@@ -304,12 +304,16 @@ function putSessions(list) {
 // once per track, with the connection's access token, cached by id.
 const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
 let spotifyToken = null;
+// Asked for one account, the answer is dropped when another is in by the time it lands.
 async function spotifyAccessToken(force) {
     if (spotifyToken && !force) return spotifyToken;
+    const gen = accountGen;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
+    if (gen !== accountGen) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
+    if (gen !== accountGen) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 async function lookupSpotifyTrack(id) {
@@ -441,7 +445,7 @@ export const UserGuildSettingsStore = {
 // Read through Phoenix's own REST client the first time someone asks, and again when the gateway
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
-let favoritesLoading = false;
+let favoritesLoading = -1;    // the account generation whose request is on its way, -1: none
 let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
 let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
@@ -483,19 +487,21 @@ function setFavorites(list) {
     favoriteEmojis = list;
     for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
+// One request per account at a time: after a switch the new account asks for its own, and the old
+// one's answer (or failure) changes nothing.
 function loadFavorites() {
-    if (favoritesLoading) return;
-    favoritesLoading = true;
+    if (favoritesLoading === accountGen) return;
+    const gen = favoritesLoading = accountGen;
     const seq = favoritesSeq;
+    const done = () => { if (favoritesLoading === gen) favoritesLoading = -1; return gen === accountGen; };
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
-        favoritesLoading = false;
-        if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
+        if (!done() || seq !== favoritesSeq) return;   // another account now, or the gateway gave a newer list
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; if (seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
+    }, () => { if (done() && seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && !favoritesLoading && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
+    if (favoriteEmojis === null && favoritesLoading !== accountGen && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
     return favoriteEmojis ?? [];
 }
 
@@ -521,9 +527,10 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
-        if (d.user?.id) switchAccount(String(d.user.id));
+        const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        if (switched) accountSwitched();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
         let k = 0;
@@ -707,7 +714,7 @@ C.voiceChannelOf = uid => VoiceStateStore.getVoiceStateForUser(uid)?.channelId;
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
 setTimeout(function preloadFavorites() {
-    if (favoriteEmojis !== null || favoritesLoading) return;
+    if (favoriteEmojis !== null || favoritesLoading === accountGen) return;
     if (!me) return void setTimeout(preloadFavorites, 5000);
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
@@ -1277,11 +1284,19 @@ C.wantMessage = id => {
     if (!ch || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     if (wanted) return;
+    // For the account in now: a switch drops the timer (another may start for the new account) and
+    // an answer that lands after one.
+    const gen = accountGen;
     wanted = setTimeout(() => {
+        if (gen !== accountGen) return;
         wanted = null;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
-            .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
+            .then(r => {
+                if (gen !== accountGen) return;
+                if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
+                N.requestRedraw?.();
+            }, () => { });
     }, 300);
 };
 
@@ -1299,9 +1314,12 @@ let accountId = null;
 let accountGen = 0;
 export const accountGeneration = () => accountGen;
 C.accountGeneration = accountGeneration;
+// Clears the old account's state; whether it switched. accountSwitched() tells the listeners once
+// READY has set the new identity (UserStore.getCurrentUser(), the session).
+let switchedFrom = null;
 function switchAccount(id) {
-    if (accountId === null || accountId === id) { accountId = id; return; }
-    const from = accountId;
+    if (accountId === null || accountId === id) { accountId = id; return false; }
+    switchedFrom = accountId;
     accountId = id;
     accountGen++;
     for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
@@ -1313,11 +1331,15 @@ function switchAccount(id) {
     spotifyActivity = null;
     spotifyToken = null;
     favoriteEmojis = null;
-    favoritesSeq++;   // a favourites request on its way is for the old account
     favoritesRetryAt = 0;
+    myVoice = { channelId: null, since: 0 };
+    wanted = null;   // its timer sees the generation changed and does nothing
     resetAffinities();
     namesVersion++;
-    N.log("info", `stores: account switched (${from} -> ${id}), per-account stores cleared`);
+    return true;
+}
+function accountSwitched() {
+    N.log("info", `stores: account switched (${switchedFrom} -> ${accountId}), per-account stores cleared`);
     for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
