@@ -2,7 +2,10 @@
 // come from ReviewDB's API as Vencord asks for them (warning flag, pages of 50), system reviews
 // first, blocked users' left out; failures show a toast and the message as a review. The login asks
 // first (naming the app and the scope), sends the code only to ReviewDB's redirect, keeps the token
-// in a hidden setting and never logs it; logged in, writing, votes, delete and report.
+// in DataStore per Discord account (never settings.json), drops a login or account answer that
+// lands after an account switch, forgets a login ReviewDB answers 401 to, and never logs or shows
+// the token; logged in: writing (1000-char limit), votes, delete, report, once per click burst;
+// blocks, "new reviews" per account and ReviewDB's notifications (modal or notice bar).
 // Run: node runtime/test/reviewdb_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 import "./quickjs_env.mjs";   // no Intl.DateTimeFormat, as in Cinder (#54 failed to load live)
@@ -10,9 +13,13 @@ import "./quickjs_env.mjs";   // no Intl.DateTimeFormat, as in Cinder (#54 faile
 const stored = new Map();
 const uiSlots = new Map();
 const toasts = [];
-const restCalls = [], logged = [], notices = [];
+const restCalls = [], logged = [], notices = [], cleared = [], opened = [];
 let modalsWork = true;
 let rdbMe = { discordID: "1", username: "me", profilePhoto: "", type: 0, lastReviewID: 10, blockedUsers: ["7"], notification: null };
+// Account 2's ReviewDB account (answered for its token): an admin, nobody blocked.
+const rdbTwo = { discordID: "2", username: "two", profilePhoto: "", type: 1, lastReviewID: 20, blockedUsers: [], notification: null };
+let usersFail = false, blocksFail = false;
+const blockReads = [];   // the Authorization of each GET /blocks
 let authLocation = "";
 let holdRest = false;
 const heldRest = [];
@@ -23,7 +30,9 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => modalsWork,
-    noticeShow: (id, text, button) => { notices.push([text, button]); return true; },
+    noticeShow: (id, text, button) => { notices.push([text, button, id]); return true; },
+    noticeClear: id => { cleared.push(id); },
+    openUrl: url => { opened.push(url); },
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     // holdRest: the authorize answer waits until released (an account switch in between)
@@ -51,18 +60,21 @@ globalThis.fetch = async (url, init = {}) => {
     if (macFetch && init.redirect === "manual") throw new TypeError(`fetch ${url}: redirect: manual not supported on macOS`);
     const u = new URL(url);
     redirects.push([u.pathname.slice("/api/reviewdb".length), init.redirect ?? "follow"]);
-    if (gate?.match(u)) await gate.wait;
+    if (gate?.match(u, init)) await gate.wait;
     const json = (body, st = 200) => ({ ok: st === 200, status: st, json: async () => body });
     if (u.pathname === "/api/reviewdb/auth")
         return u.searchParams.get("code") === "good" ? json({ token: "rdb-secret-token" }) : json({ message: "Invalid code" }, 400);
-    if (u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET")
-        return json([{ discordID: "7", username: "alice", profilePhoto: "" }]);
+    if (u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET") {
+        blockReads.push(init.headers?.Authorization);
+        return blocksFail ? json({ message: "Internal error" }, 500) : json([{ discordID: "7", username: "alice", profilePhoto: "" }]);
+    }
     if ((init.method ?? "GET") !== "GET" || u.pathname.endsWith("/votes") || u.pathname === "/api/reviewdb/reports") {
         writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length) + u.search, init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
         if (apiStatus === 401) return json({ success: false, message: "Unauthorized" }, 401);
         if (apiStatus === 302) return { ok: false, status: 302, json: async () => { throw new Error("no body"); } };
         if (u.pathname.endsWith("/votes")) return json({ votes: myVotes });
-        if (u.pathname === "/api/reviewdb/users" && init.method === "POST") return json(rdbMe);
+        if (u.pathname === "/api/reviewdb/users" && init.method === "POST")
+            return usersFail ? json({ message: "Internal error" }, 500) : json(init.headers?.Authorization === "tok-two" ? rdbTwo : rdbMe);
         return json({ message: init.method === "PUT" && u.pathname.endsWith("/reviews") ? "Review added" : "" });
     }
     const id = u.pathname.split("/")[4];
@@ -82,8 +94,9 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, currentRdbUser, fetchBlocks, APPEAL_URL }, { renderAll }, DataStore] =
+const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, refreshUser, currentRdbUser, fetchBlocks, APPEAL_URL }, { renderAll }, DataStore] =
     await bundle(["plugins/reviewDB/index.tsx", "cinder/ui", "@api/DataStore"]);
+const seenId = async uid => ((await DataStore.get("rdb-last-review")) ?? {})[uid];
 const savedToken = async uid => ((await DataStore.get("rdb-auth")) ?? {})[uid]?.token ?? "";
 C.sync();
 // READY with a blocked user (relationship type 2).
@@ -315,7 +328,8 @@ await click(modal, "Delete");
 await clickTwice(modal, "Yes");
 check("Delete: Vencord's DELETE with the review id, once however fast Yes is clicked", writes.filter(w => w[0] === "DELETE").map(w => w.slice(0, 3)), [["DELETE", "/users/5/reviews", { reviewid: 5 }]]);
 close(modal);
-check("the token is never logged or shown", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
+const tokenShown = tok => logged.some(l => l.includes(tok)) || toasts.some(x => String(x[0]).includes(tok)) || notices.some(x => String(x[0]).includes(tok)) || opened.some(u => u.includes(tok));
+check("the token is never logged or shown (logs, toasts, notices, opened links)", tokenShown("rdb-secret-token"), false);
 
 // ---- your account: fetched after login; blocks on your profile
 check("after login: your ReviewDB account fetched", currentRdbUser()?.username, "me");
@@ -324,8 +338,8 @@ await settle();
 modal = slotOf("modal:");
 check("your profile: a blocked author's review tagged, with Unblock", [t().includes("BLOCKED"), t().includes("Unblock")], [true, true]);
 writes.length = 0;
-await click(modal, "Unblock");
-check("Unblock: PATCH /blocks, no confirm (as Vencord)", writes[0]?.slice(0, 3), ["PATCH", "/blocks", { action: "unblock", discordId: "7" }]);
+await clickTwice(modal, "Unblock");
+check("Unblock: one PATCH /blocks however fast it's clicked, no confirm (as Vencord)", writes.map(w => w.slice(0, 3)), [["PATCH", "/blocks", { action: "unblock", discordId: "7" }]]);
 check("Unblock: tag gone, Block offered", [t().includes("BLOCKED"), t().includes("Block")], [false, true]);
 writes.length = 0;
 await click(modal, "Block");
@@ -338,8 +352,43 @@ await settle();
 modal = slotOf("modal:");
 check("no Block on someone else's profile", t().includes("Block"), false);
 close(modal);
-writes.length = 0;
-check("blocked users list: GET /blocks with the token", [(await fetchBlocks()).map(b => b.username), writes.length], [["alice"], 0]);
+blockReads.length = 0;
+check("blocked users list: GET /blocks with the token", [(await fetchBlocks()).map(b => b.username), blockReads], [["alice"], ["rdb-secret-token"]]);
+// In the settings: the list, or, when ReviewDB can't be asked, says so with Retry (not "No blocked users").
+const account = () => JSON.parse(uiSlots.get("setting:ReviewDB:account") || "null");
+const accountText = () => text(account());
+const clickAccount = async label => {
+    const hit = nodes(account()).filter(x => x.click && text(x).trim() === label).pop();
+    if (!hit) throw new Error(`no "${label}" in the account setting: ${accountText()}`);
+    C.uiClick(hit.click, 0); await settle(); await settle();
+};
+C.settingsExpanded("ReviewDB", true);
+await settle();
+blocksFail = true;
+await clickAccount("Manage Blocked Users");
+check("blocked users can't be loaded: says so, with Retry", [accountText().includes("Couldn't load your blocked users"), accountText().includes("No blocked users"), accountText().includes("Retry")], [true, false, true]);
+blocksFail = false;
+await clickAccount("Retry");
+check("Retry: the list", [accountText().includes("alice"), accountText().includes("Unblock")], [true, true]);
+C.settingsExpanded("ReviewDB", false);
+await refreshUser();
+
+// Your ReviewDB account not known yet (its fetch failed): no Block or Unblock offered, no wrong
+// tag; the reviews modal asks again, and then they show.
+usersFail = true;
+await refreshUser();
+check("account fetch failed: not known", currentRdbUser(), null);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("unknown account: no Block / Unblock / tag on your profile", [t().includes("Block"), t().includes("BLOCKED")], [false, false]);
+close(modal);
+usersFail = false;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
+await settle(); await settle();
+modal = slotOf("modal:");
+check("the modal asks for it: tag and Unblock show", [currentRdbUser()?.discordID, t().includes("BLOCKED"), t().includes("Unblock")], ["1", true, true]);
+close(modal);
 
 // ---- ReviewDB admins may delete any review
 rdbMe = { ...rdbMe, type: 1 };
@@ -353,12 +402,12 @@ rdbMe = { ...rdbMe, type: 0 };
 
 // ---- start: new reviews and ReviewDB's notifications
 toasts.length = 0;
-Plugin.settings.store.lastReviewId = 0;
+await DataStore.set("rdb-last-review", {});
 await checkAccount();
-check("first start: the newest review remembered, no toast", [Plugin.settings.store.lastReviewId, toasts.length], [10, 0]);
+check("first start: the newest review remembered (per account), no toast", [await seenId("1"), toasts.length], [10, 0]);
 rdbMe = { ...rdbMe, lastReviewID: 12 };
 await checkAccount();
-check("a newer review: You have new reviews", [toasts.at(-1)?.[0], Plugin.settings.store.lastReviewId], ["You have new reviews on your profile!", 12]);
+check("a newer review: You have new reviews", [toasts.at(-1)?.[0], await seenId("1")], ["You have new reviews on your profile!", 12]);
 toasts.length = 0;
 Plugin.settings.store.notifyReviews = false;
 rdbMe = { ...rdbMe, lastReviewID: 13 };
@@ -373,17 +422,28 @@ modal = slotOf("modal:");
 check("ban notification: a modal with its text, OK and Appeal; marked read",
     [t().includes("Banned"), t().includes("You were banned for spam"), t().includes("Appeal"), writes.filter(w => w[0] === "PATCH").map(w => w[1])], [true, true, true, ["/notifications?id=99"]]);
 close(modal);
-check("the appeal link carries no token", APPEAL_URL.includes("rdb-secret-token") || APPEAL_URL.includes("token="), false);
+// ReviewDB's /api/redirect without the token answers 400 "You did not provide a token"; its appeal
+// page logs in on its own (checked 2026-12-20).
+check("Appeal: ReviewDB's appeal page, no token in the URL", APPEAL_URL, "https://reviewdb.mantikafasi.dev/dashboard/appeal");
 modalsWork = false;
 rdbMe = { ...rdbMe, notification: { id: 100, title: "Warning", content: "Be nice", type: 3 } };
 await checkAccount();
-check("no modals on this build: the notice bar instead", notices.at(-1), ["ReviewDB: Warning: Be nice", "OK"]);
+check("no modals on this build: the notice bar instead", notices.at(-1)?.slice(0, 2), ["ReviewDB: Warning: Be nice", "OK"]);
+C.noticeEvent(notices.at(-1)[2], "button");
+await settle();
+check("the notice bar's OK closes it", cleared.includes(notices.at(-1)[2]), true);
+rdbMe = { ...rdbMe, notification: { id: 101, title: "Banned", content: "Banned again", type: 1 } };
+opened.length = 0;
+await checkAccount();
+C.noticeEvent(notices.at(-1)[2], "button");
+await settle();
+check("the notice bar's Appeal opens the appeal page and closes it", [notices.at(-1)?.[1], opened, cleared.includes(notices.at(-1)[2])], ["Appeal", [APPEAL_URL], true]);
 modalsWork = true;
 rdbMe = { ...rdbMe, notification: null };
 
 // ---- log out
 await logout();
-check("the token is never logged or shown (to the end)", logged.some(l => l.includes("rdb-secret-token")) || toasts.some(x => String(x[0]).includes("rdb-secret-token")), false);
+check("the token is never logged or shown (to the end)", tokenShown("rdb-secret-token"), false);
 check("Log out clears the token and your account", [await savedToken("1"), loggedIn(), Plugin.settings.store.token, currentRdbUser()], ["", false, "", null]);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
@@ -392,13 +452,34 @@ check("logged out again: read-only", [nodes(tree(modal)).some(x => x.t === "inpu
 
 // ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });
+toasts.length = 0;
 readyAs("2");
 await settle();
 check("switched to account 2: its own login", loggedIn(), true);
+check("... and its ReviewDB account fetched right away (no restart, no 4 s wait)", currentRdbUser()?.discordID, "2");
+check("... with no \"new reviews\" from the other account's count", toasts.some(x => x[0].includes("new reviews")), false);
 const writesBefore = writes.length;
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 check("and its token is the one sent", writes.slice(writesBefore).find(w => w[1] === "/users/42/reviews/votes")?.[3], "tok-two");
+close(slotOf("modal:"));
+// Account 1's ReviewDB account still on its way when you switch to 2: dropped, so 1's admin rights,
+// blocks and notices never become 2's.
+readyAs("1");
+await settle();
+check("back on account 1: its ReviewDB account", currentRdbUser()?.discordID, "1");
+let releaseUser;
+gate = { match: (u, init) => u.pathname === "/api/reviewdb/users" && init.headers?.Authorization === "tok-one", wait: new Promise(r => { releaseUser = r; }) };
+const oldAsk = refreshUser();
+await settle();
+readyAs("2");
+await settle();
+releaseUser();
+gate = null;
+await oldAsk;
+await settle();
+check("the old account's late answer is dropped", [currentRdbUser()?.discordID, currentRdbUser()?.type], ["2", 1]);
+check("no \"new reviews\" across the switches", toasts.some(x => x[0].includes("new reviews")), false);
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" } });
 readyAs("2");
 await settle();
