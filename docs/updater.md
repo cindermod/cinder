@@ -320,12 +320,36 @@ build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts 
 failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
-To follow this design on Linux: the same `update.json`, modes, channels and manifest fields; the
-check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
-apply by `install.sh --update` while Discord with Cinder is not running (the runtime is a file
-loaded at start, so the swap is a rename of `libcinder.so` and the patcher folder, with the old
-ones kept as `.prev`); crash detection in the launcher script (run Phoenix in the background,
-`wait` with a 90 second window, a signal exit counts as a crash) instead of the final `exec`.
+Cinder's own updates (`patcher/linux_update.py`, for a release install only: the one-line
+installer's, `install.sh` saved in the data folder, no checkout in `linux.json`). The same
+`update.json`, `update-request.json`, `launcher.json` "updates"/"update_base", modes, manifest
+fields and give-up rules as Windows: the generic half is `launcher/updater.py`, which the bundle
+carries as `patcher/updater.py`. There is no watcher, so the launcher script does both halves:
+
+- check and stage: `linux.py --update-check` in the background (Discord is not held up) when
+  `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
+  request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
+  `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
+  paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with
+  notify-send. `cinder --updates auto|notify|off` sets the mode.
+- apply: `linux.py --apply-staged` in the foreground, before the pause and the scan, while no
+  Discord runs (a start that only hands a link to a running Discord leaves it). Under
+  `update.lock`, `app` goes aside as `app.prev` and `linux.json` as `linux.json.prev`; the staged
+  bundle's own `linux.py --install` puts in its app, launcher and menu entries and scans Discord
+  with it. On success install.conf `version` and the saved `install.sh` are the new release's (so
+  `install.sh --check-update` does not install it again), a pause the new release lifts goes, and
+  the launcher starts again from its new script (exit 6). `app.prev` stays until the next update.
+- roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION)
+  puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
+  again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
+  so). An install cut short (`update.json` "applying", `update.lock` free) is put back at the
+  next start the same way.
+- a fresh install (`install.sh`, `install-linux.sh`) clears `update.json`, `updates/` and
+  `app.prev`; `--uninstall` removes them.
+
+Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
+rollback after a release that installs and scans fine but crashes at start (the crash fallback
+starts Discord without Cinder instead).
 
 ## macOS
 
