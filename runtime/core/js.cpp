@@ -38,6 +38,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/flux_slices.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -73,6 +74,8 @@ JSContext* g_ctx = nullptr;
 // The JS lock (core/js_lock.h). Never freed, as jsq(): Phoenix's threads may still wait for it
 // when the process exits.
 JsLock& g_mu = *new JsLock;
+// The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
+JsStartup& g_startup = *new JsStartup;
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
@@ -220,6 +223,20 @@ struct JsScope {
     }
 };
 
+// Between two slices of a long job on the JS thread (core/flux_slices.h): while another thread waits
+// for the JS lock, it takes it now and the job goes on once it has let go (core/js_lock.h yield_held).
+// Only with no JS on this thread's stack (a job run inline by __native.waitIO has its caller's), and
+// only when the lock is held once, by the job's own JsScope. The job's deadline moves by the time
+// away, and QuickJS's stack limit is this thread's again (the other thread's JsScope moved it).
+bool js_yield_between() {
+    if (!g_mu.waiting() || js_on_stack()) return false;
+    uint64_t t0 = plat::now_ms();
+    if (!g_mu.yield_held()) return false;
+    JS_UpdateStackTop(g_rt);
+    if (g_deadline) g_deadline = g_deadline + (plat::now_ms() - t0);
+    return true;
+}
+
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
     if (!d || plat::now_ms() <= d) return 0;
@@ -298,7 +315,8 @@ JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(fals
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
 // Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
 // here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
-// calls included) waits meanwhile, so keep it for short, opt-in waits.
+// calls included) waits meanwhile, so keep it for short, opt-in waits. Gateway events stay queued
+// for the JS thread (js_take_io).
 JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t ms = 50;
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
@@ -306,13 +324,13 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (ms > 1000) ms = 1000;
     uint64_t want = plat::now_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
-    std::deque<std::function<void()>> work;
+    std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
-        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !jsq().jobs.empty(); });
-        work.swap(jsq().jobs);
+        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return js_has_io(jsq()); });
+        work = js_take_io(jsq());
     }
-    for (auto& fn : work) fn();
+    for (auto& job : work) job.fn();
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
@@ -1074,10 +1092,10 @@ void register_plugins() {
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
 // its own: QuickJS's interrupt (a start() that runs past its budget) cannot be caught in JS, so one
 // runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
-// yield (the JS thread): a thread waiting for the JS lock goes first, between two plugins.
-void sync_plugins(bool yield) {
+// Called without the JS lock held: a thread waiting for it goes first, between two plugins.
+void sync_plugins() {
     for (const JsPlugin& p : g_js_plugins) {
-        if (yield) g_mu.yield();
+        g_mu.yield();
         JsScope js(3000);
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
@@ -1150,19 +1168,21 @@ void dev_reload() {
 // ---- the JS thread ---------------------------------------------------------------------------------
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
-// hold it for its whole length.
+// hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
+// run in the next one, after the plugin sync and the timers.
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(jsq().mu);
-            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake; });
+            // (jobs left by the last pass, queued while it ran, have set wake)
+            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake || !jsq().jobs.empty(); });
             jsq().wake = false;
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; sync_plugins(true); }
+        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
         if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
         g_mu.yield();
         std::string next;
@@ -1337,12 +1357,12 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    // Under one hold of the lock: a READY that arrives meanwhile waits for every plugin to start,
-    // rather than being rewritten by the few started so far.
-    {
-        std::lock_guard<JsLock> lk(g_mu);
-        sync_plugins(false);
-    }
+    // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
+    // sync; a READY that arrives meanwhile waits for every plugin to start (g_startup), rather than
+    // being rewritten by the few started so far.
+    g_startup.begin();
+    sync_plugins();
+    g_startup.end();
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1548,7 +1568,34 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
-    post([type, text] { call_cinder("flux", {type, *text}); });
+    if (len < kFluxSlicedFrameBytes) {
+        // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
+        // job, which then hands the event to the plugins without feeding the stores again.
+        static std::atomic<uint64_t> ids{0};
+        std::string id = std::to_string(++ids);
+        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
+        return;
+    }
+    // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
+    // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
+    // Each call has the budget the whole job had: a handler that ran before runs now.
+    js_post(jsq(), [type, text] {
+        static std::atomic<unsigned> n_sliced{0};
+        uint64_t t0 = plat::now_ms();
+        unsigned calls = 0, yields = 0;
+        auto call = [&](const char* fn, std::initializer_list<std::string> args) {
+            calls++;
+            JsScope js(5000);
+            return call_cinder(fn, args);
+        };
+        auto between = [&] { yields += js_yield_between(); };
+        if (!flux_in_slices(type, *text, call, between)) call_cinder("flux", {type, *text});
+        unsigned n = ++n_sliced;
+        if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
+            vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
+                   type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
+    }, true);
 }
 
 bool cinder_js_wants(const std::string& key) {
@@ -1596,7 +1643,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
-// unchanged. READY waits without a bound, as it did before the wait was bounded. CINDER_DIAG reports
+// unchanged. READY waits without a bound, as it did before the wait was bounded, and for the startup
+// sync first (js_lock_after_startup; that part is not in the reported wait). CINDER_DIAG reports
 // the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
 static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
@@ -1635,8 +1683,14 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         rewrites = rewrites_locked(type);
     }
     bool ready = type == "READY";
-    if (!gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready)) return {};
+    auto take = [&] { return gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready); };
+    if (!(ready ? js_lock_after_startup(g_startup, g_mu, take) : take())) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
+    js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {
+        JsScope js(kGatewayRewriteBudgetMs);
+        feed();
+    });
     std::string text((const char*)frame, len), res;
     {
         // runs on Phoenix's gateway task: keep it short

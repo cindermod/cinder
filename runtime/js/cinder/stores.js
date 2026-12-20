@@ -143,7 +143,12 @@ function putVoiceState(v, guildId) {
     });
 }
 
-function putGuild(g) {
+// The loops over a big payload (READY, a big server's GUILD_CREATE) yield every STEP records:
+// core/js.cpp hands such an event over a few ms at a time (cinder.js fluxSteps), and between two
+// steps other threads may run JS. A handler that yields is a generator (storeSteps).
+const STEP = 256;
+
+function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
@@ -153,10 +158,11 @@ function putGuild(g) {
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
-    for (const c of g.channels ?? []) putChannel(c, g.id);
-    for (const t of g.threads ?? []) putChannel(t, g.id);
-    for (const m of g.members ?? []) putMember(g.id, m);
-    for (const p of g.presences ?? []) putPresence(p);
+    let k = 0;
+    for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
+    for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
+    for (const m of g.members ?? []) { putMember(g.id, m); if (++k % STEP === 0) yield; }
+    for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
         voiceStates.delete(g.id);
         for (const v of g.voice_states) putVoiceState(v, g.id);
@@ -497,36 +503,45 @@ const handlers = {
         if (isNew) typingChanged();
     },
 
-    READY(d) {
+    // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
+    // this READY's users in the stores and its guilds not yet.
+    *READY(d) {
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
-        for (const u of d.users ?? []) putUser(u);
-        for (const g of d.guilds ?? []) putGuild(g);
-        for (const c of d.private_channels ?? []) putChannel(c);
+        let k = 0;
+        for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
+        for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
+        for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
         for (const r of d.relationships ?? []) {
             if (r.user) putUser(r.user);
             relationships.set(r.user_id ?? r.id ?? r.user?.id, r.type);
             if (r.user_ignored) ignored.add(r.user_id ?? r.id ?? r.user?.id);
             if (r.nickname) nicknames.set(r.user_id ?? r.id ?? r.user?.id, r.nickname);
+            if (++k % STEP === 0) yield;
         }
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
-        for (const e of d.read_state?.entries ?? d.read_state ?? [])
+        for (const e of d.read_state?.entries ?? d.read_state ?? []) {
             if (e?.id && e.last_message_id && !e.read_state_type) readStates.set(e.id, String(e.last_message_id));
-        for (const list of d.merged_members ?? []) for (const m of list ?? []) {
-            const g = d.guilds?.[d.merged_members.indexOf(list)];
+            if (++k % STEP === 0) yield;
+        }
+        const merged = d.merged_members ?? [];
+        for (let i = 0; i < merged.length; i++) for (const m of merged[i] ?? []) {
+            const g = d.guilds?.[i];
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
+            if (++k % STEP === 0) yield;
         }
         N.log("info", `stores: READY as ${me?.username}: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
-    READY_SUPPLEMENTAL(d) {
-        for (const p of d.merged_presences?.friends ?? []) putPresence(p);
-        for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) putPresence(p);
+    *READY_SUPPLEMENTAL(d) {
+        let k = 0;
+        for (const p of d.merged_presences?.friends ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+        for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
+    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
@@ -573,7 +588,11 @@ const handlers = {
             trackMyVoice(uid, null);
         }
     },
-    GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
+    *GUILD_MEMBERS_CHUNK(d) {
+        let k = 0;
+        for (const m of d.members ?? []) { putMember(d.guild_id, m); if (++k % STEP === 0) yield; }
+        for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+    },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
@@ -605,11 +624,22 @@ const handlers = {
     MESSAGE_REACTION_REMOVE_EMOJI(d) { editReactions(d, list => list.filter(r => !sameEmoji(r.emoji, d.emoji))); },
 };
 
-// Raw gateway payloads, before Flux shaping (called by __cinder.flux).
-C.storeFeed = (type, d) => {
+// Raw gateway payloads, before Flux shaping (called by __cinder.flux). storeSteps feeds one: a
+// handler that is a generator (READY) is returned as its steps, for the caller to run (cinder.js
+// fluxSteps); any other has run when it returns. storeFeed runs it all at once.
+function* storeGuarded(type, it) {
+    try { yield* it; } catch (e) { C.report(`store ${type}`, e); }
+}
+C.storeSteps = (type, d) => {
     const h = handlers[type];
-    if (!h) return;
-    try { h(d); } catch (e) { C.report(`store ${type}`, e); }
+    if (!h) return undefined;
+    let r;
+    try { r = h(d); } catch (e) { C.report(`store ${type}`, e); return undefined; }
+    return r && typeof r.next === "function" ? storeGuarded(type, r) : undefined;
+};
+C.storeFeed = (type, d) => {
+    const steps = C.storeSteps(type, d);
+    if (steps) for (const _ of steps) { }
 };
 for (const t of Object.keys(handlers)) N.fluxWant(t);
 
