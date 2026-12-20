@@ -451,7 +451,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
 #endif
+#if defined(_M_ARM64)
+        // JS plugins' native helpers are written for x64 (see below): off for now.
+        vp_log("js: JS plugins off on Windows ARM64 until their native side is ported");
+#else
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
+#endif
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
     { extern void crashlog_install(); crashlog_install(); }
@@ -480,10 +485,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
     // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
     // ported (platform/mac/*_mac.cpp has the arm64 versions to start from). The symbol map is
-    // loaded and the hook library is up; settings, the JS runtime and its plugins start, and what
-    // they would reach natively answers "not available".
-    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet, only settings and JS plugins start");
-    cinder_js_start();
+    // loaded and the hook library is up; settings, the settings window and the crash log run. JS
+    // plugins stay off too: their native helpers are written for x64 and not checked for ARM64.
+    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet, only settings and the settings window start");
+    cinder_js_start();   // no JS context: closes the job queue, so nothing waits on it
     return 0;
 #endif
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
