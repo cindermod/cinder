@@ -69,6 +69,10 @@ If anything below is not true, that is a vulnerability: please report it.
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Map acceptance:** the client accepts only verified-static, verified or supported maps that
+  meet the minimum Cinder version. It rejects unsafe paths, files outside the selected folders
+  and revoked payloads. Ship revocations in patcher/mapapply.py as SHA-256 hashes of the canonical
+  signed payload without the signature. Clients need the updated policy to learn of a revocation.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. The index is not signed and is only used to find
