@@ -94,7 +94,7 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, refreshUser, currentRdbUser, fetchBlocks, APPEAL_URL }, { renderAll }, DataStore] =
+const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, refreshUser, currentRdbUser, fetchBlocks, blockUser, isBlocked, APPEAL_URL }, { renderAll }, DataStore] =
     await bundle(["plugins/reviewDB/index.tsx", "cinder/ui", "@api/DataStore"]);
 const seenId = async uid => ((await DataStore.get("rdb-last-review")) ?? {})[uid];
 const savedToken = async uid => ((await DataStore.get("rdb-auth")) ?? {})[uid]?.token ?? "";
@@ -480,6 +480,53 @@ await oldAsk;
 await settle();
 check("the old account's late answer is dropped", [currentRdbUser()?.discordID, currentRdbUser()?.type], ["2", 1]);
 check("no \"new reviews\" across the switches", toasts.some(x => x[0].includes("new reviews")), false);
+// A block account 1 sent that ReviewDB answers after the switch to 2: it stands for 1 on ReviewDB,
+// but it isn't shown as 2's (no success toast, 2's list untouched).
+readyAs("1");
+await settle();
+let releaseBlock;
+gate = { match: (u, init) => u.pathname === "/api/reviewdb/blocks" && init.method === "PATCH", wait: new Promise(r => { releaseBlock = r; }) };
+toasts.length = 0;
+const lateBlock = blockUser("999");
+await settle();
+readyAs("2");
+await settle();
+releaseBlock();
+gate = null;
+const lateBlocked = await lateBlock;
+await settle();
+check("a block account 1 sent, answered after the switch: not shown as account 2's",
+    [currentRdbUser()?.discordID, lateBlocked, isBlocked("999"), toasts.some(x => x[0].includes("Successfully blocked"))], ["2", false, false, false]);
+check("... it was sent with account 1's token, and that is logged",
+    [writes.filter(w => w[0] === "PATCH" && w[1] === "/blocks" && w[2]?.discordId === "999").map(w => w[3]), logged.some(l => l.includes("finished after an account switch"))], [["tok-one"], true]);
+check("a block on the account that sent it is shown", [await blockUser("998"), isBlocked("998")], [true, true]);
+// The block list: a load for account 2 still on its way when you switch to 1 is dropped (fetchBlocks
+// gives null), and the settings list closes on a switch instead of showing the other account's.
+let releaseList;
+gate = { match: (u, init) => u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET", wait: new Promise(r => { releaseList = r; }) };
+const lateList = fetchBlocks();
+await settle();
+readyAs("1");
+await settle();
+releaseList();
+gate = null;
+check("a block list asked for before the switch: dropped", await lateList, null);
+C.settingsExpanded("ReviewDB", true);
+await settle();
+await clickAccount("Manage Blocked Users");
+check("the list open for account 1", accountText().includes("alice"), true);
+readyAs("2");
+await settle(); await settle();
+check("switched to 2: the list closes (not 1's list under 2)", [accountText().includes("alice"), accountText().includes("Manage Blocked Users")], [false, true]);
+gate = { match: (u, init) => u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET", wait: new Promise(r => { releaseList = r; }) };
+await clickAccount("Manage Blocked Users");
+readyAs("1");
+await settle();
+releaseList();
+gate = null;
+await settle(); await settle();
+check("a list opened on 2, loaded after the switch to 1: not shown", accountText().includes("alice"), false);
+C.settingsExpanded("ReviewDB", false);
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" } });
 readyAs("2");
 await settle();
