@@ -268,6 +268,7 @@ DESCRIPTIONS = {
     "profile_roles_section": "the profile roles section",
     "rtc_panel_text": "the voice call panel text",
     "rtc_status_label": "the voice call status label",
+    "voice_call_idle_check": "the idle DM call check",
     "emoji_query": "the emoji search",
     "emoji_search": "the emoji autocomplete search",
     "emoji_rows_drop": "the emoji autocomplete row cleanup",
