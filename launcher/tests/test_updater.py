@@ -78,9 +78,9 @@ class Home:
     def start(self, exe, args=()):
         self.started.append((exe, list(args)))
 
-    def tick(self, web, procs=None, now=None, discord="2.0.7"):
+    def tick(self, web, procs=None, now=None, discord="2.0.7", ask=None):
         return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
-                            opener=web.open, procs=procs or {}, now=now)
+                            opener=web.open, procs=procs or {}, now=now, ask=ask)
 
     def state(self):
         return updater.load_state(self.paths)
@@ -570,10 +570,40 @@ def test_notify_keeps_a_wanted_release_through_a_retry_window():
     assert h.tick(w, now=time.time() + updater.RETRY_EVERY + 60) == "exit"
 
 
-def test_a_paused_build_takes_a_release_that_supports_it_in_notify_mode():
+def test_a_paused_build_asks_before_taking_a_release_that_supports_it():
+    # The manifest is unsigned: paused (stock Discord, no Updater page), the watcher asks first
+    # (ask, a window in cinder.py) and installs only on a yes, which comes back as "install".
     h = Home(mode="notify")
     h.cfg["paused"] = "2.0.7"
-    assert h.tick(Web()) == "exit"                                   # no runtime to ask with: it goes in
+    asked = []
+    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) is None
+    assert asked == [("0.15.0", "2.0.7")]
+    assert h.state()["state"] == "available" and not h.state().get("wanted")
+    assert not os.path.isdir(h.paths.stage("0.15.0"))               # nothing downloaded either
+    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) is None
+    assert len(asked) == 1                                            # once per release
+    h.request("install")                                              # the user said yes
+    assert h.tick(Web(), ask=lambda v, d: asked.append((v, d))) == "exit"
+    assert len(asked) == 1
+
+
+def test_a_paused_build_declined_or_without_a_question_installs_nothing():
+    h = Home(mode="notify")
+    h.cfg["paused"] = "2.0.7"
+    assert h.tick(Web()) is None                                      # no ask: nothing installs on its own
+    asked = []
+    for i in range(3):                                                # a no: never again for this release
+        assert h.tick(Web(), now=time.time() + i * updater.CHECK_EVERY * 2, ask=lambda v, d: asked.append(v)) is None
+    assert asked == ["0.15.0"]
+    assert not h.state().get("wanted") and not os.path.isdir(h.paths.stage("0.15.0"))
+
+
+def test_a_paused_build_with_auto_updates_is_not_asked():
+    h = Home(mode="auto")
+    h.cfg["paused"] = "2.0.7"
+    asked = []
+    assert h.tick(Web(), ask=lambda v, d: asked.append(v)) == "exit"  # "auto": the user's own choice
+    assert asked == []
 
 
 def test_a_failing_rollback_hand_off_backs_off():

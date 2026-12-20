@@ -1154,3 +1154,23 @@ def test_use_channel_moves_the_launcher_files():
         cinder.use_channel("stable")
     assert cinder.CINDER_HOME == os.path.join(cinder.LOCAL, "Cinder") and cinder.LNK_NAME == "Cinder"
     assert cinder.DISCORD_SOURCE == buildinfo.DEFAULT_SOURCE
+
+
+def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
+    # updater.tick's ask() while Cinder is paused: a window on its own thread; Yes is the Updater
+    # page's "install" request, No writes nothing (the release manifest is not signed yet).
+    home = str(tmp_path / "home")
+    os.makedirs(home)
+    request = os.path.join(home, "update-request.json")
+    for answer, want in ((cinder.IDYES, "install"), (7, None)):   # 7: IDNO
+        boxes = []
+        with mock.patch.object(cinder, "CINDER_HOME", home), \
+                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append((text, flags)) or answer), \
+                mock.patch.object(cinder.threading, "Thread", lambda target, **k: mock.Mock(start=target)):
+            cinder.ask_paused_update("0.15.0", "2.0.7")
+        assert len(boxes) == 1 and "0.15.0" in boxes[0][0] and "2.0.7" in boxes[0][0]
+        assert boxes[0][1] & cinder.MB_YESNO and boxes[0][1] & cinder.MB_DEFBUTTON2   # No is the default
+        got = json.load(open(request)).get("action") if os.path.exists(request) else None
+        assert got == want
+        if os.path.exists(request):
+            os.remove(request)

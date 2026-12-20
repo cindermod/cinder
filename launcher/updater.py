@@ -21,7 +21,9 @@ launcher.json "updates": "notify" (default), "auto" or "off"; "update_base" over
 (else install.json "base_url", else DEFAULT_BASE, the /dl tree: manifest.json and <version>/<name>).
 With no base at all (DEFAULT_BASE None, a build made without a release location) nothing is checked. "notify" is the default until releases are signed (an Ed25519 manifest.json.sig checked
 against a key built into Cinder.exe, docs/updater.md): today the SHA-256s come from the same
-manifest, so a download is only as trustworthy as the HTTPS server, and Cinder asks first.
+manifest, so a download is only as trustworthy as the HTTPS server, and Cinder asks first. Until
+then nothing is staged or installed without the user's yes (the Updater page, tick's ask() while
+Cinder is paused) or "auto", which the user turns on; TODO: relax this once the signature is checked.
 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
@@ -592,9 +594,12 @@ def busy(paths, procs=None, ignore=()):
 # ---------------------------------------------------------------- the watcher's round
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
-         handoff_wait=10):
+         handoff_wait=10, ask=None):
     """One round of the watcher. Returns "exit" when the watcher must stop (the applier runs).
-    discord_build: the current Discord build, also while Cinder is paused for it."""
+    discord_build: the current Discord build, also while Cinder is paused for it.
+    ask(version, discord_build): asks the user, while Cinder is paused for that build, whether to
+    install a release that supports it (stock Discord has no Updater page to ask with); a yes comes
+    back as an "install" request. Without it nothing is asked and nothing installs on its own."""
     now = time.time() if now is None else now
     if handoff_rollback(paths, start, my_pid, handoff_wait, now):
         return "exit"
@@ -625,12 +630,6 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         if req == "restart":
             st["restart"] = True
         save_state(paths, st)
-    # Paused for this Discord build: the user chose "wait for a Cinder release that supports it", so
-    # a release that does goes in without another question (stock Discord has no Cinder to ask with).
-    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
-    if paused and paused == discord_build and not st.get("wanted"):
-        st["wanted"] = True
-        save_state(paths, st)
     every = RETRY_EVERY if st.get("state") == "failed" else CHECK_EVERY
     # A complete stage that is wanted waits only for Discord to close: no check in between (a
     # failed or newer check must not hold up a restart the user asked for, with Discord closed).
@@ -640,6 +639,18 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     m = fbase = None
     if due:
         st, m, fbase = check(paths, cfg, record, discord_build, opener, now)
+    # Paused for this Discord build: stock Discord runs, with no Updater page, so ask(), once per
+    # release that supports the build. The release manifest is not signed yet, so no update goes in
+    # without the user's yes ("install", "restart", ask()) or "updates": "auto".
+    # TODO: this may install by itself again once read_manifest verifies manifest.json.sig (the
+    # manifest-signing PR); until then keep asking.
+    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
+    latest = st.get("latest")
+    if ask and paused and paused == discord_build and mode != "auto" and not st.get("wanted") and latest \
+            and st.get("state") in ("available", "staged") and not st.get("error") and st.get("asked") != latest:
+        st["asked"] = latest   # one question per release, also when the answer is no
+        save_state(paths, st)
+        ask(latest, discord_build)
     want = mode == "auto" or bool(st.get("wanted"))
     if st.get("state") == "available" and want and not st.get("error") and m:
         try:
