@@ -77,6 +77,7 @@ export function showToast(message, type) {
     Toasts.show(message && typeof message === "object" ? message : { message, type });
 }
 
+export { Parser } from "cinder/markdown";
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
