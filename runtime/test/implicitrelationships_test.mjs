@@ -2,7 +2,7 @@
 // own fetch() (GET /users/@me/affinities/v2/users, Vencord's camelCase fields), tied to the account
 // generation it was asked in; the plugin lists, in its settings, the people you talk to most who
 // aren't friends, blocked, pending, ignored or you, by affinity or by name, a page at a time, with
-// Message and Profile. Account switches: the orderings from the #209 review (Astra), A->B->A too.
+// Message and Profile. Account switches: the orderings from the #209 review, A->B->A too.
 // Run: node runtime/test/implicitrelationships_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
