@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 38 · 🚧 0 · ⌛ 15 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
+✅ 77 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 14 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -156,7 +156,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PermissionFreeWill | ⌛ |  | Disables the client-side restrictions for channel permission management. | Needs hooks on the server settings lockout guards |
 | PermissionsViewer | ✅ | ⭐ | View the permissions a user or channel has, and the roles of a server | Modal from user, channel and server menus; no View As Role |
 | petpet | ✅ | ⭐ | Adds a /petpet slash command to create headpet gifs from any image | /petpet sends the GIF; image option picks the file with the Open dialog |
-| PictureInPicture | ⌛ | ⭐ | Adds picture in picture to videos (next to the Download button) | Needs video player UI hooks |
+| PictureInPicture | ⚠️ | ⭐ | Adds picture in picture to videos (next to the Download button) | Phoenix's floating player: Phoenix's own media picture-in-picture (`2026-11-media-picture-in-picture`) is forced on while the plugin is, so a playing video or voice message keeps playing in a floating card when you switch channels or scroll away (drag, move to a corner, jump to the message, close). Not Vencord's pop-out button (no browser PiP window on Phoenix) and no "loop" setting. Windows only. Not checked live yet |
 | PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories, grouped by category as Vencord shows them. Closed pinned DMs stay pinned when reopened. Pins sit right under Phoenix's own pinned DMs (checked live on 2.0.101989). Phoenix limit for now: category headers aren't drawn, because Phoenix's DM list can't be made to leave room for them yet (a taller row overlapped the next one, live) |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips in messages, and on hover in the member list and DMs on Windows, hosted by the server list's Home button (hover not checked live yet: none showed in DMs on 2.0.101989 before the host listened in the capture phase) |

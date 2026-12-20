@@ -73,3 +73,20 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
 3. "Copy Sticker Link" copies the sticker's link; "Open Sticker Link" opens it. A Lottie sticker
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
+
+## PictureInPicture
+Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
+on the Settings > Chat toggle in a shared test account (an account setting): if the player needs it,
+say so instead.
+1. Plugin off: play a video, then switch channels. It stops as before, and Settings > Chat has no
+   "Keep video and audio playing in a floating player" (unless Discord gave the account the
+   experiment; then say so, as the rest proves less).
+2. Plugin on: the log says "experiments: on". Settings > Chat shows that toggle. Note whether it is
+   on by default.
+3. With the toggle on: play a video and switch channels. It keeps playing in a floating card. The
+   card drags, the arrow keys move it to a corner, Jump to Message goes back to it, and close stops it.
+   Scrolling the video offscreen in its own channel does the same.
+4. A voice message: the same.
+5. Plugin off again: Settings > Chat loses the toggle, and switching channels stops the video again.
+6. Logs: "experiments: 2026-11-media-picture-in-picture answered 1 (was 0; logged once)". Nothing
+   else about experiments changes (other features look as before).
