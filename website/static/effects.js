@@ -2,18 +2,7 @@
 
 function animateScene(scene) {
   const button = scene.querySelector('.motion');
-  const motes = scene.querySelector('.embers');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  for (let n = 0; n < 12; n++) {
-    const spark = document.createElement('i');
-    const x = Math.random() * 22 - 11;
-    spark.style.setProperty('--period', (2.6 + Math.random() * 2) + 's');
-    spark.style.setProperty('--wait', (-n * .41) + 's');
-    spark.style.setProperty('--start', x + 'px');
-    spark.style.setProperty('--bend', (x * 1.2 + 5) + 'px');
-    spark.style.setProperty('--end', (x * 1.6 - 8) + 'px');
-    motes.append(spark);
-  }
   const motionSetting = () => { button.hidden = reduced.matches; };
   motionSetting();
   reduced.addEventListener('change', motionSetting);
