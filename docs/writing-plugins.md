@@ -415,7 +415,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   A raised `limit` (NoBlockedMessages asks for older messages at twice the size) is undone on the
   way back: after your `httpResponse` handler (or without it, when it times out or its plugin
   stopped mid-request), Cinder cuts a JSON array response to the limit Phoenix asked for (its first
-  items), so Phoenix never gets more than it asked for (logged as `http: <route> page cut back to
+  items, or its last when the request had `after`: Discord's message pages are newest first, so
+  those are the ones next to the message), so Phoenix never gets more than it asked for (logged as `http: <route> page cut back to
   limit=N`). So a handler only filters; it doesn't cut. A body that isn't one whole JSON array (cut
   short, or something after it) is left as it is.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open

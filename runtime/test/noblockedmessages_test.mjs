@@ -57,7 +57,7 @@ check("older pages: limit doubled (before, or the newest page)", [query("/channe
     ["limit=100&before=99", "limit=100", "limit=60"]);
 check("never past Discord's 100; no limit key: left alone", [query("/channels/c1/messages?limit=80"), query("/channels/c1/messages?limit=100"), query("/channels/c1/messages")],
     ["limit=100", "", ""]);
-check("pages after or around a message: left alone", [query("/channels/c1/messages?limit=50&after=5"), query("/channels/c1/messages?limit=50&around=5")], ["", ""]);
+check("pages after a message doubled too; around a message: left alone", [query("/channels/c1/messages?limit=50&after=5"), query("/channels/c1/messages?limit=50&around=5")], ["limit=100&after=5", ""]);
 // A page Phoenix asks for, the way it goes on Windows: the url hook (maybe a bigger limit), the
 // response handler with the sent URL and Phoenix's (askedPath), then core/http.cpp's cut back to
 // the limit asked for. What Phoenix gets, as ids.
@@ -69,7 +69,8 @@ function roundTrip(asked, msgs) {
     const res = C.http("res:GET /channels/:id/messages", sent, 200, JSON.stringify(msgs), sent === asked ? "" : asked);
     let out = res ? JSON.parse(res) : msgs;
     const from = limitIn(asked), to = limitIn(sent);
-    if (sent !== asked && from && to > from && out.length > from) out = out.slice(0, from);   // json_array_head
+    // json_array_cut: the first items, or the last for a page after a message (core/http.cpp)
+    if (sent !== asked && from && to > from && out.length > from) out = /[?&]after=/.test(asked) ? out.slice(-from) : out.slice(0, from);
     return out.map(x => x.id);
 }
 const big = Array.from({ length: 100 }, (_, i) => m(String(1000 - i), i % 10 === 3 ? "5" : "7"));   // newest first, 10 blocked
@@ -88,7 +89,13 @@ check("a doubled page's 60 is the channel's start: all of it filtered, cut to 50
     [roundTrip("/channels/c1/messages?limit=50", big.slice(0, 60)), fullLogs().length], [notBlocked(big.slice(0, 60)).slice(0, 50), 0]);
 check("a doubled page of 10 that came back 20: 10, no log",
     [roundTrip("/channels/c1/messages?limit=10", big.slice(0, 20)).length, fullLogs().length], [10, 0]);
-check("an after page is only filtered, not doubled or cut", roundTrip("/channels/c1/messages?limit=50&after=5", big).length, 90);
+// A page after a message (newer messages after a jump), newest first: doubled, filtered, and the
+// oldest 50 kept, the ones right after the message, so it isn't short and scrolling down goes on.
+logs.length = 0;
+check("an after page: doubled, the 50 right after the message kept (the oldest, at the end)",
+    roundTrip("/channels/c1/messages?limit=50&after=5", big), notBlocked(big).slice(-50));
+check("... not short, nothing logged", fullLogs().length, 0);
+check("an around page: only filtered, not doubled or cut", roundTrip("/channels/c1/messages?limit=50&around=5", big).length, 90);
 check("not doubled: no limit in the path, 100 back: only filtered", roundTrip("/channels/c1/messages", big).length, 90);
 check("not doubled: limit=100: only filtered", roundTrip("/channels/c1/messages?limit=100&before=5", big).length, 90);
 // Without a URL change, askedPath is the path itself.

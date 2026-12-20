@@ -46,8 +46,10 @@ uint32_t g_state_off = 0;   // generator state byte of the request future (0 = n
 // asked: Phoenix's own `url` when a "url:" handler replaced it ("" otherwise); the response
 // handlers get it as req.askedPath, beside the URL that was sent.
 // limit_from: the `limit` Phoenix asked for when a "url:" handler raised it (0 otherwise); the
-// response is cut back to that many items here, whatever the JS response handlers did in time.
-struct Req { std::string method, path, url, route, asked; bool blocked = false; long limit_from = 0; };
+// response is cut back to that many items here, whatever the JS response handlers did in time:
+// its first items, or with limit_tail (the request had `after`) its last, the ones next to the
+// message it's after (Discord's pages are newest first; core/json_head.h).
+struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -316,22 +318,6 @@ bool set_url(uint8_t* self, const char* path, size_t len, uint8_t* opts, const u
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// The `limit` of a "?k=v&..." query, a decimal 1..100000; 0 when it has none.
-long query_limit(const std::string& q) {
-    for (size_t i = 0; i < q.size();) {
-        size_t amp = q.find('&', i + 1);
-        if (amp == std::string::npos) amp = q.size();
-        size_t k = q[i] == '?' || q[i] == '&' ? i + 1 : i;
-        if (q.compare(k, 6, "limit=") == 0) {
-            std::string v = q.substr(k + 6, amp - k - 6);
-            if (v.empty() || v.size() > 6 || v.find_first_not_of("0123456789") != std::string::npos) return 0;
-            return std::stol(v);
-        }
-        i = amp;
-    }
-    return 0;
-}
-
 // Asks the "url:" handlers about r (r->url is what they are shown: its path and the query read from
 // opts, nullptr when it could not be read) and puts their URL in the request.
 void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
@@ -370,7 +356,11 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     if (logged++ < 10) vp_log("http: %s: URL replaced (%s%s)", r->route.c_str(), new_path ? "path" : "", new_query ? (new_path ? ", query" : "query") : "");
     // A raised limit: the response is cut back to the old one (hook_poll).
     long from = query_limit(old_query), to = query_limit(query);
-    if (new_query && from && to > from) r->limit_from = from;
+    std::string after;
+    if (new_query && from && to > from) {
+        r->limit_from = from;
+        r->limit_tail = query_value(old_query, "after", &after);
+    }
     r->asked = r->url;
     r->url = url;
     r->path = path;
@@ -447,9 +437,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                 // A raised limit: Phoenix gets no more than it asked for, even when the handlers
                 // timed out or their plugin stopped (the first items: the page it asked for).
                 std::string cut;
-                if (req->limit_from && json_array_head(res.empty() ? text : res, (size_t)req->limit_from, &cut)) {
+                if (req->limit_from && json_array_cut(res.empty() ? text : res, (size_t)req->limit_from, req->limit_tail, &cut)) {
                     static std::atomic<int> clogged{0};
-                    if (clogged++ < 5) vp_log("http: %s page cut back to limit=%ld", req->route.c_str(), req->limit_from);
+                    if (clogged++ < 5)
+                        vp_log("http: %s page cut back to limit=%ld%s", req->route.c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
                     res = std::move(cut);
                 }
                 if (!res.empty()) set_bytes(body, res);
