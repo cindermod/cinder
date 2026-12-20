@@ -63,11 +63,11 @@ let lastHadSpotify = false, lastIdle = false;   // the presence before
 const told = new Set<boolean>();   // each verdict logged once a session
 // fresh: an IDENTIFY (a new gateway session): a baseline, not a change from the last presence.
 export function observe(p: any, fresh = false) {
+    if (fresh) { told.clear(); lastHadSpotify = false; lastIdle = false; }   // (even with no presence in it)
     if (!settings.store.keepSpotifyActivityOnIdle || !p || typeof p.status !== "string") return;
     logger.debug(`presence ${fresh ? "at connect" : "sent"}: ${summary(p)}`);
     const idle = isAutoIdle(p), spotify = Array.isArray(p.activities) && p.activities.some(isSpotify);
-    if (fresh) told.clear();
-    else if (idle && !lastIdle && lastHadSpotify && !told.has(spotify)) {
+    if (!fresh && idle && !lastIdle && lastHadSpotify && !told.has(spotify)) {
         told.add(spotify);
         logger.info(spotify
             ? "Phoenix kept your Spotify activity when it went idle (keepSpotifyActivityOnIdle is its own behaviour; logged once a session)"

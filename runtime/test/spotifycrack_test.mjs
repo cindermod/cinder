@@ -62,6 +62,11 @@ check("dropped again: only once", fresh().filter(l => l.startsWith("info")), [])
 op3("online", [SPOTIFY]);
 check("reconnect while away, no Spotify at connect: no verdict", [identify("idle", [], AWAY, true), fresh().filter(l => l.startsWith("info"))], ["same", []]);
 op3("online", [SPOTIFY]);
+// The reviewer's : an IDENTIFY with no presence in it is a new session too.
+op3("online", [SPOTIFY]);
+C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "secret-token" } }));
+check("IDENTIFY without a presence, then Phoenix idle without Spotify: no verdict", [op3("idle", [], AWAY, true), fresh().filter(l => l.startsWith("info"))], ["same", []]);
+op3("online", [SPOTIFY]);
 check("a new session gives its verdict again", [op3("idle", [CUSTOM], AWAY, true), fresh().filter(l => l.startsWith("info"))],
     ["same", ["info [SpotifyCrack] Phoenix dropped your Spotify activity when it went idle (logged once a session)"]]);
 done();
