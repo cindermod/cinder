@@ -1,7 +1,7 @@
 """Make unsigned patch maps on a build machine (issue #173; docs/patch-maps.md).
 
     python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
-    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] --cinder-min 0.36.0
+    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads] --cinder-min 0.36.0
     python tools/mappipeline.py sign DIR/<name>.json
     python tools/mappipeline.py index DIR
 
@@ -26,6 +26,7 @@ or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can b
 tools/mapplatforms.py has one adapter per platform, and the others say why they can't be scanned yet.
 """
 import argparse
+import contextlib
 import getpass
 import hashlib
 import json
@@ -34,6 +35,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -47,6 +49,47 @@ from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
 KEY_ITEM = "map signing key"
+
+
+# --- timing
+
+class Timer:
+    """Wall-clock time of each phase of a fetch or build: printed to stderr as
+    "time: <target> <phase> 12.3 s" as each phase ends, and kept in .rows as (target, phase, seconds,
+    note) for the summary."""
+
+    def __init__(self, out=None):
+        self.rows, self.out = [], out
+
+    @contextlib.contextmanager
+    def phase(self, target, phase):
+        """Time the block. It may set note["note"] (e.g. a download's size) for the line."""
+        note, t = {}, time.monotonic()
+        try:
+            yield note
+        finally:
+            s = time.monotonic() - t
+            self.rows.append((target, phase, s, note.get("note", "")))
+            extra = f" ({note['note']})" if note.get("note") else ""
+            print(f"time: {target} {phase} {s:.1f} s{extra}", file=self.out or sys.stderr, flush=True)
+
+
+def peak_ram_mb():
+    """Peak memory in MB, or None. Windows: this process's peak working set (needs psutil; the win
+    scan runs in this process). Elsewhere: the larger of this process's ru_maxrss and that of its
+    largest finished child (a cinder-scan run)."""
+    try:
+        import resource
+        kb = max(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                 resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+        return round(kb / (1 << 20 if sys.platform == "darwin" else 1 << 10))   # macOS reports bytes
+    except ImportError:
+        pass
+    try:
+        import psutil
+        return round(psutil.Process().memory_info().peak_wset / (1 << 20))
+    except (ImportError, AttributeError):
+        return None
 
 
 # --- scan
@@ -137,9 +180,12 @@ def write_index(out):
     return maps
 
 
-def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None):
+def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None):
     """Scan, build, gate and write one map. Returns (path, map). Raises NotScannable for a target
-    no adapter can scan yet. scan: overrides the adapter's scan (tests)."""
+    no adapter can scan yet. scan: overrides the adapter's scan (tests). timer: a Timer that times
+    the scan and the map + static gate (default: a new one, printing to stderr)."""
+    timer = timer or Timer()
+    target = f"{channel}-{platform}-{arch}-{os.path.basename(os.path.normpath(stock)).replace('phoenix-', '', 1)}"
     plat = mapplatforms.adapter(platform, arch, need_scan=scan is None)
     scan = scan or plat.scan
     tmp = None
@@ -147,21 +193,24 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
         work = tmp = tempfile.mkdtemp(prefix="cinder-map-")
     os.makedirs(work, exist_ok=True)
     try:
-        folder = scan(stock, work)
-        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
-            info = json.load(f)
-        m = pm.build_map(folder, platform, arch, channel, cinder_min)
-        edited = {e["file"] for e in m["edits"]}
-        for rel, h in m["files"].items():               # symbols-only platforms leave files unpatched
-            if h["patched_sha256"] is None and rel not in edited:
-                h["patched_sha256"] = h["stock_sha256"]
-        ok, why = static_gate(m, stock, plat)
-        m["status"] = "verified-static" if ok else "experimental"
-        m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
-        if info.get("app_build"):                       # iOS: the app's own build number
-            m["discord"]["app_build"] = info["app_build"]
-        pm.check_plain(m)
-        path = write_map(m, out, info, folder)
+        with timer.phase(target, "scan"):
+            folder = scan(stock, work)
+        with timer.phase(target, "map + static gate") as note:
+            with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+                info = json.load(f)
+            m = pm.build_map(folder, platform, arch, channel, cinder_min)
+            edited = {e["file"] for e in m["edits"]}
+            for rel, h in m["files"].items():           # symbols-only platforms leave files unpatched
+                if h["patched_sha256"] is None and rel not in edited:
+                    h["patched_sha256"] = h["stock_sha256"]
+            ok, why = static_gate(m, stock, plat)
+            m["status"] = "verified-static" if ok else "experimental"
+            m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
+            if info.get("app_build"):                   # iOS: the app's own build number
+                m["discord"]["app_build"] = info["app_build"]
+            pm.check_plain(m)
+            path = write_map(m, out, info, folder)
+            note["note"] = f"{len(m.get('symbols', {}))} symbols, {len(m.get('fields', {}))} fields, {m['status']}"
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -171,13 +220,26 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 
 # --- fetch
 
+def _cached_distro(b, folder):
+    """The .distro dm.download would have written for b, if it is there with the feed's sha256."""
+    path = os.path.join(folder, f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro")
+    if os.path.isfile(path) and pm.sha256_file(path) == str(b.get("package_sha256", "")).lower():
+        return path
+    return None
+
+
 def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, scan=None,
-          platforms=dm.PLATFORMS, arches=dm.ARCHES):
+          platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None, keep_downloads=False):
     """The latest build of every channel, platform and arch the feed has: for each one an adapter
     can scan, download, unpack and make its map unless out has one. A target that can't be scanned
     is skipped with the reason, and one that fails doesn't stop the others. Returns
-    [(name, status or what happened)]."""
-    builds, skipped = poll(channels, tuple(platforms), tuple(arches))
+    [(name, status or what happened)]. timer: a Timer for the phases (feed, download, unpack, scan,
+    map + static gate, total); keep_downloads: keep each .distro in WORK/downloads and reuse it
+    next time when its sha256 still matches the feed."""
+    timer = timer or Timer()
+    with timer.phase("feed", "poll") as note:
+        builds, skipped = poll(channels, tuple(platforms), tuple(arches))
+        note["note"] = f"{len(builds)} builds"
     done = [(f"{s['channel']}-{s['platform']}-{s['arch']}", f"skipped: {s}") for s in skipped]
     for b in builds:
         expect = {k: b[k] for k in ("channel", "platform", "arch", "build")}
@@ -190,15 +252,25 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         if os.path.isfile(os.path.join(out, name)):
             done.append((name, "has a map already"))
             continue
-        scratch = None
+        scratch, target, t0 = None, name[:-len(".json")], time.monotonic()
         try:
-            distro = download(b, os.path.join(work, "downloads"))
+            dl = os.path.join(work, "downloads")
+            with timer.phase(target, "download") as note:
+                distro = _cached_distro(b, dl) if keep_downloads else None
+                if distro:
+                    note["note"] = "cached"
+                else:
+                    distro = download(b, dl)
+                if os.path.isfile(distro):
+                    note["note"] = f"{os.path.getsize(distro) / 1e6:.1f} MB" + (", cached" if note.get("note") else "")
             stock = os.path.join(work, "stock", f"{b['platform']}-{b['arch']}", CHANNEL_DIRS[b["channel"]],
                                  f"phoenix-{b['build']}")
-            plat.unpack(distro, stock)
-            os.remove(distro)
+            with timer.phase(target, "unpack"):
+                plat.unpack(distro, stock)
+            if not keep_downloads:
+                os.remove(distro)
             scratch = tempfile.mkdtemp(prefix="scan-", dir=work)
-            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan)
+            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan, timer)
             done.append((name, m["status"]))
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
@@ -207,6 +279,8 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         finally:
             if scratch:
                 shutil.rmtree(scratch, ignore_errors=True)
+            timer.rows.append((target, "total", time.monotonic() - t0, ""))
+            print(f"time: {target} total {time.monotonic() - t0:.1f} s", file=timer.out or sys.stderr, flush=True)
     return done
 
 
@@ -297,6 +371,9 @@ def main(argv=None):
     f.add_argument("--cinder-min", required=True)
     f.add_argument("--out", required=True)
     f.add_argument("--work", required=True, help="downloads, stock folders and scans")
+    f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
+    f.add_argument("--keep-downloads", action="store_true",
+                   help="keep each .distro in WORK/downloads and reuse it while its sha256 matches the feed")
     s = sub.add_parser("sign", help="sign a map (asks for the key item's password)")
     s.add_argument("map")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
@@ -322,11 +399,20 @@ def main(argv=None):
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
         print(f"{path}: {m['status']} ({m['checks']['static']})")
+        ram = peak_ram_mb()
+        if ram:
+            print(f"time: peak RAM {ram} MB", file=sys.stderr)
         return 0 if m["status"] == "verified-static" else 1
     if a.cmd == "fetch":
-        results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min)
+        t0, timer = time.monotonic(), Timer()
+        results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min,
+                        platforms=tuple(p for p in a.platforms.split(",") if p), timer=timer,
+                        keep_downloads=a.keep_downloads)
         for name, what in results:
             print(f"{name}: {what}")
+        ram = peak_ram_mb()
+        print(f"time: fetch total {time.monotonic() - t0:.1f} s" + (f", peak RAM {ram} MB" if ram else ""),
+              file=sys.stderr)
         return 0
     if a.cmd == "sign":
         password = getpass.getpass(f"The map signing password: ")
