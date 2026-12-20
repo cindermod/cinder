@@ -584,7 +584,7 @@ nav .install-link:hover { background:#ffd094 }
 }
 @media(max-width:780px) {
   .setup-guide { grid-template-columns:1fr; gap:24px; margin-top:30px }
-  .setup-guide aside { grid-row:1; padding:18px }
+  .setup-guide aside { padding:18px }
   .setup-guide aside p { margin:8px 0 }
   .platforms a { gap:10px; padding:15px 12px }
   .platforms a[aria-current]::after { top:15px; right:11px; width:8px; height:4px }
@@ -597,4 +597,31 @@ nav .install-link:hover { background:#ffd094 }
   .platforms a[aria-current]::after { right:7px; top:10px }
   .platform-heading { margin-top:30px }
   .setup-guide li { padding-left:44px }
+}
+.methods { border:0; min-width:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 10px }
+.methods legend { padding:0; margin-bottom:10px; font-size:.94rem; color:var(--sub) }
+.methods label {
+  display:flex; flex-wrap:wrap; gap:4px 10px; justify-content:center; align-items:center;
+  position:relative; text-align:center; padding:10px 24px; min-height:54px; cursor:pointer;
+  background:var(--panel); border:1px solid #494d70; border-radius:11px; color:var(--sub); font-weight:650;
+}
+.methods label::before {
+  content:""; position:absolute; left:12px; top:calc(50% - 6px); width:10px; height:10px;
+  border-radius:50%; border:1px solid #838bb1;
+}
+.methods :checked + label::before { border-color:#98e6cd; background:#98e6cd; box-shadow:inset 0 0 0 2px #203638 }
+.methods label:hover { background:#24294b }
+.methods small { color:#98e6cd; font-weight:550; font-size:.8rem }
+.methods :checked + label { background:#203638; border-color:#98e6cd; color:white }
+.methods :focus-visible + label { outline:3px solid #ffdc87; outline-offset:3px }
+.methods > div { grid-column:1/-1; display:none }
+.methods input:first-of-type:checked ~ .method-main,
+.methods input:last-of-type:checked ~ .method-alt { display:block }
+@media(prefers-reduced-motion:no-preference) {
+  .methods label { transition:color .2s, border-color .2s, background-color .2s }
+  .methods > div { animation:arrive .27s var(--spring) }
+}
+@media(max-width:780px) {
+  .methods label::before { left:7px }
+  .methods label { padding:10px 5px 10px 23px; font-size:.94rem }
 }

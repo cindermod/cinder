@@ -37,17 +37,27 @@
   <section class="setup-guide" id="windows">
     <div>
       <h2>Install on Windows</h2>
-      <ol>
-        <li><h3>Open the installer</h3><p>Once the release is available, open <code>CinderInstaller.exe</code>. It finds the Discord apps on your PC. You won’t need administrator rights.</p></li>
-        <li><h3>Pick your Discord app</h3><p>Choose <strong>Stable</strong> for regular Discord. Choose PTB or Canary only if you already use that test version.</p></li>
-        <li><h3>Install and launch</h3><p>Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Open Cinder from the Start menu or add a desktop shortcut.</p></li>
-      </ol>
-      <details>
-        <summary>Missing Phoenix or prefer PowerShell?</summary>
-        <p><code>install.ps1</code> works with PowerShell 5.1 and 7. It can offer a tested Phoenix build or Discord’s latest build. The default channel is Stable.</p>
-        <p>Use <code>-Channel ptb</code> or <code>-Channel canary</code> for a test app. Channels have separate shortcuts and share settings and plugins.</p>
-        <p>Use <code>-Mode Alongside</code> to keep Cinder separate or <code>-Mode Replace</code> to open it from Discord’s shortcut.</p>
-      </details>
+      <fieldset class="methods">
+        <legend>Installation method</legend>
+        <input class="sr" type="radio" name="windows-method" id="windows-primary" checked autocomplete="off">
+        <label for="windows-primary">Windows installer<small>Recommended</small></label>
+        <input class="sr" type="radio" name="windows-method" id="windows-other" autocomplete="off">
+        <label for="windows-other">PowerShell</label>
+        <div class="method-main">
+          <ol>
+            <li><h3>Open the installer</h3><p>Once the release is available, open <code>CinderInstaller.exe</code>. It finds the Discord apps on your PC. You won’t need administrator rights.</p></li>
+            <li><h3>Pick your Discord app</h3><p>Choose <strong>Stable</strong> for regular Discord. Choose PTB or Canary only if you already use that test version.</p></li>
+            <li><h3>Install and launch</h3><p>Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Open Cinder from the Start menu or add a desktop shortcut.</p></li>
+          </ol>
+        </div>
+        <div class="method-alt">
+          <ol>
+            <li><h3>Open PowerShell</h3><p>Use PowerShell 5.1 or 7. Once it’s available, start the official <code>install.ps1</code> installer. It checks for Discord and can offer Phoenix if it’s missing.</p></li>
+            <li><h3>Choose a channel</h3><p>Keep Stable for regular Discord. For a test client, use <code>-Channel ptb</code> or <code>-Channel canary</code>. Channels share settings and plugins.</p></li>
+            <li><h3>Choose a shortcut</h3><p>Use <code>-Mode Alongside</code> for a separate Cinder shortcut or <code>-Mode Replace</code> to open Cinder from Discord’s shortcut. Confirm the install.</p></li>
+          </ol>
+        </div>
+      </fieldset>
     </div>
     <aside>
       <h3>Is my PC supported?</h3>
@@ -60,19 +70,31 @@
   <section class="setup-guide" id="mac">
     <div>
       <h2>Install on macOS</h2>
-      <ol>
-        <li><h3>Open Discord once, then quit</h3><p>This lets Discord set up Phoenix for your account. Press <kbd>⌘</kbd> <kbd>Q</kbd> to quit the app completely.</p></li>
-        <li><h3>Open Cinder Installer</h3><p>Once released, open <code>CinderInstaller.dmg</code> and launch <strong>Cinder Installer</strong>. The app isn’t notarized. <a href="security.html#downloads">Check the source first</a>.</p></li>
-        <li><h3>Choose how Discord opens</h3><p>Leave <strong>Open Cinder when Discord opens</strong> checked to use your usual Dock icon and Discord links. Uncheck it for a separate launcher. Click <strong>Install</strong>.</p></li>
-      </ol>
+      <fieldset class="methods">
+        <legend>Installation method</legend>
+        <input class="sr" type="radio" name="mac-method" id="mac-primary" checked autocomplete="off">
+        <label for="mac-primary">Disk image<small>Recommended</small></label>
+        <input class="sr" type="radio" name="mac-method" id="mac-other" autocomplete="off">
+        <label for="mac-other">Terminal</label>
+        <div class="method-main">
+          <ol>
+            <li><h3>Open Discord once, then quit</h3><p>This lets Discord set up Phoenix for your account. Press <kbd>⌘</kbd> <kbd>Q</kbd> to quit the app completely.</p></li>
+            <li><h3>Open Cinder Installer</h3><p>Once released, open <code>CinderInstaller.dmg</code> and launch <strong>Cinder Installer</strong>. The app isn’t notarized. <a href="security.html#downloads">Check the source first</a>.</p></li>
+            <li><h3>Choose how Discord opens</h3><p>Leave <strong>Open Cinder when Discord opens</strong> checked to use your usual Dock icon and Discord links. Uncheck it for a separate launcher. Click <strong>Install</strong>.</p></li>
+          </ol>
+        </div>
+        <div class="method-alt">
+          <ol>
+            <li><h3>Start the shell installer</h3><p>Once released, use the official <code>install.sh</code> in Terminal. It runs the command-line version of Cinder Installer for Apple silicon.</p></li>
+            <li><h3>Confirm your Discord version</h3><p>Check which copy of Phoenix the script found. If you don’t have one yet, the installer can offer a download.</p></li>
+            <li><h3>Choose how to launch</h3><p>Choose <code>--mode alongside</code> for separate apps or <code>--mode replace</code> to use your usual Discord icon. Confirm the install and open Cinder.</p></li>
+          </ol>
+        </div>
+      </fieldset>
       <details>
         <summary>What happens on first launch?</summary>
         <p>Cinder installs in <code>~/Applications</code> without an administrator password. Its copy of Discord has separate login data, so you may need to sign in again.</p>
         <p>Hold <strong>Option</strong> while starting Cinder to open regular Discord.</p>
-      </details>
-      <details>
-        <summary>Missing Phoenix or prefer Terminal?</summary>
-        <p>The Mac version of <code>install.sh</code> can offer Phoenix if it’s missing. It runs the command-line version of the same Apple silicon installer.</p>
       </details>
     </div>
     <aside>
@@ -86,19 +108,27 @@
   <section class="setup-guide" id="linux">
     <div>
       <h2>Install on Linux</h2>
-      <ol>
-        <li><h3>Choose an installer</h3><p>On Debian or Ubuntu, open the <code>.deb</code> package in your software app once it’s available. On other distributions, use the <code>install.sh</code> terminal installer.</p></li>
-        <li><h3>Start setup</h3><p>After installing the package, open <strong>Cinder</strong> from the app menu. If you’re using the script, follow the prompts in your terminal.</p></li>
-        <li><h3>Confirm your Discord install</h3><p>Setup finds Phoenix or offers to download it. Confirm the install, then open Cinder. It loads alongside Phoenix and leaves the Discord executable unchanged.</p></li>
-      </ol>
-      <details>
-        <summary>What does the Debian package install?</summary>
-        <p><code>cinder-setup_&lt;version&gt;_all.deb</code> adds a setup tool, dependencies and an app menu entry. Your package manager may ask for an administrator password. Opening Cinder completes setup for your user.</p>
-      </details>
-      <details>
-        <summary>How do I keep a separate launcher?</summary>
-        <p>With the terminal installer, choose <code>--mode alongside</code> for a second launcher or <code>--mode replace</code> to open Cinder from Discord’s usual shortcut.</p>
-      </details>
+      <fieldset class="methods">
+        <legend>Installation method</legend>
+        <input class="sr" type="radio" name="linux-method" id="linux-primary" checked autocomplete="off">
+        <label for="linux-primary">Terminal<small>Recommended</small></label>
+        <input class="sr" type="radio" name="linux-method" id="linux-other" autocomplete="off">
+        <label for="linux-other">Debian / Ubuntu</label>
+        <div class="method-main">
+          <ol>
+            <li><h3>Start the shell installer</h3><p>Once released, run the official <code>install.sh</code> in a terminal. It checks for required tools and finds Phoenix or offers a download.</p></li>
+            <li><h3>Choose your launcher</h3><p>Use <code>--mode alongside</code> for a second launcher or <code>--mode replace</code> to open Cinder from Discord’s usual shortcut.</p></li>
+            <li><h3>Confirm and launch</h3><p>Review the install location and Discord version. Confirm setup, then open Cinder. It leaves the Discord executable unchanged.</p></li>
+          </ol>
+        </div>
+        <div class="method-alt">
+          <ol>
+            <li><h3>Open the Debian package</h3><p>Once released, open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your software app. Choose Install. Your package manager may ask for an administrator password.</p></li>
+            <li><h3>Open Cinder from the app menu</h3><p>The package adds the setup tool and its dependencies. The first time you open Cinder it installs the app for your user.</p></li>
+            <li><h3>Confirm and launch</h3><p>Check the Discord version in the setup window, confirm the install and wait for it to finish. Choose Open Discord or Open Cinder.</p></li>
+          </ol>
+        </div>
+      </fieldset>
     </div>
     <aside>
       <h3>Is my system supported?</h3>
