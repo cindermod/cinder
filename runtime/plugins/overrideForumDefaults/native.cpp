@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -63,20 +64,40 @@ u64 __fastcall sort_hook(u64 store, u64 channel, u64 a3, u64 a4) {
     return g_sort.load(std::memory_order_relaxed);
 }
 
+// The builds the getters were compared on (phxpatch._forum_defaults, test_build_scans.py). The
+// hooks only take their arguments and return values, but a build not compared here could pass
+// the finder's shape checks with something else: they stay off there.
+constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
+
+bool checked_build(const char* build) {
+    for (const char* b : kCheckedBuilds)
+        if (strcmp(build, b) == 0) return true;
+    return false;
+}
+
 void start() {
+    const char* build = cinder_build();
+    if (!checked_build(build)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
-    if (!layout || !sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
+    if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
+    // Both hooks or none: one alone would answer only half the defaults.
     MH_STATUS st = MH_CreateHook(layout, (void*)&layout_hook, (void**)&g_layout_orig);
-    if (st == MH_OK) st = MH_CreateHook(sort, (void*)&sort_hook, (void**)&g_sort_orig);
+    bool made_layout = st == MH_OK, made_sort = false;
+    if (st == MH_OK) { st = MH_CreateHook(sort, (void*)&sort_hook, (void**)&g_sort_orig); made_sort = st == MH_OK; }
     if (st == MH_OK) st = MH_EnableHook(layout);
     if (st == MH_OK) st = MH_EnableHook(sort);
+    if (st != MH_OK) {
+        if (made_sort) MH_RemoveHook(sort);   // (disables it first when enabled)
+        if (made_layout) MH_RemoveHook(layout);
+    }
     vp_log("OverrideForumDefaults: hooks %s", MH_StatusToString(st));
 }
 
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
-// Not portable yet: only compared on 2.0.101989 (the getters' arguments and return values are all
-// it uses, but no other build was checked).
-static NativePatch reg{"OverrideForumDefaults", start, false};
+// Registered as portable so it starts off the baseline build (2.0.101321, where Cinder's fixed
+// offsets were checked), but start() itself only hooks on the builds in kCheckedBuilds: it reads
+// no struct offsets, and those are the builds its two getters were compared on.
+static NativePatch reg{"OverrideForumDefaults", start, true};
