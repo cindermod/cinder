@@ -35,15 +35,25 @@ SITE_URL = "https://cinder.inimi.dev"
 # Where the one-line installers (install.sh / install.ps1 + manifest, from install/make_manifest.py)
 # are served. Must match CINDER_DEFAULT_BASE / $CinderDefaultBase in install/install.sh and .ps1.
 INSTALL_BASE = os.environ.get("CINDER_SITE_INSTALL_BASE", "https://cinder.inimi.dev/dl")
-# Release asset per OS (names as install/make_manifest.py writes them, see docs/install.md).
+# Release asset per OS (names as install/make_manifest.py writes them, see docs/install.md), what
+# it runs on, how well Cinder works there (PROGRESS.md's Platforms table) and the builds it lacks.
 DOWNLOADS = [
     {"os": "windows", "label": "Windows", "asset": "CinderInstaller-windows-x86_64.exe",
-     "kind": "Installer (.exe)", "req": "Windows 10 or 11, x64"},
+     "kind": "Installer (.exe)", "arch": "x64", "req": "Windows 10 or 11 on x64",
+     "state": "works", "state_label": "Main platform", "shell": "PowerShell",
+     "missing": "Windows on Arm"},
     {"os": "macos", "label": "macOS", "asset": "CinderInstaller-macos-arm64.zip",
-     "kind": "Cinder Installer.app (.zip)", "req": "Apple silicon (M1 or newer)"},
+     "kind": "Installer app (.zip)", "arch": "Apple silicon", "req": "A Mac with Apple silicon (M1 or newer)",
+     "state": "partial", "state_label": "Most things work", "shell": "Terminal",
+     "missing": "Intel Macs"},
     {"os": "linux", "label": "Linux", "asset": "cinder-linux-x86_64.tar.gz",
-     "kind": "Tarball (.tar.gz)", "req": "x86-64, Python 3.9+ with venv"},
+     "kind": "Tarball (.tar.gz)", "arch": "x86-64", "req": "x86-64 with Python 3.9 or newer (with venv)",
+     "state": "partial", "state_label": "Early", "shell": "Terminal",
+     "missing": "Linux on Arm"},
 ]
+# Plugins shown in the home page's preview of Cinder's Plugins page (skipped if one is gone).
+PREVIEW_PLUGINS = ["ClearURLs", "MessageLogger", "Translate", "SpotifyControls", "WhoReacted", "CharacterCounter"]
+PREVIEW_ON = {"ClearURLs", "Translate", "WhoReacted"}
 CREDITS = [  # same people as kCredits in runtime/ui/native_page.cpp
     {"name": "Inimi", "role": "Creator", "github": "InimicalPart", "site": "https://inimi.dev"},
     {"name": "Ray", "role": "Contributor", "github": "1rb", "site": None},
@@ -51,9 +61,10 @@ CREDITS = [  # same people as kCredits in runtime/ui/native_page.cpp
     {"name": "Nathan", "role": "Contributor", "github": "narphaaa", "site": None},
 ]
 # Nothing on the site may point at ways around Discord's access gate, or at placeholder hosts.
-FORBIDDEN = ["phoenixpatcher", "vendicated.workers", "gate-only", "app-access", "app_access",
-             "-gate ", "--gate", "access gate only", "cinder.example", "bypass"]
+FORBIDDEN = ["phoenixpatcher", "phoenix-patcher", "vendicated.workers", "gate-only", "app-access", "app_access",
+             "-gate ", "--gate", "access gate only", "cinder.example", "bypass", "unlocker", "unlock phoenix"]
 PAGES = ["index", "plugins", "install", "faq", "credits", "404"]
+ASSETS = ["style.css", "site.js", "plugins.js"]   # copied from src/ to dist/assets/
 
 STATUS = {  # PROGRESS.md legend -> what the site shows
     "✅": ("works", "Works"),
@@ -405,28 +416,27 @@ def downloads(release):
     return out
 
 
-# ---- logo (same flame as installer/build.py draw_icon) -------------------------------------
+# ---- logo: the ember from install/linux-pkg/dev.inimi.Cinder.svg (the app menu icon) ---------
 
-def flame_path(cx, top, bottom, half):
-    pts = []
-    for i in range(41):
-        t = i / 40
-        y = top + (bottom - top) * t
-        w = half * (1 - (1 - t) ** 2.2) * (1 - t ** 6 * 0.9) ** 0.5
-        pts.append((cx + w, y))
-    pts += [(2 * cx - x, y) for x, y in reversed(pts)]
-    return "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in pts) + " Z"
+ICON = os.path.join(REPO_ROOT, "install", "linux-pkg", "dev.inimi.Cinder.svg")
 
 
-def logo_svg(tile=True):
-    flames = [(flame_path(128, 36, 222, 78), "#f26b2a"), (flame_path(128, 100, 214, 44), "#ffbe5a"),
-              (flame_path(128, 150, 208, 20), "#ffecb4")]
-    parts = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="32" height="32">']
+def icon_paths():
+    with open(ICON, encoding="utf-8") as f:
+        svg = f.read()
+    paths = re.findall(r"<path\b[^>]*/>", svg)
+    if not paths:
+        sys.exit(f"no <path> in {ICON}")
+    return svg, paths
+
+
+def logo_svg(tile=True, size=32, cls=""):
+    svg, paths = icon_paths()
     if tile:
-        parts.append('<rect x="8" y="8" width="240" height="240" rx="56" fill="#1e1f22"/>')
-    parts += [f'<path fill="{c}" d="{d}"/>' for d, c in flames]
-    parts.append("</svg>")
-    return "".join(parts)
+        return svg.strip()
+    c = f' class="{cls}"' if cls else ""
+    return (f'<svg{c} xmlns="http://www.w3.org/2000/svg" viewBox="7 6 50 50" width="{size}" height="{size}" '
+            f'aria-hidden="true" focusable="false">' + "".join(paths) + "</svg>")
 
 
 # ---- pages ---------------------------------------------------------------------------------
@@ -449,19 +459,85 @@ def read_src(name):
         return f.read()
 
 
+ICONS = {   # inline icons (24x24, stroked), so nothing loads from elsewhere
+    "download": '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/>',
+    "copy": '<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+    "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+}
+
+
+def icon(name, size=20):
+    return (f'<svg class="i" viewBox="0 0 24 24" width="{size}" height="{size}" aria-hidden="true" focusable="false" '
+            f'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+            f'{ICONS[name]}</svg>')
+
+
+def cmd_box(cmd, label=""):
+    lab = f'<p class="cmd-label">{esc(label)}</p>' if label else ""
+    return (f'<div class="cmd">{lab}<div class="cmd-box"><code tabindex="0">{esc(cmd)}</code>'
+            f'<button class="copy" type="button" aria-label="Copy command">{icon("copy", 18)}'
+            f'<span class="copy-text">Copy</span></button></div></div>')
+
+
+def os_picker(dls, cmds):
+    tabs, panels = [], []
+    for i, d in enumerate(dls):
+        o = d["os"]
+        tabs.append(f'<button type="button" role="tab" class="os-tab" id="tab-{o}" data-os="{o}" '
+                    f'aria-controls="panel-{o}" aria-selected="{"true" if i == 0 else "false"}"'
+                    f'{"" if i == 0 else " tabindex=\"-1\""}>'
+                    f'<span class="os-name">{esc(d["label"])}</span><span class="os-arch">{esc(d["arch"])}</span></button>')
+        size = f', {d["size"]}' if d["size"] else ""
+        button = (f'<a class="btn btn-primary btn-big" href="{esc(d["url"])}">{icon("download", 22)}'
+                  f'<span>Download for {esc(d["label"])}</span></a>')
+        meta = (f'<p class="os-meta">{esc(d["kind"])}{esc(size)}. {esc(d["req"])}.</p>')
+        cmd = cmd_box(cmds[o], ("Or paste this into " if o != "linux" else "Paste this into a ") + d["shell"]
+                      if o != "linux" else "Paste this into a terminal")
+        if o == "linux":   # the one-line installer is the easy way on Linux; the tarball is what it fetches
+            body = (cmd + f'<p class="os-meta">It downloads the release, checks it and sets up a <code>cinder</code> '
+                    f'command and a menu entry. {esc(d["req"])}. '
+                    f'<a href="{esc(d["url"])}">The tarball itself</a>{esc(size)}.</p>')
+        else:
+            body = f'<div class="os-get">{button}{meta}</div>{cmd}'
+        panels.append(
+            f'<div class="os-panel" role="tabpanel" id="panel-{o}" data-os="{o}" aria-labelledby="tab-{o}">'
+            f'<h3 class="os-panel-title">{esc(d["label"])} <span>{esc(d["arch"])}</span></h3>{body}'
+            f'<p class="os-state"><span class="state {d["state"]}">{esc(d["state_label"])}</span> '
+            f'No build yet for {esc(d["missing"])}.</p></div>')
+    return (f'<div class="os-tabs" role="tablist" aria-label="Your system" hidden>{"".join(tabs)}</div>'
+            f'<div class="os-panels">{"".join(panels)}</div>')
+
+
+def preview_cards(plugins):
+    by_name = {p["name"]: p for p in plugins}
+    out = []
+    for name in PREVIEW_PLUGINS:
+        p = by_name.get(name)
+        if not p:
+            warn(f"preview plugin {name} is not in runtime/plugins")
+            continue
+        on = "true" if name in PREVIEW_ON else "false"
+        desc = p["description"] if len(p["description"]) <= 64 else p["description"][:61].rstrip() + "..."
+        out.append(f'<li class="mk-card"><div class="mk-card-head"><b>{esc(name)}</b>'
+                   f'<button type="button" class="mk-switch" role="switch" aria-checked="{on}" '
+                   f'aria-label="{esc(name)}, preview only"><span></span></button></div>'
+                   f'<p>{esc(desc)}</p></li>')
+    return "".join(out)
+
+
 def plugin_card(p):
     authors = ", ".join(p["authors"])
     tags = "".join(f'<li>{esc(t)}</li>' for t in p["tags"])
     note = f'<p class="pnote">{esc(p["note"])}</p>' if p["note"] else ""
     return (f'<li class="plugin" data-status="{p["status"]}" data-tags="{esc("|".join(p["tags"]))}">'
             f'<div class="phead"><h3>{esc(p["name"])}</h3>'
-            f'<span class="badge {p["status"]}">{esc(p["statusLabel"])}</span></div>'
+            f'<span class="state {p["status"]}">{esc(p["statusLabel"])}</span></div>'
             f'<p class="pdesc">{esc(p["description"])}</p>{note}'
-            f'<div class="pfoot"><span class="pauth">{esc(authors)}</span>'
-            f'{"<ul class=ptags>" + tags + "</ul>" if tags else ""}</div></li>')
+            f'<div class="pfoot">{"<p class=pauth>by " + esc(authors) + "</p>" if authors else ""}'
+            f'{"<ul class=ptags aria-label=Tags>" + tags + "</ul>" if tags else ""}</div></li>')
 
 
-def build(out, offline, tag):
+def build(out, offline, tag, released):
     plugins, updated = collect_plugins()
     release = None if offline else fetch_release(tag)
     dls = downloads(release)
@@ -470,46 +546,72 @@ def build(out, offline, tag):
     counts = {k: sum(1 for p in plugins if p["status"] == k) for k in ("works", "partial", "core")}
     all_tags = sorted({t for p in plugins for t in p["tags"]}, key=str.lower)
     all_authors = sorted({a for p in plugins for a in p["authors"]}, key=str.lower)
+    cmds = {"windows": f"irm {INSTALL_BASE}/install.ps1 | iex",
+            "macos": f"curl -fsSL {INSTALL_BASE}/install.sh | sh",
+            "linux": f"curl -fsSL {INSTALL_BASE}/install.sh | sh"}
+    ps1_flag = f"& ([scriptblock]::Create((irm {INSTALL_BASE}/install.ps1)))"
+    sh_flag = f"curl -fsSL {INSTALL_BASE}/install.sh | sh -s --"
 
-    dl_buttons = "".join(
-        f'<a class="dl-alt" data-os="{d["os"]}" href="{esc(d["url"])}">'
-        f'<span class="os">{esc(d["label"])}</span><span class="kind">{esc(d["kind"])}'
-        f'{" · " + d["size"] if d["size"] else ""}</span><span class="req">{esc(d["req"])}</span></a>'
+    if version:
+        release_note = (f'<p class="release ok">{icon("check", 18)}<span>Latest release: <b>{esc(version)}</b>. '
+                        f'Free, and the source is on GitHub.</span></p>')
+    elif released:
+        release_note = (f'<p class="release ok">{icon("check", 18)}<span>Downloads come straight from the latest '
+                        f'release on GitHub.</span></p>')
+    else:
+        release_note = ('<p class="release soon"><span class="spark" aria-hidden="true"></span><span><b>Not released yet.</b> '
+                        'Cinder is in testing. These downloads and commands start working with its first public '
+                        'release.</span></p>')
+
+    dl_rows = "".join(
+        f'<li><a class="dl-row" data-os="{d["os"]}" href="{esc(d["url"])}">{icon("download", 20)}'
+        f'<span class="dl-os">{esc(d["label"])} <span>{esc(d["arch"])}</span></span>'
+        f'<span class="dl-kind">{esc(d["kind"])}{", " + esc(d["size"]) if d["size"] else ""}</span></a></li>'
         for d in dls)
     values = {
         "repo_url": f"https://github.com/{REPO}",
         "releases_url": f"https://github.com/{REPO}/releases/latest",
         "issues_url": f"https://github.com/{REPO}/issues",
         "site_url": SITE_URL,
-        "install_sh": esc(f"curl -fsSL {INSTALL_BASE}/install.sh | sh"),
-        "install_ps1": esc(f"irm {INSTALL_BASE}/install.ps1 | iex"),
-        "install_sh_flag": esc(f"curl -fsSL {INSTALL_BASE}/install.sh | sh -s --"),
-        "install_ps1_flag": esc(f"& ([scriptblock]::Create((irm {INSTALL_BASE}/install.ps1)))"),
+        "os_picker": os_picker(dls, cmds),
+        "release_note": release_note,
+        "cmd_ps1": cmd_box(cmds["windows"]),
+        "cmd_sh": cmd_box(cmds["linux"]),
+        "cmd_ps1_update": cmd_box(ps1_flag + " -Update"),
+        "cmd_ps1_uninstall": cmd_box(ps1_flag + " -Uninstall"),
+        "cmd_sh_update": cmd_box(sh_flag + " --update"),
+        "cmd_sh_uninstall": cmd_box(sh_flag + " --uninstall"),
+        "cmd_linux_status": cmd_box("cinder --status"),
         "plugin_count": len(plugins),
         "works_count": counts["works"] + counts["core"],
+        "works_only_count": counts["works"],
         "partial_count": counts["partial"],
+        "core_count": counts["core"],
         "author_count": len([a for a in all_authors if a != "Cinder"]),
         "progress_updated": esc(updated),
         "version": esc(version or "latest"),
-        "version_line": esc(f"Latest release: {version}") if version else "Get the latest release from GitHub",
-        "downloads_json": esc(json.dumps({d["os"]: {"url": d["url"], "label": d["label"], "kind": d["kind"]} for d in dls})),
-        "download_links": dl_buttons,
+        "downloads_json": esc(json.dumps({d["os"]: {"url": d["url"], "label": d["label"]} for d in dls})),
+        "download_rows": dl_rows,
+        "preview_cards": preview_cards(plugins),
         "plugin_cards": "".join(plugin_card(p) for p in plugins),
         "tag_options": "".join(f'<option value="{esc(t)}">{esc(t)}</option>' for t in all_tags),
         "credit_cards": "".join(credit_card(c) for c in CREDITS),
-        "plugin_authors": ", ".join(esc(a) for a in all_authors if a != "Cinder"),
+        "plugin_authors": "".join(f"<li>{esc(a)}</li>" for a in all_authors if a != "Cinder"),
         "logo_svg": logo_svg(tile=False),
+        "logo_big": logo_svg(tile=False, size=160, cls="big-ember"),
+        "logo_mock": logo_svg(tile=False, size=44),
+        "icon_download": icon("download", 20),
         "year": date.today().year,
     }
 
     layout = read_src("layout.html")
-    titles = {"index": "Cinder: plugins for Discord's new desktop app", "plugins": "Plugins · Cinder",
-              "install": "Install · Cinder", "faq": "FAQ · Cinder", "credits": "Credits · Cinder",
-              "404": "Not found · Cinder"}
-    descs = {"index": "Cinder is a client mod for Discord's new desktop app: Vencord-style plugins, themes and settings, inside Discord.",
+    titles = {"index": "Cinder: plugins and themes for Discord's new desktop app", "plugins": "Plugins | Cinder",
+              "install": "Install | Cinder", "faq": "FAQ | Cinder", "credits": "Credits | Cinder",
+              "404": "Not found | Cinder"}
+    descs = {"index": f"Cinder adds {len(plugins)} plugins, most of them ported from Vencord, themes and its own settings pages to Discord's new desktop app on Windows, macOS and Linux.",
              "plugins": f"All {len(plugins)} plugins that come with Cinder, with what works and what is partial.",
              "install": "How to install, update and uninstall Cinder on Windows, macOS and Linux.",
-             "faq": "Questions about Cinder: which Discord it works with, No Access, safety, unsigned downloads.",
+             "faq": "Questions about Cinder: which Discord it works with, No Access, safety, updates and unsigned downloads.",
              "credits": "The people behind Cinder and the projects it builds on.",
              "404": "This page does not exist."}
 
@@ -525,7 +627,7 @@ def build(out, offline, tag):
                                   **{f"nav_{p}": ' aria-current="page"' if p == page else "" for p in PAGES}))
         with open(os.path.join(out, f"{page}.html"), "w", encoding="utf-8", newline="\n") as f:
             f.write(doc)
-    for name in ("style.css", "site.js", "plugins.js"):
+    for name in ASSETS:
         shutil.copy(os.path.join(SRC, name), os.path.join(out, "assets", name))
     with open(os.path.join(out, "assets", "logo.svg"), "w", encoding="utf-8") as f:
         f.write(logo_svg(tile=True))
@@ -551,13 +653,13 @@ def build(out, offline, tag):
 
 
 def credit_card(c):
-    links = [f'<a href="https://github.com/{esc(c["github"])}">github.com/{esc(c["github"])}</a>']
+    links = [f'<a href="https://github.com/{esc(c["github"])}">GitHub<span class="vh"> profile of {esc(c["name"])}</span></a>']
     if c["site"]:
         links.append(f'<a href="{esc(c["site"])}">{esc(c["site"].split("//", 1)[1])}</a>')
     initial = esc(c["name"][0])
     return (f'<li class="person"><span class="avatar" aria-hidden="true">{initial}</span>'
             f'<div><h3>{esc(c["name"])}</h3><p class="role">{esc(c["role"])}</p>'
-            f'<p class="links">{" · ".join(links)}</p></div></li>')
+            f'<p class="links">{"".join(links)}</p></div></li>')
 
 
 def check_output(out):
@@ -590,9 +692,11 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "dist"))
     ap.add_argument("--offline", action="store_true", help="don't ask GitHub for the latest release")
     ap.add_argument("--release", metavar="TAG", help="use this release tag instead of the latest")
+    ap.add_argument("--released", action="store_true",
+                    help="with --offline: a public release exists (no 'not released yet' notice)")
     ap.add_argument("--strict", action="store_true", help="fail on any warning")
     a = ap.parse_args()
-    build(os.path.abspath(a.out), a.offline, a.release)
+    build(os.path.abspath(a.out), a.offline, a.release, a.released)
     if a.strict and warnings:
         sys.exit(1)
 

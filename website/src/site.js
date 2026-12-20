@@ -1,15 +1,12 @@
-// Cinder website: picks the download for this system and adds copy buttons. Everything works
-// without it (all downloads and commands are plain links and text).
+// Cinder website: system tabs (opened on the visitor's system), copy buttons, the preview's
+// switches, FAQ and guide links. Without it every download, command and answer is still on the page.
 (function () {
   "use strict";
-
-  const NAMES = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
   function guessOS() {
     const ua = navigator.userAgent || "";
     const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
     if (/android|iphone|ipad|ipod/i.test(ua) || (/Mac/.test(plat) && navigator.maxTouchPoints > 1)) return { os: "mobile" };
-    // The user agent first (it names the system), the platform only when the user agent doesn't.
     if (/windows/i.test(ua)) return { os: "windows" };
     if (/mac os x|macintosh/i.test(ua)) return { os: "macos" };
     if (/linux|x11|cros/i.test(ua)) return { os: "linux", arm: /aarch64|arm/i.test(plat + " " + ua) };
@@ -26,71 +23,112 @@
     const same = { windows: /win/i, macos: /mac/i, linux: /linux|chrome os/i }[guess.os];
     if (!same || !same.test(uad.platform || "")) return Promise.resolve(guess);
     return uad.getHighEntropyValues(["architecture"]).then(function (v) {
-      if (v.architecture === "arm") guess.arm = true;
+      if (v.architecture === "arm" && guess.os !== "macos") guess.arm = true;
       if (v.architecture === "x86" && guess.os === "macos") guess.intelMac = true;
       return guess;
     }, function () { return guess; });
   }
 
-  function setupDownload(guess) {
-    const box = document.getElementById("download");
-    if (!box) return;
-    let data = {};
-    try { data = JSON.parse(box.getAttribute("data-downloads")); } catch (e) { return; }
-    const btn = document.getElementById("dl-main");
-    const label = document.getElementById("dl-label");
-    const note = document.getElementById("dl-note");
-    const os = guess.os;
-    let unsupported = "";
-    if (os === "mobile") unsupported = "Cinder is for Discord's desktop app. Open this page on your computer to download it.";
-    else if (os === "windows" && guess.arm) unsupported = "There's no Cinder build for Windows on Arm yet. It is planned.";
-    else if (os === "macos" && guess.intelMac) unsupported = "Cinder's macOS build is for Apple silicon (M1 or newer). Intel Macs are planned.";
-    else if (os === "linux" && guess.arm) unsupported = "There's no Cinder build for Linux on Arm yet. It is planned.";
-
-    if (unsupported || !data[os]) {
-      label.textContent = "See all downloads";
-      btn.setAttribute("href", "#all-downloads");
-      if (unsupported) { note.textContent = unsupported; note.hidden = false; }
-      return;
+  // ---- system tabs (WAI-ARIA tabs: arrows move, Home/End jump) ----
+  function setupTabs(guess) {
+    const list = document.querySelector(".os-tabs");
+    if (!list) return;
+    const tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    const panels = tabs.map(function (t) { return document.getElementById(t.getAttribute("aria-controls")); });
+    function select(i, focus) {
+      tabs.forEach(function (t, k) {
+        const on = k === i;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        panels[k].hidden = !on;
+      });
+      if (focus) tabs[i].focus();
+      document.querySelectorAll(".dl-row").forEach(function (a) {
+        a.classList.toggle("detected", a.getAttribute("data-os") === tabs[i].getAttribute("data-os"));
+      });
     }
-    btn.setAttribute("href", data[os].url);
-    label.textContent = "Download for " + NAMES[os];
-    const hint = {
-      macos: "For Macs with Apple silicon (M1 or newer).",
-      linux: "Easiest on Linux: the one-line installer below sets everything up from this download.",
-    }[os];
-    if (hint) {
-      note.textContent = hint;
-      note.hidden = false;
-      note.classList.add("quiet");
-    }
-    document.querySelectorAll('.dl-alt[data-os="' + os + '"]').forEach(function (a) { a.classList.add("detected"); });
-  }
-
-  function markCommands(guess) {
-    const wrap = document.getElementById("cmds");
-    if (!wrap || !guess.os || guess.os === "mobile") return;
-    wrap.querySelectorAll(".cmd").forEach(function (c) {
-      if ((c.getAttribute("data-os") || "").split(" ").indexOf(guess.os) >= 0) {
-        c.classList.add("detected");
-        wrap.insertBefore(c, wrap.firstChild);
-      }
+    tabs.forEach(function (t, i) {
+      t.addEventListener("click", function () { select(i, false); });
+      t.addEventListener("keydown", function (e) {
+        let n = -1;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % tabs.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") n = 0;
+        else if (e.key === "End") n = tabs.length - 1;
+        if (n >= 0) { e.preventDefault(); select(n, true); }
+      });
     });
+    list.hidden = false;
+    let start = tabs.findIndex(function (t) { return t.getAttribute("data-os") === guess.os; });
+    select(start < 0 ? 0 : start, false);
+
+    const note = document.getElementById("get-note");
+    let msg = "";
+    if (guess.os === "mobile") msg = "Cinder is for Discord's desktop app on Windows, macOS and Linux. Open this page on your computer to get it.";
+    else if (guess.os === "windows" && guess.arm) msg = "There's no Cinder build for Windows on Arm yet. It is planned.";
+    else if (guess.os === "macos" && guess.intelMac) msg = "Cinder's macOS build is for Apple silicon (M1 or newer). Intel Macs are planned.";
+    else if (guess.os === "linux" && guess.arm) msg = "There's no Cinder build for Linux on Arm yet. It is planned.";
+    if (note && msg) { note.textContent = msg; note.hidden = false; }
   }
 
+  // ---- copy buttons: always shown; without the clipboard API they select the command ----
   function setupCopy() {
-    if (!navigator.clipboard) return;
     document.querySelectorAll(".cmd-box").forEach(function (box) {
       const btn = box.querySelector(".copy");
       const code = box.querySelector("code");
       if (!btn || !code) return;
-      btn.hidden = false;
-      btn.setAttribute("aria-label", "Copy command");
+      const label = btn.querySelector(".copy-text");
+      function flash(text) {
+        if (label) label.textContent = text;
+        btn.classList.add("done");
+        btn.setAttribute("aria-label", text === "Copied" ? "Copied" : "Copy command");
+        setTimeout(function () {
+          if (label) label.textContent = "Copy";
+          btn.classList.remove("done");
+          btn.setAttribute("aria-label", "Copy command");
+        }, 1800);
+      }
+      function selectIt() {
+        const r = document.createRange();
+        r.selectNodeContents(code);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      }
       btn.addEventListener("click", function () {
-        navigator.clipboard.writeText(code.textContent.trim()).then(function () {
-          btn.textContent = "Copied";
-          btn.classList.add("done");
-          setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1800);
+        const text = code.textContent.trim();
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(function () { flash("Copied"); }, function () { selectIt(); flash("Selected"); });
+        } else {
+          selectIt();
+          let ok = false;
+          try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+          flash(ok ? "Copied" : "Selected");
+        }
+      });
+    });
+  }
+
+  // ---- the drawings: switches and the channel pills respond like the real thing ----
+  function setupPreview() {
+    document.querySelectorAll(".mk-switch").forEach(function (sw) {
+      sw.addEventListener("click", function () {
+        sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
+      });
+    });
+    document.querySelectorAll('[role="radiogroup"]').forEach(function (g) {
+      const radios = Array.prototype.slice.call(g.querySelectorAll('[role="radio"]'));
+      function pick(i, focus) {
+        radios.forEach(function (r, k) { r.setAttribute("aria-checked", k === i ? "true" : "false"); r.tabIndex = k === i ? 0 : -1; });
+        if (focus) radios[i].focus();
+      }
+      radios.forEach(function (r, i) {
+        r.addEventListener("click", function () { pick(i, false); });
+        r.addEventListener("keydown", function (e) {
+          let n = -1;
+          if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % radios.length;
+          else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i - 1 + radios.length) % radios.length;
+          if (n >= 0) { e.preventDefault(); pick(n, true); }
         });
       });
     });
@@ -98,12 +136,31 @@
 
   // FAQ: a link to #question opens that answer.
   function openTarget() {
-    const el = location.hash && document.getElementById(location.hash.slice(1));
+    const el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
     if (el && el.tagName === "DETAILS") el.open = true;
+  }
+
+  // Install guide: mark the section in view in the list of sections.
+  function setupToc() {
+    const links = document.querySelectorAll(".toc a");
+    if (!links.length || !("IntersectionObserver" in window)) return;
+    const byId = {};
+    links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
+    const io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        links.forEach(function (a) { a.classList.remove("active"); });
+        const a = byId[en.target.id];
+        if (a) a.classList.add("active");
+      });
+    }, { rootMargin: "-20% 0px -70% 0px" });
+    Object.keys(byId).forEach(function (id) { const s = document.getElementById(id); if (s) io.observe(s); });
   }
 
   openTarget();
   window.addEventListener("hashchange", openTarget);
   setupCopy();
-  archOf(guessOS()).then(function (g) { setupDownload(g); markCommands(g); });
+  setupPreview();
+  setupToc();
+  archOf(guessOS()).then(setupTabs);
 })();

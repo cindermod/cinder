@@ -1,24 +1,18 @@
 <section class="page-head">
   <div class="wrap">
     <h1>Plugins</h1>
-    <p class="lead">{{plugin_count}} plugins come with Cinder: {{works_count}} work fully and {{partial_count}} work with some parts missing. Turn them on in Discord under User Settings, then Cinder, then Plugins.</p>
+    <p class="lead">{{plugin_count}} plugins come with Cinder: {{works_count}} work fully and {{partial_count}} work with some parts missing. Turn them on in Discord under User Settings, Cinder, Plugins.</p>
   </div>
 </section>
 
-<div class="wrap">
-  <form class="filters" role="search">
-    <div class="field grow">
-      <label for="q">Search</label>
-      <input id="q" type="search" placeholder="Name, description, author or tag" autocomplete="off" spellcheck="false">
-    </div>
+<div class="wrap plugins-page">
+  <form class="filters" role="search" aria-label="Plugins">
     <div class="field">
-      <label for="status">Status</label>
-      <select id="status">
-        <option value="">All</option>
-        <option value="works">Works</option>
-        <option value="partial">Partial</option>
-        <option value="core">Always on</option>
-      </select>
+      <label for="q">Search plugins</label>
+      <div class="search-box">
+        <input id="q" type="search" placeholder="Name, what it does, author or tag" autocomplete="off" spellcheck="false" aria-describedby="count">
+        <kbd aria-hidden="true">/</kbd>
+      </div>
     </div>
     <div class="field">
       <label for="tag">Tag</label>
@@ -27,11 +21,20 @@
         {{tag_options}}
       </select>
     </div>
+    <fieldset class="chips">
+      <legend>Status</legend>
+      <div class="chip-row" id="status">
+        <button type="button" class="chip" data-status="" aria-pressed="true">All <span class="n">{{plugin_count}}</span></button>
+        <button type="button" class="chip" data-status="works" aria-pressed="false"><span class="state works">Works</span> <span class="n">{{works_only_count}}</span></button>
+        <button type="button" class="chip" data-status="partial" aria-pressed="false"><span class="state partial">Partial</span> <span class="n">{{partial_count}}</span></button>
+        <button type="button" class="chip" data-status="core" aria-pressed="false"><span class="state core">Always on</span> <span class="n">{{core_count}}</span></button>
+      </div>
+    </fieldset>
   </form>
-  <p class="platform-note">Statuses are for Windows. On macOS (Apple silicon) most plugins work but some parts are still missing, and Linux support is early. A plugin's note says when it differs.</p>
+  <p class="platform-note">Statuses are for Windows. On macOS (Apple silicon) most plugins work with some parts missing, and Linux support is early. A plugin's note says when it differs.</p>
   <p class="result-count" id="count" aria-live="polite">{{plugin_count}} plugins</p>
   <ul class="plugins" id="plugins">{{plugin_cards}}</ul>
-  <p class="empty" id="empty" hidden>No plugin matches that. Try another word, or <a href="#" id="reset">clear the filters</a>.</p>
-  <p class="small">Ported plugins keep the names, descriptions and authors of the Vencord plugins they come from. List made from Cinder's source; statuses as of {{progress_updated}}. Want one that isn't here? <a href="{{issues_url}}">Ask on GitHub</a>.</p>
+  <p class="empty" id="empty" hidden>No plugin matches that. Try another word, or <button type="button" id="reset">clear the filters</button>.</p>
+  <p class="small">Ported plugins keep the names, descriptions and authors of the Vencord plugins they come from. This list is made from Cinder's source, with statuses as of {{progress_updated}}. Missing one you want? <a href="{{issues_url}}">Ask on GitHub</a>.</p>
 </div>
 <script src="assets/plugins.js" defer></script>

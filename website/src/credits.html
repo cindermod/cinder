@@ -5,27 +5,29 @@
   </div>
 </section>
 
-<div class="wrap">
-  <section class="section-tight">
-    <h2 class="section-title">The Cinder team</h2>
+<div class="wrap credits">
+  <section aria-labelledby="team">
+    <h2 id="team">The Cinder team</h2>
     <ul class="people">{{credit_cards}}</ul>
-    <p class="small">Want to help? The code, the issues and the contribution guide are <a href="{{repo_url}}">on GitHub</a>.</p>
+    <p class="small">Want to help? The code and the issues are <a href="{{repo_url}}">on GitHub</a>.</p>
   </section>
 
-  <section class="section-tight">
-    <h2 class="section-title">Built on</h2>
+  <section aria-labelledby="built-on">
+    <h2 id="built-on">Built on</h2>
     <ul class="built-on">
-      <li><b><a href="https://vencord.dev">Vencord</a></b><span>Most of Cinder's plugins are ported from Vencord's and keep their names, descriptions and author lists. Thank you to Vencord's team and every plugin author.</span></li>
-      <li><b><a href="https://github.com/zerebos/BetterDiscordAddons">BetterFormattingRedux</a></b><span>by Zerebos, the base of the BetterFormatting plugin.</span></li>
-      <li><b><a href="https://github.com/TsudaKageyu/minhook">MinHook</a></b><span>function hooking on Windows.</span></li>
-      <li><b><a href="https://bellard.org/quickjs/">QuickJS</a></b><span>the JavaScript engine plugins run in.</span></li>
-      <li><b><a href="https://github.com/nlohmann/json">JSON for Modern C++</a></b> and <b><a href="https://github.com/nothings/stb">stb</a></b><span>settings files and images.</span></li>
+      <li><b><a href="https://vencord.dev">Vencord</a></b><span>Cinder is inspired by Vencord, and most of its plugins are ported from Vencord's with their names, descriptions and author lists. Thank you to Vencord's team and every plugin author.</span></li>
+      <li><b><a href="https://github.com/zerebos/BetterDiscordAddons">BetterFormattingRedux</a></b><span>By Zerebos, the base of the BetterFormatting plugin.</span></li>
+      <li><b><a href="https://github.com/Equicord/Equicord">Equicord</a></b><span>A fork of Vencord, where AlwaysExpandRoles, CharacterCounter and ReplyTimestamp were ported from.</span></li>
+      <li><b><a href="https://github.com/TsudaKageyu/minhook">MinHook</a></b><span>Function hooking on Windows.</span></li>
+      <li><b><a href="https://github.com/quickjs-ng/quickjs">QuickJS-ng</a></b><span>The JavaScript engine plugins run in.</span></li>
+      <li><b><a href="https://github.com/nlohmann/json">JSON for Modern C++</a> and <a href="https://github.com/nothings/stb">stb</a></b><span>Settings files and images.</span></li>
+      <li><b><a href="https://www.capstone-engine.org">Capstone</a></b><span>The disassembler inside the Linux scanner, with the Rust crates listed in the third-party notices.</span></li>
     </ul>
   </section>
 
-  <section class="section-tight">
-    <h2 class="section-title">Plugin authors</h2>
+  <section aria-labelledby="authors">
+    <h2 id="authors">Plugin authors</h2>
     <p>The {{author_count}} people credited on the plugins that come with Cinder:</p>
-    <p class="authors">{{plugin_authors}}</p>
+    <ul class="authors">{{plugin_authors}}</ul>
   </section>
 </div>

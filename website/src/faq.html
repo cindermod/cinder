@@ -6,71 +6,103 @@
 </section>
 
 <div class="wrap faq">
+  <h2 class="faq-group">About Cinder</h2>
   <details id="what" open>
     <summary>What is Cinder?</summary>
-    <p>Cinder is a client mod for Discord's new desktop app. It adds plugins (most of them ported from Vencord), themes and its own settings pages inside Discord's settings. It is free and unofficial.</p>
+    <div class="answer"><p>Cinder is a client mod for Discord's new desktop app. It adds plugins (most of them ported from Vencord), themes and its own settings pages inside Discord's settings. It is free software under the GNU GPL, and unofficial.</p></div>
   </details>
 
   <details id="which-discord">
     <summary>Which Discord does it work with?</summary>
-    <p>Only Discord's new desktop app, the native one Discord has been rolling out to replace the old app. Cinder does not work with the old Discord app, the browser version or the phone apps. For the old app, look at Vencord instead.</p>
+    <div class="answer"><p>Only Discord's new desktop app: the native one (sometimes called Phoenix) that Discord has been rolling out to replace the old app. Cinder does not work with the old Discord app, the browser version or the phone apps. For the old app, look at Vencord.</p></div>
   </details>
 
   <details id="no-access">
     <summary>Why does Discord say "No Access" after I log in?</summary>
-    <p>Discord's new desktop app is only open to some accounts so far. An account without access sees "No Access" after logging in.</p>
-    <p>Cinder runs on top of the new app, so it needs that app working with your account. The regular Discord app keeps working either way, and Cinder's installer leaves it as it is.</p>
-  </details>
-
-  <details id="safe">
-    <summary>Is it safe? Can I get banned?</summary>
-    <p>Discord's Terms of Service don't allow client mods, and that includes Cinder. Discord could act against an account that uses one, so use Cinder at your own risk.</p>
-    <p>Some plugins do things Discord doesn't expect, such as sending messages in a special way or reading data Discord hides. Turn on only what you need.</p>
-  </details>
-
-  <details id="unsigned">
-    <summary>Why does Windows or macOS warn me about the download?</summary>
-    <p>Cinder's downloads are not code-signed (Windows) or notarized (macOS). Your system can't tell who made them, so it warns you. On Windows click <b>More info</b>, then <b>Run anyway</b>. On macOS open <b>System Settings</b>, <b>Privacy &amp; Security</b> and click <b>Open Anyway</b>. Each release comes with SHA-256 checksums, and the one-line installers check them for you. <a href="install.html#unsigned">More about this</a>.</p>
-  </details>
-
-  <details id="modify">
-    <summary>Does Cinder change Discord's files?</summary>
-    <p>No. Discord's installed files are never modified (on Windows and macOS Cinder works on its own copy), and Discord keeps updating itself as usual. In "Replace Discord" mode the installer points Discord's shortcuts and links at Cinder, and puts them back when you uninstall.</p>
-  </details>
-
-  <details id="updates">
-    <summary>What happens when Discord updates?</summary>
-    <p>Cinder notices the new build and sets itself up for it again, which takes a moment the first time. If Discord ships a build Cinder doesn't support yet, Cinder asks: update Discord and pause Cinder until a release supports it, skip the update for now, or update and remove Cinder.</p>
+    <div class="answer">
+      <p>Discord's new desktop app is open to some accounts so far. An account without access sees "No Access" after logging in.</p>
+      <p>Cinder runs on top of the new app, so it needs that app working with your account. The regular Discord app keeps working either way, and Cinder's installer leaves it as it is.</p>
+    </div>
   </details>
 
   <details id="vencord">
     <summary>Is this Vencord? Can I use my Vencord plugins and themes?</summary>
-    <p>No, Cinder is a separate project and isn't affiliated with Vencord. Most of its plugins are ported from Vencord's and keep their names, descriptions and authors. You can import a Vencord settings backup in Cinder's settings.</p>
-    <p>Plugins written for Vencord need porting before they run on Cinder, because the new Discord app isn't a web page. Cinder's plugin API follows Vencord's, so plugin authors will feel at home. Themes: Cinder reads Discord's theme files and the colour variables of Vencord-style CSS themes; other CSS rules have nothing to apply to.</p>
+    <div class="answer">
+      <p>No. Cinder is a separate project, inspired by Vencord and not affiliated with it. Most of its plugins are ported from Vencord's and keep their names, descriptions and authors, and you can import a Vencord settings backup on Cinder's own settings page.</p>
+      <p>Plugins written for Vencord need porting before they run on Cinder, because the new Discord app isn't a web page. Cinder's plugin API follows Vencord's, so plugin authors will feel at home. For themes, Cinder reads Discord's own theme files and the colour variables of Vencord-style CSS themes; other CSS rules have nothing to apply to.</p>
+    </div>
   </details>
 
   <details id="plugins-missing">
     <summary>Why is my favourite plugin missing or only partial?</summary>
-    <p>Many Vencord plugins change web pages, which the new Discord app no longer is. Cinder rebuilds each plugin on top of the native app, one by one. The <a href="plugins.html">plugin list</a> says what works and what is still missing for each.</p>
+    <div class="answer"><p>Many Vencord plugins change web pages, which the new Discord app no longer is. Cinder rebuilds each plugin on top of the native app, one by one. The <a href="plugins.html">plugin list</a> says what works and what is still missing for each.</p></div>
+  </details>
+
+  <details id="mobile">
+    <summary>Is there a phone version?</summary>
+    <div class="answer"><p>Not today. Cinder is for the desktop app on Windows, macOS and Linux. Phones are being explored, and this site will say so when there is something to try.</p></div>
+  </details>
+
+  <h2 class="faq-group">Safety</h2>
+  <details id="safe">
+    <summary>Is it safe? Can I get banned?</summary>
+    <div class="answer">
+      <p>Discord's Terms of Service don't allow client mods, and that includes Cinder. Discord could act against an account that uses one, so use Cinder at your own risk.</p>
+      <p>Some plugins do things Discord doesn't expect, such as sending messages in a special way or showing data Discord hides. Turn on only what you need.</p>
+    </div>
+  </details>
+
+  <details id="token">
+    <summary>Does Cinder read my Discord token?</summary>
+    <div class="answer"><p>No. Cinder's own code does not read your token or send it anywhere. Plugins make Discord requests through Discord's own client. Plugins you add yourself are different: they run with the same power as Cinder, so only add ones you trust.</p></div>
+  </details>
+
+  <details id="unsigned">
+    <summary>Why does Windows or macOS warn me about the download?</summary>
+    <div class="answer"><p>Cinder's downloads are not code-signed (Windows) or notarized (macOS), so your system can't tell who made them and warns you. On Windows click <b>More info</b>, then <b>Run anyway</b>. On macOS open <b>System Settings</b>, <b>Privacy &amp; Security</b> and click <b>Open Anyway</b>. Each release comes with SHA-256 checksums, and the one-line installers check them for you. <a href="install.html#unsigned">More about this</a>.</p></div>
+  </details>
+
+  <details id="security">
+    <summary>I found a security problem. Where do I report it?</summary>
+    <div class="answer"><p>Please don't open a public issue. Email <a href="mailto:security@inimi.dev">security@inimi.dev</a> with a subject that starts with <code>[CINDER]</code>, and include the Cinder version, your system and your Discord build and channel. You get a reply within 7 days.</p></div>
+  </details>
+
+  <h2 class="faq-group">Using it</h2>
+  <details id="modify">
+    <summary>Does Cinder change Discord's files?</summary>
+    <div class="answer"><p>No. Discord's installed files are never modified: on Windows and macOS Cinder works on its own copy, and on Linux it loads next to Discord. Discord keeps updating itself as usual. In "Replace Discord" mode the installer points Discord's shortcuts and links at Cinder, and puts them back when you uninstall.</p></div>
+  </details>
+
+  <details id="updates">
+    <summary>What happens when Discord updates?</summary>
+    <div class="answer">
+      <p>Cinder notices the new build and sets itself up for it again. Usually it scans the new build itself, which takes a moment the first time. When a signed patch map exists for that exact build, Cinder checks its signature and every file's hash and uses it instead, which is quicker.</p>
+      <p>If Discord ships a build Cinder doesn't support yet, Cinder asks: update Discord and pause Cinder until a release supports it, skip the update for now, or update and remove Cinder.</p>
+    </div>
+  </details>
+
+  <details id="channels">
+    <summary>Does it work with PTB and Canary?</summary>
+    <div class="answer"><p>Yes. On Windows, Cinder Installer has a row with each Discord channel you have installed. A PTB or Canary install gets its own Cinder and shortcut, next to Stable. The one-line installers take <code>--channel stable</code>, <code>ptb</code> or <code>canary</code>.</p></div>
   </details>
 
   <details id="systems">
     <summary>Which systems are supported?</summary>
-    <p>Windows 10 and 11 (x64) is the main platform. macOS on Apple silicon works with a few parts still missing (themes, for example). Linux on x86-64 is early: plugins, settings and themes work, some menus and commands don't yet. Builds for Arm Windows, Intel Macs and Arm Linux are planned.</p>
+    <div class="answer"><p>Windows 10 and 11 (x64) is the main platform. macOS on Apple silicon works with a few parts still missing (themes, for example). Linux on x86-64 is early: plugins, settings and themes work, some menus and commands don't yet. Builds for Windows on Arm, Intel Macs and Linux on Arm are planned.</p></div>
   </details>
 
   <details id="settings">
     <summary>Where are Cinder's settings?</summary>
-    <p>In Discord: <b>User Settings</b>, then the <b>Cinder</b> section (Cinder, Plugins, Themes). On Windows you can also press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>. The Cinder page can back up your settings to a file and restore them.</p>
+    <div class="answer"><p>In Discord: <b>User Settings</b>, then the <b>Cinder</b> section (Cinder, Plugins, Themes). On Windows you can also press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>. The Cinder page can back up your settings to a file and restore them.</p></div>
   </details>
 
   <details id="uninstall">
     <summary>How do I uninstall it?</summary>
-    <p>Use the installer's <b>Uninstall</b>, Apps &amp; Features on Windows, or the one-line installer with the uninstall option (see <a href="install.html#update">Update and uninstall</a>). Discord goes back to exactly how it was. Your Cinder settings are kept unless you ask for them to be removed.</p>
+    <div class="answer"><p>Use the installer's <b>Uninstall</b>, Apps &amp; Features on Windows, or the one-line installer's uninstall option (see <a href="install.html#update">Update and uninstall</a>). Discord goes back to exactly how it was. Your Cinder settings are kept unless you ask for them to be removed.</p></div>
   </details>
 
   <details id="bugs">
     <summary>Something broke. Where do I report it?</summary>
-    <p>Open an issue on <a href="{{issues_url}}">GitHub</a> with your system, your Discord version and what happened. If Discord won't start with Cinder, start plain Discord in the meantime: on Windows Cinder offers it when it can't start, on macOS hold <kbd>Option</kbd> while opening Cinder.</p>
+    <div class="answer"><p>Open an issue on <a href="{{issues_url}}">GitHub</a> with your system, your Discord version and what happened. If Discord won't start with Cinder, use plain Discord in the meantime: on Windows Cinder offers it when it can't start, and on macOS you hold <kbd>Option</kbd> while opening Cinder.</p></div>
   </details>
 </div>
