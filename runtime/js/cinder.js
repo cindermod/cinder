@@ -643,17 +643,31 @@
         return out;
     }
     // A plugin whose keys only start a reply or edit (keybindsNeedMessageClicks: true) leaves them to
-    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once.
+    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once. That
+    // can also happen later (message clicks turn off after a fault): its keys are given back then.
+    const releaseKeys = p => { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; };
+    const clicksOff = p => p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false;
+    // The keypress whose reply/edit may still be waiting to run (natively, after a jump settles):
+    // dropped if the channel changes or a plugin that queued it stops first.
+    let pendingKeyCmds = null;   // { channelId, owners: Set of plugin names }
+    const dropKeyCmds = why => {
+        if (!pendingKeyCmds) return;
+        pendingKeyCmds = null;
+        if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
+    };
     pluginHooks.add({
         start(p) {
             if (!p.keybinds) return;
-            if (p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false) {
+            if (clicksOff(p)) {
                 console.info(`[${p.name}] keybinds left to Phoenix: message clicks are off on this build, so replies and edits can't start`);
                 return;
             }
             for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true);
         },
-        stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
+        stop(p) {
+            releaseKeys(p);
+            if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
+        },
     });
     // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
@@ -664,11 +678,19 @@
         // Commands for Phoenix (reply/edit, see queueUiCommand) queued while the handlers run are
         // returned as messageClick's are; "" = none.
         const cmds = [];
+        const owners = new Set();
         uiQueue = cmds;
         uiNavigated = false;
         try {
             for (const p of plugins) {
                 if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+                if (clicksOff(p)) {
+                    // This press is lost (already taken from Phoenix); the next ones go to Phoenix.
+                    releaseKeys(p);
+                    console.info(`[${p.name}] keybinds given back to Phoenix: message clicks turned off, so replies and edits can't start`);
+                    continue;
+                }
+                const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
                     ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
@@ -678,10 +700,13 @@
                     const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
                     if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
+                if (cmds.length > before) owners.add(p.name);
             }
         } finally {
             uiQueue = null;
         }
+        // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
+        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
         // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
         return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
     }
@@ -1203,7 +1228,11 @@
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
         // handlers and FluxDispatcher subscribers.
-        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
+        dispatchFlux: (type, action) => {
+            if (type === "CHANNEL_SELECT" && pendingKeyCmds && pendingKeyCmds.channelId !== (action?.channelId ?? null))
+                dropKeyCmds("the channel changed");
+            return runFlux(type, () => ({ type, ...action }));
+        },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
