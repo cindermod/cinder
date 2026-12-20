@@ -13,7 +13,7 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
 // ui/tooltip.cpp); "" is inline_icon_marker. Not on macOS (platform/mac/decor_mac.cpp).
 std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
                                    const std::string& tip);
-// The marker text for an image (Vencord's <img>): fetched from `url` (http/https, no token), drawn
+// The marker text for an image (Vencord's <img>): fetched from `url` (Discord CDN over HTTPS, no redirects), drawn
 // w x h px from the marker's top-left with rounded corners. "" if images can't be drawn.
 // in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the
 // image is fitted into it, centred on the line.
