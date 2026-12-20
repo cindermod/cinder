@@ -507,6 +507,7 @@ const handlers = {
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
         me = putUser(d.user);
+        dropAffinitiesOf(me?.id);
         mySessionId = d.session_id ?? null;
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
@@ -1143,6 +1144,66 @@ import { addHttpInterceptor } from "@api/Http";
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
+// Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
+// GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
+// communication_rank, ... }] }). Filled from Phoenix's own request when it makes one, else by
+// UserAffinitiesStore.fetch() (Cinder's: one request, through Phoenix's client, when a plugin asks).
+const userAffinities = new Map();   // other user id -> affinity (Vencord's camelCase fields)
+let affinitiesFetched = 0;          // when the last answer came (ms), 0: never
+let affinitiesLoading = null;       // the request on its way
+let affinitiesFor = null;           // whose they are: another account's READY drops them
+const AFFINITY_FIELDS = ["user_segment", "other_user_segment", "is_friend", "dm_probability", "dm_rank", "vc_probability", "vc_rank",
+    "server_message_probability", "server_message_rank", "communication_probability", "communication_rank"];
+const camelOf = k => k.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+function putAffinities(body, uid = me?.id) {
+    if (!Array.isArray(body?.user_affinities) || !uid || uid !== me?.id) return false;
+    userAffinities.clear();
+    affinitiesFor = uid;
+    for (const a of body.user_affinities) {
+        if (!a?.other_user_id) continue;
+        const one = { otherUserId: String(a.other_user_id) };
+        for (const k of AFFINITY_FIELDS) if (a[k] !== undefined) one[camelOf(k)] = a[k];
+        userAffinities.set(one.otherUserId, one);
+    }
+    affinitiesFetched = Date.now();
+    UserAffinitiesStore.emitChange();
+    return true;
+}
+function dropAffinitiesOf(uid) {
+    if (!affinitiesFor || affinitiesFor === uid) return;
+    userAffinities.clear();
+    affinitiesFetched = 0;
+    affinitiesFor = null;
+    UserAffinitiesStore.emitChange();
+}
+addHttpInterceptor("response", "GET /users/@me/affinities/v2/users", (body, { status }) => { if (status === 200) putAffinities(body); });
+// Higher first; a user without an affinity after everyone with one.
+const byAffinity = field => (a, b) => (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1);
+const AFFINITIES_FRESH_MS = 60 * 60 * 1000;
+export const UserAffinitiesStore = {
+    ...listeners(),
+    getState: () => ({ lastFetched: affinitiesFetched, userAffinities: [...userAffinities.values()] }),
+    getUserAffinities: () => [...userAffinities.values()],
+    getUserAffinitiesMap: () => new Map(userAffinities),
+    getUserAffinity: id => userAffinities.get(String(id)),
+    isFetching: () => !!affinitiesLoading,
+    // Not fetched in the last hour, and not on its way.
+    shouldFetch: () => !affinitiesLoading && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
+    compare: (a, b) => byAffinity("communicationProbability")(a, b),
+    compareByDmProbability: (a, b) => byAffinity("dmProbability")(a, b),
+    // Cinder: ask Discord (unless an answer is fresh, or one is on its way). Resolves to whether the
+    // store holds an answer now; a failed request is reported to the caller's catch.
+    fetch(force = false) {
+        if (affinitiesLoading) return affinitiesLoading;
+        if (!force && !UserAffinitiesStore.shouldFetch()) return Promise.resolve(affinitiesFetched > 0);
+        const uid = me?.id;   // an answer that lands after a switch to another account is dropped
+        affinitiesLoading = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
+            .then(r => putAffinities(r.body, uid))
+            .finally(() => { affinitiesLoading = null; });
+        return affinitiesLoading;
+    },
+};
+
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
