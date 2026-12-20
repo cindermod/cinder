@@ -344,7 +344,10 @@ class LoadedElf:
         self.path = path
         with open(path, "rb") as f:
             hdr = f.read(64)
-            if len(hdr) < 64 or hdr[:4] != b"\x7fELF" or hdr[4] != 2 or hdr[18] != 0x3E:
+            # ELFCLASS64, ELFDATA2LSB, and all of e_machine (EM_X86_64 = 62): a big-endian file or
+            # another machine whose low byte is 0x3e is refused, not read with the wrong layout.
+            if (len(hdr) < 64 or hdr[:6] != b"\x7fELF\x02\x01" or
+                    struct.unpack_from("<H", hdr, 18)[0] != 62):
                 raise ValueError(f"{path}: not an x86-64 ELF64")
             try:
                 phoff, shoff = struct.unpack_from("<QQ", hdr, 0x20)

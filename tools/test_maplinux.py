@@ -39,7 +39,8 @@ def make_elf(code=CODE, relocs=((GOT_VA, GOT_TARGET),)):
     str_off = rela_off + len(rela)
     sh_off = (str_off + len(shstr) + 7) & ~7
     raw = bytearray(sh_off + 3 * 64)
-    raw[0:4], raw[4], raw[18] = b"\x7fELF", 2, 0x3E
+    raw[0:6] = b"\x7fELF\x02\x01"                                          # ELFCLASS64, ELFDATA2LSB
+    struct.pack_into("<H", raw, 18, 62)                                   # e_machine = EM_X86_64
     struct.pack_into("<QQ", raw, 0x20, 0x40, sh_off)                      # e_phoff, e_shoff
     struct.pack_into("<HHHHH", raw, 0x36, 56, 1, 64, 3, 1)               # phentsize, phnum, shentsize, shnum, shstrndx
     struct.pack_into("<IIQQQQQQ", raw, 0x40, 1, 5, 0x1000, 0x401000, 0x401000, len(seg), len(seg), 0x1000)
@@ -299,6 +300,14 @@ def test_gate_reads_heads_as_relocated():
         write(os.path.join(d, "not-elf"), b"MZ" + b"\0" * 100)
         with pytest.raises(ValueError, match="not an x86-64 ELF64"):
             mpl.LoadedElf(os.path.join(d, "not-elf"))
+        good = open(path, "rb").read()
+        for name, at, byte in (("big-endian", 5, 2),          # EI_DATA = ELFDATA2MSB
+                               ("machine-0x13e", 19, 1)):     # e_machine 0x013e: low byte still 0x3e
+            bad = bytearray(good)
+            bad[at] = byte
+            write(os.path.join(d, name), bytes(bad))
+            with pytest.raises(ValueError, match="not an x86-64 ELF64"):
+                mpl.LoadedElf(os.path.join(d, name))
 
 
 def test_required_symbol_or_field_failure_fails_the_scan():

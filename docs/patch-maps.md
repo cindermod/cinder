@@ -82,6 +82,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - Every file must hash to its stock or its patched sha256. It reports which of the two each file is.
   - Every symbol's `head` must be at its RVA in the executable.
   - It exits 0 when everything matches.
+  - **Linux maps:** `verify` reads symbol heads from the raw file, but the scanners record them as loaded, with `.rela.dyn`'s relocations applied. A head in relocated data (on 2.0.101989, `gateway_utf8_got` in the GOT) reads as zeros in the file, so `verify` reports a mismatch there and exits 1 on a good map. Check Linux maps with the pipeline's static gate (`tools/mappipeline.py`), which uses the Linux adapter's `verify`, until this CLI uses the same verifier.
 
 - **`sign`** signs the map with Ed25519.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
