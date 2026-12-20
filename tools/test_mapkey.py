@@ -160,8 +160,35 @@ def maps_folder(tmp_path):
     d.mkdir()
     for build, status in (("2.0.1", "verified-static"), ("2.0.2", "experimental"), ("2.0.3", "verified")):
         m = a_map(build, status)
+        if status == "verified":                    # as mapverify.promote writes it
+            m["checks"]["live"] = LIVE
         (d / mapapply.map_name(m["discord"])).write_text(json.dumps(m))
     return d
+
+
+LIVE = {"result": "pass", "by": "sandbox live check", "cinder": "0.39.0", "when": "2026-12-20T10:00:00Z",
+        "checks": "launch=pass runtime=pass symbols=pass gateway=pass", "attestation_sha256": "ef" * 32}
+
+
+@pytest.mark.parametrize("status", ["verified", "supported"])
+def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status):
+    # Astra, #201: sign_with_seed only checked the status, so a map that just said "verified" got signed
+    d = tmp_path / "maps"
+    d.mkdir()
+    m = a_map("2.0.4", status)
+    path = d / mapapply.map_name(m["discord"])
+    for live in (None, {**LIVE, "result": "fail: no gateway event"}, {k: v for k, v in LIVE.items() if k != "attestation_sha256"}):
+        m["checks"] = {"live": live} if live else {}
+        path.write_text(json.dumps(m))
+        for statuses in (mp.SIGNABLE, None):                     # the stored key, and Inimi's own `sign MAP`
+            with pytest.raises(PermissionError, match="checks.live"):
+                mp.sign_with_seed(str(path), SEED, PUB, statuses)
+        done = dict(mp.sign_all(str(d), SEED, PUB))
+        assert "checks.live" in done[str(path)]
+        assert json.loads(path.read_text())["signature"] is None
+    m["checks"] = {"live": LIVE}
+    path.write_text(json.dumps(m))
+    assert mp.sign_all(str(d), SEED, PUB) == [(str(path), "signed")]
 
 
 def test_sign_all_skips_experimental(tmp_path):
@@ -199,6 +226,34 @@ def test_cli_key_setup_and_unattended_sign(tmp_path, monkeypatch, capsys):
     assert out.count(": signed") == 2 and "experimental" in out
     assert mp.main(["sign", str(d / "stable-win-x64-2.0.2.json"), "--key-store"]) == 1
     assert mp.main(["sign", "--all", str(d), "--key-store", str(tmp_path / "none")]) == 2
+
+
+@pytest.mark.parametrize("status", ["verified", "supported"])
+def test_cli_sign_all_fails_on_a_verified_map_without_live_evidence(tmp_path, monkeypatch, capsys, status):
+    # Astra, #201: `sign --all` took any result with "status" in it for a skip, so the live-evidence
+    # refusal ("... status 'verified' without a passing checks.live ...") still exited 0
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    store = str(tmp_path / "ks" / "key")
+    mapkey.store(SEED, store, pubkey=PUB, dpapi=False)
+    monkeypatch.setattr(mapkey, "load", lambda path=None, **k: SEED)
+    d = tmp_path / "maps"
+    d.mkdir()
+    for build, st in (("2.0.1", "verified-static"), ("2.0.2", "experimental")):
+        m = a_map(build, st)
+        (d / mapapply.map_name(m["discord"])).write_text(json.dumps(m))
+    assert mp.main(["sign", "--all", str(d), "--key-store", store]) == 0     # signed + an experimental skip
+    capsys.readouterr()
+    claim = a_map("2.0.3", status)                                           # empty checks: no live launch
+    path = d / mapapply.map_name(claim["discord"])
+    path.write_text(json.dumps(claim))
+    assert mp.main(["sign", "--all", str(d), "--key-store", store]) == 1
+    out = capsys.readouterr().out
+    assert "checks.live" in out and json.loads(path.read_text())["signature"] is None
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: PASSWORD)     # by hand, too
+    assert mp.main(["sign", "--all", str(d)]) == 1
+    assert mp.main(["sign", str(path)]) == 1
+    assert json.loads(path.read_text())["signature"] is None
 
 
 def test_cli_sign_all_asks_once(tmp_path, monkeypatch, capsys):

@@ -5,7 +5,8 @@ mapapply.DEFAULT_MAP_BASE (https://cinder.inimi.dev/maps).
 
 TREE gets <name>.json for every map in the DIRs whose signature verifies against
 patcher/map_pubkey.py's PUBLIC_KEY (unsigned maps and maps signed with another key are never
-published), whose name is its map_name and whose status is at least --min-status; and TREE/index.json
+published), whose name is its map_name and whose status is at least --min-status (a verified or
+supported one only with a passing live launch in checks.live: mapverify.live_ok); and TREE/index.json
 listing them, each with its sha256 and the stock sha256 of its files (Linux clients pick their map
 by the binary's hash). The bytes of each map are copied as they are. Maps already in TREE stay (old
 builds keep their maps) unless a DIR has a newer copy. index.json is written last, so a client
@@ -24,10 +25,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 from mapapply import _TOKEN, map_name  # noqa: E402
+import mapverify  # noqa: E402
 
 INDEX = "index.json"
+ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
 # lowest to highest; a status not listed is never published
 STATUS_RANK = {"experimental": 0, "verified-static": 1, "verified": 2, "supported": 3}
+
+
+def is_map(fn, m):
+    """Whether fn, a file in a map folder, with m its parsed JSON, is a format 1 patch map: not
+    index.json, not a live launch attestation (<name>.live.json, kind cinder-live-launch, also format
+    1) or any other JSON."""
+    return (fn.endswith(".json") and fn != INDEX and not fn.endswith(ATTESTATION)
+            and isinstance(m, dict) and m.get("format") == pm.FORMAT and "kind" not in m
+            and isinstance(m.get("discord"), dict))
 
 
 def index_entry(name, m, path):
@@ -46,7 +58,7 @@ def publishable(path, pubkey, min_status="verified-static"):
             m = json.load(f)
     except (OSError, ValueError) as e:
         return None, f"unreadable ({e})"
-    if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
+    if not is_map(os.path.basename(path), m):
         return None, "not a format 1 map"
     if not m.get("signature"):
         return None, "unsigned"
@@ -60,6 +72,9 @@ def publishable(path, pubkey, min_status="verified-static"):
     rank = STATUS_RANK.get(m.get("status"))
     if rank is None or rank < STATUS_RANK[min_status]:
         return None, f"status {m.get('status')!r} is below {min_status}"
+    ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
+    if not ok:
+        return None, f"no live evidence: {why}"
     return m, None
 
 
@@ -74,7 +89,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     done, refused = [], []
     for d in dirs:
         for fn in sorted(os.listdir(d)):
-            if not fn.endswith(".json") or fn == INDEX:      # .debug.jsonc never matches
+            if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):   # nor .debug.jsonc
                 continue
             path = os.path.join(d, fn)
             m, why = publishable(path, pubkey, min_status)
@@ -88,7 +103,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
             done.append(fn)
     entries = []
     for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):
             continue
         path = os.path.join(tree, fn)
         m, why = publishable(path, pubkey, min_status)

@@ -6,6 +6,8 @@
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
     python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
+    python tools/mappipeline.py attest MAP --installed BUILD_DIR --check launch=pass ... --by WHO --cinder VER -o ATT.json
+    python tools/mappipeline.py promote MAP --attestation ATT.json [--out DIR]
 
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
@@ -21,6 +23,10 @@ skipped with the reason, and one failure doesn't stop the run.
 
 publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
 patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
+
+attest / promote: the live launch gate (tools/mapverify.py). The live check records a launch of a
+build made from a verified-static map as an attestation; promote checks it against the map and
+writes the map as "verified" (unsigned, before signing).
 
 sign: Inimi's step. Asks for the password of the Bitwarden item "Cinder patch map signing key
 (Ed25519 seed source)" without echo; the seed (its SHA-256) stays in memory. Nothing is written
@@ -50,6 +56,7 @@ import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
+import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
@@ -166,10 +173,11 @@ def write_map(m, out, info=None, folder=None):
 
 def write_index(out):
     """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
-    checks, signed, sha256, files)."""
+    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
+    files in out are not maps and are left out."""
     maps = []
     for fn in sorted(os.listdir(out)):
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
@@ -177,7 +185,7 @@ def write_index(out):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
+        if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
         maps.append(mappublish.index_entry(fn, m, path))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
@@ -307,7 +315,9 @@ def sign_file(path, password, pubkey=None):
 def sign_with_seed(path, seed, pubkey=None, statuses=None):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
-    (PermissionError otherwise); None signs any map (Inimi's own `sign MAP`)."""
+    (PermissionError otherwise); None signs any status (Inimi's own `sign MAP`). Either way a
+    verified or supported map is signed only with a passing live launch in checks.live
+    (mapverify.live_ok), else PermissionError."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -318,6 +328,10 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
     if statuses is not None and m.get("status") not in statuses:
         raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
                               f"(only {', '.join(statuses)}): nothing was written")
+    ok, why = mapverify.live_ok(m)              # by hand too: "verified" is a claim the signature vouches for
+    if not ok:
+        raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
+                              f"attestation first, or keep it verified-static)")
     m = {**m, "signature": None}
     sig = ed25519.sign(seed, pm.signing_bytes(m))
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
@@ -377,7 +391,7 @@ def unsigned_maps(folder):
     """[(path, status)] of the unsigned format 1 maps in folder."""
     out = []
     for fn in sorted(os.listdir(folder)):
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(folder, fn)
         try:
@@ -385,9 +399,18 @@ def unsigned_maps(folder):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(m, dict) and m.get("format") == pm.FORMAT and not m.get("signature"):
+        if mappublish.is_map(fn, m) and not m.get("signature"):
             out.append((path, m.get("status")))
     return out
+
+
+SKIPPED = "not signed: status "     # sign_all's result for a map whose status is never signed
+
+
+def skipped(what):
+    """Whether a sign_all result is an expected skip (an experimental map) rather than a failure
+    (a bad key, a verified map without live evidence, an unwritable file)."""
+    return what.startswith(SKIPPED)
 
 
 def sign_all(folder, seed, pubkey=None):
@@ -396,7 +419,7 @@ def sign_all(folder, seed, pubkey=None):
     done = []
     for path, status in unsigned_maps(folder):
         if status not in SIGNABLE:
-            done.append((path, f"not signed: status {status!r} (only {', '.join(SIGNABLE)} are)"))
+            done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
             continue
         try:
             sign_with_seed(path, seed, pubkey, SIGNABLE)
@@ -447,6 +470,18 @@ def main(argv=None):
     p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
     p.add_argument("--min-status", default="verified-static", choices=tuple(mappublish.STATUS_RANK))
     p.add_argument("--to", help="also copy the tree there (an rsync/scp target, e.g. user@host:/srv/cinder/maps)")
+    t = sub.add_parser("attest", help="record a live launch of a build made from a map")
+    t.add_argument("map")
+    t.add_argument("--installed", required=True, help="the build folder that was launched")
+    t.add_argument("--check", action="append", default=[], metavar="NAME=RESULT",
+                   help=f"one per check ({', '.join(mapverify.LIVE_CHECKS)}): pass, or fail: why")
+    t.add_argument("--by", required=True, help="who or what ran the live check, and where")
+    t.add_argument("--cinder", required=True, help="the Cinder version that ran")
+    t.add_argument("-o", "--out", required=True, help="the attestation file to write")
+    p = sub.add_parser("promote", help="mark a verified-static map verified, from a passing attestation")
+    p.add_argument("map")
+    p.add_argument("--attestation", required=True)
+    p.add_argument("--out", help="where to write the promoted map (needed when the map is signed)")
     a = ap.parse_args(argv)
     if a.cmd == "status":
         channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
@@ -473,6 +508,23 @@ def main(argv=None):
                 print(f"not uploaded: {e}", file=sys.stderr)
                 return 2
             print(f"uploaded {a.out} to {a.to}")
+        return 0
+    if a.cmd == "attest":
+        with open(a.map, encoding="utf-8") as f:
+            m = json.load(f)
+        checks = dict(c.split("=", 1) for c in a.check if "=" in c)
+        att = mapverify.attest(m, a.installed, checks, a.by, a.cinder)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(att, indent=1) + "\n")
+        print(f"{a.out}: {att['result']}" + (f" ({'; '.join(att['problems'])})" if att["problems"] else ""))
+        return 0 if att["result"] == "pass" else 1
+    if a.cmd == "promote":
+        try:
+            path = mapverify.promote_file(a.map, a.attestation, a.out)
+        except mapverify.GateError as e:
+            print(f"not promoted: {e}", file=sys.stderr)
+            return 1
+        print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
@@ -523,7 +575,7 @@ def main(argv=None):
                 results = sign_all(a.all, seed)
                 for path, what in results:
                     print(f"{path}: {what}")
-                return 0 if all(w == "signed" or "status" in w for _, w in results) else 1
+                return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
         except PermissionError as e:
             print(e, file=sys.stderr)

@@ -5,7 +5,7 @@ Part of [#173](https://github.com/InimicalPart/cinder/issues/173); the map forma
 1. takes `<root>/job.lock`, so only one run happens at a time (a second exits 3 at once; a lock older than 6 hours is from a run that died and is taken over);
 2. moves unsigned `experimental` maps from `<root>/maps` to `<root>/experimental`, so their builds are tried again;
 3. runs `mappipeline.py fetch` into `<root>/maps` (work files in `<root>/work`): every new Discord build an adapter can scan is downloaded, scanned and put through the static gate. A build that already has a map in `maps/` is skipped;
-4. signs every unsigned `verified-static` (or better) map in `maps/` with the stored key (`sign --all --key-store`). An `experimental` map is never signed: it goes back to `experimental/` for a finder fix;
+4. signs every unsigned `verified-static` (or better) map in `maps/` with the stored key (`sign --all --key-store`). An `experimental` map is never signed: it goes back to `experimental/` for a finder fix. A `verified` or `supported` map is signed only with a passing live launch in `checks.live` (`mappipeline.py promote`); one without is left unsigned and reported as a problem;
 5. publishes `maps/` into `<root>/tree` (`mappipeline.py publish`: `index.json` and maps signed with `patcher/map_pubkey.py`'s key only) and, with `--to`, uploads the tree to the map server (maps first, `index.json` last);
 6. deletes all but the newest stock folder of each target from `work/stock`, and writes `<root>/last-run.json` (what each target did, what was signed and published, any problems).
 
@@ -36,7 +36,7 @@ It asks for the password of the Bitwarden item "Cinder patch map signing key (Ed
 - **Windows:** a DPAPI blob (CurrentUser) in `%LOCALAPPDATA%\Cinder\map-signing\key.dpapi`. Only that Windows user on that machine can open it; a copy of the file elsewhere is useless.
 - **Linux / macOS:** the seed in base64 in `~/.config/cinder/map-signing/key`, mode 0600 in a 0700 folder, owned by the job's own user (a dedicated `cindermaps` user on Linux). The job refuses a key file another user owns or that others can read, or whose folder others can write. Under systemd, `LoadCredential=cinder-map-key:<that file>` hands it to the job as `$CREDENTIALS_DIRECTORY/cinder-map-key`, which is read first.
 
-`sign --all DIR` signs every unsigned verified-static (or better) map in a folder with one password prompt; with `--key-store [PATH]` it uses the stored key and never prompts. `sign MAP` with the password still signs any single map, as before (Inimi's manual step, for example for an `experimental` map he checked himself); `sign MAP --key-store` signs only verified-static or better.
+`sign --all DIR` signs every unsigned verified-static (or better) map in a folder with one password prompt; with `--key-store [PATH]` it uses the stored key and never prompts. `sign MAP` with the password still signs any single map, as before (Inimi's manual step, for example for an `experimental` map he checked himself), except a `verified` or `supported` one without a passing `checks.live`; `sign MAP --key-store` signs only verified-static or better.
 
 ## Running it on a schedule
 
