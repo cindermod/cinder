@@ -124,3 +124,61 @@ if (waveDraft) {
   }
   showWave();
 }
+
+function setupPlatforms(picker) {
+  const links = [...picker.querySelectorAll('a')];
+  const guides = links.map(link => document.getElementById(link.hash.slice(1)));
+  const notes = document.querySelectorAll('.setup-help [data-system]');
+  const hint = document.getElementById('device-hint');
+  const platform = navigator.userAgentData?.platform || navigator.platform || '';
+  const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|CrOS/i.test(navigator.userAgent)
+    || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
+  let detected;
+  if (!mobile) {
+    if (/^Win/i.test(platform)) detected = 'windows';
+    else if (/^Mac/i.test(platform)) detected = 'mac';
+    else if (/^Linux/i.test(platform) && !/arm|aarch/i.test(platform)) detected = 'linux';
+  }
+
+  function show(id) {
+    links.forEach((link, index) => {
+      const current = guides[index].id === id;
+      guides[index].hidden = !current;
+      if (current) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    });
+    for (const note of notes) {
+      note.hidden = !!id && !note.dataset.system.split(' ').includes(id);
+    }
+    const names = {windows: 'Windows', mac: 'macOS', linux: 'Linux'};
+    hint.textContent = id && id !== detected ? 'Showing the ' + names[id] + ' guide'
+      : detected ? names[detected] + ' detected on this device'
+      : 'Cinder runs on desktop computers. Pick a system to see its guide.';
+  }
+
+  function fromAddress() {
+    const target = document.getElementById(location.hash.slice(1));
+    show(guides.includes(target) ? target.id : detected);
+    if (target?.matches('.setup-help details')) target.open = true;
+  }
+  links.forEach((link, index) => {
+    link.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      event.preventDefault();
+      if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+      show(guides[index].id);
+    });
+    link.addEventListener('keydown', event => {
+      const next = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: links.length - 1}[event.key];
+      if (typeof next !== 'number') return;
+      event.preventDefault();
+      const choice = links[(next + links.length) % links.length];
+      choice.focus();
+      choice.click();
+    });
+  });
+  window.addEventListener('hashchange', fromAddress);
+  fromAddress();
+}
+const platformPicker = document.querySelector('.platforms');
+if (platformPicker) setupPlatforms(platformPicker);

@@ -34,6 +34,12 @@ class SiteTests(unittest.TestCase):
             with patch.object(build, 'OUTPUT', out):
                 build.build()
                 self.assertEqual((out / 'builds.html').read_text(encoding='utf-8').count('<td>'), 18)
+                install = (out / 'install.html').read_text(encoding='utf-8')
+                for key in ('windows', 'mac', 'linux'):
+                    self.assertIn(f'href="#{key}" id="pick-{key}"', install)
+                    self.assertIn(f'<section class="setup-guide" id="{key}">', install)
+                for key in ('updates', 'discord', 'remove'):
+                    self.assertIn(f'<details id="{key}">', install)
                 dev = (out / 'developers.html').read_text(encoding='utf-8')
                 self.assertEqual(dev.count('onBeforeMessageSend(_, msg)'), 2)
                 self.assertIn('aria-current="page" href="developers.html"', dev)
