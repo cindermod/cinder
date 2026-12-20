@@ -1,23 +1,7 @@
 // Node test: VcNarrator. Voice changes in your channel are said with the narrator (the native
 // helper faked here), as Vencord's VcNarrator says them; your own mute and deafen come from the
 // voice state updates Phoenix sends. Run: node runtime/test/vcnarrator_test.mjs (needs npm install in runtime/tools).
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-vcnarrator-"));
-const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin } from ${JSON.stringify(path.join(R, "plugins/vcNarrator/index.tsx"))};
-export { SelectedChannelStore, AuthenticationStore } from "@webpack/common";
-export { renderAll } from "cinder/ui";`);
-const alias = { cinder: path.join(R, "js/cinder") };
-for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
-const bundle = path.join(tmp, "bundle.mjs");
-await build({ entryPoints: [entry], bundle: true, format: "esm", outfile: bundle, alias, resolveExtensions: [".tsx", ".ts", ".js"], logLevel: "error", jsx: "transform", jsxFactory: "__cinder.h", jsxFragment: "__cinder.Fragment" });
+import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 const uiSlots = new Map();
@@ -30,24 +14,15 @@ const helpers = {
     voices: () => VOICES,
     speak: (text, voice, volume, rate) => { said.push({ text, voice, volume, rate }); return true; },
 };
-globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "VcNarrator" ? JSON.stringify(Object.keys(helpers)) : "[]",
     nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args))),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-}, { get: (t, k) => k in t ? t[k] : () => undefined });
-new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
-const C = globalThis.__cinder;
-const { Plugin, SelectedChannelStore, AuthenticationStore, renderAll } = await import(pathToFileURL(bundle).href);
+}, { allowErrors: /Voice "gone" not found/ });   // the removed voice the test picks
+const [{ default: Plugin }, { SelectedChannelStore, AuthenticationStore }, { renderAll }] = await bundle(["plugins/vcNarrator/index.tsx", "@webpack/common", "cinder/ui"]);
 
-let n = 0, bad = 0;
-const check = (name, got, want) => {
-    n++;
-    const ok = JSON.stringify(got) === JSON.stringify(want);
-    if (!ok) bad++;
-    process.stdout.write((ok ? "PASS " : "FAIL ") + name + (ok ? "" : `\n    want ${JSON.stringify(want)}\n    got  ${JSON.stringify(got)}`) + "\n");
-};
 const flushTimers = () => { for (let i = 0; i < 3; i++) C.tick(); };
 const G = "100", ME = "1", BOB = "2", ANN = "3";
 const VC1 = "11", VC2 = "12", STAGE = "13";
@@ -107,6 +82,10 @@ check("you deafen (mute comes along): deafen is said", (sent(VC1, true, true), t
 check("you undeafen", (sent(VC1, false, false), texts()), [" undeafened"]);
 check("joining another channel muted isn't a mute", (sent(VC2, true, false), texts()), []);
 check("leaving isn't a mute either", (sent(null, false, false), texts()), []);
+sent(VC1, false, false); vs(ME, VC1); said = [];
+vs(ME, VC2); said = [];   // moved by someone else: Phoenix sends nothing for that
+check("moved by someone else, then you mute: said", (sent(VC2, true, false), texts()), [" muted"]);
+sent(null, false, false); vs(ME, null); said = [];
 
 vs(ME, STAGE); said = [];
 check("in a stage channel nothing is said", (vs(BOB, STAGE), texts()), []);
@@ -146,6 +125,4 @@ try { Plugin.stop?.(); Plugin.start(); said = []; vs(BOB, VC1); sent(VC1, true, 
 check("no native narrator: no error, nothing said", [threw, said.length], [null, 0]);
 globalThis.VencordNative = realNative;
 
-process.stdout.write(`\n${n - bad}/${n} passed\n`);
-fs.rmSync(tmp, { recursive: true, force: true });
-process.exit(bad ? 1 : 0);
+done();

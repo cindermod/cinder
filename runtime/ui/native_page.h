@@ -5,7 +5,11 @@
 
 // Checks every Phoenix function the pages use against this build. False: native pages stay off.
 bool native_page_init(uint8_t* exe_base);
+// Element trees (plugin elements, the message top) can be built.
 bool native_page_ready();
+// The settings pages and plugin modals can be built too: ready, and Switch, Button and Select
+// found (2.0.101989 has element trees without them).
+bool native_page_widgets();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);
@@ -26,6 +30,12 @@ bool native_div_wrap_column(void* div);
 // Appends an AnyElement to one of Phoenix's Divs in place.
 bool native_div_append(void* div, void* any);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// Wraps an element in the flow (as native_page_wrap) and adds a marker over its top left corner:
+// absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).
+// 1 done, 0 not ready (nothing built), -1 the marker's style can't be set (`any` untouched).
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent.
+bool native_page_layers();
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.
 // click(div, id) is called for every box with an onClick, to add its listener.

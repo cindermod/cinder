@@ -8,7 +8,8 @@
 // it is shown in Phoenix's own notice bar (core/notice.cpp): the message's text, the notice's
 // button (buttonText, runs callback) and Phoenix's Dismiss button as the close button. One notice
 // at a time, the rest wait in noticesQueue, as in Vencord. Without the bar (another Discord build)
-// a notice becomes a Windows notification; clicking it runs the callback.
+// a notice becomes a Windows notification; clicking it runs the callback, or the notice's own
+// onNotificationClick (Cinder's: a click anywhere on a notification is not the same as its button).
 import { showNotification } from "@api/Notifications";
 
 const C = globalThis.__cinder;
@@ -35,7 +36,8 @@ export async function popNotice() {
         currentNotice = undefined;
         await dismissNotice(notice);
     }
-    nextNotice();
+    // A notice shown meanwhile (showNotice while this awaited) stays.
+    if (!currentNotice) nextNotice();
 }
 
 export function nextNotice() {
@@ -48,7 +50,9 @@ export function nextNotice() {
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
-        onClick: () => n.callback({ event: undefined }),
+        onClick: () => (typeof n.onNotificationClick === "function"
+            ? C.runAs(n.cinderOwner, n.onNotificationClick, n)
+            : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),
     });
     currentNotice = undefined;
     nextNotice();
@@ -58,7 +62,7 @@ C.noticeEvent = (id, what) => {
     const n = currentNotice;
     if (!n || String(n.cinderId) !== String(id)) return;
     try {
-        if (what === "button") n.callback({ event: undefined });
+        if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
         else { currentNotice = undefined; nextNotice(); }   // closed with Dismiss, or replaced
     } catch (e) { C.report("notice", e); }
 };
@@ -84,13 +88,14 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
                 if (currentNotice === fullNotice) {
                     currentNotice = undefined;
                     await dismissNotice(fullNotice);
-                    nextNotice();
+                    if (!currentNotice) nextNotice();
                 }
             };
             if (notice.callback) notice.callback({ event, dismiss });
             else dismiss();
         },
         type: VENCORD_NOTICE_TYPE,
+        cinderOwner: C.currentOwner(),   // its callback runs under the plugin that showed it
     };
     noticesQueue.push(fullNotice);
     if (!currentNotice) nextNotice();

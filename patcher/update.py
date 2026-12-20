@@ -1,7 +1,8 @@
 """Build a patched Vencord Phoenix copy from the newest official Phoenix install.
 
 Never touches the official install. Copies %LOCALAPPDATA%\\Discord\\phoenix-<ver>
-to <out>\\phoenix-<ver>, patches the copy's Discord.exe with phxpatch, and
+to <out>\\phoenix-<ver>, patches the copy's app exe (Discord.exe; DiscordPTB.exe and
+DiscordCanary.exe for PTB and canary) with phxpatch, and
 writes build.json with what was applied. If any patch fails to locate its
 target, the build is marked failed and the copy is not left half-patched.
 
@@ -11,7 +12,7 @@ patcher itself, so the launcher can tell when a build is stale.
 Usage:
   python update.py [--out DIR] [--source DIR] [--version VER] [--runtime DLL] [--force]
 """
-import argparse, json, os, shutil, sys, time, hashlib
+import argparse, contextlib, json, os, shutil, sys, time, hashlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phxpatch
@@ -22,12 +23,131 @@ from buildinfo import DEFAULT_SOURCE, DEFAULT_RUNTIME
 DEFAULT_OUT = os.path.join(buildinfo.REPO, "build")
 
 
+def failed_path(dst):
+    """Where a failed build's record goes when dst already holds a good build: inside the build
+    folder, so it goes with the folder (pruned with it, replaced by the next good build)."""
+    return os.path.join(dst, "build.failed.json")
+
+
+def write_json_atomic(path, obj, indent=None):
+    """Written whole to a temp file in the same folder, then renamed: a reader never sees half."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=indent)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def record_failure(dst, info):
+    """Write a failed build's build.json. A good build already in dst stays as it is (its record
+    goes to <dst>/build.failed.json instead): it still runs with the runtime and patcher it was made
+    with, which is what a rollback to the previous Cinder release starts (docs/updater.md).
+    Returns the path written."""
+    manifest = os.path.join(dst, "build.json")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            good = json.load(f).get("status") == "ok"
+    except (OSError, ValueError, AttributeError):
+        good = False
+    path = failed_path(dst) if good else manifest
+    if good:
+        print(f"keeping the working build in {dst}; this attempt's details: {path}")
+    else:
+        os.makedirs(dst, exist_ok=True)
+    write_json_atomic(path, info, indent=2)
+    return path
+
+
 def versions(source):
     return buildinfo.installed_versions(source)
 
 
+channel_of = buildinfo.channel_of
+
+
+def map_dirs(out):
+    """Folders a patch map is looked for in (after $CINDER_MAP_URL): the release's maps folder
+    (next to Cinder.exe, or the checkout's maps/) and <out>/maps."""
+    return [os.path.join(os.path.dirname(sys.executable) if buildinfo.FROZEN else buildinfo.REPO, "maps"),
+            os.path.join(out, "maps")]
+
+
+def build_from_map(m, where, src, dst, name, runtime, step):
+    """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
+    the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
+    Returns 0, or 1 (nothing swapped in) when the map can't be applied here."""
+    import mapapply
+    tmp = dst + ".partial"
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp, ignore_errors=True)
+    step(20, "Copying Discord")
+    shutil.copytree(src, tmp)
+    try:
+        step(80, "Patching Discord with the signed patch map")
+        expect = dict(m["discord"])
+        done = mapapply.apply_map(m, src, expect=expect, out_dir=tmp, version=name)
+    except (mapapply.MapError, OSError) as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"patch map {where} not applied: {e}")
+        return 1
+    shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
+    vp = mapapply.symbol_map(m, name)
+    info = {
+        "version": name,
+        "runtime": True,
+        "app_access": False,
+        "gate_open": False,
+        "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in vp["symbols"].items()},
+        "scan": None,
+        "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "source_dir": src,
+        "sources": {rel.replace("/", os.sep): h["stock_sha256"] for rel, h in m["files"].items()},
+        "runtime_sha256": buildinfo.sha256_file(runtime),
+        "patcher_sha256": buildinfo.patcher_hash(),
+        "edits": m.get("edits", []),
+        "errors": [],
+        "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],
+        "patch_map": {"from": where, "status": m.get("status"), "discord": m["discord"],
+                      "signature": m.get("signature", "")[:24], "files": done},
+        "status": "ok",
+    }
+    write_json_atomic(os.path.join(tmp, "build.json"), info, indent=2)
+    step(98, "Switching to the new build")
+    old = None
+    if os.path.exists(dst):
+        old = f"{dst}.old-{int(time.time())}"
+        try:
+            os.replace(dst, old)
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
+            return 1
+    os.replace(tmp, dst)
+    if old:
+        shutil.rmtree(old, ignore_errors=True)
+    print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
+          + ", ".join(f"{k} {v}" for k, v in done.items()))
+    step(100, "Done")
+    return 0
+
+
+def try_map(source, out, name, src):
+    """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why."""
+    import mapapply
+    expect = {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
+    m, where, why = mapapply.find_map(expect, map_dirs(out))
+    for w in why:
+        print(f"patch map refused: {w}")
+    return m, where
+
+
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
-          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None):
+          no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None,
+          use_maps=True):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
 
     app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
@@ -38,11 +158,15 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
 
     detail: a path for the scan's per-function records (progress_text.ScanReport, read by the
     one-line installers). Every function found or not is also printed (the launcher's log) and
-    summed up in build.json's "scan"."""
+    summed up in build.json's "scan".
+
+    use_maps: first look for a signed patch map for this exact build (try_map; docs/patch-maps.md)
+    and build from it without scanning. Maps are made without the app-access patch, so a build
+    with app_access, or without the runtime, always scans."""
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
-        if not os.path.isfile(os.path.join(source, name, "Discord.exe")):
+        if not os.path.isfile(os.path.join(source, name, buildinfo.app_exe(os.path.join(source, name)))):
             print(f"no {name} install under {source}")
             return 1
     else:
@@ -57,8 +181,18 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         print(f"{name} already built ({info['status']})")
         return 0 if info["status"] == "ok" else 1
 
-    # Binaries we patch: main exe, media engine (Krisp check), clips (crash reporter).
-    targets = ["Discord.exe", "discord_media_core.dll"]
+    if use_maps and not app_access and not no_runtime and os.path.isfile(runtime):
+        m, where = try_map(source, out, name, src)
+        if m is not None:
+            print(f"using the signed patch map {where} for {name} (no scan)")
+            if build_from_map(m, where, src, dst, name, runtime, step) == 0:
+                return 0
+        print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
+
+    # Binaries we patch: main exe (Discord.exe, DiscordPTB.exe or DiscordCanary.exe), media engine
+    # (Krisp check), clips (crash reporter).
+    exe = buildinfo.app_exe(src)
+    targets = [exe, "discord_media_core.dll"]
     for root, _, files in os.walk(os.path.join(src, "modules")):
         targets += [os.path.relpath(os.path.join(root, f), src) for f in files if f.lower() == "discord_clips.exe"]
     images, all_edits, errors, soft = {}, [], [], []
@@ -72,9 +206,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         # app-access patch is not ported to still builds, with the gate left as Discord has it.
         errors += [(f"{rel}:{n}", e) for n, e in errs if not (app_access == "auto" and n == "app-access")]
         soft += [(f"{rel}:{n}", e) for n, e in errs if app_access == "auto" and n == "app-access"]
-    # Symbols depend only on Discord.exe and the patcher: a repair, a reinstall or a runtime-only
+    # Symbols depend only on the app's exe and the patcher: a repair, a reinstall or a runtime-only
     # change reuses them instead of scanning the exe again.
-    exe_sha = hashlib.sha256(images["Discord.exe"][0].data).hexdigest()
+    exe_sha = hashlib.sha256(images[exe][0].data).hexdigest()
     cache_path = os.path.join(out, "symbols-cache.json")
     try:
         cache = json.load(open(cache_path))
@@ -82,7 +216,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         cache = {}
     hit = cache.get(exe_sha)
     report = progress_text.ScanReport(detail, log=lambda line: print(f"[scan] {line}"))
-    names = phxpatch.symbol_names(images["Discord.exe"][0])
+    names = phxpatch.symbol_names(images[exe][0])
     if hit and hit.get("patcher") == buildinfo.patcher_hash():
         step(80, report.start(names, reused=True))
         syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
@@ -92,7 +226,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     else:
         step(10, report.start(names))
         syms, sym_errors = phxpatch.symbols(
-            images["Discord.exe"][0],
+            images[exe][0],
             lambda i, n, sym: (report.look(i, n, sym),
                                step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n))),
             found=report.hit)
@@ -101,13 +235,13 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
         try:
             os.makedirs(out, exist_ok=True)
-            json.dump(cache, open(cache_path, "w"))
+            write_json_atomic(cache_path, cache)
         except OSError as e:
             print(f"symbol cache not saved: {e}")
     # Struct offsets for this build (fields.py); a field not found turns its feature off.
     import fields as fieldmod
     step(80, "Working out how Discord stores its data")
-    flds, fld_errors = fieldmod.fields(images["Discord.exe"][0], syms)
+    flds, fld_errors = fieldmod.fields(images[exe][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
     for n, e in sym_errors:
@@ -149,8 +283,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     if errors:
         for n, e in errors:
             print(f"[{n}] FAILED: {e}")
-        os.makedirs(dst, exist_ok=True)
-        json.dump(info, open(manifest, "w"), indent=2)
+        record_failure(dst, info)
         return 1
 
     tmp = dst + ".partial"
@@ -177,9 +310,11 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         for _, rva, old, new, _ in edits:
             img.write(rva, new)
         data = img.data
-        if rel == "Discord.exe" and not no_runtime:
+        if rel == exe and not no_runtime:
             step(95, progress_text.patching("entry-loader", base))
-            data = phxpatch.add_entry_loader(data, "vpcore.dll")
+            loader = []
+            data = phxpatch.add_entry_loader(data, "vpcore.dll", record=loader)
+            info["edits"] += [{"file": rel, "patch": "entry-loader", **e} for e in loader]
         step(95, f"Saving the patched {base}")
         open(os.path.join(tmp, rel), "wb").write(data)
     if not no_runtime:
@@ -205,8 +340,8 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     if old:
         shutil.rmtree(old, ignore_errors=True)
     for e in info["edits"]:
-        print(f"{e['file']} [{e['patch']}] {e['rva']}: {e['why']}")
-    print(f"built {dst}")
+        print(f"{e['file']} [{e['patch']}] {e.get('rva', e.get('offset'))}: {e['why']}")
+    print(f"built {dst}")   # (a build.failed.json went with the old folder)
     step(100, "Done")
     return 0
 

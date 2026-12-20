@@ -17,7 +17,7 @@
 #include <mutex>
 #include <string>
 
-void vp_log(const char* fmt, ...);
+#include "core/log.h"
 
 namespace {
 using Show = void (*)(const uint64_t* target, void* app, void* text, uint64_t kind);

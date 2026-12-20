@@ -1,0 +1,134 @@
+#pragma once
+// core/js.cpp's JS lock and job queue, apart from QuickJS so test/js_lock_test.cpp runs them.
+//
+// QuickJS is single-threaded: every call into it holds the JS lock. The "cinder-js" thread runs the
+// queued jobs (flux hand-offs, timers, completions) and takes the lock once per job, not per batch,
+// so a burst of jobs never holds it for long. A thread of Phoenix's that has to wait for the lock
+// (a gateway rewrite, a REST body, a menu being built) counts as a waiter, and before each next job
+// the JS thread lets it in first: unlocking and locking again straight away would otherwise win the
+// lock back nearly every time.
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+
+class JsLock {
+public:
+    static constexpr uint32_t kNoLimit = UINT32_MAX;
+
+    // Lockable (std::lock_guard<JsLock>), recursive. A lock that has to wait counts as a waiter.
+    void lock() { lock_for(kNoLimit); }
+    bool try_lock() { return mu_.try_lock(); }
+    void unlock() { mu_.unlock(); }
+
+    // Waits at most wait_ms (kNoLimit: no bound) for the lock: a real timed wait, woken when it is
+    // let go. waited_us: how long it waited (0 when the lock was free). False: not taken.
+    bool lock_for(uint32_t wait_ms, uint32_t* waited_us = nullptr) {
+        if (waited_us) *waited_us = 0;
+        if (mu_.try_lock()) return true;
+        auto t0 = std::chrono::steady_clock::now();
+        waiting_.fetch_add(1, std::memory_order_seq_cst);
+        bool got = true;
+        if (wait_ms == kNoLimit) mu_.lock();
+        else got = mu_.try_lock_until(t0 + std::chrono::milliseconds(wait_ms));
+        if (waiting_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
+            std::lock_guard<std::mutex> lk(yield_mu_);   // (pairs with the predicate check in yield)
+            yield_cv_.notify_all();
+        }
+        if (waited_us)
+            *waited_us = (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        return got;
+    }
+
+    // The JS thread, holding neither this lock nor the queue's: while another thread waits for the
+    // lock, wait (at most max_ms) until it has taken it or given up.
+    void yield(uint32_t max_ms = 250) {
+        if (waiting_.load(std::memory_order_seq_cst) == 0) return;
+        std::unique_lock<std::mutex> lk(yield_mu_);
+        yield_cv_.wait_for(lk, std::chrono::milliseconds(max_ms), [this] { return waiting_.load(std::memory_order_seq_cst) == 0; });
+    }
+
+    int waiting() const { return waiting_.load(std::memory_order_relaxed); }
+
+private:
+    std::recursive_timed_mutex mu_;
+    std::atomic<int> waiting_{0};
+    std::mutex yield_mu_;
+    std::condition_variable yield_cv_;
+};
+
+// The JS thread's jobs. Never freed (see core/js.cpp jsq()).
+struct JsQueue {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> jobs;
+    bool wake = false;
+    bool closed = false;   // JS is off (cinder.js failed): no thread will ever run a job
+};
+
+// Queues a job for the JS thread. False (the job is dropped) once the queue is closed.
+inline bool js_post(JsQueue& q, std::function<void()> fn) {
+    {
+        std::lock_guard<std::mutex> lk(q.mu);
+        if (q.closed) return false;
+        q.jobs.push_back(std::move(fn));
+        q.wake = true;
+    }
+    q.cv.notify_one();
+    return true;
+}
+
+// JS is off for good: the jobs queued so far are dropped (and what they hold freed) and later ones
+// refused, so nothing piles up with no thread to run it.
+inline void js_queue_close(JsQueue& q) {
+    std::deque<std::function<void()>> dropped;
+    std::lock_guard<std::mutex> lk(q.mu);
+    q.closed = true;
+    dropped.swap(q.jobs);
+}
+
+// Runs the queued jobs one by one, each under the JS lock of its own: in_scope(job) enters JS (a
+// JsScope with the job's budget), calls job() and leaves. A job is taken from the queue only once
+// the lock is held: code waiting in __native.waitIO holds JS and runs the completions it waits for
+// itself, so they must stay queued until then. Returns how many ran.
+template <class InScope>
+unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
+    unsigned n = 0;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(q.mu);
+            if (q.jobs.empty()) return n;
+        }
+        lock.yield();
+        bool ran = false;
+        in_scope([&] {
+            std::function<void()> fn;
+            {
+                std::lock_guard<std::mutex> lk(q.mu);
+                if (q.jobs.empty()) return;
+                fn = std::move(q.jobs.front());
+                q.jobs.pop_front();
+            }
+            fn();
+            ran = true;
+        });
+        if (!ran) return n;
+        n++;
+    }
+}
+
+// How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
+// connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
+// session: it waits without a bound, also while the plugins start one by one at startup. A type a
+// plugin may drop or rewrite waits as long as its rewrite may run (a frame that goes on unchanged
+// shows a blocked message, or a change that stays wrong until reconnect); a type that is only watched
+// (the stores' typing interceptors) waits briefly.
+constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
+constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
+constexpr uint32_t kGatewayWatchWaitMs = 5;
+inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
+    return ready ? JsLock::kNoLimit : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+}
