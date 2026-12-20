@@ -778,6 +778,8 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    const TOKEN_HIDDEN = "[token hidden by Cinder]";
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -1399,7 +1401,9 @@
         // object replaces it, returning null (or false) drops the event, returning undefined keeps it.
         // Returns the new frame text, "DROP", or "" when nothing changed.
         // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
-        // those can be changed but not dropped.
+        // those can be changed but not dropped. Plugins never see the account token: in an outgoing
+        // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
+        // out with the real token in its place, whatever token the handlers returned.
         intercept(type, frameText) {
             const fns = [];
             const outgoing = type.startsWith("send:");
@@ -1412,6 +1416,11 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            let token;   // only here: no object a handler gets ever holds it
+            if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
+                token = frame.d.token;
+                frame.d.token = TOKEN_HIDDEN;
+            }
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1419,7 +1428,9 @@
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r !== undefined) { frame.d = r; changed = true; }
             }
-            return changed ? JSON.stringify(frame) : "";
+            if (!changed) return "";   // native sends the frame it had, byte for byte
+            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
+            return JSON.stringify(frame);
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
