@@ -1,6 +1,8 @@
 // Node test: OverrideForumDefaults. The work is native (plugins/overrideForumDefaults/native.cpp
 // answers Phoenix's forum default getters); this checks the plugin's settings are Vencord's and
-// that native.cpp reads the same keys, values and defaults.
+// that native.cpp reads the same keys, values and defaults. The native side itself (when it starts,
+// its hooks, what the getters answer) runs in test/overrideforumdefaults_native_test.cpp
+// (sh test/overrideforumdefaults_native_test.sh).
 // Run: node runtime/test/overrideforumdefaults_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";

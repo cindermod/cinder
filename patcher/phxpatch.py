@@ -5003,6 +5003,17 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _forum_getter_pair(calls, is_layout, is_sort):
+    """(layout, sort) from a forum view resolver's three calls: exactly one call of each shape,
+    two different functions, and neither of the shape of the other (one function matching both
+    shapes is no answer: it would be hooked twice). None otherwise."""
+    layout = {c for c in calls if is_layout(c)}
+    sort = {c for c in calls if is_sort(c)}
+    if len(layout) != 1 or len(sort) != 1 or layout & sort:
+        return None
+    return layout.pop(), sort.pop()
+
+
 def _forum_defaults(img):
     """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
     getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
@@ -5053,10 +5064,9 @@ def _forum_defaults(img):
                 calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
                 if len(calls) != 3:
                     continue
-                layout = [c for c in calls if is_layout(c)]
-                sort = [c for c in calls if is_sort(c)]
-                if len(layout) == 1 and len(sort) == 1:
-                    hits.add((f, layout[0], sort[0]))
+                pair = _forum_getter_pair(calls, is_layout, is_sort)
+                if pair:
+                    hits.add((f, *pair))
     if len(hits) != 1:
         raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
                          f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
