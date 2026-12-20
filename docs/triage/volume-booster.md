@@ -36,11 +36,15 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   `modified_at` that was sent.
 - Incoming (READY's `user_settings_proto`, the GET/PATCH answers, `USER_SETTINGS_PROTO_UPDATE`
   type 1): an entry at 200 with that same `modified_at` gets the kept value back before Phoenix
-  reads it. Another `modified_at` means it was changed elsewhere: the record is dropped (READY and
-  gateway updates only; REST answers may belong to the account before a switch, so they drop
-  nothing).
-- A proto that does not parse strictly is left as it is (one warning). The plugin is off by
-  default.
+  reads it. A newer `modified_at` means it was changed elsewhere: the record is dropped (READY and
+  gateway updates only); an older one (a late echo) changes nothing. Only a key's last entry
+  counts, as in a protobuf map.
+- A REST answer carries no account: it is changed only when every settings request in flight was
+  made under the current account (an answer with no request seen is left alone; Phoenix's GETs may
+  never show up as requests, then only READY and the gateway updates put volumes back).
+- A proto that does not parse strictly (varints over 64 bits, field numbers out of range, wrong
+  wire types on the fields read, a volume that isn't finite) is left as it is (one warning). The
+  plugin is off by default.
 - Logged: what was capped and kept, entries Phoenix itself sent at 200, what was put back.
 
 This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
