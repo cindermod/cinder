@@ -46,6 +46,8 @@ type MemoCell = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
 pub struct Scan<'a> {
     pub img: &'a Elf,
     memo: Mutex<HashMap<String, MemoCell>>,
+    /// `note`s: errors for something a finder went on without.
+    notes: Mutex<Vec<(String, String)>>,
 }
 
 thread_local! {
@@ -55,7 +57,20 @@ thread_local! {
 
 impl<'a> Scan<'a> {
     pub fn new(img: &'a Elf) -> Scan<'a> {
-        Scan { img, memo: Mutex::new(HashMap::new()) }
+        Scan { img, memo: Mutex::new(HashMap::new()), notes: Mutex::new(Vec::new()) }
+    }
+
+    /// Lists an error (`--errors`: [name, why]) for something a finder left out and went on
+    /// without, which its own result cannot say.
+    pub fn note(&self, name: &str, why: &str) {
+        self.notes.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), why.to_string()));
+    }
+
+    /// The notes, sorted: they come from the threads in any order, and the list must not depend on it.
+    pub fn notes(&self) -> Vec<(String, String)> {
+        let mut v = self.notes.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        v.sort();
+        v
     }
 
     /// The value (or the miss) `f` computes, once per scan and key. Like phxpatch's group finders
@@ -165,6 +180,7 @@ impl<'a> Scan<'a> {
                 let i = r.start + i;
                 let site = t0 + i as i64;
                 let to = site + 5 + i32::from_le_bytes(b[i + 1..i + 5].try_into().unwrap()) as i64;
+                // site fits: .text lies in the image, which open() keeps under 4 GiB
                 if (lo..hi).contains(&to) { v.push((to, site as u32)); }
             }
             v
@@ -410,12 +426,27 @@ pub fn parse_int(s: &str) -> Option<i64> {
     Some(if neg { -v } else { v })
 }
 
+/// `n.to_bytes(4, "little")`, for a size or offset put into a byte pattern. Python raises
+/// OverflowError for one outside 0..2^32; a miss here, never a wrapped value.
+pub fn le32(n: i64, what: &str) -> R<[u8; 4]> {
+    match u32::try_from(n) {
+        Ok(v) => Ok(v.to_le_bytes()),
+        Err(_) => miss!("{what}: {} does not fit in 4 bytes", if n < 0 { format!("-{:#x}", n.unsigned_abs()) } else { format!("{n:#x}") }),
+    }
+}
+
 /// Python's `hex(n)` for a non-negative number ("0x1f").
 pub fn hex(n: u64) -> String { format!("{n:#x}") }
 
+/// `key`'s value in `m`, `make` computing it the first time. `make` runs without the lock: a
+/// pattern that does not compile panics there, and a panic under the lock would poison it for
+/// every later finder. (Two threads may then compile one pattern at once; the first stored wins.)
+/// A lock poisoned anyway is used as is: the map only ever holds finished values.
 fn cache<T: Clone>(m: &'static OnceLock<Mutex<HashMap<String, T>>>, key: &str, make: impl FnOnce() -> T) -> T {
-    let mut g = m.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
-    g.entry(key.to_string()).or_insert_with(make).clone()
+    let m = m.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap_or_else(|e| e.into_inner()).get(key) { return v.clone(); }
+    let v = make();
+    m.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_insert(v).clone()
 }
 
 /// Every lx_scan of this process: (pattern, regex seconds, total seconds, matches), for --profile.
@@ -463,6 +494,37 @@ mod tests {
 
     /// par_map on real threads, at the item counts where a split once ran past the end (305 over
     /// 19 threads, 1025 over 64) and around them; image::tests checks every split.
+    /// A pattern that does not compile panics (a bug in a finder, which its guard reports), and
+    /// every later lookup in the same cache still works.
+    #[test]
+    fn a_bad_pattern_does_not_poison_the_regex_caches() {
+        assert!(std::panic::catch_unwind(|| tre("(unclosed")).is_err());
+        assert!(std::panic::catch_unwind(|| bre("(unclosed")).is_err());
+        assert!(tre("^a+$").is_match("aaa"));
+        assert!(bre(r"\x01\x02").is_match(b"\x00\x01\x02"));
+    }
+
+    /// The cache after a panic in `make`, and after one while its lock was held: its values stay.
+    #[test]
+    fn the_cache_survives_a_panic() {
+        static M: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+        assert!(std::panic::catch_unwind(|| cache(&M, "a", || panic!("compile failed"))).is_err());
+        assert_eq!(cache(&M, "a", || 1), 1);
+        assert!(std::panic::catch_unwind(|| { let _held = M.get().unwrap().lock(); panic!("held") }).is_err());
+        assert!(M.get().unwrap().is_poisoned());
+        assert_eq!(cache(&M, "a", || 2), 1, "the cached value stays");
+        assert_eq!(cache(&M, "b", || 3), 3);
+    }
+
+    /// Sizes and offsets put into byte patterns: 4 bytes, little-endian, or a miss.
+    #[test]
+    fn le32_refuses_what_does_not_fit() {
+        assert_eq!(le32(0x1234, "x"), Ok([0x34, 0x12, 0, 0]));
+        assert_eq!(le32(u32::MAX as i64, "x"), Ok([0xff; 4]));
+        assert_eq!(le32(1 << 32, "size"), Err(Miss::Error("size: 0x100000000 does not fit in 4 bytes".into())));
+        assert_eq!(le32(-8, "size - 8"), Err(Miss::Error("size - 8: -0x8 does not fit in 4 bytes".into())));
+    }
+
     #[test]
     fn par_map_is_the_sequential_map() {
         let f = |x: &u64| x * x + 1;

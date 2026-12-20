@@ -12,7 +12,7 @@ import { addChannelToCategory, canMoveChannelInDirection, currentUserCategories,
 import { openCategoryModal } from "./CreateCategoryModal";
 
 function then(fn: () => void) {
-    return () => { fn(); syncPins(); };
+    return () => { fn(); syncPins(false); };
 }
 
 function createPinMenuItem(channelId: string) {

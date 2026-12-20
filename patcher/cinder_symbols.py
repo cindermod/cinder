@@ -57,6 +57,9 @@ GROUPS = [
     ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
         ("loading_tip_text", "w", ""),
     ]),
+    ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
+        ("asset_embedded_get", "w", ""),
+    ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
         ("wrapped_line_paint", "wm", "w"),
@@ -148,7 +151,8 @@ GROUPS = [
     ]),
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
         ("ui_site_rail_item", "wlm", ""),
-        ("ui_site_account_panel", "wm", ""),           # Linux: a frame region, no site (see LINUX_UI_SITES)
+        ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
+        ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
@@ -192,6 +196,8 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
+        ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
@@ -264,6 +270,12 @@ GROUPS = [
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("gif_picker_new", "w", ""),                   # betterGifPicker
+        ("gif_picker_view_store", "w", ""),            # an instruction, not a function
+        ("gif_picker_chat_pick", "w", ""),             # gifPaste
+        ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_view_store", "w", ""),               # an instruction, not a function
+        ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles
         ("profile_roles_section", "wm", ""),
@@ -281,7 +293,16 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("msg_image_link_hide", "w", ""),              # imageLink
+        ("msg_image_link_reply", "w", ""),             # imageLink
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
+        ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
+        ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
+        ("masked_link_download_warning", "w", ""),     # alwaysTrust
+        ("masked_link_download_ret", "w", ""),         # a return address, not a function
+        ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("tray_icon_load", "w", ""),                   # noSystemBadge
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),

@@ -18,8 +18,12 @@
 // Not `volatile` on a loop's locals: it keeps them out of registers, a cost on hot paths. The
 // helper's parameters must be PODs or pointers (MSVC: no __try where objects need unwinding).
 // test/seh_test.sh checks the guard with real faults, built with -Werror=clobbered.
+//
+// MSVC also refuses __try in a function that has any object it must destroy (C2712: locals,
+// by-value parameters, temporaries); put the guarded code in a small helper of its own. Linux can't
+// see that, so tools/seh_lint.mjs builds with CINDER_SEH_LINT (__try here too) and checks it.
 #include <windows.h>
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CINDER_SEH_LINT)
 #define SEH_TRY __try
 #define SEH_EXCEPT(...) __except (__VA_ARGS__)
 #else
