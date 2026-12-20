@@ -697,6 +697,13 @@ class WinArm64(Arm64Symbols):
         import pe_arm64
         return pe_arm64.PeArm64Image(path)
 
+    def find(self, img):
+        """The mac finders, then patcher/winarm64_symbols' locators for what they missed."""
+        import winarm64_symbols
+        syms, fields, problems, names = super().find(img)
+        winarm64_symbols.find(img, syms, problems)
+        return syms, fields, problems, names + [n for n in winarm64_symbols.LOCATORS if n not in names]
+
     def patch(self, img, syms, names, stock, folder, exe):
         import winarm64_patch
         gate = sorted({n for n in list(names) + list(syms) if n.startswith("crash_reports_gate_branch")})
