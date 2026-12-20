@@ -11,25 +11,32 @@
 // The path is appended to Phoenix's API base and the request carries the account's token, so only
 // plain API paths are allowed: one leading '/', not "//" (a scheme-relative URL if the base were
 // joined rather than appended), no "..", no backslash, whitespace or control characters, and
-// only URL path/query characters.
+// only URL path/query characters. Before the query, also no "%2e", "%2f" or "%5c" (either case):
+// URL parsers and servers may decode them to '.', '/' and '\', so "%2e%2e" or ".%2e" would be a
+// ".." after all. The query may carry them (an encoded URL in a parameter).
 inline bool api_path_ok(const std::string& p) {
     if (p.size() < 2 || p.size() > 2048 || p[0] != '/' || p[1] == '/') return false;
     if (p.find("..") != std::string::npos) return false;
     static const char* extra = "-._~/@%?=&+,:;!*'()[]";
     for (unsigned char c : p)
         if (!isalnum(c) && !(c && strchr(extra, c))) return false;   // (strchr finds the NUL too)
+    size_t end = p.find('?');
+    if (end == std::string::npos) end = p.size();
+    for (size_t i = 0; i + 2 < end; i++) {
+        if (p[i] != '%') continue;
+        char a = p[i + 1], b = (char)(p[i + 2] | 0x20);
+        if ((a == '2' && (b == 'e' || b == 'f')) || (a == '5' && b == 'c')) return false;
+    }
     return true;
 }
 
-// A rewritten URL: an API path (as RestAPI's, api_path_ok, and no "%2e", which URL
-// parsers read as "." in a path) and an optional query of URL characters, at most 4 KiB.
+// A rewritten URL: an API path (as RestAPI's, api_path_ok) and an optional query of URL
+// characters, at most 4 KiB.
 inline bool url_ok(const std::string& url) {
     if (url.size() > 4096) return false;
     size_t q = url.find('?');
     std::string path = url.substr(0, q);
     if (!api_path_ok(path)) return false;
-    for (size_t i = 0; i + 2 < path.size(); i++)
-        if (path[i] == '%' && path[i + 1] == '2' && (path[i + 2] | 0x20) == 'e') return false;
     if (q == std::string::npos) return true;
     static const char* extra = "-._~/@%?=&+,:;!*'()[]$";
     for (size_t i = q + 1; i < url.size(); i++) {

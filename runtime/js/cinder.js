@@ -509,7 +509,7 @@
     function urlOk(u) {
         if (typeof u !== "string" || u.length > 4096) return false;
         const q = u.indexOf("?"), path = q === -1 ? u : u.slice(0, q);
-        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%2e/i.test(path))) return false;
+        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%(2e|2f|5c)/i.test(path))) return false;
         if (q === -1) return true;
         const query = u.slice(q + 1);
         if (!URL_QUERY.test(query)) return false;
