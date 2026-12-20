@@ -205,6 +205,7 @@ DESCRIPTIONS = {
     "typing_dots_anim_ret": "the typing dots' animation check",
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
+    "sound_play": "the app sounds player",
     "masked_link_paste": "pasting a link over selected text",
     "masked_link_domain_trusted": "the trusted link domains check",
     "masked_link_domain_trusted_ret": "where a link asks if it's trusted",

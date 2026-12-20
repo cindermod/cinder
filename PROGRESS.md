@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 13 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
+✅ 77 · 🧩 9 · ⚠️ 40 · 🚧 0 · ⌛ 12 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -144,7 +144,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoServerEmojis | ⚠️ |  | Do not show server emojis in the autocomplete menu. | Server emoji left out of the `:` autocomplete (onlyUnicode / currentServer / all, as Vencord). Off on 2.0.101321 (its row drop is not found). Windows only. Not checked live yet |
 | NoSystemBadge | ⚠️ |  | Disables the taskbar and system tray unread count badge. | No unread badge on the taskbar button (Phoenix's SetOverlayIcon is set without its icon), and the tray shows its plain icon instead of the unread one (the tray loader's unread state is read as plain; in a call, muted and the rest stay). Windows only. Not checked live yet |
 | NoticesAPI | 🧩 | ⭐ | Fixes notices being automatically dismissed | `@api/Notices` in Phoenix's notice bar |
-| NotificationVolume | ⌛ |  | Save your ears and set a separate volume for notifications and in-app sounds | Needs control of Phoenix's sound volume |
+| NotificationVolume | ⚠️ |  | Save your ears and set a separate volume for notifications and in-app sounds | The notification sound, the mute, unmute and push to talk sounds and Discord's other in-app sounds play at the plugin's share of Phoenix's volume (100: unchanged). Not yet: call sounds (join, leave, ringing), which Phoenix plays through the voice engine. Soundboard sounds keep their own volume, as with Vencord. Windows only (2.0.101989). Not checked live yet |
 | NoTrack | ✅ | ⭐ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches blocked (checked live); crash reports off via the patcher |
 | NoTypingAnimation | ⚠️ |  | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows only. Not checked live yet |
 | NoUnblockToJump | ⌛ | ⭐ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | Needs a blocked user's message to test; dialog builder found |
