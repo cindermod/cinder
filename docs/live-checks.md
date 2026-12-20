@@ -85,3 +85,5 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
    empty (nothing is sent) and shows in the DM list.
 6. Profile opens discord.com/users/<id> in the browser.
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
+8. With the settings open, switch accounts: the list reloads for the new account. Message then never
+   opens the old account's DM.
