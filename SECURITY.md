@@ -90,6 +90,8 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Windows installer:** CinderInstaller.exe restricts DLL lookup to System32 at load time and
+  before using the delayed graphics and compression imports. It exits if it cannot set that policy.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
