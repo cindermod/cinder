@@ -5,11 +5,13 @@
 // finder only takes an evaluator that the date-named definitions it found this way are passed
 // to). The hook calls Phoenix's evaluator, then, only while a plugin on the fixed list
 // (core/experiment_override.h) is on, answers that plugin's value for its experiment. Names
-// are compared once per static definition (a lock-free cache), and every time for one that is
-// not a static (none is passed to this evaluator on 2.0.101989; one on the heap could be freed and
-// its address reused).
+// are compared once per definition in the exe's read-only sections (a lock-free cache), and every
+// time for any other (writable .data, the heap: it could change, or be freed and its address
+// reused). Which plugins are on is a snapshot refreshed at most twice a second, off the settings
+// lock for every other evaluation.
 #include <windows.h>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <string_view>
 #include "MinHook.h"
@@ -26,21 +28,20 @@ eval_fn g_orig = nullptr;
 std::atomic<bool> g_on{false};
 expov::Cache g_cache;
 
-// Which listed plugins are on, read again only when the settings change: bit i for kOverrides[i].
-std::atomic<unsigned> g_gen{~0u};
-std::atomic<uint32_t> g_plugins_on{0};
+expov::ReadOnly g_read_only;   // set before the hook goes in
+expov::PluginsOn g_plugins;
 static_assert(expov::kOverrideCount <= 32, "one bit per override");
 
-uint32_t plugins_on() {
-    unsigned g = cinder_settings_generation();
-    if (g_gen.load(std::memory_order_acquire) != g) {
-        uint32_t bits = 0;
-        for (size_t i = 0; i < expov::kOverrideCount; i++)
-            if (cinder_plugin_enabled(expov::kOverrides[i].plugin, false)) bits |= 1u << i;
-        g_plugins_on.store(bits, std::memory_order_relaxed);
-        g_gen.store(g, std::memory_order_release);
-    }
-    return g_plugins_on.load(std::memory_order_relaxed);
+uint64_t now_ms() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// Bit i: kOverrides[i]'s plugin is on (at most twice a second; see PluginsOn).
+uint32_t read_plugins_on() {
+    uint32_t bits = 0;
+    for (size_t i = 0; i < expov::kOverrideCount; i++)
+        if (cinder_plugin_enabled(expov::kOverrides[i].plugin, false)) bits |= 1u << i;
+    return bits;
 }
 
 std::string_view name_of(const void* def) {
@@ -51,14 +52,11 @@ std::string_view name_of(const void* def) {
     return {name, len};
 }
 
-bool is_static(const void* def) {
-    auto* p = static_cast<const uint8_t*>(def);
-    return p >= cinder_exe_base() && p + 0x40 <= cinder_exe_end();
-}
+bool is_static(const void* def) { return g_read_only.contains(def, 0x40); }
 
 uint8_t __fastcall hook_eval(void* ctx, void* def, void* key, uint8_t track) {
     uint8_t r = g_orig(ctx, def, key, track);
-    uint32_t on = plugins_on();
+    uint32_t on = g_plugins.get(now_ms, read_plugins_on);
     if (!on) return r;   // no listed plugin on: Phoenix's answer, nothing else looked at
     int f = expov::forced(g_cache, def, name_of, is_static, [on](size_t i) { return (on >> i) & 1; });
     if (f < 0) return r;
@@ -84,9 +82,11 @@ bool experiment_overrides_install() {
         vp_log("experiments: experiment_eval_bool not in this build's map, overrides off");
         return false;
     }
+    g_read_only = expov::ReadOnly::of(cinder_exe_base());   // none found: nothing is cached
     if (!cinder_hook("experiment_eval_bool", (void*)&hook_eval, (void**)&g_orig)) return false;
     g_on = true;
-    vp_log("experiments: on (%zu override(s) on the list)", expov::kOverrideCount);
+    vp_log("experiments: on (%zu override(s) on the list; %zu read-only section(s) cached by address)",
+           expov::kOverrideCount, g_read_only.size());
     return true;
 }
 

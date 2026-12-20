@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 
 namespace expov {
@@ -46,8 +47,80 @@ int override_in(const Override (&list)[N], std::string_view name) {
 }
 inline int override_for(std::string_view name) { return override_in(kOverrides, name); }
 
-// Definition -> override index (or -1), for definitions that are statics of the exe (never freed,
-// so an address always means the same definition; a heap one is compared by name every time).
+// The exe's read-only sections (no IMAGE_SCN_MEM_WRITE), from its PE headers: a definition there
+// can't change or go away, so its address always means the same name. Anything else (writable
+// .data, the heap, a header that doesn't parse) is never cached.
+class ReadOnly {
+public:
+    // image: the module's base as loaded (sections at their virtual addresses).
+    static ReadOnly of(const uint8_t* image) {
+        ReadOnly ro;
+        if (!image || image[0] != 'M' || image[1] != 'Z') return ro;
+        uint32_t pe = 0;
+        std::memcpy(&pe, image + 0x3c, 4);
+        if (pe < 0x40 || pe > 0x1000 || std::memcmp(image + pe, "PE\0\0", 4) != 0) return ro;
+        uint16_t count = 0, opt = 0;
+        std::memcpy(&count, image + pe + 6, 2);
+        std::memcpy(&opt, image + pe + 20, 2);
+        if (count > 96) return ro;
+        const uint8_t* sec = image + pe + 24 + opt;
+        for (uint16_t i = 0; i < count && ro.n_ < kMax; i++, sec += 40) {
+            uint32_t vsize = 0, va = 0, raw = 0, ch = 0;
+            std::memcpy(&vsize, sec + 8, 4);
+            std::memcpy(&va, sec + 12, 4);
+            std::memcpy(&raw, sec + 16, 4);
+            std::memcpy(&ch, sec + 36, 4);
+            if ((ch & 0x80000000u) || !(ch & 0x40000000u)) continue;   // writable, or not readable
+            uint32_t size = vsize ? vsize : raw;
+            if (!size) continue;
+            ro.r_[ro.n_++] = {uintptr_t(image) + va, uintptr_t(image) + va + size};
+        }
+        return ro;
+    }
+    bool contains(const void* p, size_t len) const {
+        uintptr_t a = uintptr_t(p);
+        for (size_t i = 0; i < n_; i++)
+            if (a >= r_[i].lo && a <= r_[i].hi && len <= r_[i].hi - a) return true;
+        return false;
+    }
+    size_t size() const { return n_; }
+private:
+    static constexpr size_t kMax = 16;
+    struct Range { uintptr_t lo, hi; } r_[kMax]{};
+    size_t n_ = 0;
+};
+
+// Which listed plugins are on (bit i for kOverrides[i]), as one snapshot: refreshed at most once
+// per interval, by one thread at a time (read() may take the settings lock or look at the file);
+// every other evaluation only loads it. A plugin turned on or off shows within the interval.
+class PluginsOn {
+public:
+    static constexpr uint64_t kIntervalMs = 500;
+    template <class NowMs, class Read>
+    uint32_t get(NowMs now_ms, Read read) {
+        uint64_t t = now_ms();
+        if (t >= next_.load(std::memory_order_acquire)) {
+            bool idle = false;
+            if (refreshing_.compare_exchange_strong(idle, true, std::memory_order_acq_rel)) {
+                // The clock again: this thread may have read it before another refreshed.
+                uint64_t t2 = now_ms();
+                if (t2 >= next_.load(std::memory_order_acquire)) {
+                    bits_.store(read(), std::memory_order_release);
+                    next_.store(t2 + kIntervalMs, std::memory_order_release);
+                }
+                refreshing_.store(false, std::memory_order_release);
+            }
+        }
+        return bits_.load(std::memory_order_acquire);
+    }
+private:
+    std::atomic<uint64_t> next_{0};
+    std::atomic<bool> refreshing_{false};
+    std::atomic<uint32_t> bits_{0};
+};
+
+// Definition -> override index (or -1), for definitions in the exe's read-only sections (see
+// ReadOnly: an address there always means the same definition; others are compared by name).
 // Lock-free: each slot is one 64-bit word, the address with the answer in its top byte.
 class Cache {
 public:
@@ -80,7 +153,8 @@ private:
 
 // The answer for one evaluation: the forced value (0/1), or -1 to keep Phoenix's.
 //   name_of(def) -> string_view: the definition's name, read only on a cache miss;
-//   is_static(def): whether def is in the exe image; on(i): whether kOverrides[i]'s plugin is on.
+//   is_static(def): whether def can be cached (ReadOnly::contains); on(i): whether kOverrides[i]'s
+//   plugin is on.
 template <class NameOf, class IsStatic, class On>
 int forced(Cache& cache, const void* def, NameOf name_of, IsStatic is_static, On on) {
     bool st = is_static(def);

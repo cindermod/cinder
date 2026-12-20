@@ -27,7 +27,7 @@ const Native = VencordNative.pluginHelpers.PictureInPicture as {
 };
 
 export const statusText = (available: boolean) => available
-    ? "Phoenix's floating player is on while this plugin is. If it doesn't appear, check \"Keep video and audio playing in a floating player\" in Settings > Chat."
+    ? "Phoenix's floating player is available while this plugin is on. It may also need \"Keep video and audio playing in a floating player\" turned on in Settings > Chat."
     : "Not available on this build: Cinder couldn't find Phoenix's experiment check here, so nothing changes.";
 
 function Status() {
