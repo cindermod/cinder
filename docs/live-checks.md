@@ -75,11 +75,17 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
 
 ## NoUnblockToJump
-Needs a second account you can block and ignore, with a message from it in a channel you can see.
-1. Block it. Jump to its message from Pins, from Search and from a reply to it: each goes to the
-   message, with no "Soo... you blocked this person" dialog. The log says once "NoUnblockToJump: a
-   jump asked the rejection check, answered allowed".
-2. The message itself still shows as blocked (Phoenix's own "blocked message" row), and the account
-   is still blocked afterwards.
-3. Unblock it and ignore it instead: the same, with no "you ignored this person" dialog.
-4. Turn the plugin off: the dialog is back (the log says the plugin is off).
+Windows. Needs a second account you can block and ignore, with a message from it in a channel you
+can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
+the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
+only says the hook runs.
+1. Plugin off, control: Jump from Pins and from Search to the control message goes there.
+2. Plugin off, blocked: the same jumps to the blocked account's message open "Soo... you blocked
+   this person" (Phoenix's own, unchanged).
+3. Plugin on, blocked: from Pins, from Search and from a reply to the message, each jump goes to the
+   message with no dialog. The message still shows as blocked, and the account is still blocked.
+4. Plugin on, control: the control jumps still go where they should.
+5. Unblock, ignore instead, and repeat 2 and 3: no "you ignored this person" dialog with the plugin on.
+6. Likely spammer (with "Are you sure?" if you moderate there): Discord sets that flag, so it can't be
+   set up on demand. Check it if such a message turns up; otherwise it rests on the static checks
+   (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
