@@ -491,7 +491,7 @@ function loadFavorites() {
         favoritesLoading = false;
         if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
+    }, () => { favoritesLoading = false; if (seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
@@ -521,6 +521,7 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        if (d.user?.id) switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
@@ -1223,3 +1224,42 @@ C.wantMessage = id => {
             .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
     }, 300);
 };
+
+// ---- account switches ----------------------------------------------------------------------------
+// A READY for another account than the last one: everything known only through the old account is
+// dropped before the new READY fills the stores (guilds, channels, members, relationships, messages,
+// read states, settings, ...). Users stay (a user's object is the same whoever asks) and so does what
+// is not about an account. accountGeneration() goes up on each switch: work started for one account
+// (a request, a lookup) can check it when it completes and drop what is no longer for the account
+// in. A READY of the same account (a reconnect) changes nothing here.
+// Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
+// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
+let accountId = null;
+let accountGen = 0;
+export const accountGeneration = () => accountGen;
+C.accountGeneration = accountGeneration;
+function switchAccount(id) {
+    if (accountId === null || accountId === id) { accountId = id; return; }
+    const from = accountId;
+    accountId = id;
+    accountGen++;
+    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+    readStatesPartial = true;
+    mySessionId = null;
+    selectedChannelId = selectedGuildId = undefined;
+    paneKnown = false;
+    spotifyActivity = null;
+    spotifyToken = null;
+    favoriteEmojis = null;
+    favoritesSeq++;   // a favourites request on its way is for the old account
+    favoritesRetryAt = 0;
+    namesVersion++;
+    N.log("info", `stores: account switched (${from} -> ${id}), per-account stores cleared`);
+    for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
+        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore])
+        store.emitChange?.();
+    typingChanged();
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+}
