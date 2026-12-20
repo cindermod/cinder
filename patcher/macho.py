@@ -111,12 +111,13 @@ class MachOImage:
                 if fmt != 6:
                     raise MachOError(f"segment {k}: chained pointer format {fmt}, only 6 is decoded")
 
-    # --- literals: Rust strs live in __TEXT,__const and __cstring, not NUL-terminated
+    # --- literals: Rust strs live in __TEXT,__const and __cstring (iOS: __RODATA), not NUL-terminated
     def strings(self, text):
         blob = self.__dict__.get("_str_blob")
         if blob is None:
             blob = []
-            for name in ("__TEXT,__const", "__TEXT,__cstring"):
+            # iOS frameworks keep them in a __RODATA segment instead
+            for name in ("__TEXT,__const", "__TEXT,__cstring", "__RODATA,__const", "__RODATA,__cstring"):
                 if name in self.secs:
                     rva, size, fo = self.secs[name]
                     blob.append((rva, bytes(self.data[fo:fo + size])))
