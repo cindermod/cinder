@@ -228,6 +228,34 @@ def test_cli_key_setup_and_unattended_sign(tmp_path, monkeypatch, capsys):
     assert mp.main(["sign", "--all", str(d), "--key-store", str(tmp_path / "none")]) == 2
 
 
+@pytest.mark.parametrize("status", ["verified", "supported"])
+def test_cli_sign_all_fails_on_a_verified_map_without_live_evidence(tmp_path, monkeypatch, capsys, status):
+    # The reviewer, #201: `sign --all` took any result with "status" in it for a skip, so the live-evidence
+    # refusal ("... status 'verified' without a passing checks.live ...") still exited 0
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    store = str(tmp_path / "ks" / "key")
+    mapkey.store(SEED, store, pubkey=PUB, dpapi=False)
+    monkeypatch.setattr(mapkey, "load", lambda path=None, **k: SEED)
+    d = tmp_path / "maps"
+    d.mkdir()
+    for build, st in (("2.0.1", "verified-static"), ("2.0.2", "experimental")):
+        m = a_map(build, st)
+        (d / mapapply.map_name(m["discord"])).write_text(json.dumps(m))
+    assert mp.main(["sign", "--all", str(d), "--key-store", store]) == 0     # signed + an experimental skip
+    capsys.readouterr()
+    claim = a_map("2.0.3", status)                                           # empty checks: no live launch
+    path = d / mapapply.map_name(claim["discord"])
+    path.write_text(json.dumps(claim))
+    assert mp.main(["sign", "--all", str(d), "--key-store", store]) == 1
+    out = capsys.readouterr().out
+    assert "checks.live" in out and json.loads(path.read_text())["signature"] is None
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: PASSWORD)     # by hand, too
+    assert mp.main(["sign", "--all", str(d)]) == 1
+    assert mp.main(["sign", str(path)]) == 1
+    assert json.loads(path.read_text())["signature"] is None
+
+
 def test_cli_sign_all_asks_once(tmp_path, monkeypatch, capsys):
     import map_pubkey
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
