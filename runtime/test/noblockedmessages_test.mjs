@@ -2,7 +2,9 @@
 // ignored users', by default) are taken out of history pages Phoenix loads over HTTP (logged for a
 // full page, which then comes back short), and out of the gateway as they arrive when
 // "ignoreMessages" is on. While anyone is blocked, older pages are asked for at twice their size
-// (httpUrl) and given back at the size Phoenix asked for.
+// (httpUrl) and given back at the size Phoenix asked for. Doubled pages go the way core/http.cpp
+// sends them: the response handler gets the URL that was sent (limit=100) as path and Phoenix's as
+// askedPath, and the native cut (core/json_head.h) runs on what it returns.
 // Run: node runtime/test/noblockedmessages_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -37,10 +39,8 @@ const fullLogs = () => logs.filter(l => /filtered \d+ from a full page/.test(l))
 check("history: a full page of 100 (not doubled) is filtered too, and that is logged (a short page may end scrolling up)",
     [page([...full, ...full], 100).length, fullLogs()], [90, ["[NoBlockedMessages] filtered 10 from a full page"]]);
 logs.length = 0;
-// limit=50 was fetched as 100: 50 back is the start of the channel, not a full page.
-check("history: full means as many as were fetched (a doubled page's 50 is the channel's start: no log)",
-    [page(full), fullLogs().length], [notBlocked(full), 0]);
-check("and a doubled page of 10 that came back 20 is full", [page([...full.slice(0, 10), ...full.slice(0, 10)].map((x, i) => ({ ...x, id: String(300 - i) })), 10).length, fullLogs().length], [10, 0]);
+// Not doubled (Linux and macOS rewrite no URLs): a full page of 50 that comes back short is logged.
+check("history: not doubled, a full 50 back short: logged", [page(full).length, fullLogs().length], [45, 1]);
 logs.length = 0;
 C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(full));
 check("history: no limit in the path: Discord's 50", fullLogs().length, 1);
@@ -58,28 +58,49 @@ check("older pages: limit doubled (before, or the newest page)", [query("/channe
 check("never past Discord's 100; no limit key: left alone", [query("/channels/c1/messages?limit=80"), query("/channels/c1/messages?limit=100"), query("/channels/c1/messages")],
     ["limit=100", "", ""]);
 check("pages after or around a message: left alone", [query("/channels/c1/messages?limit=50&after=5"), query("/channels/c1/messages?limit=50&around=5")], ["", ""]);
+// A page Phoenix asks for, the way it goes on Windows: the url hook (maybe a bigger limit), the
+// response handler with the sent URL and Phoenix's (askedPath), then core/http.cpp's cut back to
+// the limit asked for. What Phoenix gets, as ids.
+const handlerSaw = [];
+Plugin.httpResponse["GET /channels/:id/messages"] = (orig => function (body, req) { handlerSaw.push([req.path, req.askedPath]); return orig.call(this, body, req); })(Plugin.httpResponse["GET /channels/:id/messages"]);
+const limitIn = p => +(new URLSearchParams(p.split("?")[1] ?? "").get("limit") ?? 0);
+function roundTrip(asked, msgs) {
+    const sent = C.http("url:GET /channels/:id/messages", asked, 0, "") || asked;
+    const res = C.http("res:GET /channels/:id/messages", sent, 200, JSON.stringify(msgs), sent === asked ? "" : asked);
+    let out = res ? JSON.parse(res) : msgs;
+    const from = limitIn(asked), to = limitIn(sent);
+    if (sent !== asked && from && to > from && out.length > from) out = out.slice(0, from);   // json_array_head
+    return out.map(x => x.id);
+}
 const big = Array.from({ length: 100 }, (_, i) => m(String(1000 - i), i % 10 === 3 ? "5" : "7"));   // newest first, 10 blocked
 logs.length = 0;
-const back = C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50&before=1001", 200, JSON.stringify(big));
+handlerSaw.length = 0;
 check("a doubled page comes back full: the newest 50 not blocked, in order",
-    JSON.parse(back).map(x => x.id), notBlocked(big).slice(0, 50));
+    roundTrip("/channels/c1/messages?limit=50&before=1001", big), notBlocked(big).slice(0, 50));
+check("the handler sees the sent URL as path and Phoenix's as askedPath",
+    handlerSaw, [["/channels/c1/messages?limit=100&before=1001", "/channels/c1/messages?limit=50&before=1001"]]);
 check("and nothing logged (not short)", fullLogs().length, 0);
-const after = C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50&after=5", 200, JSON.stringify(big));
-check("an after page is only filtered, not cut", JSON.parse(after).length, 90);
-// M1: only a page the request hook doubled is cut back; others (no limit, limit=100) only filtered.
-check("not doubled: no limit in the path, 100 back: only filtered, not cut to 50",
-    JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(big))).length, 90);
-check("not doubled: limit=100: only filtered",
-    JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=100&before=5", 200, JSON.stringify(big))).length, 90);
+const mostlyBlocked = Array.from({ length: 100 }, (_, i) => m(String(2000 - i), i % 4 ? "5" : "7"));
+check("more than half of a doubled page blocked: short (25), and logged once", [roundTrip("/channels/c1/messages?limit=50", mostlyBlocked).length, fullLogs().length], [25, 1]);
+logs.length = 0;
+// limit=50 was fetched as 100: 60 back is the start of the channel, not a full page.
+check("a doubled page's 60 is the channel's start: all of it filtered, cut to 50, no log",
+    [roundTrip("/channels/c1/messages?limit=50", big.slice(0, 60)), fullLogs().length], [notBlocked(big.slice(0, 60)).slice(0, 50), 0]);
+check("a doubled page of 10 that came back 20: 10, no log",
+    [roundTrip("/channels/c1/messages?limit=10", big.slice(0, 20)).length, fullLogs().length], [10, 0]);
+check("an after page is only filtered, not doubled or cut", roundTrip("/channels/c1/messages?limit=50&after=5", big).length, 90);
+check("not doubled: no limit in the path, 100 back: only filtered", roundTrip("/channels/c1/messages", big).length, 90);
+check("not doubled: limit=100: only filtered", roundTrip("/channels/c1/messages?limit=100&before=5", big).length, 90);
+// Without a URL change, askedPath is the path itself.
+handlerSaw.length = 0;
+roundTrip("/channels/c1/messages?limit=100&before=5", big);
+check("askedPath is path when nothing was rewritten", handlerSaw, [["/channels/c1/messages?limit=100&before=5", "/channels/c1/messages?limit=100&before=5"]]);
 // addHttpInterceptor: an unknown kind (or a prototype key) throws instead of becoming a request hook.
 for (const kind of ["qeury", "toString", "constructor"]) {
     let threw = "";
     try { addHttpInterceptor(kind, "GET /x", () => { }); } catch (e) { threw = e.message; }
     check(`addHttpInterceptor(${JSON.stringify(kind)}) throws`, threw.includes("unknown kind"), true);
 }
-const mostlyBlocked = Array.from({ length: 100 }, (_, i) => m(String(2000 - i), i % 4 ? "5" : "7"));
-logs.length = 0;
-check("more than half blocked: short, and logged", [JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages?limit=50", 200, JSON.stringify(mostlyBlocked))).length, fullLogs().length], [25, 1]);
 
 Plugin.settings.store.applyToIgnoredUsers = false;
 check("ignored users kept when \"apply to ignored\" is off, blocked still out",
