@@ -1547,10 +1547,11 @@ function First-Build {
 }
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
-# or the release's maps folder) when one matches this exact build, else the local scan (experimental).
+# the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
+# build, else the local scan (experimental).
 function Patch-Source {
     if ($DryRun) {
-        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder" }
+        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
         Log "would build with $m if it is signed and matches this Discord build, else with the local scan (experimental)"
         return $null
     }

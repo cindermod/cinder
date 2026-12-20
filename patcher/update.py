@@ -70,8 +70,9 @@ channel_of = buildinfo.channel_of
 
 
 def map_dirs(out):
-    """Folders a patch map is looked for in (after $CINDER_MAP_URL): the release's maps folder
-    (next to Cinder.exe, or the checkout's maps/) and <out>/maps."""
+    """Folders a patch map is looked for in (after $CINDER_MAP_URL, before the hosted map tree):
+    the release's maps folder (next to Cinder.exe, or the checkout's maps/) and <out>/maps, which
+    is also where a hosted map is cached."""
     return [os.path.join(os.path.dirname(sys.executable) if buildinfo.FROZEN else buildinfo.REPO, "maps"),
             os.path.join(out, "maps")]
 
@@ -139,7 +140,8 @@ def try_map(source, out, name, src):
     """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why."""
     import mapapply
     expect = {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
-    m, where, why = mapapply.find_map(expect, map_dirs(out))
+    # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
+    m, where, why = mapapply.find_map(expect, map_dirs(out), hosted=True, cache_dir=os.path.join(out, "maps"))
     for w in why:
         print(f"patch map refused: {w}")
     return m, where

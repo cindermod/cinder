@@ -4,6 +4,7 @@
     python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads] --cinder-min 0.36.0
     python tools/mappipeline.py sign DIR/<name>.json
     python tools/mappipeline.py index DIR
+    python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
 
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
@@ -16,6 +17,9 @@ fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build
 platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the full .distro
 unpacked into WORK/stock, then build unless DIR has its map. Targets that can't be scanned are
 skipped with the reason, and one failure doesn't stop the run.
+
+publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
+patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
 
 sign: Inimi's step. Asks for the map signing
 password without echo; the key stays in memory. Nothing is written
@@ -44,6 +48,7 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
+import mappublish  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
@@ -159,7 +164,8 @@ def write_map(m, out, info=None, folder=None):
 
 
 def write_index(out):
-    """out/index.json: one entry per map in out (name, discord, status, checks, signed, sha256)."""
+    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
+    checks, signed, sha256, files)."""
     maps = []
     for fn in sorted(os.listdir(out)):
         if not fn.endswith(".json") or fn == INDEX:
@@ -172,9 +178,7 @@ def write_index(out):
             continue
         if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
             continue
-        maps.append({"name": fn, "discord": m.get("discord"), "status": m.get("status"),
-                     "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-                     "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path)})
+        maps.append(mappublish.index_entry(fn, m, path))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
     return maps
@@ -382,6 +386,11 @@ def main(argv=None):
     report.add_argument("--out", required=True, help="local maps directory")
     report.add_argument("--channels", default=",".join(CHANNEL_DIRS))
     report.add_argument("--json", action="store_true")
+    p = sub.add_parser("publish", help="the hostable tree: index.json and the signed maps only")
+    p.add_argument("dirs", nargs="+", help="folders of maps (unsigned ones are skipped)")
+    p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
+    p.add_argument("--min-status", default="verified-static", choices=tuple(mappublish.STATUS_RANK))
+    p.add_argument("--to", help="also copy the tree there (an rsync/scp target, e.g. user@host:/srv/maps)")
     a = ap.parse_args(argv)
     if a.cmd == "status":
         channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
@@ -395,6 +404,15 @@ def main(argv=None):
             for r in rows:
                 print(f"{r['channel']:8} {r['platform']:8} {r['arch']:6} {r.get('build', '-'):16} "
                       f"{r.get('map') or r.get('error')}")
+        return 0
+    if a.cmd == "publish":
+        done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
+        for path, why in refused:
+            print(f"not published: {path}: {why}")
+        print(f"published {len(done)} map(s) into {a.out}")
+        if a.to:
+            mappublish.upload(a.out, a.to)
+            print(f"uploaded {a.out} to {a.to}")
         return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)

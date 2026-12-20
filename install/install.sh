@@ -1831,11 +1831,11 @@ linux_install() {
 }
 
 # How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
-# ($CINDER_MAP_URL, or the bundle's maps folder) when one matches the binary, else the local scan
+# ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
 # (experimental). linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
