@@ -92,15 +92,52 @@ def systems():
 def team():
     source = (REPO / 'runtime/ui/native_page.cpp').read_text(encoding='utf-8')
     block = source.split('const Credit kCredits[] = {', 1)[1].split('};', 1)[0]
-    people = re.findall(r'\{"([^"]+)",\s*\d+ull,\s*"([^"]+)"', block)
-    for name, _ in people:
-        photo = HERE / 'static' / (name.lower() + '.png')
-        if not photo.is_file():
+    people = re.findall(r'\{"([^"]+)",\s*\d+ull,\s*"([^"]+)",\s*"([\w-]+)",\s*(?:"([^"]+)"|nullptr)', block)
+    if not people or len(people) != block.count('ull,'):
+        raise ValueError('Check contributor metadata')
+    cards = []
+    for name, role, handle, site in people:
+        photo = name.lower() + '.png'
+        if not (HERE / 'static' / photo).is_file():
             raise ValueError(f'Missing local portrait for {name}')
-    if not people:
-        raise ValueError('No contributors found')
-    return ''.join(f'<li><img width="58" height="58" src="static/{name.lower()}.png" alt="">'
-                   f'<b>{escape(name)}</b><span>{escape(role)}</span></li>' for name, role in people)
+        links = f'<a href="https://github.com/{handle}">GitHub<span class="sr"> for {escape(name)}</span></a>'
+        if site:
+            links += f'<a href="{escape(site)}">Website<span class="sr"> for {escape(name)}</span></a>'
+        cards.append(f'<li><img width="92" height="92" src="static/{escape(photo)}" alt="">'
+                     f'<h3>{escape(name)}</h3><span>{escape(role)}</span><div>{links}</div></li>')
+    return ''.join(cards)
+
+
+def plugin_authors(records):
+    # The runtime's Devs proxy uses each key as the display name. Fail on
+    # unfamiliar credit syntax instead of silently dropping a contributor.
+    names = {name.lower(): name for name, _, _ in records}
+    authors = {}
+    seen = set()
+    for path in sorted(SOURCE.glob('*/index.*')):
+        if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
+            continue
+        plugin = names[path.parent.name.lower()]
+        seen.add(plugin)
+        source = path.read_text(encoding='utf-8')
+        match = re.search(r'^\s*authors:\s*\[(.*?)\]', source, re.M | re.S)
+        if not match:
+            raise ValueError(f'No author list in {path.name} for {plugin}')
+        items = match[1].strip().rstrip(',')
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        credits = re.findall(pattern, items)
+        if not credits or re.sub(pattern, '', items).replace(',', '').strip():
+            raise ValueError(f'Check plugin authors for {plugin}')
+        for key, literal in credits:
+            authors.setdefault(key or literal, set()).add(plugin)
+    if seen != set(names.values()):
+        raise ValueError('Some plugins are missing credits')
+    cards = []
+    for author in sorted(authors, key=str.casefold):
+        plugins = sorted(authors[author], key=str.casefold)
+        links = ''.join(f'<a href="library.html#{escape(p)}">{escape(p)}</a>' for p in plugins)
+        cards.append(f'<details><summary>{escape(author)} <span>({len(plugins)})</span></summary>{links}</details>')
+    return {'author_count': str(len(cards)), 'authors': '\n'.join(cards)}
 
 
 class PreviewCheck(HTMLParser):
@@ -119,7 +156,7 @@ class PreviewCheck(HTMLParser):
             raise ValueError('Download control in pre-release preview')
         for attr in ('src', 'href'):
             if attr in values:
-                self.links.append(values[attr])
+                self.links.append((tag, attr, values[attr]))
 
 
 def check_preview():
@@ -129,10 +166,14 @@ def check_preview():
         parser.feed(page.read_text(encoding='utf-8'))
         pages[page.name] = parser
     for name, page in pages.items():
-        for link in page.links:
+        for tag, attr, link in page.links:
             target = urlsplit(link)
-            if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
-                continue
+            if tag == 'a' and attr == 'href':
+                if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
+                    continue
+                if name == 'project.html' and target.scheme == 'https' and target.netloc in (
+                        'github.com', 'inimi.dev', 'soulthread.dev'):
+                    continue
             path = target.path or name
             if target.scheme or target.netloc or path.startswith('/') or '..' in path.split('/'):
                 raise ValueError(f'{name}: nonlocal link {link}')
@@ -146,11 +187,14 @@ def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
     shutil.copytree(HERE / 'static', OUTPUT / 'static')
+    for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+        shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
     plugins = catalog()
     values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
               'platforms': systems(), 'team': team()}
     template = (HERE / 'frame.html').read_text(encoding='utf-8')
     values.update(build_coverage.render())
+    values.update(plugin_authors(plugins))
     pages = {'builds': 'Discord builds and support', 'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
              'project': 'About Cinder', 'install': 'Install Cinder',
              'security': 'Security and privacy'}
@@ -160,8 +204,8 @@ def build():
         doc = doc.replace(f'href="{key}.html"', f'aria-current="page" href="{key}.html"')
         for field in re.findall(r'@@(\w+)@@', doc):
             doc = doc.replace(f'@@{field}@@', values[field])
-        if chr(8212) in doc or re.search(r'(?:src|href)="(?:https?:)?//', doc):
-            raise ValueError(f'Check punctuation or external URLs in {key}')
+        if chr(8212) in doc:
+            raise ValueError(f'Check punctuation in {key}')
         (OUTPUT / f'{key}.html').write_text(doc, encoding='utf-8')
     check_preview()
     print(f'{len(pages)} pages, {len(plugins)} plugins, progress dated {UPDATED}')

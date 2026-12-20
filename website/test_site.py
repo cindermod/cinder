@@ -34,6 +34,10 @@ class SiteTests(unittest.TestCase):
             with patch.object(build, 'OUTPUT', out):
                 build.build()
                 self.assertEqual((out / 'builds.html').read_text(encoding='utf-8').count('<td>'), 18)
+                about = (out / 'project.html').read_text(encoding='utf-8')
+                self.assertGreaterEqual(about.count('<details>'), 100)
+                self.assertIn('Zerebos', about)
+                self.assertEqual(about.count('<img width="92"'), 4)
                 for html in ['<a href="#missing">', '<a download href="index.html">',
                              '<a href="missing.html">', '<img src="https://example.org/a.png">']:
                     (out / 'extra.html').write_text(html, encoding='utf-8')
