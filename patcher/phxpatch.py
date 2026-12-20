@@ -6595,6 +6595,8 @@ SYMBOLS.append(("gif_picker_chat_pick", _gif_paste, "discord.exe"))
 SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
+# DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)
+SYMBOLS.append(("voice_call_idle_check", lambda img: _call_idle_check(img), "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
@@ -7004,6 +7006,47 @@ def _callees(img, func):
     except PatchError:
         return set()
     return {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _call_idle_check(img):
+    """DisableCallIdle: the check in Phoenix's call idle handler that decides whether an idle DM
+    call is left (web's CallIdleManager idleTimeout, 3 minutes).
+
+    The handler (the function naming "call_idle_disconnect", a method of the call idle manager)
+    asks the experiment "2026-10-camp-in-dm" (location CallIdleManager; its accessor names
+    "CallIdleManager2026-10-camp-in-dm") and leaves the call only when the accessor answers 1:
+    `call accessor; [nop;] cmp rax, 1; jne skip`. The accessor answers 1 for the default and
+    bucket 0, 0 for bucket 1 ("camp in DM") or when there is no config, and the skip path is the
+    handler's normal end. Returns the RVA of that `cmp rax, 1` (48 83 f8 01): the runtime makes
+    its immediate 0x7f while the plugin is on (the accessor never answers that, so the jne is
+    always taken: bucket 1's outcome) and 01 again when it is off. 0xc4e2197 on 2.0.101989
+    (handler 0xc4e1f70, accessor 0xc796890)."""
+    cache = img.__dict__.setdefault("_call_idle_check_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    accessor = _one(sorted({b for b, _ in funcs_referencing(img, "CallIdleManager2026-10-camp-in-dm")}),
+                    "voice_call_idle_check: the camp-in-dm experiment's accessor")
+    handlers = {b for b, _ in funcs_referencing(img, "call_idle_disconnect")}
+    checks = []
+    for h in sorted(handlers):
+        b, e = img.func_of(h)
+        ins = list(img.disasm(b, e))
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or x.op_str != hex(accessor):
+                continue
+            nxt = [i for i in ins[k + 1:k + 4] if i.mnemonic != "nop"]
+            if len(nxt) < 2:
+                continue
+            cmp, jne = nxt[0], nxt[1]
+            if bytes(cmp.bytes) != b"\x48\x83\xf8\x01" or jne.mnemonic != "jne":
+                raise PatchError(f"voice_call_idle_check: {h:#x} does not test the accessor's answer with `cmp rax, 1; jne`")
+            target = int(jne.op_str, 16)
+            if not b <= target < e:
+                raise PatchError(f"voice_call_idle_check: {h:#x}'s jne leaves the function")
+            checks.append(cmp.address)
+    v = _one(checks, "voice_call_idle_check: the call idle handler's check of the camp-in-dm answer")
+    cache["v"] = v
+    return v
 
 
 def _lxs(name):
