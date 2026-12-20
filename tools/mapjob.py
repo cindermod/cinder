@@ -101,8 +101,10 @@ def prune_stock(work):
     return removed
 
 
-# publish() refusing these is expected: a map waiting for a signature, or below --min-status
-_EXPECTED_REFUSALS = ("unsigned", "status ")
+def _expected_refusal(why, min_status):
+    """publish() refusing a map that waits for a signature, or is below --min-status, is expected;
+    anything else (a bad signature, a wrong name, a verified map without live evidence) is not."""
+    return why == "unsigned" or (why.startswith("status ") and why.endswith(f" is below {min_status}"))
 
 
 def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, to, min_status,
@@ -138,7 +140,7 @@ def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, t
                     log(f"{os.path.basename(path)}: {what}")
                     if what == "signed":
                         summary["signed"].append(os.path.basename(path))
-                    elif "status" not in what:
+                    elif not mp.skipped(what):          # an experimental map is an expected skip
                         summary["problems"].append(f"{os.path.basename(path)}: {what}")
                         code = 2
             finally:
@@ -150,7 +152,7 @@ def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, t
         log(f"published {len(done)} map(s) into {tree}")
         for p, why in refused:
             log(f"not published: {os.path.relpath(p, root)}: {why}")
-            if not why.startswith(_EXPECTED_REFUSALS):
+            if not _expected_refusal(why, min_status):
                 summary["problems"].append(f"not published: {os.path.relpath(p, root)}: {why}")
                 code = 2
         if to:
