@@ -15,3 +15,21 @@ came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. Native radio buttons switch between examples even without
 scripts. Scripts add editing, directory filters and scenery controls. Animations
 respect the system reduced-motion preference.
+
+## Refreshing the Builds page
+
+The site reads an offline snapshot. For the first snapshot, the project supplied the
+map states from its sandbox and the build numbers were rechecked against Discord.
+On a checkout containing the status command, run from the repo root:
+
+```sh
+python3 tools/mappipeline.py status --out /path/to/actual/maps --json > website/data/builds.json
+date -u +%F > website/data/as-of.txt
+python3 website/build.py
+```
+
+Check the output for feed failures before committing the data. Use the actual map
+directory since checking an empty folder reports every map as missing. A signature
+does not establish launch compatibility. The compatibility line reads
+`install/compat.json` separately. Port labels in `build_coverage.py` require a
+manual review when a new architecture ships. Mobile work is tracked separately.
