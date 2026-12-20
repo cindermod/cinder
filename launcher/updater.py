@@ -458,8 +458,9 @@ def approval_of(st, discord_build):
     return {"version": st.get("latest"), "build": st.get("latest_build") or st.get("latest"), "discord": discord_build}
 
 
-def staged(paths, version):
-    """The staged.json of a complete stage of version, or None."""
+def staged(paths, version, build=None):
+    """The staged.json of a complete stage of version, or None. With build: only a stage of that
+    exact build (a release can be republished under the same version with another build)."""
     try:
         d = paths.stage(version)
     except ValueError:
@@ -467,7 +468,15 @@ def staged(paths, version):
     s = read_json(os.path.join(d, "staged.json"))
     if s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
         return None
+    if build is not None and s.get("build") != build:
+        return None
     return s
+
+
+def staged_latest(paths, st):
+    """The stage of the release update.json names, exactly its build (latest_build), or None."""
+    v = st.get("latest")
+    return staged(paths, v, st.get("latest_build") or v) if v else None
 
 
 # ---------------------------------------------------------------- check and stage
@@ -491,8 +500,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         m, fbase = read_manifest(base, opener)
     except Exception as e:   # network, TLS, JSON: try again at the next interval
         # A release already downloaded stays ready to install.
-        was = st.get("latest")
-        st.update(state="staged" if was and staged(paths, was) else "failed",
+        st.update(state="staged" if staged_latest(paths, st) else "failed",
                   error=f"could not read the release manifest: {e}")
         save_state(paths, st)
         return st, None, None
@@ -513,7 +521,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"Cinder {latest} needs the installer: run install.ps1 -Update")
     else:
-        st["state"] = "staged" if staged(paths, latest) else "available"
+        st["state"] = "staged" if staged_latest(paths, st) else "available"   # another build: staged again
     if st["state"] not in ("available", "staged"):
         # nothing the user could have asked to install: a stale request must not keep the watcher busy
         for k in ("restart", "wanted", "wanted_for"):
@@ -626,7 +634,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         for k in ("restart", "wanted", "wanted_for"):
             st.pop(k, None)
         save_state(paths, st)
-    elif st.get("restart") and not staged(paths, st.get("latest")):
+    elif st.get("restart") and not staged_latest(paths, st):
         st.pop("restart", None)   # nothing downloaded to restart into
         save_state(paths, st)
     if mode == "off":
@@ -653,8 +661,12 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
     paused_here = bool(paused) and paused == discord_build and mode != "auto"
 
+    # A scoped wish (a yes to ask()) is checked in notify mode also once the pause no longer matches
+    # (Discord moved on to another build while the question was open); an unscoped one outside a
+    # pause is the Updater page's and stays as it is.
     def drop_unapproved(st):
-        if paused_here and st.get("wanted") and st.get("wanted_for") != approval_of(st, discord_build):
+        scoped = paused_here or (mode != "auto" and st.get("wanted_for"))
+        if scoped and st.get("wanted") and st.get("wanted_for") != approval_of(st, discord_build):
             for k in ("wanted", "wanted_for", "restart"):
                 st.pop(k, None)
             save_state(paths, st)
@@ -663,7 +675,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     every = RETRY_EVERY if st.get("state") == "failed" else CHECK_EVERY
     # A complete stage that is wanted waits only for Discord to close: no check in between (a
     # failed or newer check must not hold up a restart the user asked for, with Discord closed).
-    ready = st.get("state") == "staged" and st.get("latest") and staged(paths, st["latest"]) \
+    ready = st.get("state") == "staged" and st.get("latest") and staged_latest(paths, st) \
         and (mode == "auto" or st.get("wanted")) and not held_off(st, st["latest"], now)
     due = req == "check" or (not ready and (req is not None or now - float(st.get("checked_at") or 0) >= every))
     m = fbase = None
@@ -688,7 +700,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
             return None
         st = load_state(paths)
     version = st.get("latest")
-    if st.get("state") != "staged" or not version or not staged(paths, version) or not want:
+    if st.get("state") != "staged" or not version or not staged_latest(paths, st) or not want:
         return None
     if held_off(st, version, now) and not st.get("restart"):
         return None   # a transient failure: try again later (or now, when the user asks to restart)
