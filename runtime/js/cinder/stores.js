@@ -26,6 +26,7 @@ let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
+const guildOf = new Map();   // channel id -> guild id, for channels not in `channels` (see C.channelGuild)
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
@@ -531,6 +532,9 @@ const handlers = {
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
+    // A guild's active threads, sent when its channel list is opened (threads made before READY
+    // that READY didn't list).
+    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
@@ -582,6 +586,11 @@ const handlers = {
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
+        // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
+        if (d?.channel_id && d.guild_id && !channels.get(d.channel_id)?.guild_id && !guildOf.has(d.channel_id)) {
+            if (guildOf.size >= 10000) guildOf.clear();
+            guildOf.set(d.channel_id, d.guild_id);
+        }
         if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
         if (d?.channel_id && d.id && !((d.flags ?? 0) & 64)) {   // ephemeral (local bot) messages never count as the last message
             const prev = lastMessageIds.get(d.channel_id);
@@ -1028,8 +1037,11 @@ export const SelectedChannelStore = { ...listeners(), getChannelId: () => select
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
-// The server a channel belongs to (messages loaded over REST carry no guild_id).
-C.channelGuild = id => channels.get(id)?.guild_id;
+// The server a channel belongs to (messages loaded over REST carry no guild_id). For a channel the
+// stores don't have, the guild a gateway message in it named, or, for the open channel, the guild
+// the selection found (from Phoenix's guild traffic).
+C.channelGuild = id => channels.get(id)?.guild_id ?? guildOf.get(id) ?? (id && id === selectedChannelId && !channels.has(id) ? selectedGuildId : undefined);
+C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see

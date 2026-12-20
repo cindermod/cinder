@@ -7,14 +7,16 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), wants = new Map();
 const navigated = [], logs = [];
-let enabled = true, clicksOn = true;
+let enabled = true, clicksOn = true, drops = 0;
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => enabled, log: (lvl, m) => logs.push(String(m)), messageClicksOn: () => clicksOn,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
     navigate: p => { navigated.push(p); return true; },
+    dropKeyCommands: () => { drops++; return true; },
 });
-const { default: Plugin, isOffScreen, viewAnchor } = await bundle("plugins/quickReply/index.ts");
+// One bundle, so the plugin and MessageActions share the stores.
+const [{ default: Plugin, isOffScreen, viewAnchor }, { MessageActions }] = await bundle(["plugins/quickReply/index.ts", "@webpack/common"]);
 C.sync();
 // What Phoenix would be asked to run. Core only takes these during a message click so far; the
 // keydown side is native work still to come, so the test takes them at any time.
@@ -119,6 +121,25 @@ for (let i = 0; i < 10; i++) key();
 const jumped = key();
 check("keyDown: no jump, no settle; a jump: settle 400", [first.cmds?.[0]?.cmd, first.settle, jumped.cmds?.[0]?.cmd, jumped.settle], ["reply", undefined, "reply", 400]);
 
+// The reply may still be waiting natively (the jump settles): a channel change drops it, so it
+// doesn't start on the new channel's chat box with the old channel's message.
+const dropLogs = () => logs.filter(l => l.includes("queued reply/edit dropped"));
+C.paneChannel("c3");
+check("CHANNEL_SELECT for the same channel (the jump itself): nothing dropped", drops, 0);
+C.paneChannel("c1");
+check("another channel opened: the waiting reply is dropped, and that is logged", [drops, dropLogs()], [1, ["keybind: queued reply/edit dropped (the channel changed)"]]);
+C.paneChannel("c3");
+check("only once: nothing was queued since", drops, 1);
+Plugin.flux.CHANNEL_SELECT({ type: "CHANNEL_SELECT", channelId: "c3", guildId: "g1" });
+key();
+enabled = false; C.sync();
+check("QuickReply stopped with a reply waiting: dropped", [drops, dropLogs().at(-1)], [2, "keybind: queued reply/edit dropped (QuickReply stopped)"]);
+enabled = true; C.sync();
+C.setSelected("c1ro");
+C.keyDown(38, 1, "0");
+C.paneChannel("c2");
+check("a keypress that queued nothing: a channel change drops nothing", drops, 2);
+
 // Builds where a keybind's reply/edit can't run (2.0.101989 for now): the keys are left to Phoenix.
 const taken = () => [...wants].filter(([, c]) => c > 0).length;
 enabled = false; C.sync();
@@ -126,4 +147,30 @@ check("stopped: no keys taken", taken(), 0);
 clicksOn = false; enabled = true; C.sync();
 check("message clicks off: started, but Ctrl(+Shift)+Up/Down left to Phoenix, and that is logged",
     [taken(), logs.filter(l => l.includes("keybinds left to Phoenix")).length], [0, 1]);
+
+// Message clicks turning off later (a fault): the next press finds out and gives the keys back.
+enabled = false; C.sync();
+clicksOn = true; enabled = true; C.sync();
+C.setSelected("c3");
+check("clicks on again: keys taken", taken(), 4);
+clicksOn = false;
+check("clicks off after a fault: that press queues nothing", C.keyDown(38, 1, "0"), "");
+check("... and the keys go back to Phoenix, logged", [taken(), logs.filter(l => l.includes("keybinds given back to Phoenix")).length], [0, 1]);
+clicksOn = true;
+
+// Threads opened after start-up: the jump needs their server, which READY didn't list.
+C.flux("THREAD_LIST_SYNC", JSON.stringify({ op: 0, t: "THREAD_LIST_SYNC", d: { guild_id: "g1", threads: [{ id: "t1", type: 11, parent_id: "c1" }] } }));
+check("THREAD_LIST_SYNC: its threads' server is known", C.channelGuild("t1"), "g1");
+msg("t2", "601", "2");
+check("a thread only seen in a gateway message: its server from the message", C.channelGuild("t2"), "g1");
+C.setSelected("t3", "g1");
+check("the open channel the stores don't have: the server the selection found", C.channelGuild("t3"), "g1");
+check("an unknown channel that isn't open: not guessed", C.channelGuild("t4"), undefined);
+check("a DM: no server", C.channelGuild("dm"), undefined);
+navigated.length = 0;
+MessageActions.jumpToMessage({ channelId: "t2", messageId: "601" });
+MessageActions.jumpToMessage({ channelId: "t4", messageId: "1" });
+MessageActions.jumpToMessage({ channelId: "t5", messageId: "1" });
+check("a jump into a thread goes to its server; an unknown channel to the DM route, logged once",
+    [navigated, logs.filter(l => l.includes("isn't known, opening it as a DM"))], [["/channels/g1/t2/601", "/channels/@me/t4/1", "/channels/@me/t5/1"], ["jumpToMessage: channel t4 isn't known, opening it as a DM"]]);
 done();
