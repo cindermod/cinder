@@ -176,6 +176,32 @@ def test_upload_refuses_a_tree_whose_index_does_not_check(tmp_path):
         assert ran == [], why                                         # nothing sent, not even part of it
 
 
+def test_upload_checks_the_bytes_it_sends(tmp_path, monkeypatch):
+    # The reviewer, #200: the tree was checked, then copied; a publish rewriting a map in between got its new
+    # bytes sent unchecked. Now the staged copy is what gets checked.
+    import shutil
+    tree = published_tree(tmp_path)
+    real = shutil.copyfile
+
+    def copy_while_publish_rewrites(src, dst):
+        real(src, dst)
+        if src.endswith("stable-win-x64-2.0.101989.json"):
+            m = json.load(open(dst))
+            m["status"] = "supported"                        # changed after the tree was checked
+            with open(dst, "w") as f:
+                json.dump(m, f)
+        return dst
+    monkeypatch.setattr(mappublish.shutil, "copyfile", copy_while_publish_rewrites)
+    ran = []
+    out = str(tmp_path / "staged")
+    with pytest.raises(mappublish.UploadError, match="changed since"):
+        mappublish.stage(tree, out, pubkey=PUB)
+    assert os.listdir(out) == []                                 # nothing left half staged
+    with pytest.raises(mappublish.UploadError):
+        mappublish.upload(tree, "h:/x", run=lambda c, check: ran.append(c), have_rsync=True, pubkey=PUB)
+    assert ran == []
+
+
 def test_upload_failure_stops_before_the_index(tmp_path):
     import subprocess
     tree = published_tree(tmp_path)
