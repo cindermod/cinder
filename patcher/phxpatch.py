@@ -5618,6 +5618,64 @@ def _download_call_ret(img, fn, dl):
     return None
 
 
+def _jump_rejection_shape(img, fn):
+    """Whether fn is the jump rejection check, for_message(out, store, message) -> out: it keeps rcx in
+    a register R early (`mov R, rcx`), writes each of Blocked, Ignored and the allowed answer to its
+    first qword as `movabs X, <tag>; mov qword ptr [R], X` (0x8000000000000001, ..02 and
+    0x8000000000000000: the reason enum's niche tags; the likely-spammer reason is the dataful
+    variant), tests the author's spammer flag (`and`/`test` with 0x100000, Discord's SPAMMER user
+    flag), and returns `mov rax, R`. No other such tag may be written to [R]: a reason added would
+    move the tags, and the hook writes 0x8000000000000000 as allowed. True of 2.0.101989's (0xcd73120)."""
+    import re
+    try:
+        b, e = img.func_of(fn)
+    except PatchError:
+        return False
+    if e - b > 0x2000:
+        return False
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and re.fullmatch(r"r\w+, rcx", i.op_str)]
+    if len(keep) != 1:
+        return False
+    r = keep[0]
+    stored = set()
+    for k, i in enumerate(ins):
+        if i.mnemonic == "movabs" and re.fullmatch(r"\w+, 0x80000000000000[0-9a-f]{2}", i.op_str):
+            x, tag = i.op_str.split(", ")
+            if any(j.mnemonic == "mov" and j.op_str == f"qword ptr [{r}], {x}" for j in ins[k + 1:k + 3]):
+                stored.add(int(tag, 16))
+    spam = any(i.mnemonic in ("and", "test") and i.op_str.endswith(", 0x100000") for i in ins)
+    ret = ("mov", f"rax, {r}") in [(i.mnemonic, i.op_str) for i in ins]
+    return stored == {0x8000000000000000, 0x8000000000000001, 0x8000000000000002} and spam and ret
+
+
+def sym_jump_rejection_for_message(img):
+    """NoUnblockToJump: the jump rejection check, for_message(out, store, message) -> out, the one
+    Vencord's NoUnblockToJump skips (the `isBlockedForMessage` test before Discord's "unblock to
+    jump" modal). It answers Blocked (variant 1, with the author's name: "You'll need to unblock
+    {name} before you can jump to their message"), Ignored (2, "unignore"), likely spammer (the
+    dataful variant: the name and whether you moderate there, which turns "You cannot jump" into
+    "Are you sure?"), or allowed (0x8000000000000000 in the first qword). Every caller is a jump:
+    pins' Jump, search results (both), the inbox, the official messages page and the chat history
+    pane (a reply or message link); on a rejection they open the dialog (0xa109e06, whose builder
+    references UNBLOCK_TO_JUMP_TITLE) instead of navigating. 0xcd73120 on 2.0.101989. Found as the
+    one function with that shape (_jump_rejection_shape) called by a function with a panic Location
+    in discord-desktop-chat's nav/pins.rs."""
+    path = _DESKTOP + "discord-desktop-chat/src\\nav\\pins.rs"
+    hits, seen = set(), {}
+    for f in _location_funcs_any(img, path):
+        b, e = img.func_of(f)
+        for i in img.disasm(b, e):
+            if i.mnemonic != "call" or not i.op_str.startswith("0x"):
+                continue
+            t = int(i.op_str, 16)
+            if t not in seen:
+                seen[t] = _jump_rejection_shape(img, t)
+            if seen[t]:
+                hits.add(t)
+    return _one(hits, "the jump rejection check")
+
+
 def _masked_link_download_ret(img):
     """AlwaysTrust: the return address of getOnClick's call of the suspicious download check
     (sym_masked_link_download_warning), the call `file` answers with no warning: 0xf1258eb on
@@ -6601,6 +6659,7 @@ SYMBOLS.append(("masked_link_domain_trusted", lambda img: _masked_link_domain(im
 SYMBOLS.append(("masked_link_domain_trusted_ret", lambda img: _masked_link_domain(img)["rets"][0], "discord.exe"))
 SYMBOLS.append(("masked_link_domain_trusted_ret2", _masked_link_domain_ret2, "discord.exe"))
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
+SYMBOLS.append(("jump_rejection_for_message", sym_jump_rejection_for_message, "discord.exe"))
 SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.exe"))
 SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)

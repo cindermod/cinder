@@ -303,6 +303,7 @@ GROUPS = [
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
