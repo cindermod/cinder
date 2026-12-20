@@ -11,7 +11,8 @@
 // finder checks the function still writes exactly that). On a reason the caller opens the dialog
 // (0xa109e06 on 2.0.101989) instead of navigating; on allowed it navigates.
 // While the plugin is on, the hook writes allowed without calling Phoenix's check, as Vencord's
-// returns before it (Phoenix's check would also build the name string, which nothing would free).
+// returns before it (check.h, run by test/nounblocktojump_check_test.cpp). Moderators' "Are you
+// sure?" for a likely spammer's message goes too: it is the same reason.
 // Nothing else changes: the block or ignore stays, and messages stay hidden as Phoenix hides them.
 #include <windows.h>
 #include <intrin.h>
@@ -22,11 +23,11 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/log.h"
+#include "check.h"
 
 namespace {
 
 #ifdef _WIN32
-constexpr uint64_t kAllowed = 0x8000000000000000ull;   // the reason enum's "no rejection"
 using check_t = void*(__fastcall*)(void*, void*, void*);
 check_t g_orig = nullptr;
 std::atomic<bool> g_logged_on{false}, g_logged_off{false};
@@ -43,19 +44,17 @@ bool enabled() {
     return cached.load(std::memory_order_relaxed);
 }
 
-// One log line per session for each, so a live check can see which way the jump went.
+// One line per session for each: the hook runs (on or off). Every jump asks the check, a jump to
+// anyone's message included, so the line says nothing about which reason Phoenix would have given.
 void log_once(std::atomic<bool>& done, const char* text) {
     if (!done.exchange(true)) vp_log("%s", text);
 }
 
 void* __fastcall check_hook(void* out, void* store, void* message) {
-    if (enabled()) {
-        log_once(g_logged_on, "NoUnblockToJump: a jump asked the rejection check, answered allowed (once)");
-        *(uint64_t*)out = kAllowed;
-        return out;
-    }
-    log_once(g_logged_off, "NoUnblockToJump: a jump asked the rejection check, the plugin is off (once)");
-    return g_orig(out, store, message);
+    bool on = enabled();
+    if (on) log_once(g_logged_on, "NoUnblockToJump: jumps answer allowed (first jump this session; logged once)");
+    else log_once(g_logged_off, "NoUnblockToJump: off, jumps get Phoenix's answer (logged once)");
+    return nutj::answer(on, out, store, message, g_orig);
 }
 
 void start() {
