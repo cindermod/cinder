@@ -92,6 +92,10 @@ If anything below is not true, that is a vulnerability: please report it.
   map or a scan.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
+- **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
+  header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
+  paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
+  `%5c`.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 

@@ -1,6 +1,7 @@
 #pragma once
 // URL checks for Cinder's REST paths and the URLs "url:" HTTP handlers give (core/rest.cpp,
-// core/http.cpp). No Windows or Phoenix pieces, so test/http_url_test.cpp tests them as they are.
+// core/http.cpp), and fetch's header check (core/js.cpp). No Windows or Phoenix pieces, so
+// test/http_url_test.cpp tests them as they are.
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -43,6 +44,17 @@ inline bool url_ok(const std::string& url) {
         unsigned char c = (unsigned char)url[i];
         if (!isalnum(c) && !(c && strchr(extra, c))) return false;
     }
+    return true;
+}
+
+// A request header a plugin gives fetch (core/js.cpp n_fetch): the name an RFC 9110 token, the
+// value without CR, LF or NUL, so neither can end the header and start another one (or the body).
+inline bool header_ok(const std::string& name, const std::string& value) {
+    if (name.empty()) return false;
+    for (unsigned char c : name)
+        if (!isalnum(c) && !strchr("!#$%&'*+-.^_`|~", c ? c : ' ')) return false;
+    for (char c : value)
+        if (c == '\r' || c == '\n' || c == '\0') return false;
     return true;
 }
 

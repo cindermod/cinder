@@ -89,6 +89,20 @@ int main() {
     check("query_limit: none", query_limit("?before=1") == 0, true);
     check("query_limit: not a number", query_limit("?limit=5x") == 0, true);
     check("query_limit: too long", query_limit("?limit=1234567") == 0, true);
+    // header_ok: fetch's request headers (core/js.cpp n_fetch refuses the request when one fails)
+    check("header_ok: a header", header_ok("Authorization", "DeepL-Auth-Key abc:fx"), true);
+    check("header_ok: an empty value", header_ok("X-Empty", ""), true);
+    check("header_ok: token characters in the name", header_ok("x-a.b_c~d!#$%&'*+^`|", "1"), true);
+    check("header_ok: CR LF in the value", header_ok("Cookie", "a=1\r\nX-Injected: 1"), false);
+    check("header_ok: LF in the value", header_ok("Cookie", "a=1\nX-Injected: 1"), false);
+    check("header_ok: CR in the value", header_ok("Cookie", "a=1\r"), false);
+    check("header_ok: NUL in the value", header_ok("Cookie", std::string("a\0b", 3)), false);
+    check("header_ok: CR LF in the name", header_ok("X-A\r\nX-B", "1"), false);
+    check("header_ok: LF in the name", header_ok("X-A\nX-B", "1"), false);
+    check("header_ok: a colon in the name", header_ok("X-A: b", "1"), false);
+    check("header_ok: a space in the name", header_ok("X A", "1"), false);
+    check("header_ok: NUL in the name", header_ok(std::string("X\0A", 3), "1"), false);
+    check("header_ok: an empty name", header_ok("", "1"), false);
     printf("\n%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;
 }
