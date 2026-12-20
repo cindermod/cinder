@@ -41,11 +41,13 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   counts, as in a protobuf map.
 - A REST answer carries no account and answers come in any order: it is changed only when every
   settings request in flight was made under the current account, and once requests of two
-  accounts were in flight together, no answer is changed until that batch has been answered (an
-  answer with no request seen is left alone; Phoenix's GETs may never show up as requests, then
+  accounts were in flight together, no answer is changed until that batch has been answered; a
+  request with no answer in 2 minutes means its answer could still come at any time, so from then
+  on no answer is changed until the plugin restarts (an answer with no request seen is left alone; Phoenix's GETs may never show up as requests, then
   only READY and the gateway updates put volumes back).
 - Every volume over 200 is capped on the way out: every entry for a key and every volume field in
-  an entry. Only the one that counts (the last) is kept.
+  an entry, a value split over several messages included (protobuf merges them). Only the one that
+  counts (the last) is kept.
 - A proto that does not parse strictly (varints over 64 bits, field numbers out of range, wrong
   wire types on the fields read, a volume that isn't finite) is left as it is (one warning). The
   plugin is off by default.

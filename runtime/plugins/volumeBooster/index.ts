@@ -48,24 +48,32 @@ let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhil
 // answer has no account in it and answers can come in any order, so: once requests of two
 // accounts are in flight together, no answer is changed until all of them have been answered
 // (`mixed`); otherwise an answer is changed when every request in flight is the current
-// account's. An answer with none in flight is unpaired and left alone. A request whose answer
-// never came is forgotten after 2 minutes. (READY and gateway updates carry no such doubt.)
+// account's. An answer with none in flight is unpaired and left alone. A request with no answer
+// after 2 minutes is forgotten, but its answer could still come, for any account by then: from
+// then on no answer of that method is changed until the plugin restarts (`lost`, logged once).
+// (READY and gateway updates carry no such doubt and still put volumes back.)
 const inflight: { [method: string]: { gen: number; at: number; }[]; } = { GET: [], PATCH: [] };
 const mixed: { [method: string]: boolean; } = { GET: false, PATCH: false };
+const lost: { [method: string]: boolean; } = { GET: false, PATCH: false };
 const unpairedLogged = new Set<string>();
 function sent(method: string) {
     inflight[method].push({ gen: accountGeneration(), at: Date.now() });
 }
 function answered(method: string) {
     const now = Date.now(), gen = accountGeneration();
+    const before = inflight[method].length;
     const list = inflight[method] = inflight[method].filter(r => now - r.at < 120_000);
+    if (list.length < before && !lost[method]) {
+        lost[method] = true;
+        logger.info(`${method} settings: a request got no answer in 2 minutes; its answers are left as they are from now on (until the plugin restarts)`);
+    }
     if (!list.length) {
         mixed[method] = false;
         if (!unpairedLogged.has(method)) { unpairedLogged.add(method); logger.info(`${method} settings: an answer with no request seen, left as it is (logged once)`); }
         return false;
     }
     if (list.some(r => r.gen !== gen)) mixed[method] = true;
-    const ok = !mixed[method];
+    const ok = !mixed[method] && !lost[method];
     list.shift();   // one request answered (which one is not known: only the count matters)
     if (!list.length) mixed[method] = false;
     return ok;
@@ -183,6 +191,7 @@ export default definePlugin({
         inflight.GET = [];
         inflight.PATCH = [];
         mixed.GET = mixed.PATCH = false;
+        lost.GET = lost.PATCH = false;
         stopReady?.();
         stopReady = null;
         records = null;
