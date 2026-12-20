@@ -436,20 +436,32 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
 export const readNotification = (id: number) => rdbRequest(`/notifications?id=${id}`, { method: "PATCH" });
 
 // ---- blocks (Vencord's patchBlock / fetchBlocks): they can't review you any more.
+// An answer that comes back after the Discord account changed was the old account's block: it
+// stands on ReviewDB, but it isn't shown as this account's (no success, no change to its list).
 async function patchBlock(action: "block" | "unblock", discordId: string) {
+    const uid = myId();
     const data = await rdbRequest("/blocks", { method: "PATCH", body: { action, discordId } });
     if (!data) return false;
+    if (!uid || myId() !== uid || tokenUser !== uid) {
+        console.info(`[ReviewDB] ${action} for the previous account finished after an account switch; not shown`);
+        return false;
+    }
     showToast(`Successfully ${action}ed user`, Toasts.Type.SUCCESS);
     if (rdbUser) {
-        const list = rdbUser.blockedUsers ?? [];
-        rdbUser.blockedUsers = action === "block" ? [...list, discordId] : list.filter(id => id !== discordId);
+        const list = (rdbUser.blockedUsers ?? []).filter(id => id !== discordId);
+        rdbUser.blockedUsers = action === "block" ? [...list, discordId] : list;
     }
     return true;
 }
 export const blockUser = (id: string) => patchBlock("block", id);
 export const unblockUser = (id: string) => patchBlock("unblock", id);
-// null: ReviewDB couldn't be asked (not "nobody blocked").
-export const fetchBlocks = async () => await rdbRequest<ReviewDBUser[]>("/blocks");
+// null: ReviewDB couldn't be asked (not "nobody blocked"), or the Discord account changed while it
+// was asked (the list was the old account's).
+export async function fetchBlocks() {
+    const uid = myId();
+    const list = await rdbRequest<ReviewDBUser[]>("/blocks");
+    return uid && myId() === uid && tokenUser === uid ? list : null;
+}
 export const isBlocked = (id: string) => rdbUser?.blockedUsers?.includes(id) ?? false;
 
 // Vencord's utils: who may delete (the profile's owner, the author, a ReviewDB admin), block (the
@@ -487,16 +499,24 @@ function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?:
 }
 
 // Vencord's Manage Blocked Users, inline: the list from ReviewDB, each with Unblock.
+// The list is the account's it was opened for: after a switch it closes, and a load still running
+// for the old account (or an older load) is dropped.
 function BlockedUsers() {
-    const [shown, setShown] = useState(false);
+    const [shownFor, setShownFor] = useState<string | null>(null);
     const [blocks, setBlocks] = useState<ReviewDBUser[] | null | "failed">(null);
     const [busy, setBusy] = useState(false);
-    const load = () => { setBlocks(null); fetchBlocks().then(b => setBlocks(b ?? "failed")); };
-    if (!shown) return <Button variant="secondary" onClick={() => { setShown(true); load(); }}>Manage Blocked Users</Button>;
+    const loads = useRef(0);
+    const load = (uid: string) => {
+        const n = ++loads.current;
+        setBlocks(null);
+        fetchBlocks().then(b => { if (n === loads.current && myId() === uid) setBlocks(b ?? "failed"); });
+    };
+    const uid = myId();
+    if (!uid || shownFor !== uid) return <Button variant="secondary" onClick={() => { if (uid) { setShownFor(uid); load(uid); } }}>Manage Blocked Users</Button>;
     if (blocks === "failed") return (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ color: "var(--text-muted)" }}>Couldn't load your blocked users from ReviewDB.</span>
-            <Button size="small" variant="secondary" onClick={load}>Retry</Button>
+            <Button size="small" variant="secondary" onClick={() => load(uid)}>Retry</Button>
         </div>
     );
     return (
