@@ -61,7 +61,8 @@ PREVIEW_ON = {"ClearURLs", "Translate", "WhoReacted"}
 CREDITS = [
     {"name": "Inimi", "role": "Creator", "github": "InimicalPart", "site": "https://inimi.dev", "avatar": "credits-inimi.webp"},
     {"name": "Ray", "role": "Contributor", "github": "1rb", "site": None, "avatar": "credits-ray.webp"},
-    {"name": "Soul", "role": "Contributor", "github": "soulthread2597", "site": "https://soulthread.dev", "avatar": None},
+    {"name": "SoulThread", "role": "Contributor", "github": "soulthread2597", "site": "https://soulthread.dev",
+     "avatar": "credits-soulthread.webp"},
     {"name": "nathan", "role": "Contributor", "github": "narphaaa", "site": None, "avatar": "credits-nathan.webp"},
 ]
 # Nothing on the site may point at ways around Discord's access gate, or at placeholder hosts.
