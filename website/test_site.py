@@ -38,6 +38,8 @@ class SiteTests(unittest.TestCase):
                 for key in ('windows', 'mac', 'linux'):
                     self.assertIn(f'href="#{key}" id="pick-{key}"', install)
                     self.assertIn(f'<section class="setup-guide" id="{key}">', install)
+                    self.assertIn(f'id="{key}-primary" checked', install)
+                    self.assertIn(f'for="{key}-other"', install)
                 for key in ('updates', 'discord', 'remove'):
                     self.assertIn(f'<details id="{key}">', install)
                 dev = (out / 'developers.html').read_text(encoding='utf-8')

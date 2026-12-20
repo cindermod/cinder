@@ -143,6 +143,9 @@ function setupPlatforms(picker) {
   function show(id) {
     links.forEach((link, index) => {
       const current = guides[index].id === id;
+      if (current && guides[index].hidden) {
+        guides[index].querySelector('input[checked]').checked = true;
+      }
       guides[index].hidden = !current;
       if (current) link.setAttribute('aria-current', 'true');
       else link.removeAttribute('aria-current');
