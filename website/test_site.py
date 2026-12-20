@@ -1,5 +1,7 @@
 """Run from website/ with python3 -m unittest."""
 import json
+from html import unescape
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,6 +9,7 @@ from unittest.mock import patch
 
 import build
 import build_coverage as coverage
+import handbook
 
 
 class SiteTests(unittest.TestCase):
@@ -27,6 +30,23 @@ class SiteTests(unittest.TestCase):
                                        ('map', 'invalid-signature', 'unknown')]:
             self.assertEqual(coverage.state({**row, field: value}), expected)
         self.assertEqual(coverage.state(dict(row, arch='arm64', error='HTTP 500')), 'absent')
+
+    def test_guide_examples(self):
+        # Listings must show exactly what check_examples.py compiles, even after highlighting.
+        examples = build.HERE / 'examples'
+        remaining = {f.relative_to(examples).as_posix() for f in examples.rglob('*') if f.is_file()}
+        for key in handbook.LESSONS:
+            with self.subTest(key=key):
+                page = handbook.chapter(key)
+                self.assertNotIn('@@file:', page)
+                listings = re.findall(r'<figcaption>(.*?)</figcaption><pre><code>(.*?)</code>', page, re.S)
+                for caption, code in listings:
+                    name = caption.removeprefix('runtime/')
+                    self.assertIn(name, remaining)
+                    remaining.remove(name)
+                    plain = unescape(re.sub(r'<[^>]+>', '', code))
+                    self.assertEqual(plain, (examples / name).read_text(encoding='utf-8').strip())
+        self.assertFalse(remaining, f'Examples missing from the guide: {remaining}')
 
     def test_preview(self):
         with tempfile.TemporaryDirectory() as tmp:

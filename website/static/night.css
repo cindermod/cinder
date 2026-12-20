@@ -492,8 +492,8 @@ nav .install-link:hover { background:#ffd094 }
 .developers pre code { color:var(--text); font-size:.9rem; line-height:1.6 }
 .editors pre { margin:15px 0 0; border-radius:0 0 14px 14px }
 .editors pre code { font-size:clamp(.81rem,1.16vw,.88rem) }
-.token-1 { color:#99eed5 }
-.token-2 { color:#d5b2ff }
+.tok-string { color:#99eed5 }
+.tok-keyword { color:#d5b2ff }
 .plugin-api > div { display:grid; grid-template-columns:26% 1fr; gap:15px; padding:22px 0; border-top:1px solid var(--line) }
 .plugin-api dt { font-weight:700; font-size:1.1rem }
 .plugin-api dd { color:var(--sub) }
@@ -624,4 +624,87 @@ nav .install-link:hover { background:#ffd094 }
 @media(max-width:780px) {
   .methods label::before { left:7px }
   .methods label { padding:10px 5px 10px 23px; font-size:.94rem }
+}
+
+/* Developer guide */
+.course-start,.chapter-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 26px; margin-top:26px }
+.course-start a,.chapter-links a { display:inline-flex; align-items:center; min-height:46px; font-weight:650; text-decoration:none }
+.course-start a:first-child,.chapter-links a:last-child {
+  background:#ffb467; border-radius:11px; color:#28182a; padding:10px 19px; box-shadow:0 3px #ab4b39;
+}
+.course-start a:first-child:hover,.chapter-links a:last-child:hover { background:#ffcf93 }
+.chapters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; padding:0; list-style:none }
+.chapters a {
+  display:block; height:100%; padding:22px; background:var(--panel); color:var(--text); text-decoration:none;
+  border:1px solid var(--line); border-radius:15px;
+}
+.chapters small,.chapter-label { color:var(--peach); font-size:.94rem; font-weight:650 }
+.chapters small::after { content:"→"; float:right; color:var(--sub); font-size:1.12rem }
+.chapters li:nth-child(n+3) small { color:#bfb5ff }
+.chapters li:nth-child(n+5) small { color:#99eed5 }
+.chapters h3 { margin-top:17px; font-size:1.32rem }
+.chapters a:hover { background:#222548; border-color:#70699b }
+.developers .chapters p { margin:9px 0 0 }
+.course { display:grid; align-items:start; grid-template-columns:240px minmax(0,1fr); gap:6% }
+.course aside {
+  position:sticky; top:28px; display:grid; gap:3px; max-height:calc(100vh - 60px); overflow:auto;
+}
+.course aside a,.toc-link {
+  display:flex; align-items:center; gap:12px; color:var(--sub); text-decoration:none;
+  padding:10px; min-height:46px; border-radius:9px; font-size:.96rem; font-weight:560;
+}
+.course aside a:first-child { font-size:1.13rem; font-weight:750; color:var(--text); margin-bottom:8px }
+.course aside span { color:#aba2dd; font: .85rem ui-monospace, monospace }
+.course aside a[aria-current],.course aside a:hover { background:#22213f; color:var(--peach) }
+.course aside a:focus-visible { outline-offset:-3px }
+.toc-link { display:none }
+.chapter-label { margin-bottom:13px }
+.lesson h1 { font-size:clamp(2.2rem,4vw,3.55rem); text-wrap:balance }
+.lesson h2 { font-size:clamp(1.45rem,2.4vw,1.9rem); margin:44px 0 16px; scroll-margin-top:22px }
+.lesson p,.lesson li { margin:14px 0; line-height:1.72; max-width:74ch }
+.lesson p strong,.lesson li strong { color:var(--text) }
+.lesson ul { padding-left:20px; color:var(--sub); list-style:square }
+.lesson li::marker { color:var(--peach) }
+.lesson code { font-size:.94em }
+.lesson .tok-comment { color:#a0a9ce }
+.lesson pre { margin:18px 0; line-height:1.6 }
+.listing { margin:23px 0 }
+.listing pre { margin:0; border-top:0; border-radius:0 0 12px 12px }
+.listing figcaption {
+  display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 12px 6px 18px;
+  min-height:55px; border:1px solid var(--line); border-radius:12px 12px 0 0;
+  color:var(--sub); background:var(--panel); font:.89rem/1.5 ui-monospace,monospace;
+}
+.listing button {
+  min-height:44px; padding:6px 12px; border:0; font:600 .92rem system-ui; color:var(--peach);
+  background:transparent; border-radius:8px; cursor:pointer; flex:none;
+}
+.listing button:hover { color:var(--text); background:#2c3051 }
+.checkpoint,.byte-lab { margin:26px 0; padding:18px 22px; background:#141f36; border-radius:12px }
+.checkpoint > strong,.byte-lab output { color:#99eed5 }
+.checkpoint p { margin:5px 0 0 }
+.byte-lab input { margin:10px 0 }
+.lesson details { border-top:1px solid var(--line) }
+.lesson summary { cursor:pointer; padding:16px 0; font-weight:650 }
+.lesson summary::marker,.lesson summary:hover { color:var(--peach) }
+.chapter-links { justify-content:space-between; border-top:1px solid var(--line); margin-top:54px; padding-top:24px }
+.chapter-links a:last-child { margin-left:auto }
+@media(prefers-reduced-motion:no-preference) {
+  .chapters a:hover { transform:translateY(-3px) }
+  .lesson { animation:arrive .32s var(--spring) }
+}
+@media(max-width:940px) {
+  .course { display:block; max-width:760px }
+  .course aside { display:none }
+  .toc-link { display:inline-flex; margin-bottom:15px; padding:0 }
+  .chapters { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:600px) {
+  .chapters { grid-template-columns:1fr; gap:12px }
+  .chapters a { padding:17px 18px }
+  .chapters h3 { margin-top:10px }
+  .listing figcaption { padding-left:12px; font-size:.8rem }
+  .lesson pre { line-height:1.42 }
+  .course-start { gap:8px 18px }
+  .checkpoint,.byte-lab { padding:16px }
 }

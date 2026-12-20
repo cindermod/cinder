@@ -7,6 +7,7 @@ import re
 import shutil
 
 import build_coverage
+import handbook
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -206,7 +207,7 @@ def check_preview():
                 if name == 'project.html' and link == 'mailto:contact@inimi.dev':
                     continue
                 repo = 'https://github.com/InimicalPart/cinder/blob/main/'
-                if name == 'developers.html' and link.startswith(repo):
+                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue
@@ -232,19 +233,22 @@ def build():
     values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
               'platforms': systems(), 'team': team(),
               'lookout': (HERE / 'static/lookout.svg').read_text(encoding='utf-8')}
-    wave = (HERE / 'wave.ts').read_text(encoding='utf-8').strip()
-    values['wave'] = re.sub(r'(&quot;.*?&quot;)|\b(import|from|const|export|default)\b',
-                            lambda m: f'<span class="token-{m.lastindex}">{m[0]}</span>', escape(wave))
+    values['chapters'] = handbook.index()
+    values['wave'] = handbook.source('plugins/wave/index.ts')
     template = (HERE / 'frame.html').read_text(encoding='utf-8')
     values.update(build_coverage.render())
     values.update(plugin_authors(plugins))
     pages = {'builds': 'Discord builds and support', 'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
              'project': 'About Cinder', 'install': 'Install Cinder',
-             'developers': 'Write a plugin', 'security': 'Security and privacy'}
+             'developers': 'Cinder developer guide', 'security': 'Security and privacy'}
+    pages.update({f'dev-{slug}': info[0] for slug, info in handbook.LESSONS.items()})
     for key, title in pages.items():
-        page = (HERE / f'{key}.html').read_text(encoding='utf-8')
+        page = handbook.chapter(key[4:]) if key.startswith('dev-') else (HERE / f'{key}.html').read_text(encoding='utf-8')
         doc = template.replace('@@body@@', page).replace('@@title@@', title)
         doc = doc.replace(f'href="{key}.html"', f'aria-current="page" href="{key}.html"')
+        if key.startswith('dev-'):
+            doc = doc.replace('<a href="developers.html">Developers</a>',
+                              '<a aria-current="true" href="developers.html">Developers</a>')
         for field in re.findall(r'@@(\w+)@@', doc):
             doc = doc.replace(f'@@{field}@@', values[field])
         if chr(8212) in doc:

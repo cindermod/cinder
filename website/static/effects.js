@@ -185,3 +185,43 @@ function setupPlatforms(picker) {
 }
 const platformPicker = document.querySelector('.platforms');
 if (platformPicker) setupPlatforms(platformPicker);
+
+const byteInput = document.getElementById('byte-input');
+if (byteInput && window.TextEncoder) {
+  const box = byteInput.closest('.byte-lab');
+  const output = box.querySelector('output');
+  const encoder = new TextEncoder();
+  function measureInput() {
+    const text = byteInput.value;
+    const points = [...text].length;
+    const bytes = encoder.encode(text).length;
+    output.textContent = points + (points === 1 ? ' code point' : ' code points')
+      + ' · ' + bytes + (bytes === 1 ? ' byte' : ' bytes');
+  }
+  byteInput.addEventListener('input', measureInput);
+  measureInput();
+  box.hidden = false;
+}
+
+for (const figure of document.querySelectorAll('.listing')) {
+  const button = document.createElement('button');
+  const code = figure.querySelector('code');
+  const caption = figure.querySelector('figcaption');
+  button.type = 'button';
+  button.textContent = 'Copy';
+  button.setAttribute('aria-live', 'polite');
+  let reset;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      button.textContent = 'Copied';
+    } catch {
+      const selection = window.getSelection();
+      selection.selectAllChildren(code);
+      button.textContent = 'Selected';
+    }
+    clearTimeout(reset);
+    reset = setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+  });
+  caption.append(button);
+}
