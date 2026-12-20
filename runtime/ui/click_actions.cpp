@@ -28,6 +28,8 @@
 #include "MinHook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "json.hpp"
+#include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
@@ -257,6 +259,7 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 std::mutex g_key_mu;
 std::string g_key_cmds;
 ULONGLONG g_key_cmds_at = 0;
+KeySettle g_key_settle;   // under g_key_mu
 std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
 void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (phase != kPhaseBubble || g_failed) return;
@@ -497,8 +500,9 @@ bool click_actions_on() { return g_on && !g_failed && g_mouse_move_list; }
 
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
 // from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
-// "settle": N (a jump to the message was opened in the same keypress), the move is posted N ms
-// later, so the reply or edit starts in the view the jump opened rather than racing it.
+// "settle": N (a jump to the message was opened in the same keypress), they wait N ms, and so do the
+// commands of later presses until then (ui/key_settle.h), so the reply or edit starts in the view
+// the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
     if (!g_on || g_failed || !g_mouse_move_list) {
         static std::atomic<bool> told{false};
@@ -508,12 +512,16 @@ void click_actions_run_later(const std::string& res) {
         return;
     }
     unsigned settle = 0;
-    size_t at = res.find("\"settle\":");
-    if (at != std::string::npos) settle = (unsigned)std::min(2000ul, strtoul(res.c_str() + at + 9, nullptr, 10));
+    {
+        auto j = nlohmann::json::parse(res, nullptr, false);
+        if (j.is_object() && j.contains("settle") && j["settle"].is_number_unsigned())
+            settle = (unsigned)std::min<uint64_t>(2000, j["settle"].get<uint64_t>());
+    }
+    uint64_t post_in = 0;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         g_key_cmds = res;
-        g_key_cmds_at = GetTickCount64() + settle;
+        g_key_cmds_at = g_key_settle.queue(GetTickCount64(), settle, &post_in);
     }
 #ifdef _WIN32
     auto post = [] {
@@ -528,11 +536,28 @@ void click_actions_run_later(const std::string& res) {
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
     };
-    if (!settle) return post();
-    std::thread([post, settle] { Sleep(settle); post(); }).detach();
+    if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
+    if (!post_in) return post();
+    try {
+        std::thread([post, post_in] { Sleep((DWORD)post_in); post(); }).detach();
+    } catch (const std::exception& e) {
+        // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+    }
 #else
+    (void)post_in;
     vp_log("clicks: keybind commands are not run on this platform yet");
 #endif
+}
+
+// Drops keybind commands that haven't run yet (the channel changed or their plugin stopped while a
+// jump settled). Whether any were waiting.
+bool click_actions_drop_key_commands() {
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    bool had = !g_key_cmds.empty();
+    g_key_cmds.clear();
+    return had;
 }
 
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
