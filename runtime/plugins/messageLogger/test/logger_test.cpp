@@ -1,5 +1,6 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
+#include "core/session_marker.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -181,7 +182,15 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const std::string M = "\xE2\x80\x8C", D = "\xEF\xB8\x8E";   // after each word: ZWNJ = old version, VS15 = deleted
+    const auto& M = session_marker::tag(session_marker::Edited);
+    const auto& D = session_marker::tag(session_marker::Deleted);
+    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
+    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
+          "ordinary Unicode cannot request history styling");
+    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
+          "only complete, matching session tags are accepted");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");

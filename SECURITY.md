@@ -90,6 +90,9 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
+  or style MessageLogger history. Treat copied decorated text as local UI data. These markers
+  prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
