@@ -178,12 +178,17 @@ check("L10: createReactRules, defaultReactRuleOptions and combineAndInjectMentio
 check("L12: a <link> is shown as typed, escapes and backticks too", [words("<https://a\\_b>"), words("<https://a`b`c>")], ["https://a\\_b", "https://a`b`c"]);
 check("L12: no private-use marker ever reaches the text", [words("<https://a\\_b> `<@7>` \\*"), words("[`x`](https://a.b) <https://q\\*>")].join("").includes("\uE000"), false);
 check("L12: a mention in inline code stays code", words("`<@7>` <@7>"), "<@7> @Alicia");
-// ---- round 3: Astra's re-review and the 10 nits
+// ---- round 3: spoilers around code and escapes, and the 10 nits
 const hidden = src => !blocks(src).map(b => b[0]).join("|").includes("secret");
 check("spoiler after inline code holding ||: the multi-line spoiler stays hidden", [hidden("`||` then ||a\nsecret||"), hidden("``||`` then ||a\nsecret||")], [true, true]);
 check("spoiler after an escaped bar: stays hidden", [hidden("\\|| then ||a\nsecret||"), hidden("\\|\\| then ||a\nsecret||")], [true, true]);
 check("... and the code's bars show as typed", blocks("`||` then ||a\nsecret||")[0][0].startsWith("|| then"), true);
 check("bars inside inline code don't close a spoiler", hidden("||a\n`||` secret||"), true);
+const oneLine = ["||a `||` secret||", "||a \\|| secret||", "||a ``||`` secret||"];
+check("one line: a || in inline code or after an escape inside a spoiler doesn't end it",
+    [oneLine.map(x => blocks(x)[0][0]), oneLine.map(x => textOf(Parser.parse(x, true)[0])), oneLine.map(x => Parser.parseToAST(x)[0].content), oneLine.map(x => words(x))],
+    [Array(3).fill("[spoiler]"), Array(3).fill("[spoiler]"), Array(3).fill("[spoiler]"), Array(3).fill("[spoiler]")]);
+check("inlineText called directly hides multi-line spoilers too", words("a ||x\nsecret|| b"), "a [spoiler] b");
 const shape = src => blocks(src).map(b => [b[0], !!b[1].background]);
 check("nit: text after a closing ``` is text, not a quote or list", [shape("```x``` > hi"), shape("```x``` - item")],
     [[["x", true], [" > hi", false]], [["x", true], [" - item", false]]]);

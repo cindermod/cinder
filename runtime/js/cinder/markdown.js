@@ -104,7 +104,7 @@ const ITALIC = /(^|[^\w])_(?=\S)((?:(?!_)[\s\S])*?(?!_)\S)_(?!\w)/g;
 const markers = t => t.replace(STARS, (_, m, body) => body).replace(UNDERLINE, (_, body) => body).replace(ITALIC, (_, pre, body) => pre + body);
 export function inlineText(text, state = {}) {
     const kept = [];
-    const s = markers(markers(tokens(String(text).replaceAll(MARK, "�"), state, kept)));
+    const s = markers(markers(tokens(hideSpoilers(String(text).replaceAll(MARK, "�")), state, kept)));
     return s.replace(new RegExp(`${MARK}(\\d+)${MARK}`, "g"), (_, i) => kept[+i]);
 }
 
@@ -117,8 +117,8 @@ function lineStyle(line) {
 
 const MUTED = "var(--text-muted)";
 
-// Spoilers over several lines, or around a code block, are hidden before the text is cut into
-// lines (a line's own are hidden by inlineText). A scan, not a pattern: code blocks, inline code and
+// Spoilers are hidden before the text is cut into lines (and by inlineText, for a direct call): each
+// becomes ||spoiler||, which inlineText shows as [spoiler]. A scan, not a pattern: code blocks, inline code and
 // escapes are stepped over (a || in them is text, for both ends of a spoiler), a spoiler may hold
 // them, and an unclosed ``` or ` is just text.
 const fenceEnd = (text, i) => { const e = text.indexOf("```", i + 3); return e < 0 ? -1 : e + 3; };
@@ -158,8 +158,9 @@ function hideSpoilers(text) {
         if (text.startsWith("||", i)) {
             const e = closer(i + 2);
             if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
-            const body = text.slice(i + 2, e);
-            out += body.includes("\n") || body.includes("```") ? "||spoiler||" : text.slice(i, e + 2);
+            // Every spoiler, one-line ones too: its words are hidden anyway, and handed on as typed a
+            // || in its code or escapes would end it early in inlineText.
+            out += "||spoiler||";
             i = e + 2;
             continue;
         }
