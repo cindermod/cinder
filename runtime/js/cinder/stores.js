@@ -304,10 +304,9 @@ function putSessions(list) {
 // once per track, with the connection's access token, cached by id.
 const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
 let spotifyToken = null;
-// Asked for one account, the answer is dropped when another is in by the time it lands.
-async function spotifyAccessToken(force) {
+// For the account of generation `gen`: null if another is in when an answer lands.
+async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
-    const gen = accountGen;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
     if (gen !== accountGen) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
@@ -320,11 +319,14 @@ async function lookupSpotifyTrack(id) {
     const have = spotifyTracks.get(id);
     if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
     spotifyTracks.set(id, Date.now());
+    // One lookup is for one account: after a switch it stops (no new token, no retry with another's).
+    const gen = accountGen;
     try {
         for (const force of [false, true]) {
-            const token = await spotifyAccessToken(force);
+            const token = await spotifyAccessToken(force, gen);
             if (!token) return;
             const res = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+            if (gen !== accountGen) return;
             if (res.status === 401 && !force) continue;
             if (res.ok) spotifyTracks.set(id, await res.json());
             return;
