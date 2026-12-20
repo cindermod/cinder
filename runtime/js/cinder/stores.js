@@ -26,6 +26,7 @@ let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
+const guildOf = new Map();   // channel id -> guild id, for channels not in `channels` (see C.channelGuild)
 
 // Goes up when a name already known changes or goes away (a user's or channel's renamed, a role
 // renamed or deleted, a guild or channel deleted): cinder/markdown.js drops its cached text then.
@@ -567,6 +568,9 @@ const handlers = {
         if (g && typeof g.member_count === "number") g.member_count++;
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    // A guild's active threads, sent when its channel list is opened (threads made before READY
+    // that READY didn't list).
+    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
     GUILD_ROLE_UPDATE(d) {
         const g = guilds.get(d.guild_id);
@@ -620,6 +624,11 @@ const handlers = {
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
+        // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
+        if (d?.channel_id && d.guild_id && !channels.get(d.channel_id)?.guild_id && !guildOf.has(d.channel_id)) {
+            if (guildOf.size >= 10000) guildOf.clear();
+            guildOf.set(d.channel_id, d.guild_id);
+        }
         if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
         if (d?.channel_id && d.id && !((d.flags ?? 0) & 64)) {   // ephemeral (local bot) messages never count as the last message
             const prev = lastMessageIds.get(d.channel_id);
@@ -1077,8 +1086,11 @@ export const SelectedChannelStore = { ...listeners(), getChannelId: () => select
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
-// The server a channel belongs to (messages loaded over REST carry no guild_id).
-C.channelGuild = id => channels.get(id)?.guild_id;
+// The server a channel belongs to (messages loaded over REST carry no guild_id). For a channel the
+// stores don't have, the guild a gateway message in it named, or, for the open channel, the guild
+// the selection found (from Phoenix's guild traffic).
+C.channelGuild = id => channels.get(id)?.guild_id ?? guildOf.get(id) ?? (id && id === selectedChannelId && !channels.has(id) ? selectedGuildId : undefined);
+C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
