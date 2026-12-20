@@ -69,6 +69,16 @@ If anything below is not true, that is a vulnerability: please report it.
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
+  launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
+  this off) for `index.json` and the build's map. The index is not signed and is only used to find
+  the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
+  checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
+  before it is used or cached. A server that is down, slow (5 seconds in all) or has no map only
+  means the local scan runs. Only maps signed with Cinder's key are published there
+  (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
+  (Cinder then scans locally) or serve an older validly signed map for the same build, but cannot
+  get an unsigned or altered map applied.
 - **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
@@ -85,10 +95,22 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 
+## Where the signing key lives
+
+Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
+signing key is stored there for the job's user only: a DPAPI-protected file (CurrentUser) on
+Windows, a 0600 file of a dedicated user (or a systemd credential) on Linux. Nothing prints it, and
+the job signs only maps that passed the static gate. **Whoever controls that machine, or that
+user account, can sign maps**, and a signed map is applied by every Cinder install whose Discord
+build and file hashes it matches. The map can still only patch the files it was made for, and the
+bytes it writes are visible in the published map, but they could be any code. That machine is
+therefore part of what has to stay secure; a compromise of it counts as a compromise of the key.
+
 ## If the patch map signing key is compromised
 
 We publish a release with a new public key, and that release refuses maps signed with the old
-key. We also say so in the release notes and in this repository. Until you update, the installer
+key; the build machine gets the new key and the published maps are re-signed with it (the steps are
+in docs/map-schedule.md, "Rotating the key"). We also say so in the release notes and in this repository. Until you update, the installer
 can still fall back to scanning Discord locally, which uses no maps at all.
 
 ## Keeping this file current

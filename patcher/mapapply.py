@@ -6,6 +6,11 @@ to its stock_sha256 (patched) or its patched_sha256 (already patched, left alone
 must then hash to patched_sha256; each file is written whole to a temp file and renamed. Nothing is
 written until every file has been checked, so a refused map changes nothing.
 
+Maps are looked for in $CINDER_MAP_URL, the local maps folders, then the hosted map tree
+(DEFAULT_MAP_BASE: <base>/index.json and <base>/<name>.json), within HOSTED_DEADLINE seconds. A
+hosted map is checked like any other and cached in the local maps folder; when the server is down
+or has no map, the lookup just finds nothing and the local scan runs.
+
 Pure stdlib: the signature is checked with PyNaCl when it is installed, else with ed25519.py.
 tools/patchmap.py (building, signing, checking maps) imports the shared parts from here.
 """
@@ -13,11 +18,24 @@ import base64
 import hashlib
 import json
 import os
+import re
+import threading
+import time
 import urllib.request
 
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
+# The hosted map tree (docs/patch-maps.md, "Hosted maps"): <base>/index.json and <base>/<name>.json.
+# CINDER_MAP_URL overrides it (an http(s) URL not ending in .json is another base; "off" turns
+# remote maps off).
+DEFAULT_MAP_BASE = "https://cinder.inimi.dev/maps"
+HOSTED_DEADLINE = 5.0                   # seconds for the whole hosted lookup (index and maps)
+MAX_INDEX_BYTES = 1 << 20
+MAX_MAP_BYTES = 16 << 20
+MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
+OFF = ("off", "none", "0")
+_TOKEN = re.compile(r"[a-z0-9][a-z0-9._]{0,63}\Z")    # a channel, platform, arch or build in a map name
 
 
 class MapError(Exception):
@@ -241,28 +259,61 @@ def map_name(expect):
 
 def _load(where):
     if where.startswith(("https://", "http://")):
-        req = urllib.request.Request(where, headers={"User-Agent": "cinder-patch-map"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8"))
+        return json.loads(_get(where, MAX_MAP_BYTES, time.monotonic() + 30).decode("utf-8"))
     with open(where, encoding="utf-8") as f:
         return json.load(f)
 
 
-def candidates(expect, dirs=(), env=None):
-    """Where to look, in order: $CINDER_MAP_URL (a URL, a map file, or a folder of maps), then each
-    folder in dirs. Folders are searched for map_name(expect) when the build, platform, arch and
-    channel are all known, else for every *.json."""
+def _get(url, limit, deadline, opener=None):
+    """The body of url, at most `limit` bytes, read before `deadline` (time.monotonic()); raises
+    OSError otherwise. Each socket wait is bounded by the time left."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise OSError(f"{url}: out of time")
+    req = urllib.request.Request(url, headers={"User-Agent": "cinder-patch-map"})
+    with (opener or urllib.request.urlopen)(req, timeout=left) as r:
+        out = bytearray()
+        while chunk := r.read(1 << 16):
+            out += chunk
+            if len(out) > limit:
+                raise OSError(f"{url}: more than {limit} bytes")
+            if time.monotonic() > deadline:
+                raise OSError(f"{url}: out of time")
+        return bytes(out)
+
+
+def map_source(env=None):
+    """What $CINDER_MAP_URL says: ("base", url) for a hosted map tree (also when it is unset: the
+    DEFAULT_MAP_BASE), ("map", url) for a URL of one map (ending in .json), ("path", p) for a map
+    file or a folder of maps, ("off", None) for "off"/"none"/"0" (no remote maps at all)."""
     env = os.environ if env is None else env
-    out = []
     where = env.get(MAP_URL_ENV, "").strip()
-    folders = []
-    if where:
+    if not where:
+        return ("base", DEFAULT_MAP_BASE) if DEFAULT_MAP_BASE else ("off", None)
+    if where.lower() in OFF:
+        return ("off", None)
+    if where.startswith(("https://", "http://")):
+        path = where.split("?", 1)[0].split("#", 1)[0]
+        return ("map", where) if path.lower().endswith(".json") else ("base", where.rstrip("/"))
+    return ("path", where)
+
+
+def candidates(expect, dirs=(), env=None):
+    """Where to look, in order: $CINDER_MAP_URL when it names one map (a URL or a file) or a folder
+    of maps, then each folder in dirs. Folders are searched for map_name(expect) when the build,
+    platform, arch and channel are all known, else for every *.json. A hosted map tree (a base URL)
+    is not here: find_map asks it last (hosted_maps)."""
+    kind, where = map_source(env)
+    out, folders = [], []
+    if kind == "map":
+        out.append(where)
+    elif kind == "path":
         if os.path.isdir(where):
             folders.append(where)
         else:
             out.append(where)
     folders += [d for d in dirs if d and os.path.isdir(d)]
-    exact = all((expect or {}).get(k) for k in ("build", "platform", "arch", "channel"))
+    exact = _exact(expect)
     for d in folders:
         if exact:
             path = os.path.join(d, map_name(expect))
@@ -273,10 +324,93 @@ def candidates(expect, dirs=(), env=None):
     return out
 
 
-def find_map(expect, dirs=(), pubkey=None, env=None, accept=None):
+def _exact(expect):
+    return all((expect or {}).get(k) for k in ("build", "platform", "arch", "channel"))
+
+
+# --- the hosted map tree
+
+def _hosted_names(index, expect, files_hint=None):
+    """The map names to download from a hosted index.json. The index isn't signed, so it is only a
+    hint: each name is rebuilt from safe tokens (map_name), and every downloaded map is still
+    checked in full. With the build and channel known the name is map_name(expect), if the index
+    lists it as signed; else (Linux) the signed entries for this platform and arch whose "files"
+    give a stock sha256 in files_hint ({file name: sha256}), newest build first."""
+    if not isinstance(index, dict) or index.get("format") != 1 or not isinstance(index.get("maps"), list):
+        raise ValueError("not a format 1 map index")
+    entries = {}
+    for e in index["maps"]:
+        if not isinstance(e, dict) or not e.get("signed") or not isinstance(e.get("discord"), dict):
+            continue
+        d = {k: e["discord"].get(k) for k in ("channel", "platform", "arch", "build")}
+        if not all(isinstance(v, str) and _TOKEN.match(v) for v in d.values()) or e.get("name") != map_name(d):
+            continue
+        entries[map_name(d)] = (d, e)
+    if _exact(expect):
+        name = map_name(expect)
+        return [(name, entries[name][1].get("sha256"))] if name in entries else []
+    hint = {k: str(v).lower() for k, v in (files_hint or {}).items()}
+    out = []
+    for name, (d, e) in entries.items():
+        if any(expect.get(k) and d[k] != expect[k] for k in ("platform", "arch", "channel", "build")):
+            continue
+        files = e.get("files") if isinstance(e.get("files"), dict) else {}
+        if hint and not any(hint.get(str(rel).rsplit("/", 1)[-1]) == str(h).lower() for rel, h in files.items()):
+            continue
+        out.append((d["build"], name, e.get("sha256")))
+    out.sort(key=lambda t: [int(x) if x.isdigit() else 0 for x in t[0].split(".")], reverse=True)
+    return [(n, h) for _, n, h in out[:MAX_HOSTED_TRIES]]
+
+
+def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None):
+    """[(url, bytes or None, why)] for the maps the hosted tree at base offers for expect, all read
+    in a background thread that is given up after `deadline` seconds (HOSTED_DEADLINE), so a slow
+    DNS lookup or server never holds up the install. Raises OSError when the index can't be had in
+    time; nothing here is trusted until find_map has checked it."""
+    deadline = HOSTED_DEADLINE if deadline is None else deadline
+    stop = time.monotonic() + deadline
+    box = {}
+
+    def run():
+        try:
+            index = json.loads(_get(f"{base}/index.json", MAX_INDEX_BYTES, stop, opener).decode("utf-8"))
+            got = []
+            for name, want in _hosted_names(index, expect, files_hint):
+                url = f"{base}/{name}"
+                try:
+                    raw = _get(url, MAX_MAP_BYTES, stop, opener)
+                except Exception as e:          # noqa: BLE001  (HTTPException, timeouts, ...)
+                    got.append((url, None, f"unreadable ({type(e).__name__}: {e})"))
+                    continue
+                if isinstance(want, str) and hashlib.sha256(raw).hexdigest() != want.lower():
+                    got.append((url, None, "its sha256 isn't the one in index.json"))
+                    continue
+                got.append((url, raw, ""))
+            box["maps"] = got
+        except Exception as e:                  # noqa: BLE001
+            box["error"] = f"{type(e).__name__}: {e}"
+
+    t = threading.Thread(target=run, name="cinder-hosted-maps", daemon=True)
+    t.start()
+    t.join(max(0.0, stop - time.monotonic()) + 0.2)
+    if t.is_alive() or "maps" not in box and "error" not in box:
+        raise OSError(f"{base}: no answer within {deadline:g} s")
+    if "error" in box:
+        raise OSError(f"{base}/index.json: {box['error']}")
+    return box["maps"]
+
+
+def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
+             files_hint=None, deadline=None, opener=None):
     """(map, where, why) for the first map that loads and passes check_map (and `accept(map)`, if
     given, which raises MapError to refuse it), else (None, None, why); why lists each map refused
-    on the way."""
+    on the way.
+
+    hosted: when no local map fits, also ask the hosted map tree (map_source: DEFAULT_MAP_BASE or
+    the base $CINDER_MAP_URL names) within `deadline` seconds. A hosted map that passes is written
+    to cache_dir as map_name (so the next lookup finds it locally). A server that is down, slow or
+    has no map only adds a line to why. files_hint: {file name: sha256} picks the map when the build
+    isn't known (Linux)."""
     why = []
     for where in candidates(expect, dirs, env):
         try:
@@ -289,4 +423,39 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None):
             why.append(f"{where}: {e}")
         except (OSError, ValueError) as e:
             why.append(f"{where}: unreadable ({e})")
+    kind, base = map_source(env)
+    if not hosted or kind != "base":
+        return None, None, why
+    try:
+        offered = hosted_maps(base, expect, files_hint, deadline, opener)
+    except OSError as e:
+        why.append(f"hosted maps: {e}")
+        return None, None, why
+    if not offered:
+        why.append(f"hosted maps: {base} has no signed map for this Discord")
+    for url, raw, problem in offered:
+        if raw is None:
+            why.append(f"{url}: {problem}")
+            continue
+        try:
+            m = json.loads(raw.decode("utf-8"))
+            check_map(m, expect, pubkey)
+            d = m.get("discord") or {}
+            if not all(isinstance(d.get(k), str) and _TOKEN.match(d[k]) for k in ("channel", "platform", "arch", "build")) \
+                    or url.rsplit("/", 1)[-1] != map_name(d):
+                raise MapError("its discord block doesn't match its name")
+            if accept:
+                accept(m)
+        except MapError as e:
+            why.append(f"{url}: {e}")
+            continue
+        except ValueError as e:
+            why.append(f"{url}: unreadable ({e})")
+            continue
+        if cache_dir:
+            try:
+                _write_atomic(os.path.join(cache_dir, map_name(m["discord"])), raw)
+            except OSError as e:
+                why.append(f"{url}: used, but not cached ({e})")
+        return m, url, why
     return None, None, why
