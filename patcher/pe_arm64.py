@@ -176,6 +176,8 @@ class PeArm64Image(M.MachOImage):
         self.data = data
         d = self.data
         self.image_base, self.pe_secs, self.dirs = parse_headers(d, path)
+        (self.pe_off,) = struct.unpack_from("<I", d, 0x3C)      # checked by parse_headers
+        self.opt_off = self.pe_off + 24
         self.base = 0
         self.segs, self.secs = {}, {}
         for name, (rva, vsize, rawoff, rawsize) in self.pe_secs.items():

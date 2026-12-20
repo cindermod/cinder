@@ -386,32 +386,44 @@ def test_android_map_from_the_arm64_finders(tmp_path):
 
 def test_win_arm64_map_from_the_arm64_finders(tmp_path):
     """win arm64: the real scan (mac finders through pe_arm64) on a made-up ARM64 Discord.exe gives a
-    symbols-only map with the exe's stock hash, checked by the arm64 adapter's gate (picked from the
-    map's arch); an x64 exe is refused by its section reader."""
+    map with the ARM64 edits (crash-reports-off, the .vpload entry loader), checked by the arm64
+    adapter's gate (picked from the map's arch); an x64 exe is refused by its section reader, and
+    a build without the crash gate fails."""
     pytest.importorskip("numpy")
     pytest.importorskip("capstone")
     import mapplatforms as mpl
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher", "tests"))
-    from test_pe_arm64 import make_pe
+    from test_winarm64_patch import make_pe
     arm = mpl.adapter("win", "arm64", need_scan=False)
     stock = tmp_path / "phoenix-2.0.101989"
     write(os.path.join(stock, "Discord.exe"), make_pe())
     assert arm.wants("Discord.exe") and arm.wants("DiscordCanary.exe") and not arm.wants("discord_media_core.dll")
     path, m = mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), "win", "arm64", str(tmp_path / "work"))
     assert os.path.basename(path) == "stable-win-arm64-2.0.101989.json"
-    assert m["status"] == "verified-static" and m["edits"] == [] and list(m["files"]) == ["Discord.exe"]
+    assert m["status"] == "verified-static" and list(m["files"]) == ["Discord.exe"]
+    patches = [(e["patch"], e.get("kind")) for e in m["edits"]]
+    assert patches[0] == ("crash-reports-off", None) and ("entry-loader", "strip_cert") in patches
+    assert patches[-1] == ("entry-loader", "append_section")
+    gate = next(e for e in m["edits"] if e["patch"] == "crash-reports-off")
+    assert gate["rva"] == "0x1044" and gate["offset"] == "0x1044"
+    assert not any(n.startswith("crash_reports_gate_branch") for n in list(m["symbols"]) + m["missing"])
     (h,) = m["files"].values()
-    assert h["patched_sha256"] == h["stock_sha256"]
+    assert h["patched_sha256"] != h["stock_sha256"]
     assert "gateway_poll" in m["missing"] and m["checks"]["scanner"].startswith("python mac finders")
     with open(os.path.join(tmp_path, "work", "phoenix-2.0.101989", "vp-symbols.json"), encoding="utf-8") as f:
         assert json.load(f)["version"].startswith("win-arm64-")
-    ok, _ = mp.static_gate(m, str(stock))                               # the default adapter: arm64's
-    assert ok
+    ok, why = mp.static_gate(m, str(stock))                             # the default adapter: arm64's
+    assert ok, why
     x64 = bytearray(make_pe())
     struct.pack_into("<H", x64, 0x44, 0x8664)
     write(os.path.join(stock, "Discord.exe"), bytes(x64))
     with pytest.raises(ValueError, match="ARM64 PE"):
         arm.read_sections(os.path.join(stock, "Discord.exe"))
+    from test_pe_arm64 import make_pe as make_pe_without_gate
+    bare = tmp_path / "phoenix-2.0.101990"
+    write(os.path.join(bare, "Discord.exe"), make_pe_without_gate())
+    with pytest.raises(RuntimeError, match="crash gate not found"):
+        arm.scan(str(bare), str(tmp_path / "work2"))
     canary = tmp_path / "phoenix-2.0.102033"
     write(os.path.join(canary, "DiscordCanary.exe"), make_pe())
     assert arm.exe(str(canary)) == "DiscordCanary.exe"
