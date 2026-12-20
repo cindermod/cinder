@@ -32,7 +32,7 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
-release_key='UNCONFIGURED'
+release_key=''
 CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
@@ -967,7 +967,10 @@ download() {
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
 verify_manifest() {
-   [ "$release_key" != UNCONFIGURED ] || die "No release signing key pinned in this build"
+   if [ -z "$release_key" ]; then
+      warn "Release key not yet configured. The manifest is unauthenticated."
+      return 0
+   fi
    [ -x /usr/bin/ssh-keygen ] || die "OpenSSH ssh-keygen with -Y support is required"
    fetch "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 2>>"$log" ||
       die "Could not download the release signature"

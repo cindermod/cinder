@@ -92,9 +92,10 @@ If anything below is not true, that is a vulnerability: please report it.
   map or a scan.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
-- **Downloads:** the launcher and installers verify the exact bytes of remote manifests against
-  a pinned release key using OpenSSH before trusting file sizes or SHA-256 sums. Missing signatures,
-  a missing key or an unavailable verifier stop the update. Explicit local test folders are exempt.
+- **Downloads** use SHA-256 sums from the release manifest. Builds with an empty release key
+  warn and accept unsigned manifests. These builds still depend on the distribution server.
+  Once a key is pinned, OpenSSH verifies remote manifests before parsing. A missing or invalid
+  signature or an unavailable verifier stops the update. Explicit local test folders are exempt.
   Start from a trusted copy of the installer. A bootstrap script fetched from a compromised server
   could omit verification. A valid signature alone does not establish freshness.
 

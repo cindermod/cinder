@@ -15,7 +15,7 @@ def pins(root, replacement=None):
     for name, var in PINS.items():
         path = root / name
         source = path.read_bytes().decode("utf-8")
-        match = re.search(r"^" + re.escape(var) + r" *= *'([^']+)'", source, re.M)
+        match = re.search(r"^" + re.escape(var) + r" *= *'([^']*)'", source, re.M)
         if not match:
             raise ValueError(f"{name}: missing release key")
         keys.add(match[1])
@@ -37,7 +37,7 @@ def pin(root, public):
 
 def sign(root, folder, key):
     pub = pins(root)
-    if pub == "UNCONFIGURED":
+    if not pub:
         raise ValueError("pin a public key before building the release")
     with tempfile.TemporaryDirectory() as tmp:
         allowed = Path(tmp) / "allowed"

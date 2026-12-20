@@ -292,12 +292,12 @@ def files_base(final_manifest_url):
     return os.path.dirname(final_manifest_url)
 
 
-RELEASE_KEY = 'UNCONFIGURED'
+RELEASE_KEY = ''
 
 
 def verify_manifest(data, signature):
     """Authenticate the exact bytes before JSON decoding, with no network-provided trust roots."""
-    if RELEASE_KEY == 'UNCONFIGURED':
+    if not RELEASE_KEY:
         raise ValueError("no release signing key pinned in this build")
     verifier = (os.path.join(os.environ["SystemRoot"], "System32", "OpenSSH", "ssh-keygen.exe")
                 if os.name == "nt" else "/usr/bin/ssh-keygen")
@@ -323,7 +323,10 @@ def read_manifest(base, opener=open_url):
         data = stream.read((4 << 20) + 1)
     if len(data) > 4 << 20:
         raise ValueError("release manifest too large")
-    if base.lower().startswith("https://") or not local_ok():
+    remote = base.lower().startswith("https://") or not local_ok()
+    if remote and not RELEASE_KEY:
+        _warn("release key not yet configured. The manifest is unauthenticated.")
+    if remote and RELEASE_KEY:
         stream, _ = opener(join(files_base(final), "manifest.json.sig"))
         with contextlib.closing(stream):
             signature = stream.read(16385)

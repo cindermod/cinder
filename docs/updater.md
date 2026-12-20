@@ -102,7 +102,7 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Authenticate the remote manifest before parsing it. The launcher and PowerShell check
+4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and PowerShell check
    the signature on manifest.json. The shell installer checks manifest.txt. Both require
    OpenSSH with ssh-keygen -Y support. Existing unsigned stages must be downloaded again.
 5. A download never reads more than the manifest's size for the file.
@@ -381,7 +381,10 @@ applied while Discord with Cinder is open.
 Use a dedicated offline Ed25519 key. Keep it separate from the map signer. Before the first
 build, run `python install/sign_release.py pin /path/to/release.pub` and review and commit
 the three public key changes. Build the launcher and both installers from that revision.
-An unconfigured build refuses all remote manifests.
+While the public key constant is empty, the clients warn and retain the existing checksum
+checks. Treat those manifests as unauthenticated. The signing command refuses to sign until
+all three clients have the same nonempty public key. Once pinned, the clients require valid
+signatures for every remote manifest.
 
 After making the release directory, check its contents on the signing machine. Run
 `python install/sign_release.py sign OUT/dl /path/to/release`. The command signs and verifies
