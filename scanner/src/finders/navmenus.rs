@@ -52,6 +52,20 @@
 //!     size, moves the item there, writes the Vec {1, ptr, 1} where the item was made and calls
 //!     menu_role_open(cx, &_, &Vec, &_, x, y) next. Windows' (cx, view, x, y, &Vec) in the SysV
 //!     ABI: the floats go in xmm0/xmm1 and the Vec is the third integer argument (rdx).
+//!   - the emoji picker's menu, a builder chain as on Windows (runtime/ui/nav_menus.cpp
+//!     append_chain), in the SysV ABI: menu_emoji_build(out menu, &_, &emoji, ...), the one function
+//!     referring to "Copy Emoji Image Link", "Favorite Emoji" and
+//!     "EXPRESSION_PICKER_ACTIONS_MENU_LABEL". It makes each item as
+//!         item_new(&item, id, len, &label); [rdx] = {5, icon}; icon(&tmp, &item, rdx);
+//!         wrapper(&item, &tmp, capture) (sets the click); push(&next, &menu, &item)
+//!     menu_chain_item_new is the constructor most of those use (`push rbx; mov rbx, rdi; add rdi,
+//!     slot`, slot 0x30 or 0x38, `mov byte ptr [rbx + 0x18], 2`), menu_chain_icon and
+//!     menu_chain_push the ones all use (the push copies slot + 0xb0-byte items and the 0xb0-byte
+//!     menu); menu_chain_set_click(out, slot, rc, vtable) the one function the wrappers reach
+//!     (directly or one call down) with a vtable in rcx, checking `cmp byte ptr [rsi], 0x1a` first;
+//!     menu_chain_alloc the allocator the functions calling it make their RcBox with
+//!     (`mov edi, size; mov esi, 8; call`): Phoenix's __rust_alloc(size, align), which returns null
+//!     when out of memory. Linux has no rc_alloc (align, size) that aborts instead.
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -67,6 +81,17 @@ pub struct NavMenus {
     guild: R<Guild>,
     search: R<u64>,
     role: R<Role>,
+    emoji: R<Emoji>,
+}
+
+#[derive(Clone)]
+pub struct Emoji {
+    build: u64,
+    item_new: u64,
+    icon: u64,
+    set_click: u64,
+    push: u64,
+    alloc: u64,
 }
 
 #[derive(Clone)]
@@ -125,6 +150,12 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_search_result_build" => m.search.clone()?,
         "menu_role_item" => m.role.clone()?.item,
         "menu_role_open" => m.role.clone()?.open,
+        "menu_emoji_build" => m.emoji.clone()?.build,
+        "menu_chain_item_new" => m.emoji.clone()?.item_new,
+        "menu_chain_icon" => m.emoji.clone()?.icon,
+        "menu_chain_set_click" => m.emoji.clone()?.set_click,
+        "menu_chain_push" => m.emoji.clone()?.push,
+        "menu_chain_alloc" => m.emoji.clone()?.alloc,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -266,7 +297,104 @@ fn search(s: &Scan) -> R<NavMenus> {
     let profile = profile_actions(s, &chan);
     let search = search_result(s, &chan);
     let role = role_menu(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search, role })
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search, role, emoji: emoji_menu(s) })
+}
+
+fn emoji_menu(s: &Scan) -> R<Emoji> {
+    let mut sets = ["Copy Emoji Image Link", "Favorite Emoji", "EXPRESSION_PICKER_ACTIONS_MENU_LABEL"].map(|t| s.string_funcs(t)).into_iter();
+    let first = sets.next().unwrap();
+    let build = one(sets.fold(first, |a, b| &a & &b), "menu_emoji_build (the one function with the emoji menu's labels)")?;
+    let ins = body(s, build)?;
+    // (item_new, icon, wrapper, push) for each item with an icon, all on one item slot.
+    let mut seqs = Vec::new();
+    for (i, x) in ins.iter().enumerate() {
+        if x.mnemonic != "mov" || x.op_str != "qword ptr [rdx], 5" { continue; }
+        let a = (i.saturating_sub(7)..i).rev().find(|&k| ins[k].mnemonic == "call");
+        let b = (i + 1..(i + 10).min(ins.len())).find(|&k| ins[k].mnemonic == "call");
+        let (Some(a), Some(b)) = (a, b) else { continue };
+        let rest: Vec<usize> = (b + 1..(b + 40).min(ins.len())).filter(|&k| ins[k].mnemonic == "call").take(2).collect();
+        if rest.len() != 2 { continue; }
+        let t: Vec<Option<u64>> = [a, b, rest[0], rest[1]].iter().map(|&k| call_target(&ins[k])).collect();
+        if t.iter().any(|x| x.is_none()) { continue; }
+        let item = reg_slot(&ins, a, "rdi");
+        if item.is_none() || reg_slot(&ins, b, "rsi") != item || reg_slot(&ins, rest[1], "rdx") != item { continue; }
+        seqs.push((t[0].unwrap(), t[1].unwrap(), t[2].unwrap(), t[3].unwrap()));
+    }
+    // One item (Copy Emoji ID) comes from another constructor; the icon and push functions are shared.
+    let mut count: BTreeMap<u64, usize> = BTreeMap::new();
+    for q in &seqs { *count.entry(q.0).or_default() += 1; }
+    let top = count.values().copied().max().unwrap_or(0);
+    let item_new = one(count.iter().filter(|e| *e.1 == top).map(|e| *e.0), "menu_chain_item_new (the emoji menu's item constructor)")?;
+    let shared: BTreeSet<(u64, u64)> = seqs.iter().map(|q| (q.1, q.3)).collect();
+    if seqs.len() < 2 || top < 2 || shared.len() != 1 {
+        miss!("menu_emoji_build {build:#x}: expected one item_new/icon/push chain, found {} items, {} icon/push pairs", seqs.len(), shared.len());
+    }
+    let (icon, push) = *shared.iter().next().unwrap();
+    // item_new: push rbx; mov rbx, rdi; add rdi, SLOT; call the element constructor; tag 2 at +0x18
+    let Some((b, e)) = s.lx_fn(item_new) else { miss!("menu_chain_item_new {item_new:#x}: no function") };
+    let head = s.disasm(b, e.min(b + 0x60))?;
+    let ops: Vec<(&str, &str)> = head.iter().map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
+    let slot = (ops.len() > 4 && ops[2].0 == "add").then(|| ops[2].1.strip_prefix("rdi, ").and_then(parse_int)).flatten();
+    if b != item_new || ops.len() < 4 || ops[..2] != [("push", "rbx"), ("mov", "rbx, rdi")] || ops[3].0 != "call"
+        || !matches!(slot, Some(0x30 | 0x38)) || !ops.contains(&("mov", "byte ptr [rbx + 0x18], 2")) {
+        miss!("menu_chain_item_new {item_new:#x} is not an item constructor");
+    }
+    // push: copies the item (slot + 0xb0 bytes) onto the menu's list and moves the 0xb0-byte menu out
+    let size = slot.unwrap() as u64 + 0xb0;
+    let Some((b, e)) = s.lx_fn(push) else { miss!("menu_chain_push {push:#x}: no function") };
+    let ops = s.disasm(b, e)?;
+    if b != push || e - b > 0x140 || !ops.iter().any(|x| x.mnemonic == "imul" && x.op_str.ends_with(&format!(", {size:#x}")))
+        || !ops.iter().any(|x| x.mnemonic == "mov" && x.op_str == "edx, 0xb0") {
+        miss!("menu_chain_push {push:#x} does not push {size:#x}-byte items");
+    }
+    match s.lx_fn(icon) {
+        Some((b, e)) if b == icon && e - b <= 0x200 => {}
+        _ => miss!("menu_chain_icon {icon:#x} is not a small function"),
+    }
+    // set_click(out, slot, rc, vtable): reached from each item's click wrapper (directly or one call
+    // down) with the closure's vtable in rcx; it checks for the boxed element (tag 0x1a) first. The
+    // functions calling it allocate the RcBox they hand it.
+    let mut clicks = BTreeSet::new();
+    let mut setters = BTreeSet::new();
+    for q in &seqs { set_click_in(s, q.2, 1, &mut clicks, &mut setters)?; }
+    let set_click = one(clicks, "menu_chain_set_click (what the emoji menu's click wrappers set the click with)")?;
+    let mut allocs = BTreeSet::new();
+    for &f in &setters {
+        let w = body(s, f)?;
+        for k in 2..w.len() {
+            if w[k - 1].mnemonic == "mov" && w[k - 1].op_str == "esi, 8" && w[k - 2].mnemonic == "mov" && w[k - 2].op_str.starts_with("edi, ") {
+                if let Some(t) = call_target(&w[k]) { allocs.insert(t); }
+            }
+        }
+    }
+    let alloc = one(allocs, "menu_chain_alloc (the allocator the emoji menu's click setters make their RcBox with)")?;
+    let n = s.lx_ncallers(alloc);
+    if n < 10000 { miss!("menu_chain_alloc {alloc:#x}: {n} callers, not the global allocator"); }
+    Ok(Emoji { build, item_new, icon, set_click, push, alloc })
+}
+
+/// set_click candidates in w (and, `depth` levels down, in what w calls): call targets given a
+/// `lea rcx, [rip + ...]` (a vtable) just before, starting with `cmp byte ptr [rsi], 0x1a`; the
+/// functions making those calls go in `setters`.
+fn set_click_in(s: &Scan, w: u64, depth: u32, clicks: &mut BTreeSet<u64>, setters: &mut BTreeSet<u64>) -> R<()> {
+    let Some((b, e)) = s.lx_fn(w) else { return Ok(()) };
+    if b != w { return Ok(()); }
+    let ins = body(s, w)?;
+    for (k, x) in ins.iter().enumerate() {
+        let Some(t) = call_target(x) else { continue };
+        if ins[k.saturating_sub(4)..k].iter().any(|z| z.mnemonic == "lea" && z.op_str.starts_with("rcx, [rip + ")) {
+            let Some((tb, te)) = s.lx_fn(t) else { continue };
+            if tb != t { continue; }
+            let first = s.disasm(t, te.min(t + 0x60))?;
+            if first.iter().take(16).any(|z| z.mnemonic == "cmp" && z.op_str == "byte ptr [rsi], 0x1a") {
+                clicks.insert(t);
+                setters.insert(w);
+            }
+        } else if depth > 0 && e - b < 0x400 {
+            set_click_in(s, t, depth - 1, clicks, setters)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether x loads a float argument from memory into `xmm`: `movss/movd xmm, dword ptr [...]`.

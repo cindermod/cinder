@@ -240,6 +240,7 @@ DESCRIPTIONS = {
     "menu_chain_icon": "the emoji menu item icon",
     "menu_chain_set_click": "the emoji menu click setter",
     "menu_chain_push": "the add-an-emoji-menu-item helper",
+    "menu_chain_alloc": "the emoji menu memory helper",
     "menu_role_item": "the role menu item",
     "menu_role_open": "the role menu opener",
     "menu_profile_actions_build": "the profile actions menu",

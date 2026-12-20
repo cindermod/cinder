@@ -432,6 +432,30 @@
     "menu_role_open": {
       "rva": 196076738,
       "head": "554157415641554154534883ec684989"
+    },
+    "menu_emoji_build": {
+      "rva": 283849249,
+      "head": "554157415641554154534881ec780400"
+    },
+    "menu_chain_item_new": {
+      "rva": 338892863,
+      "head": "534889fb4883c738ff150bbe270731c0"
+    },
+    "menu_chain_icon": {
+      "rva": 350262608,
+      "head": "4156534883ec784889f34989fe488b46"
+    },
+    "menu_chain_set_click": {
+      "rva": 283492229,
+      "head": "4157415641554154534883ec104989d4"
+    },
+    "menu_chain_push": {
+      "rva": 338896537,
+      "head": "4157415641554154534881ecf0000000"
+    },
+    "menu_chain_alloc": {
+      "rva": 266223942,
+      "head": "415653504989f64889fb488b35e991b6"
     }
   },
   "fields": {

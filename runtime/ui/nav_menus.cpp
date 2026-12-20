@@ -590,6 +590,10 @@ R20 __fastcall guild_click_hook(ARGS20) {
 // 2.0.101652 grew the item to 0xe8 bytes, the slot moving to +0x38 (the element is unchanged). Both
 // are read from the code (the push's item stride, the constructor's `add rcx, slot`) and must be
 // one of those two pairs; every item is checked after it is made (slot tag, no click yet, our label).
+// Linux (2.0.101686, 2.0.101989) builds it the same way, 0xe8-byte items with the slot at +0x38, the
+// element as above, the functions taking the same arguments in the SysV registers. It has no rc_alloc:
+// the RcBox comes from menu_chain_alloc, Phoenix's __rust_alloc(size, align), which the stock click
+// setters call (`mov edi, 0x28; mov esi, 8`) and which returns null when out of memory.
 constexpr size_t kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
 size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
@@ -598,6 +602,17 @@ using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_
 using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* rc, const u64* vtable);
 using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
 using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
+using rust_alloc_t = u64* (*)(u64 size, u64 align);
+
+// An RcBox for one click: {strong, weak, {magic, sequence number, 0}}, 0x28 bytes, align 8; null if
+// there is no memory (Linux only: rc_alloc aborts instead).
+u64* chain_rc() {
+#if defined(__linux__)
+    return ((rust_alloc_t)g_fn[RC_ALLOC])(0x28, 8);
+#else
+    return ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
+#endif
+}
 
 struct ChainClick { u64 seq = 0; std::string nav, plugin, id; std::function<void()> native; };
 std::mutex g_chain_mu;
@@ -632,11 +647,14 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         alignas(16) uint8_t item[kChainMax], tmp[kChainMax];
         memset(item, 0, sizeof item);
         const size_t kChainSlot = g_chain_slot;
+        // The click's RcBox first: without memory no item is made (and none leaks).
+        u64* rc = chain_rc();
+        if (!rc) { vp_log("menus: %s: no memory for an item's click, no more plugin items", c.nav); return; }
         ((chain_item_new_t)g_fn[CHAIN_ITEM_NEW])(item, it.id.data(), it.id.size(), label);
         u64 elem = *(u64*)(item + kChainSlot + 8), click = 1, lab = 0;
         if (item[kChainSlot] != 0x1a || !read_u64(elem + kElemClick, click) || click != 0 ||
             !read_u64(elem + kElemLabel + 8, lab) || lab != (u64)text) {
-            g_failed_chain = true;   // the item leaks once; better than adding a bad one
+            g_failed_chain = true;   // the item and the RcBox leak once; better than adding a bad one
             vp_log("menus: unexpected emoji menu item layout, plugin items there off");
             return;
         }
@@ -656,7 +674,6 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             // A disabled item gets no click (no flag known on these items: it keeps the normal style).
             g_chain[seq % 256] = it.disabled ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
-        u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
         alignas(16) uint8_t slot[0x38];
         ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
@@ -809,10 +826,15 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& 
 }
 
 // The emoji menu's item layout on this build: the push's item stride and the constructor's slot
-// (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`), one of the pairs Cinder knows.
+// (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`; Linux: `push rbx; mov rbx, rdi; add rdi,
+// slot`), one of the pairs Cinder knows.
 bool learn_chain() {
     size_t size = push_stride(g_fn[CHAIN_PUSH]);
+#if defined(__linux__)
+    static const uint8_t head[] = {0x53, 0x48, 0x89, 0xfb, 0x48, 0x83, 0xc7};
+#else
     static const uint8_t head[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x48, 0x83, 0xc1};
+#endif
     uint8_t code[sizeof head + 1];
     if (!read_bytes(g_fn[CHAIN_ITEM_NEW], code, sizeof code) || memcmp(code, head, sizeof head) != 0) {
         vp_log("menus: the emoji menu's item constructor does not start as known, those menus off");
@@ -857,6 +879,11 @@ bool nav_menus_install() {
     const bool kinds_optional = by_kind == 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
+#if defined(__linux__)
+        // Linux has no rc_alloc: the emoji menu's RcBox comes from __rust_alloc(size, align), which
+        // chain_rc calls so and checks for null.
+        if (f == RC_ALLOC) g_fn[f] = cinder_symbol_opt("menu_chain_alloc");
+#else
         // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
         // menu calls (2.0.101652 inlines it): both are (align, size) -> pointer, aborting when out of
         // memory. Resolved here so a build that inlines rc_alloc does not log it as missing.
@@ -864,8 +891,14 @@ bool nav_menus_install() {
             g_fn[f] = cinder_symbol_opt("ui_alloc_or_oom");
             if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
         }
+#endif
         if (g_fn[f]) found++;
-        else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
+        else if (f < KIND_BUILD || !kinds_optional)
+#if defined(__linux__)
+            vp_log("menus: %s not found on this build", f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]);
+#else
+            vp_log("menus: %s not found on this build", kDef[f]);
+#endif
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
