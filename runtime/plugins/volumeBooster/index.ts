@@ -13,11 +13,89 @@
  * Vencord plugin's patches); it runs while the plugin is enabled. Vencord's web-only audio patches
  * (Web Audio gain nodes) have no counterpart: Phoenix plays voice through its native engine, as
  * Discord desktop does.
+ *
+ * Volumes over 200% across restarts (Vencord's AudioContextSettings and MediaEngineStore patches):
+ * the volume of a user or stream is synced to Discord in settings proto 1 (field 16). Anything over
+ * 200 is sent as 200, and the real value is kept here (DataStore, per account, with the
+ * modified_at that was sent). When that entry comes back as 200 with the same modified_at (READY,
+ * the settings requests, USER_SETTINGS_PROTO_UPDATE), the kept value is put back before Phoenix
+ * reads it. Changed on another device since (another modified_at): theirs wins and the record goes.
+ * Only that float is written, in place (sync.ts); a proto that doesn't parse goes through as it is.
+ * Whether Phoenix also clamps when it applies a volume at start is not known yet: each sync logs
+ * what was sent and received, so a live check shows it.
  */
 
+import * as DataStore from "@api/DataStore";
+import { addGatewayInterceptor } from "@api/Gateway";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
+import { UserStore } from "cinder/stores";
+
+import { capOutgoing, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
+
+const logger = new Logger("VolumeBooster");
+const STORE_KEY = "VolumeBooster_syncedVolumes";
+
+// account id -> "u:<id>" / "s:<id>" -> what was capped. null until loaded (nothing restored before).
+let records: { [account: string]: { [key: string]: Kept; }; } | null = null;
+let stopReady: (() => void) | null = null;
+let warned = false;
+let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhile wins
+
+const mine = (account: string | undefined) => (account && records?.[account]) || null;
+function save() { if (records) DataStore.set(STORE_KEY, records); }
+// READY is big: only read while some account has a volume kept.
+function watchReady() {
+    const any = records && Object.values(records).some(r => Object.keys(r).length);
+    if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => ({ ...d, user_settings_proto: v })));
+    else if (!any && stopReady) { stopReady(); stopReady = null; }
+}
+
+function cap(body: any, req: { path: string; }) {
+    if (!/\/settings-proto\/1$/.test(req.path) || typeof body?.settings !== "string") return;
+    const account = UserStore.getCurrentUser()?.id;
+    const r = capOutgoing(body.settings);
+    if (!r.ok) {
+        if (!warned) { warned = true; logger.warn("settings proto 1 did not parse; sent as it is (logged once)"); }
+        return;
+    }
+    if (r.at200.length) logger.info(`sent at 200% as Phoenix had them: ${r.at200.join(", ")}`);
+    if (!r.capped.length) return;
+    if (account && records) {
+        const rec = records[account] ??= {};
+        for (const c of r.capped) rec[c.key] = { volume: c.volume, modifiedAt: c.modifiedAt };
+        save();
+        watchReady();
+    }
+    logger.info(`sent ${r.capped.map(c => `${c.key} ${c.volume}% as ${MAX_SYNCED}%`).join(", ")}${account && records ? ", kept here" : " (not kept: no account or records yet)"}`);
+    return { ...body, settings: r.proto };
+}
+
+// A synced settings proto 1 coming in: kept volumes put back where it is ours (see sync.ts).
+// drop: which records it may drop. "all" when the proto is the account's whole settings (READY, a
+// full update): records changed elsewhere and those of ids no longer in it. "stale" for a partial
+// update: only the changed ones. "none" for REST answers, which may arrive after an account switch
+// (only an exact modified_at match puts a value back, so the wrong account's answer changes nothing).
+type Drop = "all" | "stale" | "none";
+function restore<T>(proto: unknown, account: string | undefined, drop: Drop, what: string, replace: (v: string) => T): T | undefined {
+    const rec = mine(account);
+    if (!rec || typeof proto !== "string") return;
+    const r = restoreIncoming(proto, rec);
+    if (!r.ok) {
+        if (!warned) { warned = true; logger.warn(`${what}: settings proto 1 did not parse; left as it is (logged once)`); }
+        return;
+    }
+    let changed = false;
+    if (drop !== "none") for (const k of r.stale) { delete rec[k]; changed = true; }
+    if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k)) { delete rec[k]; changed = true; }
+    if (changed) { save(); watchReady(); }
+    const ours = Object.keys(rec);
+    if (r.restored.length || r.stale.length || ours.length)
+        logger.info(`${what}: put back ${r.restored.map(k => `${k} ${rec[k].volume}%`).join(", ") || "none"}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.join(", ")}` : ""}`);
+    return r.proto ? replace(r.proto) : undefined;
+}
 
 const settings = definePluginSettings({
     multiplier: {
@@ -35,4 +113,37 @@ export default definePlugin({
     description: "Allows you to set the user and stream volume above the default maximum",
     tags: ["Voice", "Utility"],
     settings,
+
+    httpRequest: {
+        "PATCH /users/@me/settings-proto/:id": cap,
+    },
+    httpResponse: {
+        "GET /users/@me/settings-proto/:id"(body: any, req: any) {
+            if (/\/settings-proto\/1$/.test(req.path)) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "GET settings", v => ({ ...body, settings: v }));
+        },
+        "PATCH /users/@me/settings-proto/:id"(body: any, req: any) {
+            if (/\/settings-proto\/1$/.test(req.path)) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "PATCH settings", v => ({ ...body, settings: v }));
+        },
+    },
+    gateway: {
+        USER_SETTINGS_PROTO_UPDATE(d: any) {
+            if (d?.settings?.type !== 1) return;
+            return restore(d.settings.proto, UserStore.getCurrentUser()?.id, d.partial ? "stale" : "all", "USER_SETTINGS_PROTO_UPDATE",
+                v => ({ ...d, settings: { ...d.settings, proto: v } }));
+        },
+    },
+
+    async start() {
+        const run = ++runs;
+        const stored = await DataStore.get(STORE_KEY);
+        if (run !== runs) return;
+        records = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+        watchReady();
+    },
+    stop() {
+        runs++;
+        stopReady?.();
+        stopReady = null;
+        records = null;
+    },
 });

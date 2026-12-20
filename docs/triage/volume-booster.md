@@ -5,7 +5,7 @@ but after a restart the volume comes back as 200%. Vencord keeps it in two ways:
 - it clamps to 200 only what it sends to Discord's synced Audio Context Settings;
 - it stops the MediaEngineStore from overwriting a local volume above 200 with the synced one.
 
-Static triage only (2026-12-19). Nothing here has been checked live.
+Static triage (2026-12-19). Nothing here has been checked live.
 
 ## Found (2.0.101989 unless noted)
 
@@ -26,6 +26,27 @@ As on web, the per-user volume also lives in the synced user settings proto (`au
 - Phoenix clamps it when it applies the proto.
 
 After startup the proto is applied over `local_volumes` and replaces the boosted value. The proto's apply path has no string anchors (prost), so it was not found statically.
+
+## Done (2026-12-20): Vencord's sync rule
+
+`plugins/volumeBooster/index.ts` and `sync.ts` (agreed):
+- Outgoing `PATCH /users/@me/settings-proto/1`: each `audio_context_settings` volume over 200 is
+  written as 200, in place (the same 4 bytes; every other byte of the proto is kept). The real
+  value is kept in the DataStore (`VolumeBooster_syncedVolumes`, per account id) with the
+  `modified_at` that was sent.
+- Incoming (READY's `user_settings_proto`, the GET/PATCH answers, `USER_SETTINGS_PROTO_UPDATE`
+  type 1): an entry at 200 with that same `modified_at` gets the kept value back before Phoenix
+  reads it. Another `modified_at` means it was changed elsewhere: the record is dropped (READY and
+  gateway updates only; REST answers may belong to the account before a switch, so they drop
+  nothing).
+- A proto that does not parse strictly is left as it is (one warning). The plugin is off by
+  default.
+- Logged: what was capped and kept, entries Phoenix itself sent at 200, what was put back.
+
+This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
+tells whether that was all: if the boosted volume is sent as 200 already ("sent at 200% as Phoenix
+had them" for that user), or comes back put back and still shows 200 after a restart, Phoenix
+clamps it itself, and the native steps below are next.
 
 ## What a live run should log to decide
 
