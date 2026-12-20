@@ -1,0 +1,126 @@
+"""Generate a local, dependency-free preview of Cinder from a checkout."""
+from html import escape
+from pathlib import Path
+import re
+import shutil
+
+from descriptions import NOTES
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+OUTPUT = HERE / 'dist'
+PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
+SOURCE = REPO / 'runtime' / 'plugins'
+UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
+SYSTEMS = ('Windows', 'macOS', 'Linux')
+
+
+def table(title):
+    body = PROGRESS.split(f'\n## {title}\n', 1)[1].split('\n## ', 1)[0]
+    for line in body.splitlines():
+        if line.startswith('| ') and not line.startswith(('| Plugin |', '| Platform |')):
+            yield [v.strip() for v in re.split(r'(?<!\\)\|', line)[1:-1]]
+
+
+def clean(text):
+    return escape(text.replace(chr(8212), ', ').replace('\\|', '|').replace('`', ''))
+
+
+def ratings(mark, note):
+    # The progress legend describes Windows. Only publish explicit exceptions elsewhere.
+    win = {'✅': 'Ported', '⚠️': 'Partial', '🧩': 'Built in', '🚧': 'In progress',
+           '⌛': 'Blocked', '➖': 'Unrated', '❌': 'Unavailable'}.get(mark, 'Unrated')
+    if mark == '✅' and re.search(r'not (?:checked|tested) live|not live|untested', note, re.I):
+        win = 'Untested'
+    mac = linux = 'Unconfirmed'
+    if 'windows only' in note.lower():
+        mac = linux = 'Unavailable'
+    if re.search('not on macOS|no macOS', note, re.I):
+        mac = 'Unavailable'
+    if 'only colours on macOS' in note:
+        mac = 'Partial'
+    if 'spd-say on Linux' in note:
+        linux = 'Untested'
+    return win, mac, linux
+
+
+def catalog():
+    rows = {r[0].lower(): r for r in table('Plugins')}
+    records = []
+    for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
+        if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
+            continue
+        row = rows.get(folder.name.lower())
+        if row:
+            name, mark, _, description, note = row
+        elif folder.name == 'updater':
+            name, mark = 'Updater', '➖'
+            description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
+        else:
+            raise ValueError(f'No progress entry for {folder.name}')
+        records.append((name, NOTES.get(name, description), ratings(mark, note)))
+    if not records:
+        raise ValueError('Empty plugin list')
+    return records
+
+
+def directory(records):
+    entries = []
+    for name, description, statuses in records:
+        facts = ''.join(f'<div><dt>{os}</dt><dd data-state="{state}">{state}</dd></div>'
+                        for os, state in zip(SYSTEMS, statuses))
+        entries.append(f'<li id="{escape(name)}"><div><h2>{escape(name)}</h2>'
+                       f'<p>{clean(description)}</p></div><dl>{facts}</dl></li>')
+    return '\n'.join(entries)
+
+
+def systems():
+    platforms = {name: mark for name, mark, note in table('Platforms')}
+    details = [
+        ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
+        ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
+        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+    ]
+    labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
+    return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'
+                   for name, desc in details)
+
+
+def team():
+    source = (REPO / 'runtime/ui/native_page.cpp').read_text(encoding='utf-8')
+    block = source.split('const Credit kCredits[] = {', 1)[1].split('};', 1)[0]
+    people = re.findall(r'\{"([^"]+)",\s*\d+ull,\s*"([^"]+)"', block)
+    for name, _ in people:
+        photo = HERE / 'static' / (name.lower() + '.png')
+        if not photo.is_file():
+            raise ValueError(f'Missing local portrait for {name}')
+    if not people:
+        raise ValueError('No contributors found')
+    return ''.join(f'<li><img width="58" height="58" src="static/{name.lower()}.png" alt="">'
+                   f'<b>{escape(name)}</b><span>{escape(role)}</span></li>' for name, role in people)
+
+
+def build():
+    if OUTPUT.exists():
+        shutil.rmtree(OUTPUT)
+    shutil.copytree(HERE / 'static', OUTPUT / 'static')
+    plugins = catalog()
+    values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
+              'platforms': systems(), 'team': team()}
+    template = (HERE / 'frame.html').read_text(encoding='utf-8')
+    pages = {'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
+             'project': 'About Cinder'}
+    for key, title in pages.items():
+        page = (HERE / f'{key}.html').read_text(encoding='utf-8')
+        doc = template.replace('@@body@@', page).replace('@@title@@', title)
+        doc = doc.replace(f'href="{key}.html"', f'aria-current="page" href="{key}.html"')
+        for field in re.findall(r'@@(\w+)@@', doc):
+            doc = doc.replace(f'@@{field}@@', values[field])
+        if chr(8212) in doc or re.search(r'(?:src|href)="(?:https?:)?//', doc):
+            raise ValueError(f'Check punctuation or external URLs in {key}')
+        (OUTPUT / f'{key}.html').write_text(doc, encoding='utf-8')
+    print(f'{len(pages)} pages, {len(plugins)} plugins, progress dated {UPDATED}')
+
+
+if __name__ == '__main__':
+    build()
