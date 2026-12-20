@@ -14,7 +14,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-markdown-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { Parser } from "@webpack/common";\nexport { formatTimestamp } from "cinder/markdown";\n`);
+fs.writeFileSync(entry, `export { Parser } from "@webpack/common";\nexport { formatTimestamp, cacheStats } from "cinder/markdown";\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -27,7 +27,7 @@ globalThis.__native = new Proxy({
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Parser, formatTimestamp } = await import(pathToFileURL(bundle).href);
+const { Parser, formatTimestamp, cacheStats } = await import(pathToFileURL(bundle).href);
 C.sync();
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     user: { id: "1", username: "me" },
@@ -121,8 +121,8 @@ check("L5: the placeholder can't be faked by the text", words("x \uE0000\uE000 <
 check("L5: and the old NUL one is plain text now", words("a \u00000\u0000 b"), "a \u00000\u0000 b");
 check("L6: _ only at word edges", [words("a_b_ c"), words("_x_ y"), words("snake_case_name")], ["a_b_ c", "x y", "snake_case_name"]);
 check("nit: an ordered list is numbered on from its first number", blocks("1. a\n1. b\n1. c").map(b => b[0]), ["1. a", "2. b", "3. c"]);
-check("L7: the same message parses once (the cached nodes come back)", Parser.parse("cache me **now**") === Parser.parse("cache me **now**"), true);
-check("L7: a timestamp isn't cached (relative ones change)", Parser.parse("<t:100:R>") === Parser.parse("<t:100:R>"), false);
+check("L7: the same message parses once (the cached nodes come back)", Parser.parse("cache me **now**")[0] === Parser.parse("cache me **now**")[0], true);
+check("L7: a timestamp isn't cached (relative ones change)", Parser.parse("<t:100:R>")[0] === Parser.parse("<t:100:R>")[0], false);
 const before = textOf(Parser.parse("hi <@9>")[0]);
 C.flux("GUILD_MEMBER_ADD", JSON.stringify({ op: 0, t: "GUILD_MEMBER_ADD", d: { guild_id: "77", user: { id: "9", username: "bob" }, roles: [] } }));
 check("L7: a mention not known yet isn't cached: it reads right once the user is known", [before, textOf(Parser.parse("hi <@9>")[0])], ["hi @unknown-user", "hi @bob"]);
@@ -166,9 +166,9 @@ check("L9: a deleted role", ren("ping <@&5>"), "ping @unknown-role");
 const cachedChannel = ren("in <#300>");
 C.flux("CHANNEL_UPDATE", JSON.stringify({ op: 0, t: "CHANNEL_UPDATE", d: { id: "300", guild_id: "77", name: "lobby", type: 0 } }));
 check("L9: a renamed channel", [cachedChannel, ren("in <#300>")], ["in #general", "in #lobby"]);
-const stable = Parser.parse("still **cached**");
+const stable = Parser.parse("still **cached**")[0];
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "1", channel_id: "300", guild_id: "77", content: "x", author: { id: "7", username: "alice", global_name: "Alicia" } } }));
-check("L9: an author seen again with the same name doesn't drop the cache", Parser.parse("still **cached**") === stable, true);
+check("L9: an author seen again with the same name doesn't drop the cache", Parser.parse("still **cached**")[0] === stable, true);
 
 check("L10: createReactRules, defaultReactRuleOptions and combineAndInjectMentionRule",
     [typeof Parser.createReactRules(Parser.defaultReactRuleOptions).text.react, typeof Parser.defaultReactRuleOptions,
@@ -178,6 +178,39 @@ check("L10: createReactRules, defaultReactRuleOptions and combineAndInjectMentio
 check("L12: a <link> is shown as typed, escapes and backticks too", [words("<https://a\\_b>"), words("<https://a`b`c>")], ["https://a\\_b", "https://a`b`c"]);
 check("L12: no private-use marker ever reaches the text", [words("<https://a\\_b> `<@7>` \\*"), words("[`x`](https://a.b) <https://q\\*>")].join("").includes("\uE000"), false);
 check("L12: a mention in inline code stays code", words("`<@7>` <@7>"), "<@7> @Alicia");
+// ---- round 3: The reviewer's re-review and the 10 nits
+const hidden = src => !blocks(src).map(b => b[0]).join("|").includes("secret");
+check("spoiler after inline code holding ||: the multi-line spoiler stays hidden", [hidden("`||` then ||a\nsecret||"), hidden("``||`` then ||a\nsecret||")], [true, true]);
+check("spoiler after an escaped bar: stays hidden", [hidden("\\|| then ||a\nsecret||"), hidden("\\|\\| then ||a\nsecret||")], [true, true]);
+check("... and the code's bars show as typed", blocks("`||` then ||a\nsecret||")[0][0].startsWith("|| then"), true);
+check("bars inside inline code don't close a spoiler", hidden("||a\n`||` secret||"), true);
+const shape = src => blocks(src).map(b => [b[0], !!b[1].background]);
+check("nit: text after a closing ``` is text, not a quote or list", [shape("```x``` > hi"), shape("```x``` - item")],
+    [[["x", true], [" > hi", false]], [["x", true], [" - item", false]]]);
+check("nit: a code block opened mid-line", shape("text ```code``` more"), [["text ", false], ["code", true], [" more", false]]);
+check("nit: two on one line, and one running to a later line", [shape("a ```b``` c ```d``` e"), shape("say ```\nx\n``` ok")],
+    [[["a ", false], ["b", true], [" c ", false], ["d", true], [" e", false]], [["say ", false], ["x", true], [" ok", false]]]);
+check("nit: an unclosed ``` mid-line is text", shape("a ```b"), [["a ```b", false]]);
+check("nit: a language with trailing spaces is code", blocks("```js  \ncode```")[0][0], "js  \ncode");
+check("nit: __ underlines anywhere; _a__ stays as typed", [words("a__b__c"), words("_a__"), words("__x__")], ["abc", "_a__", "x"]);
+check("nit: * and ** mid-word, as Discord", [words("a*b*c"), words("**a**b"), words("x***y***z")], ["abc", "ab", "xyz"]);
+check("... but a ** body can't end on a lone * (stays nested)", words("*a **b** c*"), "a b c");
+check("nit: an indented > is a quote", kids(Parser.parse(" > x\n  > y")[0]).length === 1 && textOf(kids(kids(Parser.parse(" > x\n  > y")[0])[0])[1]), "xy");
+const kept = Parser.parse("keep me around")[0];
+for (let k = 0; k < 400; k++) { Parser.parse(`filler ${k}`); if (k % 50 === 0) Parser.parse("keep me around"); }
+Parser.parse("keep me around");
+for (let k = 400; k < 600; k++) Parser.parse(`filler ${k}`);
+check("nit: the cache drops the least recently used (a card shown again stays)", Parser.parse("keep me around")[0] === kept, true);
+const got = Parser.parse("mutate me");
+got.push("junk");
+check("nit: each call gets its own array (a caller's push doesn't reach the next)", Parser.parse("mutate me").length, 1);
+const big = "word ".repeat(4000);
+check("nit: a text over 16K characters isn't cached", Parser.parse(big)[0] === Parser.parse(big)[0], false);
+for (let k = 0; k < 60; k++) Parser.parse(`${k} ${"y".repeat(15000)}`);
+check("nit: the cache holds at most 512K characters", cacheStats().chars <= 512 * 1024 && cacheStats().items < 60, true);
+Parser.defaultRules.text.react = node => `!${node.content}`;
+check("nit: rule tables can be changed by a port", Parser.defaultRules.text.react({ content: "a" }), "!a");
+check("... and each table is its own", Parser.guildEventRules.text.react({ content: "a" }), "a");
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
