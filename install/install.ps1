@@ -60,6 +60,7 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
+$ReleaseKey = 'UNCONFIGURED'
 $CinderDefaultBase = 'https://cinder.inimi.dev/dl'
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
@@ -871,9 +872,39 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
 }
 
 # ---- the release manifest
+function Get-VerifiedManifest {
+    if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
+    if ($ReleaseKey -eq 'UNCONFIGURED') { throw 'No release signing key pinned in this build' }
+    $verifier = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
+    $allowed = Join-Path $script:Work 'release-allowed'
+    $sig = Join-Path $script:Work 'manifest.json.sig'
+    [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
+    $wc = New-Object Net.WebClient
+    try {
+        $wc.Headers['User-Agent'] = 'cinder-install'
+        $bytes = $wc.DownloadData((Join-Url 'manifest.json'))
+        $wc.DownloadFile((Join-Url 'manifest.json.sig'), $sig)
+    } finally { $wc.Dispose() }
+    # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
+    $proc = New-Object Diagnostics.Process
+    try {
+        $proc.StartInfo.FileName = $verifier
+        $proc.StartInfo.Arguments = "-Y verify -f ""$allowed"" -I cinder -n cinder-release-json -s ""$sig"""
+        $proc.StartInfo.UseShellExecute = $false
+        $proc.StartInfo.CreateNoWindow = $true
+        $proc.StartInfo.RedirectStandardInput = $true
+        [void]$proc.Start()
+        try { $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
+        finally { $proc.StandardInput.BaseStream.Close() }
+        if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Release verification timed out' }
+        if ($proc.ExitCode -ne 0) { throw 'Release signature verification failed' }
+    } finally { $proc.Dispose() }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+
 function Load-Manifest {
     Check-Base
-    try { $script:Man = (Get-Text (Join-Url 'manifest.json')) | ConvertFrom-Json }
+    try { $script:Man = (Get-VerifiedManifest) | ConvertFrom-Json }
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'that is not a Cinder manifest (schema 1)' }
     $script:Release = $script:Man.version

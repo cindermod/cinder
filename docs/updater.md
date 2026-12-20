@@ -102,12 +102,9 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Later, once Inimi has made a signing key: `manifest.json.sig`, an Ed25519 signature of the
-   manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
-   SHA-256 protects against a broken download and a hostile network, not against someone who can
-   publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a
-   key refuses a manifest without a valid signature; one that knows none skips the check). Until
-   that check exists the default mode is `notify`: a release only goes in when the user asks.
+4. Authenticate the remote manifest before parsing it. The launcher and PowerShell check
+   the signature on manifest.json. The shell installer checks manifest.txt. Both require
+   OpenSSH with ssh-keygen -Y support. Existing unsigned stages must be downloaded again.
 5. A download never reads more than the manifest's size for the file.
 
 ## States
@@ -378,3 +375,17 @@ folders and fake processes (`launcher/tests`), the installers with fixtures and 
 needs a real machine (in the sandbox or on a spare PC, never on someone's main one): a crash at
 start (a runtime built to crash), Discord's own host update rewriting the shortcuts, and an update
 applied while Discord with Cinder is open.
+
+## Signing a release
+
+Use a dedicated offline Ed25519 key. Keep it separate from the map signer. Before the first
+build, run `python install/sign_release.py pin /path/to/release.pub` and review and commit
+the three public key changes. Build the launcher and both installers from that revision.
+An unconfigured build refuses all remote manifests.
+
+After making the release directory, check its contents on the signing machine. Run
+`python install/sign_release.py sign OUT/dl /path/to/release`. The command signs and verifies
+both manifests with distinct OpenSSH namespaces. Publish manifest.json.sig and manifest.txt.sig
+alongside the two unchanged manifests. Switch the whole directory together. Test the new
+release with a trusted launcher before distributing it. Older launchers do not check signatures.
+A key change requires distributing a trusted launcher and installer containing the new key.

@@ -52,6 +52,8 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
+        if url == TAG + "/manifest.json.sig":
+            return io.BytesIO(b"fixture"), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
             return io.BytesIO(json.dumps(self.manifest).encode()), TAG + "/manifest.json"
@@ -79,7 +81,8 @@ class Home:
         self.started.append((exe, list(args)))
 
     def tick(self, web, procs=None, now=None, discord="2.0.7"):
-        return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
+        with mock.patch.object(updater, "verify_manifest", return_value=None):
+            return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
                             opener=web.open, procs=procs or {}, now=now)
 
     def state(self):

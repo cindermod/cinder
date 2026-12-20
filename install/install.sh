@@ -32,6 +32,7 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
+release_key='UNCONFIGURED'
 CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
@@ -965,11 +966,22 @@ download() {
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
+verify_manifest() {
+   [ "$release_key" != UNCONFIGURED ] || die "No release signing key pinned in this build"
+   [ -x /usr/bin/ssh-keygen ] || die "OpenSSH ssh-keygen with -Y support is required"
+   fetch "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 2>>"$log" ||
+      die "Could not download the release signature"
+   printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
+   /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+}
+
 load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt"
+   case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")

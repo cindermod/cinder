@@ -19,13 +19,13 @@ State for the launcher, the runtime's notice and the Updater page: update.json (
 from the runtime: update-request.json ({"action": "check" | "install" | "restart"}).
 launcher.json "updates": "notify" (default), "auto" or "off"; "update_base" overrides the base URL
 (else install.json "base_url", else DEFAULT_BASE, the /dl tree: manifest.json and <version>/<name>).
-With no base at all (DEFAULT_BASE None, a build made without a release location) nothing is checked. "notify" is the default until releases are signed (an Ed25519 manifest.json.sig checked
-against a key built into Cinder.exe, docs/updater.md): today the SHA-256s come from the same
-manifest, so a download is only as trustworthy as the HTTPS server, and Cinder asks first.
+With no base at all (DEFAULT_BASE None, a build made without a release location) nothing is checked. Remote manifests must have a detached OpenSSH signature under the release key shipped with
+this launcher. The initial installer or launcher must itself come from a trusted source.
 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
 """
+import subprocess
 import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 
 SCHEMA = 1
@@ -292,11 +292,44 @@ def files_base(final_manifest_url):
     return os.path.dirname(final_manifest_url)
 
 
+RELEASE_KEY = 'UNCONFIGURED'
+
+
+def verify_manifest(data, signature):
+    """Authenticate the exact bytes before JSON decoding, with no network-provided trust roots."""
+    if RELEASE_KEY == 'UNCONFIGURED':
+        raise ValueError("no release signing key pinned in this build")
+    verifier = (os.path.join(os.environ["SystemRoot"], "System32", "OpenSSH", "ssh-keygen.exe")
+                if os.name == "nt" else "/usr/bin/ssh-keygen")
+    with tempfile.TemporaryDirectory() as work:
+        allowed = os.path.join(work, "allowed")
+        sig = os.path.join(work, "manifest.sig")
+        with open(allowed, "w", encoding="ascii") as f:
+            f.write("cinder " + RELEASE_KEY + "\n")
+        with open(sig, "wb") as f:
+            f.write(signature)
+        try:
+            subprocess.run([verifier, "-Y", "verify", "-I", "cinder", "-f", allowed,
+                            "-n", "cinder-release-json", "-s", sig], input=data, timeout=15,
+                           capture_output=True, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as e:
+            raise ValueError("release signature verification failed (requires OpenSSH ssh-keygen -Y)") from e
+
+
 def read_manifest(base, opener=open_url):
     """(manifest, base for its files). Raises ValueError for anything that is not a Cinder manifest."""
     stream, final = opener(join(base, "manifest.json"))
     with contextlib.closing(stream):
-        data = stream.read(4 << 20)
+        data = stream.read((4 << 20) + 1)
+    if len(data) > 4 << 20:
+        raise ValueError("release manifest too large")
+    if base.lower().startswith("https://") or not local_ok():
+        stream, _ = opener(join(files_base(final), "manifest.json.sig"))
+        with contextlib.closing(stream):
+            signature = stream.read(16385)
+        if not signature or len(signature) > 16384:
+            raise ValueError("invalid release signature size")
+        verify_manifest(data, signature)
     try:
         m = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
@@ -455,7 +488,7 @@ def staged(paths, version):
     except ValueError:
         return None
     s = read_json(os.path.join(d, "staged.json"))
-    if s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
+    if s.get("trust") != RELEASE_KEY or s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
         return None
     return s
 
@@ -544,7 +577,7 @@ def stage(paths, m, fbase, opener=open_url):
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
+    write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "unlisted": d.get("unlisted")})
     st = load_state(paths)
