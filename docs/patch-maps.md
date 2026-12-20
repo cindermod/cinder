@@ -29,9 +29,11 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
 }
 ```
 
-- `status`:
+- `status`, lowest to highest:
+  - `experimental`: the static gate failed or didn't run. Its `missing` lists the optional symbols that weren't found, so the client can name the features that won't work (every status has `missing`).
+  - `verified-static`: the pipeline's static gate passed (below): the bytes and heads match the stock build, but nothing has run it.
+  - `verified`: verified-static, plus a recorded live launch passed (the live launch gate, below). Only `mappipeline.py promote` sets it.
   - `supported` only once every check of the verification gate in #173 passed.
-  - `experimental` otherwise. Its `missing` lists the optional symbols that weren't found, so the client can name the features that won't work.
 - `files`: each patched file's stock and patched sha256. Paths use `/`.
   - The installer checks the build before and after patching, and after a restore.
 - `edits`: the exact bytes the patcher writes, at an RVA and its file offset.
@@ -197,6 +199,31 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
 - **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
 - **The Python fallback goes away** once `cinder-scan` is confirmed on Windows (agreed with Inimi's AI). Until then a Windows map machine without a Rust build can still make linux maps.
+
+## The live launch gate (`verified`)
+
+`tools/mapverify.py`; nothing in it launches anything. The live check (Inimi's combined sandbox or Mac check) runs a build made from a `verified-static` map and records what it saw:
+
+```
+python tools/mappipeline.py attest <map.json> --installed <the build folder that ran> \
+    --check launch=pass --check runtime=pass --check symbols=pass --check gateway=pass \
+    --by "sandbox live check, <host>" --cinder 0.39.0 -o <name>.live.json
+python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [--out DIR]
+```
+
+- **The checks**, each `pass` or `fail: <why>` (more names may be added and are kept):
+  - `launch`: Discord started from the build made with this map, and its window came up;
+  - `runtime`: Cinder's runtime loaded (vpcore.dll, libcinder.so) and said so in its log;
+  - `symbols`: the runtime took every symbol of the map, with no head mismatch or missing-symbol line in its log;
+  - `gateway`: a live gateway event (such as MESSAGE_CREATE) reached the runtime's hooks.
+- **The attestation** (`{"format": 1, "kind": "cinder-live-launch", "map": {"name", "content_sha256", "discord"}, "files", "checks", "result", "problems", "by", "cinder", "when"}`) is tied to one map and one build:
+  - `content_sha256` is the sha256 of the map's canonical JSON without `status`, `checks` and `signature` (what promotion changes), so it names exactly these symbols, fields, edits and hashes;
+  - `files` is the sha256 of each of the map's files in the folder that ran, and must be the map's `patched_sha256`s: a launch of a build that wasn't made from this map can't promote it;
+  - `result` is `pass` only when every file matches and every check passed. `attest` exits 1 otherwise, and writes the attestation anyway, as a record of the failure.
+- **`promote`** checks the attestation against the map and writes it with `"status": "verified"` and `checks.live` (`result`, `by`, `cinder`, `when`, the checks as one string, and the attestation's sha256). Only a `verified-static` map can be promoted.
+  - The status is part of the signed bytes, so promotion comes before signing. A signed map is never rewritten: with one, `--out` must be another folder, and the promoted map there is unsigned until it is signed again. The folder's `index.json` is rewritten.
+- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it, for tools that want to refuse a status claimed without one.
+- Tests: `tools/test_mapverify.py`, with made-up attestations (no live run).
 
 ## Installing from a map
 
