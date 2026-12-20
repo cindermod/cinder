@@ -158,4 +158,18 @@ await settle();
 answer("/users/@me/connections/spotify/connB/access-token", 200, { access_token: "tokB" });
 await settle(); await settle();
 check("B's track is looked up with B's token only", spotifyFetches.map(f => f[1]), ["Bearer tokB"]);
+// B's next track: its Spotify answer is held, A signs in, then the answer is a 401 (token expired).
+// The lookup was B's: no new token (A's connections not asked), no retry with A's.
+let release401;
+globalThis.fetch = (url, opts) => { spotifyFetches.push([String(url), opts?.headers?.Authorization]);
+    return new Promise(res => { release401 = () => res({ status: 401, ok: false, json: async () => ({}) }); }); };
+flux("SESSIONS_REPLACE", spotifySession("trackB2"));
+await settle();
+check("B's second track asked with B's token", spotifyFetches.at(-1), ["https://api.spotify.com/v1/tracks/trackB2", "Bearer tokB"]);
+const connectionsBefore = asked("/users/@me/connections");
+readyA();
+release401();
+await settle(); await settle();
+check("B's 401 landing under A: no new token asked for, no retry",
+    [asked("/users/@me/connections") - connectionsBefore, spotifyFetches.length], [0, 2]);
 done();
