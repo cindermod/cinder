@@ -38,6 +38,9 @@ class SiteTests(unittest.TestCase):
                 self.assertGreaterEqual(about.count('<details>'), 100)
                 self.assertIn('Zerebos', about)
                 self.assertEqual(about.count('<img width="92"'), 4)
+                for label in ('Inimi on GitHub', 'Ray on GitHub', 'SoulThread on GitHub',
+                              'nathan on GitHub', 'Inimi&#x27;s website', 'SoulThread&#x27;s website'):
+                    self.assertIn(f'aria-label="{label}" title="{label}"><svg', about)
                 for html in ['<a href="#missing">', '<a download href="index.html">',
                              '<a href="missing.html">', '<img src="https://example.org/a.png">']:
                     (out / 'extra.html').write_text(html, encoding='utf-8')

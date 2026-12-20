@@ -368,8 +368,14 @@ nav .install-link:hover { background:#ffd094 }
 .team img { object-fit:cover; border-radius:50%; box-shadow:0 0 0 5px var(--panel); display:block; margin:0 auto 15px }
 .team h3 { font-size:1.28rem }
 .team li > span { display:block; color:var(--sub); margin-top:3px; font-size:.94rem }
-.team li div { margin-top:14px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; justify-content:center; gap:0 16px }
-.team a,.authors a { min-height:44px; font-size:.92rem; display:inline-flex; align-items:center }
+.team li div { margin-top:14px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; justify-content:center; gap:6px; padding-top:6px }
+.team a {
+  display:inline-grid; place-items:center; width:44px; height:44px;
+  color:var(--sub); border-radius:12px;
+}
+.team a:is(:hover,:focus-visible) { color:var(--peach); background:#292d50 }
+.team a:active { transform:scale(.94) }
+.authors a { min-height:44px; font-size:.92rem; display:inline-flex; align-items:center }
 .beginnings { display:grid; grid-template-columns:1fr 1fr; gap:7% }
 .milestones { list-style:none; margin:8px 0 0; padding:0 0 0 18px }
 .milestones li { position:relative; border-left:2px solid #44406a; padding:0 0 24px 24px; color:var(--sub) }
@@ -396,8 +402,6 @@ nav .install-link:hover { background:#ffd094 }
   .team { gap:10px }
   .team img { width:80px; height:80px }
   .team h3 { font-size:1rem }
-  .team a { font-size:.84rem }
-  .team li div { gap:0 8px }
   .team li::before { height:80px }
   .dependencies { grid-template-columns:1fr }
   .authors { columns:1 }
