@@ -1381,8 +1381,10 @@
         // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
-        // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
-        http(key, path, status, text) {
+        // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
+        // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
+        // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
@@ -1396,7 +1398,7 @@
             if (!fns.length) return "";
             let body = text, json = false;
             try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
+            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
