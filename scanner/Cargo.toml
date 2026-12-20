@@ -18,8 +18,11 @@ sha2 = "0.10"
 # mimalloc only in the static musl build (the Linux release, build_release.sh), whose own
 # allocator takes one lock that the scan's threads queue on (src/main.rs). Elsewhere the system
 # allocator is used: the Windows and macOS builds are untested with mimalloc.
+# libmimalloc-sys is pinned to one version: main.rs sets a mimalloc option by its number (15,
+# purge_delay) only when it has a default it knows (10 or 1000), both read from the C library this
+# version bundles. Check both before raising it.
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
-libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+libmimalloc-sys = { version = "=0.1.49", features = ["extended"] }
 mimalloc = { version = "0.1", default-features = false }
 
 [profile.release]
