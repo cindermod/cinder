@@ -31,9 +31,9 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { UserStore } from "cinder/stores";
+import { accountGeneration, UserStore } from "cinder/stores";
 
-import { capOutgoing, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
+import { capOutgoing, compareAt, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
 
 const logger = new Logger("VolumeBooster");
 const STORE_KEY = "VolumeBooster_syncedVolumes";
@@ -43,6 +43,28 @@ let records: { [account: string]: { [key: string]: Kept; }; } | null = null;
 let stopReady: (() => void) | null = null;
 let warned = false;
 let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhile wins
+
+// Settings requests in flight, by method, with the account generation they were made under: an
+// answer has no account in it, so it is changed only when every request it can be the answer to
+// was made under the current account (none in flight: unpaired, left alone). A request whose
+// answer never came is forgotten after 2 minutes.
+const inflight: { [method: string]: { gen: number; at: number; }[]; } = { GET: [], PATCH: [] };
+const unpairedLogged = new Set<string>();
+function sent(method: string) {
+    inflight[method].push({ gen: accountGeneration(), at: Date.now() });
+}
+function answered(method: string) {
+    const now = Date.now(), gen = accountGeneration();
+    const list = inflight[method] = inflight[method].filter(r => now - r.at < 120_000);
+    if (!list.length) {
+        if (!unpairedLogged.has(method)) { unpairedLogged.add(method); logger.info(`${method} settings: an answer with no request seen, left as it is (logged once)`); }
+        return false;
+    }
+    // Generations only grow, so the list is oldest first: this answer is taken as the oldest's.
+    const mine = list.every(r => r.gen === gen);
+    list.shift();
+    return mine;
+}
 
 const mine = (account: string | undefined) => (account && records?.[account]) || null;
 function save() { if (records) DataStore.set(STORE_KEY, records); }
@@ -54,7 +76,9 @@ function watchReady() {
 }
 
 function cap(body: any, req: { path: string; }) {
-    if (!/\/settings-proto\/1$/.test(req.path) || typeof body?.settings !== "string") return;
+    if (!/\/settings-proto\/1$/.test(req.path)) return;
+    sent("PATCH");
+    if (typeof body?.settings !== "string") return;
     const account = UserStore.getCurrentUser()?.id;
     const r = capOutgoing(body.settings);
     if (!r.ok) {
@@ -65,11 +89,17 @@ function cap(body: any, req: { path: string; }) {
     if (!r.capped.length) return;
     if (account && records) {
         const rec = records[account] ??= {};
-        for (const c of r.capped) rec[c.key] = { volume: c.volume, modifiedAt: c.modifiedAt };
+        for (const c of r.capped) {
+            // Without a modified_at it could never be matched; a newer record (a later change, this
+            // being an older one sent again) stays.
+            if (c.modifiedAt === null) continue;
+            const old = Object.hasOwn(rec, c.key) ? rec[c.key] : null;
+            if (!old || compareAt(c.modifiedAt, old.modifiedAt) >= 0) rec[c.key] = { volume: c.volume, modifiedAt: c.modifiedAt };
+        }
         save();
         watchReady();
     }
-    logger.info(`sent ${r.capped.map(c => `${c.key} ${c.volume}% as ${MAX_SYNCED}%`).join(", ")}${account && records ? ", kept here" : " (not kept: no account or records yet)"}`);
+    logger.info(`sent ${r.capped.map(c => `${c.key} ${c.volume}% as ${MAX_SYNCED}%${c.modifiedAt === null ? " (no modified_at: not kept)" : ""}`).join(", ")}${account && records ? ", kept here" : " (not kept: no account or records yet)"}`);
     return { ...body, settings: r.proto };
 }
 
@@ -87,13 +117,12 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
         if (!warned) { warned = true; logger.warn(`${what}: settings proto 1 did not parse; left as it is (logged once)`); }
         return;
     }
+    const back = r.restored.map(k => `${k} ${rec[k].volume}%`).join(", ") || "none";   // (before anything is dropped)
     let changed = false;
     if (drop !== "none") for (const k of r.stale) { delete rec[k]; changed = true; }
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k)) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
-    const ours = Object.keys(rec);
-    if (r.restored.length || r.stale.length || ours.length)
-        logger.info(`${what}: put back ${r.restored.map(k => `${k} ${rec[k].volume}%`).join(", ") || "none"}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.join(", ")}` : ""}`);
+    logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.join(", ")}` : ""}`);
     return r.proto ? replace(r.proto) : undefined;
 }
 
@@ -116,13 +145,15 @@ export default definePlugin({
 
     httpRequest: {
         "PATCH /users/@me/settings-proto/:id": cap,
+        // (Seen only if Phoenix's GET goes through the request hook; else GET answers stay unpaired.)
+        "GET /users/@me/settings-proto/:id"(_body: any, req: any) { if (/\/settings-proto\/1$/.test(req.path)) sent("GET"); },
     },
     httpResponse: {
         "GET /users/@me/settings-proto/:id"(body: any, req: any) {
-            if (/\/settings-proto\/1$/.test(req.path)) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "GET settings", v => ({ ...body, settings: v }));
+            if (/\/settings-proto\/1$/.test(req.path) && answered("GET")) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "GET settings", v => ({ ...body, settings: v }));
         },
         "PATCH /users/@me/settings-proto/:id"(body: any, req: any) {
-            if (/\/settings-proto\/1$/.test(req.path)) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "PATCH settings", v => ({ ...body, settings: v }));
+            if (/\/settings-proto\/1$/.test(req.path) && answered("PATCH")) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "PATCH settings", v => ({ ...body, settings: v }));
         },
     },
     gateway: {
@@ -142,6 +173,8 @@ export default definePlugin({
     },
     stop() {
         runs++;
+        inflight.GET = [];
+        inflight.PATCH = [];
         stopReady?.();
         stopReady = null;
         records = null;

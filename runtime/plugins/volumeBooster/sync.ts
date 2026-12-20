@@ -48,11 +48,16 @@ export interface Entry {
     volume: number | null;    // null: the entry has no volume (the default)
     volumeAt: number;         // offset of the volume's 4 bytes, -1 when none
     modifiedAt: string | null;
+    last: boolean;            // the last entry for its key (protobuf map: the one that counts)
 }
 
 class Bad extends Error { }
 
+const MAX_FIELD = 2 ** 29 - 1;
+
 // One message's fields, checked against `end`: [{ field, wt, start, end }] (start/end: the value).
+// Strict: a varint of more than 64 bits, a field number out of range or a wire type these messages
+// can't have (groups, 6, 7) is an error, as for Discord's own decoder.
 function fields(b: Uint8Array, start: number, end: number) {
     const out: { field: number; wt: number; start: number; end: number; }[] = [];
     let i = start;
@@ -61,6 +66,7 @@ function fields(b: Uint8Array, start: number, end: number) {
         for (let n = 0; ; n++) {
             if (i >= end || n >= 10) throw new Bad("varint");
             const x = b[i++];
+            if (n === 9 && x > 1) throw new Bad("varint over 64 bits");
             v += (x & 0x7f) * m;
             m *= 128;
             if (!(x & 0x80)) return v;
@@ -68,13 +74,13 @@ function fields(b: Uint8Array, start: number, end: number) {
     };
     while (i < end) {
         const key = varint(), field = Math.floor(key / 8), wt = key % 8;
-        if (field < 1) throw new Bad("field 0");
+        if (field < 1 || field > MAX_FIELD) throw new Bad("field number");
         let start = i;
         if (wt === 0) varint();
         else if (wt === 1) i += 8;
         else if (wt === 5) i += 4;
         else if (wt === 2) { const len = varint(); start = i; i += len; }
-        else throw new Bad(`wire type ${wt}`);   // groups (3, 4) and 6, 7: not in these messages
+        else throw new Bad(`wire type ${wt}`);
         if (i > end) throw new Bad("past the end");
         out.push({ field, wt, start, end: i });
     }
@@ -83,8 +89,8 @@ function fields(b: Uint8Array, start: number, end: number) {
 
 const u64 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset + at, 8).getBigUint64(0, true).toString();
 
-// Every AudioContextSetting in field 16 (every occurrence: protobuf merges repeated messages).
-// Throws on anything that doesn't parse.
+// Every AudioContextSetting in field 16 (every occurrence: protobuf merges repeated messages, and
+// for a key given twice the later entry counts: `last`). Throws on anything that doesn't parse.
 export function audioContexts(b: Uint8Array): Entry[] {
     const out: Entry[] = [];
     for (const f of fields(b, 0, b.length)) {
@@ -100,12 +106,15 @@ export function audioContexts(b: Uint8Array): Entry[] {
                     id = u64(b, kv.start);
                 } else if (kv.field === 2) {
                     if (kv.wt !== 2) throw new Bad("map value not a message");
-                    entry = { key: "", volume: null, volumeAt: -1, modifiedAt: null };
+                    entry = { key: "", volume: null, volumeAt: -1, modifiedAt: null, last: false };
                     for (const s of fields(b, kv.start, kv.end)) {
-                        if (s.field === 2) {
+                        if (s.field === 1 || s.field === 4) {   // muted, soundboard_muted
+                            if (s.wt !== 0) throw new Bad("a muted flag not a varint");
+                        } else if (s.field === 2) {
                             if (s.wt !== 5) throw new Bad("volume not a float");
                             entry.volumeAt = s.start;
                             entry.volume = new DataView(b.buffer, b.byteOffset + s.start, 4).getFloat32(0, true);
+                            if (!Number.isFinite(entry.volume)) throw new Bad("volume not finite");
                         } else if (s.field === 3) {
                             if (s.wt !== 1) throw new Bad("modified_at not fixed64");
                             entry.modifiedAt = u64(b, s.start);
@@ -116,6 +125,8 @@ export function audioContexts(b: Uint8Array): Entry[] {
             if (entry) out.push({ ...entry, key: `${m.field === 1 ? "u" : "s"}:${id}` });
         }
     }
+    const seen = new Set<string>();
+    for (let k = out.length - 1; k >= 0; k--) if (!seen.has(out[k].key)) { seen.add(out[k].key); out[k].last = true; }
     return out;
 }
 
@@ -131,31 +142,42 @@ function parse(b64: unknown): { bytes: Uint8Array; entries: Entry[]; } | null {
 }
 const setF32 = (b: Uint8Array, at: number, v: number) => new DataView(b.buffer, b.byteOffset + at, 4).setFloat32(0, v, true);
 
+// Two modified_at (fixed64, as decimal strings): -1, 0 or 1, exactly.
+export function compareAt(a: string, b: string) {
+    const x = BigInt(a), y = BigInt(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
 export const MAX_SYNCED = 200;
 export interface Capped { key: string; volume: number; modifiedAt: string | null; }
 
-// What Phoenix syncs: every volume over 200 sent as 200 (Vencord's sync patch). proto: the new
-// base64, or null when nothing changed (send the original as it is); ok: false when it didn't
-// parse (sent as it is too). at200: entries Phoenix itself sent as 200 (for the log: if a boosted
-// volume shows up here, Phoenix capped it before it got here).
+// What Phoenix syncs: every volume over 200 sent as 200 (Vencord's sync patch), every occurrence.
+// proto: the new base64, or null when nothing changed (send the original as it is); ok: false when
+// it didn't parse (sent as it is too). capped: the keys whose value (their last entry) was over
+// 200, with it. at200: keys Phoenix itself sent as 200 (for the log: if a boosted volume shows up
+// here, Phoenix capped it before it got here).
 export function capOutgoing(b64: unknown): { proto: string | null; capped: Capped[]; at200: string[]; ok: boolean; } {
     const p = parse(b64);
     if (!p) return { proto: null, capped: [], at200: [], ok: false };
     const capped: Capped[] = [], at200: string[] = [];
-    for (const e of p.entries)
-        if (e.volume === MAX_SYNCED) at200.push(e.key);
-        else if (e.volume !== null && e.volume > MAX_SYNCED) {
-            capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
+    let changed = false;
+    for (const e of p.entries) {
+        if (e.volume === null) continue;
+        if (e.volume > MAX_SYNCED) {
             setF32(p.bytes, e.volumeAt, MAX_SYNCED);
-        }
-    return { proto: capped.length ? encodeB64(p.bytes) : null, capped, at200, ok: true };
+            changed = true;
+            if (e.last) capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
+        } else if (e.volume === MAX_SYNCED && e.last) at200.push(e.key);
+    }
+    return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }
 
-export interface Kept { volume: number; modifiedAt: string | null; }
+export interface Kept { volume: number; modifiedAt: string; }
 
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
-// volume gets that volume back. stale: records whose entry now has another modified_at (changed
-// elsewhere since: theirs wins); seen: every key in the proto (for dropping records of ids gone).
+// volume gets that volume back. Only a key's last entry counts. stale: records whose entry is
+// newer (changed elsewhere since: theirs wins); an older one (a late echo) changes nothing. seen:
+// every key in the proto (for dropping records of ids gone).
 export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; }) {
     const p = parse(b64);
     if (!p) return { proto: null as string | null, restored: [] as string[], stale: [] as string[], seen: null as Set<string> | null, ok: false };
@@ -163,10 +185,12 @@ export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; })
     const seen = new Set<string>();
     for (const e of p.entries) {
         seen.add(e.key);
+        if (!e.last) continue;
         const r = Object.hasOwn(records, e.key) ? records[e.key] : null;
-        if (!r) continue;
-        if (r.modifiedAt === null || e.modifiedAt !== r.modifiedAt) { stale.push(e.key); continue; }
-        if (e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
+        if (!r || e.modifiedAt === null) continue;
+        const order = compareAt(e.modifiedAt, r.modifiedAt);
+        if (order > 0) stale.push(e.key);
+        else if (order === 0 && e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
             setF32(p.bytes, e.volumeAt, r.volume);
             restored.push(e.key);
         }
