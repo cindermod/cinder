@@ -143,8 +143,10 @@ notice and the Updater page, and by `cinder --status` on Linux:
 ```
 
 - `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
-- `wanted`: the user asked for this release (or Cinder is paused for this Discord build and the
-  release supports it); in `notify` mode nothing is downloaded or installed without it.
+- `wanted`: the user asked for this release (the Updater page, or the watcher's question while
+  Cinder is paused); in `notify` mode nothing is downloaded or installed without it.
+- `asked`: the release the watcher last asked about while Cinder is paused for the installed
+  Discord build (one question per release, also when the answer was no).
 - `restart`: the user chose Restart; the watcher installs as soon as Discord closes and starts
   it again. Dropped when nothing is staged or updates are `off`.
 - `attempts`, `retry_after`: tries of one release, and when the next may start.
@@ -181,9 +183,11 @@ happens next depends on why it failed:
   in, so the page does not say it could not patch Discord).
 
 **Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`notify` (default until releases are signed: check every 6 hours and tell, install on request;
-also without a request when Cinder is paused for the installed Discord build and the release
-supports it, since stock Discord has no Cinder to ask with), `auto` (check, download, install when
+`notify` (default until releases are signed: check every 6 hours and tell, install on request.
+When Cinder is paused for the installed Discord build, stock Discord has no Updater page, so the
+watcher asks in a window, once per release that supports the build; Yes is an `install` request,
+No leaves Cinder paused. Until the release manifest is signed nothing installs without a yes;
+TODO: relax this once `manifest.json.sig` is verified), `auto` (check, download, install when
 Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
 request from the page is still answered, `install` and `restart` are ignored; `-Update` still
 works).
@@ -303,7 +307,8 @@ stock while it has to.
   it never installs Cinder. When a release supports the new Discord build: if the installed Cinder
   supports it too, `paused` / the pin are cleared; if only the new release does, Cinder stays
   paused for that build (unless a pin keeps an older build) and `update-request.json` asks the
-  launcher's updater to install the release, which lifts the pause once it is in (with updates
+  launcher's updater to check; it then asks the user (a window) whether to install the release,
+  which lifts the pause once it is in (with updates
   `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
   hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
