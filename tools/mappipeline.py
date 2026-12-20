@@ -158,6 +158,8 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
         ok, why = static_gate(m, stock, plat)
         m["status"] = "verified-static" if ok else "experimental"
         m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
+        if info.get("app_build"):                       # iOS: the app's own build number
+            m["discord"]["app_build"] = info["app_build"]
         pm.check_plain(m)
         path = write_map(m, out, info, folder)
     finally:
