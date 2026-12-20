@@ -89,6 +89,31 @@ def systems():
                    for name, desc in details)
 
 
+GITHUB = (
+    '<svg width="21" height="21" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+    '<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59'
+    '.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94'
+    '-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82'
+    '.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95'
+    ' 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82'
+    '.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82'
+    '.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95'
+    '.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38'
+    'A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>'
+)
+GLOBE = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+    'fill="none" stroke="currentColor" stroke-width="1.8">'
+    '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.25" ry="10"/>'
+    '<path d="M2 12h20"/></svg>'
+)
+
+
+def profile_link(url, label, icon):
+    text = escape(label)
+    return f'<a href="{escape(url)}" aria-label="{text}" title="{text}">{icon}</a>'
+
+
 def team():
     source = (REPO / 'runtime/ui/native_page.cpp').read_text(encoding='utf-8')
     block = source.split('const Credit kCredits[] = {', 1)[1].split('};', 1)[0]
@@ -100,9 +125,9 @@ def team():
         photo = name.lower() + '.png'
         if not (HERE / 'static' / photo).is_file():
             raise ValueError(f'Missing local portrait for {name}')
-        links = f'<a href="https://github.com/{handle}">GitHub<span class="sr"> for {escape(name)}</span></a>'
+        links = profile_link(f'https://github.com/{handle}', f'{name} on GitHub', GITHUB)
         if site:
-            links += f'<a href="{escape(site)}">Website<span class="sr"> for {escape(name)}</span></a>'
+            links += profile_link(site, f"{name}'s website", GLOBE)
         cards.append(f'<li><img width="92" height="92" src="static/{escape(photo)}" alt="">'
                      f'<h3>{escape(name)}</h3><span>{escape(role)}</span><div>{links}</div></li>')
     return ''.join(cards)
