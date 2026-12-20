@@ -5,7 +5,8 @@
 // lists) and a line takes a style only when all of it has that style (a line in **bold**);
 // otherwise its markers are dropped and the words kept. Italic, underline, strikethrough and
 // monospace have no style here, so they are text as well. Spoilers stay hidden as [spoiler], over
-// several lines too. Quotes don't nest (as Discord's). Mentions, channels, roles (the guild from
+// several lines and around code blocks too; an unclosed ``` is typed text. Quotes don't nest (as
+// Discord's). Mentions, channels, roles (the guild from
 // state.guildId or state.channelId), custom emoji, timestamps and masked links read as Discord
 // shows them. Parser has Vencord's whole surface: every parse* (an array of nodes), the *ToAST ones
 // (text nodes) and the rule tables (rules that never match: a port reads them without throwing).
@@ -40,33 +41,68 @@ export function formatTimestamp(seconds, style = "f", now = Date.now()) {
 }
 
 // The words of a line: mentions and the like as Discord shows them, inline markers dropped.
-// Kept pieces are marked with U+E000 (private use), which is taken out of the input first, so text
-// can't fake a marker.
-const MARK = "\uE000";
+// One left-to-right pass picks the pieces that are kept as they are (inline code, escapes, <links>,
+// spoilers, mentions, ...): where two could start, the leftmost wins, as in Discord's parser, so a
+// <https://a\_b> link is shown as typed and `<@1>` stays code. Kept pieces are marked with U+E000
+// (private use), taken out of the input first, so text can't fake a marker; then the style markers
+// go. Every pattern's body stops at the next character that could end or restart it, so a line
+// costs linear time however its markers are arranged (test/markdown_test.mjs times it).
+const MARK = "";
 const guildOf = state => state?.guildId ?? (state?.channelId ? ChannelStore.getChannel(state.channelId)?.guild_id : undefined);
 let missed = false;   // a mention, role or channel not known yet: that parse isn't cached
-export function inlineText(text, state = {}) {
-    const guildId = guildOf(state);
-    const kept = [];   // inline code and escapes, put back after the markers are gone
+const TOKEN = new RegExp([
+    /`{1,2}([^`]+?)`{1,2}/.source,                       // 1 inline code
+    /\\([\\*_~`|<>#\[\]()-])/.source,                    // 2 escape
+    /<(https?:\/\/[^\s<>]+)>/.source,                    // 3 a link shown as typed
+    /\|\|([\s\S]+?)\|\|/.source,                         // 4 spoiler
+    /\[([^\[\]\n]+)\]\(<?https?:\/\/[^\s()<>\[\]]+>?\)/.source,   // 5 masked link: its label
+    /<@!?(\d+)>/.source,                                 // 6 user
+    /<@&(\d+)>/.source,                                  // 7 role
+    /<#(\d+)>/.source,                                   // 8 channel
+    /<\/([\w -]+):\d+>/.source,                          // 9 slash command
+    /<a?(:\w+:)\d+>/.source,                             // 10 custom emoji
+    /<t:(-?\d+)(?::([tTdDfFR]))?>/.source,               // 11, 12 timestamp
+    /@(?:everyone|here)\b/.source,                       // @everyone / @here
+].join("|"), "g");
+function tokens(text, state, kept) {
     const keep = s => `${MARK}${kept.push(s) - 1}${MARK}`;
-    let s = String(text).replaceAll(MARK, "\uFFFD")
-        .replace(/`{1,2}([^`]+?)`{1,2}/g, (_, c) => keep(c))
-        .replace(/\\([\\*_~`|<>#\[\]()-])/g, (_, c) => keep(c))
-        .replace(/\|\|([\s\S]+?)\|\|/g, () => keep("[spoiler]"))
-        .replace(/<@!?(\d+)>/g, (m, id) => { const u = UserStore.getUser(id); return ((u) || (missed = true), keep(u ? `@${u.globalName ?? u.global_name ?? u.username}` : "@unknown-user")); })
-        .replace(/<@&(\d+)>/g, (m, id) => { const r = guildId && roleOf(guildId, id); return ((r) || (missed = true), keep(r ? `@${r.name}` : "@unknown-role")); })
-        .replace(/<#(\d+)>/g, (m, id) => { const c = ChannelStore.getChannel(id); return ((c?.name) || (missed = true), keep(c?.name ? `#${c.name}` : "#unknown-channel")); })
-        .replace(/<\/([\w -]+):\d+>/g, (_, name) => keep(`/${name}`))
-        .replace(/<a?(:\w+:)\d+>/g, (_, name) => keep(name))
-        .replace(/<t:(-?\d+)(?::([tTdDfFR]))?>/g, (_, sec, style) => keep(formatTimestamp(+sec, style)))
-        .replace(/\[([^\]\n]+)\]\(<?(https?:\/\/[^\s)>]+)>?\)/g, (_, label) => label)
-        .replace(/<(https?:\/\/[^\s>]+)>/g, (_, url) => keep(url))
-        .replace(/@(everyone|here)\b/g, m => keep(m));
-    // `_` and `__` only at word edges (a_b_ c stays), as Discord's; *, ** and ~~ anywhere.
-    const markers = t => t
-        .replace(/(\*\*\*|\*\*|~~|\*)(?=\S)([\s\S]*?\S)\1(?![\w*])/g, (_, m, body) => body)
-        .replace(/(^|[^\w])(__|_)(?=\S)([\s\S]*?\S)\2(?!\w)/g, (_, pre, m, body) => pre + body);
-    s = markers(markers(s));   // nested once
+    const guildId = guildOf(state);
+    return text.replace(TOKEN, (m, code, esc, link, spoiler, label, user, role, channel, command, emoji, sec, style) => {
+        if (code !== undefined) return keep(code);
+        if (esc !== undefined) return keep(esc);
+        if (link !== undefined) return keep(link);
+        if (spoiler !== undefined) return keep("[spoiler]");
+        if (label !== undefined) return tokens(label, state, kept);   // the label's own markdown, not a link
+        if (user !== undefined) {
+            const u = UserStore.getUser(user);
+            if (!u) missed = true;
+            return keep(u ? `@${u.globalName ?? u.global_name ?? u.username}` : "@unknown-user");
+        }
+        if (role !== undefined) {
+            const r = guildId && roleOf(guildId, role);
+            if (!r) missed = true;
+            return keep(r ? `@${r.name}` : "@unknown-role");
+        }
+        if (channel !== undefined) {
+            const c = ChannelStore.getChannel(channel);
+            if (!c?.name) missed = true;
+            return keep(c?.name ? `#${c.name}` : "#unknown-channel");
+        }
+        if (command !== undefined) return keep(`/${command}`);
+        if (emoji !== undefined) return keep(emoji);
+        if (sec !== undefined) return keep(formatTimestamp(+sec, style));
+        return keep(m);   // @everyone, @here
+    });
+}
+// Style markers: the body can't hold its own marker (`**` in `**`, `*` in `*`), so it ends at the
+// first one, which keeps the scan linear; nested styles come off on the second pass.
+// `_` and `__` only at word edges (a_b_ c stays), as Discord's; *, ** and ~~ anywhere.
+const STARS = /(\*\*\*|\*\*|~~|\*)(?=\S)((?:(?!\1)[\s\S])*?\S)\1(?![\w*])/g;
+const UNDERS = /(^|[^\w])(__|_)(?=\S)((?:(?!\2)[\s\S])*?\S)\2(?!\w)/g;
+const markers = t => t.replace(STARS, (_, m, body) => body).replace(UNDERS, (_, pre, m, body) => pre + body);
+export function inlineText(text, state = {}) {
+    const kept = [];
+    const s = markers(markers(tokens(String(text).replaceAll(MARK, "�"), state, kept)));
     return s.replace(new RegExp(`${MARK}(\\d+)${MARK}`, "g"), (_, i) => kept[+i]);
 }
 
@@ -79,19 +115,53 @@ function lineStyle(line) {
 
 const MUTED = "var(--text-muted)";
 
-// Spoilers over several lines (a line's own are hidden by inlineText): hidden before the text is cut
-// into lines; code blocks keep their bars.
+// Spoilers over several lines, or around a code block, are hidden before the text is cut into
+// lines (a line's own are hidden by inlineText). A scan, not a pattern: code blocks are stepped over
+// (a || inside one is code), a spoiler may hold one, and an unclosed ``` is just text.
+const fenceEnd = (text, i) => { const e = text.indexOf("```", i + 3); return e < 0 ? -1 : e + 3; };
 function hideSpoilers(text) {
-    return text.split(/(```[\s\S]*?```)/).map((part, k) => k % 2 ? part
-        : part.replace(/\|\|([^|]*\n[\s\S]*?)\|\|/g, "||spoiler||")).join("");
+    if (!text.includes("||")) return text;
+    // Where the spoiler opened at `from` closes (the index of its ||), or -1.
+    const closer = from => {
+        for (let j = from; j < text.length;) {
+            if (text.startsWith("```", j)) { const e = fenceEnd(text, j); j = e < 0 ? j + 3 : e; continue; }
+            if (text.startsWith("||", j)) return j;
+            j++;
+        }
+        return -1;
+    };
+    let out = "";
+    for (let i = 0; i < text.length;) {
+        if (text.startsWith("```", i)) {
+            const e = fenceEnd(text, i);
+            const to = e < 0 ? i + 3 : e;
+            out += text.slice(i, to);
+            i = to;
+            continue;
+        }
+        if (text.startsWith("||", i)) {
+            const e = closer(i + 2);
+            if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
+            const body = text.slice(i + 2, e);
+            out += body.includes("\n") || body.includes("```") ? "||spoiler||" : text.slice(i, e + 2);
+            i = e + 2;
+            continue;
+        }
+        out += text[i++];
+    }
+    return out;
 }
 
 // Vencord's Parser.parse(content, inline?, state?): an array of nodes (one element: the blocks in a
 // column, or the inline run). inline: one run of text, no blocks.
 // Cards render often: a parse is kept (the last 256) unless it can change: a timestamp (relative
-// ones count), or a mention, role or channel not known yet.
+// ones count), or a mention, role or channel not known yet. A known name changing (a rename, a
+// deleted role) drops them all (the stores' namesVersion).
 const cache = new Map();
+let cacheNames = -1;
 export function parse(content, inline = false, state = {}) {
+    const names = C.namesVersion?.() ?? 0;
+    if (names !== cacheNames) { cache.clear(); cacheNames = names; }
     const text = hideSpoilers(String(content ?? ""));
     const key = `${inline ? 1 : 0}|${guildOf(state) ?? ""}|${text}`;
     const hit = cache.get(key);
@@ -111,6 +181,9 @@ function blocks(text, state, inQuote) {
     const lines = text.split("\n");
     let para = [];
     let list = null;   // the ordered list being read: { indent, next } (Discord numbers on from the first)
+    // The last line with a ``` in it: a fence after it never closes, so it is typed text (Discord's).
+    let lastFence = -1;
+    for (let k = lines.length - 1; k >= 0; k--) if (lines[k].includes("```")) { lastFence = k; break; }
     const flush = () => {
         for (const l of para) {
             if (!l.trim()) continue;
@@ -121,7 +194,7 @@ function blocks(text, state, inQuote) {
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         let m;
-        if ((m = line.match(/^\s*```(.*)$/))) {
+        if ((m = line.match(/^\s*```(.*)$/)) && (m[1].includes("```") || lastFence > i)) {
             flush();
             list = null;
             let rest = m[1];
@@ -134,7 +207,11 @@ function blocks(text, state, inQuote) {
                 if (end >= 0) {
                     body.push(rest.slice(0, end));
                     const after = rest.slice(end + 3);
-                    if (after.trim()) lines.splice(i + 1, 0, after);
+                    if (after.trim()) {
+                        lines.splice(i + 1, 0, after);
+                        if (lastFence > i) lastFence++;
+                        if (after.includes("```")) lastFence = Math.max(lastFence, i + 1);
+                    }
                     break;
                 }
                 body.push(rest);
@@ -222,6 +299,12 @@ export const Parser = {
     parseToAST: toAST, parseTopicToAST: toAST, parseEmbedTitleToAST: toAST, parseEmbedTitleWithoutLinksToAST: toAST,
     parseInlineReplyToAST: toAST, parseAutoModerationSystemMessageToAST: toAST,
     defaultRules: rules(), guildEventRules: rules(), notifCenterV2MessagePreviewRules: rules(), lockscreenWidgetMessageRules: rules(),
+    // Rule-table builders (Vencord's types): they give tables of the same never-matching rules, so a
+    // port that builds its own parser from them gets one that renders as parse does.
+    createReactRules: () => rules(),
+    defaultReactRuleOptions: Object.freeze({}),
+    // One rule (it has match) goes in as `mention`; a table of rules is merged in.
+    combineAndInjectMentionRule: (table, mention) => Object.freeze({ ...(table ?? {}), ...(typeof mention?.match === "function" ? { mention } : mention ?? {}) }),
     reactParserFor: () => (c, inline, state) => parse(c, inline, state),
     astParserFor: () => toAST,
     inlineText,

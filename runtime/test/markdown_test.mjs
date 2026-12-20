@@ -76,7 +76,10 @@ check("code block: its lines, no fences, a box", blocks("before\n```js\nconst a 
     [["before", false], ["const a = 1;\nlet b;", true], ["after", false]]);
 check("code block: markdown inside is left alone", blocks("```\n**x** <@7>\n```")[0][0], "**x** <@7>");
 check("one-line code block", blocks("```inline code```")[0][0], "inline code");
-check("unclosed code block runs to the end", blocks("```\na\nb")[0][0], "a\nb");
+check("L11: an unclosed code block is typed text, as Discord shows it", blocks("```\na\nb").map(b => [b[0], !!b[1].background]), [["```", false], ["a", false], ["b", false]]);
+check("L11: a lone ```js is text, not an empty box", blocks("```js").map(b => [b[0], !!b[1].background]), [["```js", false]]);
+check("L11: a fence that does close later still makes a block", blocks("x\n```\na\n```").map(b => [b[0], !!b[1].background]), [["x", false], ["a", true]]);
+check("L11: after a closed block, a second unclosed fence is text", blocks("```\na\n```\n```\nb").map(b => [b[0], !!b[1].background]), [["a", true], ["```", false], ["b", false]]);
 const q = kids(Parser.parse("> quoted **line**\n> two\nafter")[0]);
 check("quote: a bar and the quoted lines; then the rest", [kids(q[0]).length, textOf(kids(q[0])[1]), textOf(q[1])], [2, "quoted linetwo", "after"]);
 check(">>> quotes everything after", textOf(kids(kids(Parser.parse("a\n>>> b\nc")[0])[1])[1]), "bc");
@@ -124,6 +127,57 @@ const before = textOf(Parser.parse("hi <@9>")[0]);
 C.flux("GUILD_MEMBER_ADD", JSON.stringify({ op: 0, t: "GUILD_MEMBER_ADD", d: { guild_id: "77", user: { id: "9", username: "bob" }, roles: [] } }));
 check("L7: a mention not known yet isn't cached: it reads right once the user is known", [before, textOf(Parser.parse("hi <@9>")[0])], ["hi @unknown-user", "hi @bob"]);
 check("nit: and starts again after other text", blocks("3. a\n3. b\ntext\n1. c").map(b => b[0]), ["3. a", "4. b", "text", "1. c"]);
+// ---- round 2 (#115)
+// Blocker: a line's parse time grows linearly. Adversarial lines (markers that never close, links
+// that never end) at 4000 and 16000 characters: under 20 ms at 4000 (Discord's longest message), and
+// 4x the text costs well under 16x (quadratic was ~16x, and 25 ms at 4000 here, ~850 ms in QuickJS).
+const adversarial = {
+    "*": k => "*a ".repeat(k / 3), "**": k => "**a ".repeat(k / 4), "_": k => " _a".repeat(k / 3), "~~": k => "~~a ".repeat(k / 4),
+    "[label": k => "[a".repeat(k / 2), "[a](url": k => "[a](https://x".repeat(k / 13), "<url": k => "<https://a".repeat(k / 10),
+    "||": k => "||a".repeat(k / 3), "`": k => "`a".repeat(k / 2), "mixed": k => "*_~[<|`".repeat(k / 7), "||\n": k => "||a\n".repeat(k / 4),
+};
+let salt = 0;
+const timeParse = text => { let best = Infinity; for (let r = 0; r < 3; r++) { const t = performance.now(); Parser.parse(`${text} <t:${salt++}>`); best = Math.min(best, performance.now() - t); } return best; };
+const slow = [];
+for (const [name, make] of Object.entries(adversarial)) {
+    const at4k = timeParse(make(4000)), at16k = timeParse(make(16000));
+    if (at4k > 20 || at16k / Math.max(at4k, 0.1) > 8) slow.push(`${name}: ${at4k.toFixed(1)} ms at 4000, ${at16k.toFixed(1)} ms at 16000`);
+}
+check("blocker: adversarial lines parse in linear time (under 20 ms at 4000 chars)", slow, []);
+check("blocker: nested styles still come off", [words("**a *b* c**"), words("*a **b** c*"), words("~~**x**~~"), words("**a** **b**")], ["a b c", "a b c", "x", "a b"]);
+check("blocker: a masked link's label keeps its own markdown", words("[**bold** <@7>](https://x.y)"), "bold @Alice");
+
+check("M4: a spoiler with a | before its newline stays hidden", blocks("||a|b\nsecret||").map(b => b[0]).join("|").includes("secret"), false);
+check("M4: a spoiler around a code block stays hidden", blocks("||```\ncode\n```||").map(b => b[0]).join("|").includes("code"), false);
+check("M4: one line: a spoiler around inline fences too", words("||```x```||"), "[spoiler]");
+check("M4: bars inside a code block are code, a spoiler after it still hides",
+    blocks("```\n||a\n```\n||b\nc||").map(b => b[0]), ["||a", "[spoiler]"]);
+check("M4: an unclosed || is text", words("a || b"), "a || b");
+
+const ren = src => textOf(Parser.parse(src, true, { guildId: "77" })[0]);
+const cachedUser = ren("hey <@7>");
+C.flux("USER_UPDATE", JSON.stringify({ op: 0, t: "USER_UPDATE", d: { id: "7", username: "alice", global_name: "Alicia" } }));
+check("L9: a renamed user: the cached card reads the new name", [cachedUser, ren("hey <@7>")], ["hey @Alice", "hey @Alicia"]);
+const cachedRole = ren("ping <@&5>");
+C.flux("GUILD_ROLE_UPDATE", JSON.stringify({ op: 0, t: "GUILD_ROLE_UPDATE", d: { guild_id: "77", role: { id: "5", name: "Moderators" } } }));
+check("L9: a renamed role", [cachedRole, ren("ping <@&5>")], ["ping @Mods", "ping @Moderators"]);
+C.flux("GUILD_ROLE_DELETE", JSON.stringify({ op: 0, t: "GUILD_ROLE_DELETE", d: { guild_id: "77", role_id: "5" } }));
+check("L9: a deleted role", ren("ping <@&5>"), "ping @unknown-role");
+const cachedChannel = ren("in <#300>");
+C.flux("CHANNEL_UPDATE", JSON.stringify({ op: 0, t: "CHANNEL_UPDATE", d: { id: "300", guild_id: "77", name: "lobby", type: 0 } }));
+check("L9: a renamed channel", [cachedChannel, ren("in <#300>")], ["in #general", "in #lobby"]);
+const stable = Parser.parse("still **cached**");
+C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "1", channel_id: "300", guild_id: "77", content: "x", author: { id: "7", username: "alice", global_name: "Alicia" } } }));
+check("L9: an author seen again with the same name doesn't drop the cache", Parser.parse("still **cached**") === stable, true);
+
+check("L10: createReactRules, defaultReactRuleOptions and combineAndInjectMentionRule",
+    [typeof Parser.createReactRules(Parser.defaultReactRuleOptions).text.react, typeof Parser.defaultReactRuleOptions,
+        Object.keys(Parser.combineAndInjectMentionRule({ a: 1 }, { match: () => null })), Object.keys(Parser.combineAndInjectMentionRule({ a: 1 }, { b: 2 }))],
+    ["function", "object", ["a", "mention"], ["a", "b"]]);
+
+check("L12: a <link> is shown as typed, escapes and backticks too", [words("<https://a\\_b>"), words("<https://a`b`c>")], ["https://a\\_b", "https://a`b`c"]);
+check("L12: no private-use marker ever reaches the text", [words("<https://a\\_b> `<@7>` \\*"), words("[`x`](https://a.b) <https://q\\*>")].join("").includes("\uE000"), false);
+check("L12: a mention in inline code stays code", words("`<@7>` <@7>"), "<@7> @Alicia");
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
