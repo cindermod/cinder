@@ -278,6 +278,8 @@ DESCRIPTIONS = {
     "dm_order_update": "the DM list order update",
     "dm_order_rebuild": "the DM list order rebuild",
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
+    "forum_default_layout": "the forum default layout",
+    "forum_default_sort": "the forum default sort order",
     # Detections
     "client_mods_false": "the client mods flag",
 }

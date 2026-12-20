@@ -5003,6 +5003,68 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _forum_defaults(img):
+    """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
+    getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
+      layout -> u8: 2 (gallery) for a media channel (`cmp word ptr [c + T], 0x10`) or one with the
+                flag 0x400000 (`test dword ptr [c + F], 0x400000`), else default_forum_layout when
+                it is 1 or 2, else 1 (list);
+      sort   -> bool: 1 (date posted) when the same flag is set (`test byte ptr [c + F+2], 0x40`),
+                else default_sort_order (an Option<bool>: `cmp byte ptr [x + O+1], 1` then
+                `and al, byte ptr [x + O]`).
+    The forum view's state resolver calls both, and a third getter (tag "match all"), in a row; it
+    is found two calls down from the forum body (the function naming "forum-grid"). The admin
+    channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
+    0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989."""
+    cache = img.__dict__.setdefault("_forum_defaults_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x100 else None
+
+    def is_layout(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "cmp" and x.op_str.startswith("word ptr [") and x.op_str.endswith(", 0x10") for x in ins) \
+            and any(x.mnemonic == "test" and x.op_str.startswith("dword ptr [") and x.op_str.endswith(", 0x400000") for x in ins) \
+            and any((x.mnemonic, x.op_str) == ("mov", "al, 2") for x in ins)
+
+    def is_sort(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "test" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 0x40") for x in ins) \
+            and any(x.mnemonic == "cmp" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 1") for x in ins) \
+            and any(x.mnemonic == "and" and x.op_str.startswith("al, byte ptr [") for x in ins)
+
+    hits = set()
+    seen = set()
+    for body, _ in funcs_referencing(img, "forum-grid"):
+        for c1 in _callees(img, body):
+            for f in [c1, *_callees(img, c1)]:
+                if f in seen:
+                    continue
+                seen.add(f)
+                ins = small(f)
+                if not ins:
+                    continue
+                calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+                if len(calls) != 3:
+                    continue
+                layout = [c for c in calls if is_layout(c)]
+                sort = [c for c in calls if is_sort(c)]
+                if len(layout) == 1 and len(sort) == 1:
+                    hits.add((f, layout[0], sort[0]))
+    if len(hits) != 1:
+        raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
+    resolver, layout, sort = hits.pop()
+    cache.update(resolver=resolver, layout=layout, sort=sort)
+    return cache
+
+
 def _image_link_hide(img):
     """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
     made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
@@ -6605,6 +6667,9 @@ SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.
 SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)
 SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
+# OverrideForumDefaults: the forum default layout and sort order getters
+SYMBOLS.append(("forum_default_layout", lambda img: _forum_defaults(img)["layout"], "discord.exe"))
+SYMBOLS.append(("forum_default_sort", lambda img: _forum_defaults(img)["sort"], "discord.exe"))
 
 
 def _workspace_hooks(img):
