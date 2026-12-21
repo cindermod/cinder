@@ -8,10 +8,13 @@
 //     a field Discord adds later doesn't get through by itself.
 //   makeFilter(list)(type, d) -> a copy with these fields, or undefined
 
-// Sign-in data. Dropped at any depth, also if a field is ever named by mistake.
-export const NEVER = /token|secret|password|mfa|resume_gateway_url|session_id_hash|^auth(?!or)/i;
-// This device's session and the others. The stores compare them to find this device's voice state.
-export const THIS_DEVICE = "this-device", OTHER_DEVICE = "other-device";
+// Sign-in data, and where voice and stream servers are. The list above is the protection; this is a
+// second lock for a field that is named by mistake. Dropped at any depth. "author" is not sign-in data.
+export const NEVER = /token|secret|password|mfa|resume.*url|session_id_hash|_session_id|^endpoint$|^auth(?!ors?(_|$))/i;
+// What plugins get for a session id: this device, or the others, numbered in the order they came. The
+// stores compare them to find this device's voice state and to keep the others apart. A number stays
+// the same while the app runs and says nothing about the real id.
+export const THIS_DEVICE = "this-device", OTHER_DEVICE = "other-device-";
 const DEPTH = 40;
 
 export function makeFilter({ shapes = {}, events }) {
@@ -37,7 +40,13 @@ export function makeFilter({ shapes = {}, events }) {
 
     let mine;
     // "all" is Discord's own word for all sessions together.
-    const session = id => id === "all" ? id : id === mine ? THIS_DEVICE : OTHER_DEVICE;
+    const others = new Map();
+    function session(id) {
+        if (id === "all") return id;
+        if (id === mine) return THIS_DEVICE;
+        if (!others.has(id)) others.set(id, OTHER_DEVICE + (others.size + 1));
+        return others.get(id);
+    }
     // plain: may be a value; list: the fields when it is an object. undefined: nothing of it may be seen.
     function copy(v, plain, list, depth) {
         if (depth > DEPTH) return undefined;
