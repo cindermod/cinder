@@ -116,6 +116,11 @@ class Platform:
         """The main executable (the one the symbols are in), relative to the stock folder."""
         raise NotImplementedError
 
+    def channel_of(self, stock):
+        """The channel the stock folder's files belong to, or None when they don't say. make_map
+        refuses a map for another channel."""
+        return None
+
     def read_sections(self, path):
         """The executable's section table for patchmap.rva_to_offset (default: PE or ELF)."""
         import patchmap
@@ -578,19 +583,25 @@ class Osx(MachOSymbols):
     a map is the executable's symbols and fields only."""
     name = "osx"
     not_scannable = {"x64": "osx x64: patcher/macho.py and the runtime are arm64-only"}
-    APPS = ("Discord", "Discord PTB", "Discord Canary")     # the app and its executable, by channel
+    APPS = {"stable": "Discord", "ptb": "Discord PTB", "canary": "Discord Canary"}   # the app and its executable
     EXE = "Discord.app/Contents/MacOS/Discord"
     REQUIRED_KEY = "m"
 
     def wants(self, rel):
-        return any(rel in (f"{a}.app/Contents/MacOS/{a}", f"{a}.app/Contents/Info.plist") for a in self.APPS)
+        return any(rel in (f"{a}.app/Contents/MacOS/{a}", f"{a}.app/Contents/Info.plist") for a in self.APPS.values())
 
     def exe(self, stock):
-        found = [rel for rel in (f"{a}.app/Contents/MacOS/{a}" for a in self.APPS)
+        found = [rel for rel in (f"{a}.app/Contents/MacOS/{a}" for a in self.APPS.values())
                  if os.path.isfile(os.path.join(stock, *rel.split("/")))]
         if len(found) > 1:
             raise ValueError(f"{stock}: more than one Discord app: {', '.join(found)}")
         return found[0] if found else self.EXE
+
+    def channel_of(self, stock):
+        rel = self.exe(stock)
+        if not os.path.isfile(os.path.join(stock, *rel.split("/"))):
+            return None
+        return next(c for c, a in self.APPS.items() if rel == f"{a}.app/Contents/MacOS/{a}")
 
 
 class Ios(MachOSymbols):
