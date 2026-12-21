@@ -11,7 +11,9 @@ Linux:
   rcx (`lea rcx, [rsp + A]; mov [rcx + 0x10], rax; movaps [rcx], xmm0`), where 2.0.101989 passes
   the slot it was built in;
 - _lx_inline_icons: the settings sidebar reads the page icon table itself right after the page
-  title call, where 2.0.101989 calls icon(page).
+  title call, where 2.0.101989 calls icon(page);
+- _lxn: when the optional text field finders fail (2.0.102086: ui_app_notify), the names they
+  would have set raise PatchError with their error, not KeyError, so the other lookups go on.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_canary_drift.py`.
 """
 import os, struct, sys
@@ -272,6 +274,27 @@ def test_switch_copies_refusals():
     except P.PatchError as e:
         assert "found 2" in str(e)
 
+
+
+class LxImage:
+    """The bare object _linux_native caches its finds on."""
+
+
+def test_lxn_missing_text_name():
+    img = LxImage()
+    img._linux_native = {"ui_flex": 0x1234, "_text_error": "ui_app_notify: expected 1, found 0", "fields": {}}
+    assert P._lxn("ui_flex")(img) == 0x1234
+    try:
+        P._lxn("ui_app_notify")(img)
+        assert False, "a name the text finders did not set"
+    except P.PatchError as e:
+        assert "ui_app_notify: expected 1" in str(e)
+    del img._linux_native["_text_error"]
+    try:
+        P._lxn("ui_app_notify")(img)
+        assert False, "a name nothing set"
+    except P.PatchError as e:
+        assert "not found" in str(e)
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
