@@ -37,6 +37,23 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NoPendingCount
+Windows, 2.0.101989. Needs the alt, not friends with the main account. Each count is its own result:
+write down what each one did.
+1. Plugin off: from the alt, send a friend request and a DM that lands in Message Requests. Note the
+   badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
+   went up by 2 (the total of both).
+2. Plugin on, all settings on, restart:
+   - Friends row: no badge. The request is still there under Friends > Pending.
+   - The total: gone, or back to what it was before step 1.
+   - Message Requests row: still there, and still with its badge (not covered yet).
+   - Nitro offers count, if the account has one: unchanged (not covered yet).
+3. "Hide incoming friend requests count" off, restart: the Friends row shows 1 again and the total
+   counts only the friend request.
+4. That one on and "Hide message requests count" off, restart: no Friends badge, and the total counts
+   only the message request.
+5. Plugin off, restart: every badge as in step 1.
+
 ## FakeProfileThemes
 1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
    bio ending in the invisible text it makes).

@@ -42,7 +42,8 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "NoPendingCount",
-    description: "Removes the ping count of incoming friend requests, message requests, and nitro offers.",
+    // Vencord's says "incoming friend requests, message requests, and nitro offers": see above.
+    description: "Removes the ping count of incoming friend requests, and leaves message requests out of the requests total. The Message Requests row and nitro offers keep their counts.",
     tags: ["Notifications", "Appearance"],
     authors: [Devs.amia],
 

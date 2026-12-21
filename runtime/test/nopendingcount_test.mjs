@@ -18,6 +18,7 @@ check("named as Vencord's", Plugin.name, "NoPendingCount");
 check("Vencord's three settings", Object.keys(def), keys);
 check("all booleans, on by default", keys.map(k => [def[k].type, def[k].default]), keys.map(() => [3, true]));
 check("defaults read through the store", keys.map(k => Plugin.settings.store[k]), [true, true, true]);
+ok("the description says which counts stay", /Message Requests row and nitro offers keep their counts/.test(Plugin.description) && !/message requests, and nitro offers/.test(Plugin.description));
 ok("the settings Cinder can't fully honour say so", /on Cinder/.test(def.hideMessageRequestsCount.description) && /no effect on Cinder/.test(def.hidePremiumOffersCount.description));
 
 const native = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../plugins/noPendingCount/native.cpp"), "utf8");
