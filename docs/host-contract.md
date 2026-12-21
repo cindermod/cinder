@@ -131,6 +131,14 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `session_id` is `this-device` for the session of this device and `other-device` for any other. The stores compare the two to find this device's voice state, so one value for all would be wrong.
 - `gateway.send` isn't available on phones for now.
 
+**Requests on phones** (`http.*`, `rest`)
+- `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
+- Plugins see the address, the query, the body and the status. They never see a header. Fields like `token` and `session_id` are taken out first and put back into a changed body. If one is further down, plugins only learn that the request happened.
+- `rest` takes only a path of Discord's API: no other host, no `..`, no `//`, no hidden slash.
+- After a 429, requests to that address wait as long as Discord says. Only a GET is asked again, once. Files can't be sent yet.
+- What a plugin asks with `rest` doesn't go through `http.*`.
+- `http.request` leaves out sending and editing messages: `message.send` had them already.
+
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
@@ -203,7 +211,7 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, gets every call, and answers true if it was for it.
+- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
 - `connected()` and `disconnected()` are explained above.
