@@ -10,7 +10,8 @@
  * Phoenix plays its sounds natively, so the work is in this plugin's native.cpp, Windows only for
  * now: while the plugin is on, the notification sound, the mute, unmute and push to talk sounds
  * and Discord's other in-app sounds play at this volume (a share of Phoenix's own). Not yet on
- * Cinder: call sounds (join, leave, ringing), which Phoenix plays through the voice engine.
+ * Cinder: the incoming call ring, which Phoenix sends to its sound thread without this player,
+ * and the sounds in a call (join, leave), which it plays through the voice engine.
  * Soundboard sounds keep their own volume, as with Vencord.
  */
 
