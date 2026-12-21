@@ -18,13 +18,15 @@ const getCookie = (req, key) =>
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
 export function server({ owner, file, request = fetch }) {
-  if (!/^[0-9]{17,20}$/.test(owner)) throw Error('Missing Discord owner ID');
+  if (typeof owner !== 'string' || !/^[0-9]{17,20}$/.test(owner))
+    throw Error('Missing Discord owner ID');
   const pending = new Map(),
     sessions = new Map();
   let history = existsSync(file)
     ? JSON.parse(readFileSync(file, 'utf8'))
     : [{ revision: 0, at: null, settings: defaults }];
-  settings(history[0].settings);
+  // Revisions from before the review feature have no mapReviews.
+  for (const record of history) record.settings = settings({ mapReviews: {}, ...record.settings });
   const api = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -95,15 +97,16 @@ export function server({ owner, file, request = fetch }) {
         const { id, username } = await identity.json();
         if (id !== owner) return redirect('/admin?error=denied');
         const session = random();
-        sessions.set(digest(session), { username, expires: now + 8 * 3600000, csrf: random() });
+        sessions.set(digest(session), { id, username, expires: now + 8 * 3600000, csrf: random() });
         res.setHeader('Set-Cookie', [cookie('login', '', 0), cookie('session', session, 28800)]);
         return redirect('/admin');
       }
       const key = digest(getCookie(req, 'session') || '');
       const user = sessions.get(key);
-      if (!user) return send(401);
+      if (user?.id !== owner) return send(401);
       const panel = () => ({
         username: user.username,
+        ownerId: user.id,
         csrf: user.csrf,
         ...history[0],
         history: history.slice(1).map(({ revision, at }) => ({ revision, at })),
@@ -137,7 +140,8 @@ export function server({ owner, file, request = fetch }) {
           data.restore === undefined
             ? data.settings
             : history.find((h) => h.revision === data.restore)?.settings;
-        next = settings(value);
+        // A tab opened before the rollout must not erase newer review data.
+        next = settings({ mapReviews: history[0].settings.mapReviews, ...value });
       } catch {
         return send(400);
       }

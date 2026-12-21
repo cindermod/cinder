@@ -1,15 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { defaults } from '../admin/settings.mjs';
 import { server } from '../admin/server.mjs';
 
 test('Discord PKCE, owner check, session, write protection, persistence and history', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cinder-admin-'));
   const owner = '123456789012345678',
     file = join(dir, 'history.json');
+  assert.throws(() => server({ owner: [owner], file }));
+  assert.throws(() => server({ owner: owner + ',' + owner, file }));
+  const { mapReviews, ...legacy } = defaults;
+  writeFileSync(file, JSON.stringify([{ revision: 0, at: null, settings: legacy }]));
   let identity = '999999999999999999',
     challenge;
   const request = async (url, opts) => {
@@ -56,7 +61,9 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   const session = auth.headers.getSetCookie().at(-1);
   assert.match(session, /Secure; HttpOnly; SameSite=Lax/);
   const cookie = session.split(';')[0];
-  const { csrf, settings } = await (await get('/api/admin', cookie)).json();
+  const { csrf, settings, ownerId } = await (await get('/api/admin', cookie)).json();
+  assert.equal(ownerId, owner);
+  assert.deepEqual(settings.mapReviews, {});
   const post = (body, headers = {}, path = '/api/admin') =>
     fetch(url + path, {
       method: 'POST',
@@ -72,16 +79,32 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   assert.equal((await post({}, { origin: 'https://example.org' })).status, 403);
   assert.equal((await post({}, { 'x-cinder-csrf': '' })).status, 403);
   assert.equal((await post({ revision: 0, settings: {} })).status, 400);
+  const hash = 'e'.repeat(64);
+  for (const extra of [
+    { ownerId: identity },
+    { mapReviews: { [hash]: 'supported' } },
+    { mapReviews: { fake: 'testing' } },
+  ]) {
+    assert.equal((await post({ revision: 0, settings: { ...settings, ...extra } })).status, 400);
+  }
   const value = {
     revision: 0,
-    settings: { ...settings, announcement: 'Live', hiddenMaps: ['win/x64/stable/1'] },
+    settings: {
+      ...settings,
+      mapReviews: { [hash]: 'testing' },
+      announcement: 'Live',
+      hiddenMaps: ['win/x64/stable/1'],
+    },
   };
   assert.equal((await post(value)).status, 200);
   assert.equal((await post(value)).status, 409);
   const site = await (await get('/api/site')).json();
   assert.equal(site.settings.announcement, 'Live');
   assert.equal(site.csrf, undefined);
+  assert.equal(site.ownerId, undefined);
+  assert.equal(site.settings.mapReviews[hash], 'testing');
   assert.equal((await post({ revision: 1, restore: 0 })).status, 200);
+  assert.deepEqual((await (await get('/api/site')).json()).settings.mapReviews, {});
   assert.equal((await post({}, {}, '/api/auth/logout')).status, 200);
   assert.equal((await get('/api/admin', cookie)).status, 401);
   await new Promise((resolve) => api.close(resolve));
