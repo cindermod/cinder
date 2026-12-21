@@ -301,9 +301,10 @@ class Linux(Platform):
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
-        binary = os.path.join(stock, *self.EXE.split("/"))
+        rel = self.exe(stock)
+        binary = os.path.join(stock, *rel.split("/"))
         if not os.path.isfile(binary):
-            raise ValueError(f"{stock}: no {self.EXE}")
+            raise ValueError(f"{stock}: no {rel}")
         kind, helper = self.scanner()
         sha = patchmap.sha256_file(binary)
         if kind == "cinder-scan":
@@ -325,7 +326,7 @@ class Linux(Platform):
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
         info = {"version": name, "status": "failed" if hard else "ok", "scanner": self.scanner_id(kind, helper),
-                "sources": {self.EXE: sha}, "edits": [], "errors": hard, "warnings": warnings}
+                "sources": {rel: sha}, "edits": [], "errors": hard, "warnings": warnings}
         with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(info, f, indent=2)
         vp = {"version": f"linux-{sha[:12]}",
@@ -577,7 +578,6 @@ class Osx(MachOSymbols):
     """macOS arm64: the app is patched on the Mac itself (Info.plist and an ad-hoc signature), so
     a map is the executable's symbols and fields only."""
     name = "osx"
-    not_scannable = {"x64": "osx x64: patcher/macho.py and the runtime are arm64-only"}
     APPS = ("Discord", "Discord PTB", "Discord Canary")     # the app and its executable, by channel
     EXE = "Discord.app/Contents/MacOS/Discord"
     REQUIRED_KEY = "m"
@@ -655,13 +655,121 @@ class Android(Arm64Symbols):
         return sections
 
 
+class OsxX64(Linux):
+    """macOS x64 (Intel Macs): Discord ships a separate x86-64 build (a thin Mach-O, or the x86_64
+    slice of a fat one). Its code is the Linux build's (same SysV ABI, same Rust), so the Linux x64
+    finders (patcher/phxpatch.py LINUX_SYMBOLS and linux_fields) run on it through
+    patcher/macho_x64.py's MachOX64Image, which has phxpatch.ElfImage's interface. The map is
+    symbols and fields only. There is no Intel Mac runtime, so every symbol is optional and the
+    map's "missing" lists what wasn't found; checks.required_m says how much of the mac runtime's
+    required("m") the scan covers (names the Linux finders don't look for count as missing)."""
+    name = "osx"
+    arches = ("x64",)
+    not_scannable = {}
+    EXE = Osx.EXE
+    APPS = Osx.APPS
+    wants = Osx.wants       # the channel's app: Discord, Discord PTB or Discord Canary.app
+    exe = Osx.exe
+
+    def unpack(self, distro, dest):
+        return PLATFORMS["osx"].unpack(distro, dest)
+
+    def scanner(self):
+        ok, why = self.python_ok()
+        if not ok:
+            raise NotScannable(f"osx x64: {why}")
+        return "python", None
+
+    def available(self):
+        ok, why = self.python_ok()
+        return ok, "" if ok else f"osx x64: {why}"
+
+    def scan_python(self, binary):
+        import phxpatch
+        from macho_x64 import MachOX64Image
+        img = MachOX64Image(binary)
+        names = phxpatch.symbol_names(img)
+        syms, errors = phxpatch.symbols(img)
+        try:
+            fields, ferrors = phxpatch.linux_fields(img)
+        except Exception as e:                       # a field finder that doesn't fit the mac build
+            fields, ferrors = {}, [("fields", f"{type(e).__name__}: {e}")]
+        # no Intel Mac runtime: a field finder that failed is a warning (scan() adds them), not fatal
+        self._field_warnings = [{"patch": "fields", "error": e} for _, e in ferrors]
+        return names, syms, fields, [tuple(e) for e in errors]
+
+    def scan(self, stock, work):
+        """Linux.scan with every symbol optional (no Intel Mac runtime) and vp-symbols.json named
+        osx-x64-<sha>; failed field finders become warnings."""
+        import cinder_symbols
+        saved = cinder_symbols.required
+        try:
+            cinder_symbols.required = lambda platform: ()
+            folder = Linux.scan(self, stock, work)
+        finally:
+            cinder_symbols.required = saved
+        vp_path = os.path.join(folder, "vp-symbols.json")
+        with open(vp_path, encoding="utf-8") as f:
+            vp = json.load(f)
+        vp["version"] = "osx-x64-" + vp["version"].split("-", 1)[1]
+        with open(vp_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(vp, f, indent=2)
+        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        info["warnings"] += getattr(self, "_field_warnings", [])
+        req = list(cinder_symbols.required("m"))
+        have = [n for n in req if n in vp["symbols"]]
+        info["required_m"] = {"found": len(have), "of": len(req), "missing": [n for n in req if n not in vp["symbols"]]}
+        listed = {w["patch"] for w in info["warnings"]}
+        # the map's "missing" names every required("m") symbol the scan has no hit for, also those
+        # the Linux finders don't look for
+        info["warnings"] += [{"patch": f"symbol:{n}", "error": "the mac runtime requires it; no x64 finder for it"}
+                             for n in info["required_m"]["missing"] if f"symbol:{n}" not in listed]
+        with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(info, f, indent=2)
+        return folder
+
+    def verify(self, m, stock):
+        """File hashes (patchmap.verify), then each symbol head against the binary as the scan read
+        it (MachOX64Image: segments at their addresses, chained rebases applied)."""
+        import patchmap
+        problems, states = patchmap.verify({**m, "symbols": {}}, stock)
+        exe = self.exe(stock)
+        path = os.path.join(stock, *exe.split("/"))
+        if not m.get("symbols"):
+            return problems, states
+        if not os.path.isfile(path):
+            return problems + [f"{exe}: missing, symbols not checked"], states
+        try:
+            from macho_x64 import MachOX64Image
+            img = MachOX64Image(path)
+        except ValueError as e:
+            return problems + [f"{e}, symbols not checked"], states
+        for n, s in m["symbols"].items():
+            rva = int(s["rva"], 0) if isinstance(s["rva"], str) else int(s["rva"])
+            want = bytes.fromhex(s["head"])
+            have = bytes(img.data[rva:rva + len(want)]) if 0 <= rva <= len(img.data) - len(want) else None
+            if have is None:
+                problems.append(f"symbol {n}: rva {hex(rva)} is not in {exe}")
+            elif have != want:
+                problems.append(f"symbol {n}: bytes at {hex(rva)} are {have.hex()}, the map says {want.hex()}")
+        return problems, states
+
+
 PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
+ARCH_PLATFORMS = {("osx", "x64"): OsxX64()}    # (platform, arch) -> its adapter, where not PLATFORMS'
+
+
+def for_map(m):
+    """The adapter that checks a map: its (platform, arch) one, else its platform's."""
+    d = m["discord"]
+    return ARCH_PLATFORMS.get((d["platform"], d["arch"])) or PLATFORMS[d["platform"]]
 
 
 def adapter(platform, arch, need_scan=True):
     """The adapter for a target; raises NotScannable (with the reason) when it can't be scanned,
     or (need_scan) when this host lacks what its scan needs."""
-    p = PLATFORMS.get(platform)
+    p = ARCH_PLATFORMS.get((platform, arch)) or PLATFORMS.get(platform)
     if p is None:
         raise NotScannable(f"{platform}: no adapter for this platform")
     p.check(arch)

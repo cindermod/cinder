@@ -158,7 +158,7 @@ launches or compare installed binaries. Feed errors appear in the report and do 
 - **Which targets are wired in:**
   - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
-  - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
+  - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). `osx` x64 (Intel Macs) is too, with the Linux x64 finders (below), but only as a symbols-and-fields map: there is no Intel Mac runtime.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
 - Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download; `tools/test_maplinux.py` for the linux adapter.
 
@@ -176,6 +176,16 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Nothing is required, because there is no iOS runtime yet.
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
+
+### The osx x64 adapter
+
+Discord ships Intel Macs their own build in the feed (`platform=osx&arch=x64`): a thin x86-64 Mach-O at the same path as the arm64 one (`Discord.app/Contents/MacOS/Discord`, or the PTB and Canary app names). Its code is the Linux x64 build's: the same Rust, the same SysV calling convention. So the Linux finders (`phxpatch.LINUX_SYMBOLS` and `linux_fields`) run on it unchanged through `patcher/macho_x64.py`, whose `MachOX64Image` has `phxpatch.ElfImage`'s interface:
+- **Layout:** each segment at its address less `__TEXT`'s vmaddr (an RVA), zero past its file bytes. Every rebase in `LC_DYLD_CHAINED_FIXUPS` is applied for a load base of 0 (pointer formats `DYLD_CHAINED_PTR_64` and `DYLD_CHAINED_PTR_64_OFFSET`; binds are left 0), so a pointer in `__DATA_CONST` reads as the RVA it points at.
+- **Function starts** come from `LC_FUNCTION_STARTS`; a function ends where the next one starts.
+- **Sections:** `.text` is `__TEXT,__text`; `.rdata` spans `__TEXT,__const` and `__cstring` up to the end of `__DATA_CONST,__const`; `.data` is `__DATA,__data`.
+- **Calls:** macOS calls Phoenix's own functions with `call rel32`, so there are no GOT calls as on Linux.
+- A fat file is read from its `x86_64` slice. Every read is bounded: malformed input raises `MachOX64Error` (a `PatchError` and a `ValueError`). `patcher/tests/test_macho_x64.py` has a made-up thin and fat Mach-O, both pointer formats, the refusals and a seeded mutation fuzz.
+- **The map:** symbols and fields, no edits, and nothing required, because there is no Intel Mac runtime. A field finder that fails is a warning. The map's `missing` names every `required("m")` symbol the scan didn't find, also the mac ones the Linux finders don't look for, and the scan's `build.json` counts them (`required_m`).
 
 ### The android adapter
 
