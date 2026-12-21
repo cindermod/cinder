@@ -215,6 +215,8 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "symbols": symbols,
         "fields": vp.get("fields", {}),
         "missing": missing,
+        # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
+        "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},
         "signature": None,
     }

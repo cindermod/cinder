@@ -162,3 +162,26 @@ def test_required_runtime_cannot_be_downgraded():
     m["runtime"] = {"platform": "win", "arch": "x64", "status": "unavailable"}
     with pytest.raises(mapapply.MapError, match="missing Cinder runtime"):
         mapapply.check_map(signed(m), m["discord"], PUB)
+
+
+def test_batch_preserves_newest_runtime_during_legacy_migration(tmp_path):
+    tree = tmp_path / "tree"
+    legacy = a_map()
+    del legacy["runtime"]
+    path = Path(put(tree, signed(dict(legacy, made=100))))
+    # Both later inputs would be valid upgrades of the original on-disk map.
+    # Compare them against the pending replacement before copying anything.
+    newest, older, bare = [tmp_path / d for d in ("newest", "older", "bare")]
+    winner = signed(dict(a_map(), made=120))
+    put(newest, winner)
+    put(older, signed(dict(a_map(), made=110)))
+    put(bare, signed(dict(legacy, made=130)))
+
+    done, refused = mappublish.publish([newest, older, bare], tree, PUB)
+    assert done == [path.name]
+    assert len(refused) == 2
+    assert refused[0][1] == mappublish.OLDER
+    assert "legacy" in refused[1][1]
+    assert json.loads(path.read_text()) == winner
+    entry, = json.loads((tree / "index.json").read_text())["maps"]
+    assert entry["runtime"]["sha256"] == winner["runtime"]["sha256"]
