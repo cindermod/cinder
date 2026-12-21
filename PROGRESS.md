@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 77 · 🧩 9 · ⚠️ 39 · 🚧 0 · ⌛ 14 · ❌ 18 · 🏠 5 · 🚫 30 · ➖ 4
+✅ 77 · 🧩 9 · ⚠️ 42 · 🚧 0 · ⌛ 10 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -77,7 +77,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Decor | ❌ |  | Create and use your own custom avatar decorations, or pick your favorite from the presets. | Triage: external decoration assets; Phoenix draws Discord CDN ones only |
 | DevCompanion | 🚫 |  | Dev Companion Plugin | Vencord dev tooling |
 | DirectFileDownload | 🏠 |  | Directly download files from Discord instead of opening them in the browser | Phoenix's own download button already saves through a native Save As dialog (checked live) |
-| DisableCallIdle | ⌛ |  | Disables automatically getting kicked from a DM voice call after 3 minutes and being moved to an AFK voice channel. | Needs a hook on Phoenix's call idle timer |
+| DisableCallIdle | ⚠️ |  | Disables automatically getting kicked from a DM voice call after 3 minutes and being moved to an AFK voice channel. | An idle DM call is not left: Phoenix's call idle check takes the answer of its own "camp in DM" experiment bucket (a one-byte change, undone when the plugin is turned off). Not yet: the move to a server's AFK channel when idle, not located in Phoenix (it may not do it). Windows only (2.0.101989). Not checked live yet |
 | DisableDeepLinks | 🚫 |  | Disables Discord's stupid deep linking feature which tries to force you to use their Desktop App | Web only |
 | DontRoundMyTimestamps | ✅ | ⭐ | Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y | Native: relative times round down |
 | DynamicImageModalAPI | 🚫 | ⭐ | Allows you to omit either width or height when opening an image modal | React modals |
@@ -136,15 +136,15 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoMaskedUrlPaste | ⚠️ |  | Pasting a link while having text selected will not paste as masked URL | Pasting a link over selected text pastes the link: the rich text editors' paste-a-link hook answers "not a link", so no `[text](link)` is made. Windows only. Not checked live yet |
 | NoMiddleClickPaste | 🚫 |  | Disable Linux middle-click paste - Linux only | Linux DOM only |
 | NoMosaic | ❌ |  | Removes Discord image mosaic | Triage 2026-12-19: on 2.0.101989 no column count to force; the grid is a layout function's rows of tiles (Rust Vecs Phoenix frees), with fixups after it keyed to the item count. 2.0.101321 and 2.0.101652 lay out media with other code (mana_gpui layout_image) |
-| NoOnboardingDelay | ⌛ | ⭐ | Skips the slow and annoying onboarding delay | Needs a server with onboarding to test; delay not located |
-| NoPendingCount | ⌛ |  | Removes the ping count of incoming friend requests, message requests, and nitro offers. | Needs a hook on Phoenix's badge counts |
+| NoOnboardingDelay | 🏠 | ⭐ | Skips the slow and annoying onboarding delay | Phoenix's onboarding cover has no fixed delay: it only waits for the onboarding data (static, 2.0.101989); not checked live |
+| NoPendingCount | ⚠️ |  | Removes the ping count of incoming friend requests, message requests, and nitro offers. | The DM list's Friends row has no badge for incoming friend requests, and Phoenix's total of friend and message requests leaves out what is hidden (which badge draws that total is for the live check). Not yet: the Message Requests row's own badge (Phoenix's count comes back in two registers, which a plain hook can't return; the row itself still shows) and the Nitro offers count. Windows only (2.0.101989). Not checked live yet |
 | NoProfileThemes | ✅ |  | Completely removes Nitro profile themes from everyone but yourself | Strips others' Nitro themes from profiles; not checked live yet |
 | NoReplyMention | ✅ |  | Disables reply pings by default | Decided as the reply is sent; Shift is never seen |
 | NormalizeMessageLinks | 🏠 | ⭐ | Rewrites ptb./canary. Discord message links to plain discord.com links | Equicord plugin; Phoenix already copies discord.com links |
 | NoServerEmojis | ⚠️ |  | Do not show server emojis in the autocomplete menu. | Server emoji left out of the `:` autocomplete (onlyUnicode / currentServer / all, as Vencord). Off on 2.0.101321 (its row drop is not found). Windows only. Not checked live yet |
 | NoSystemBadge | ⚠️ |  | Disables the taskbar and system tray unread count badge. | No unread badge on the taskbar button (Phoenix's SetOverlayIcon is set without its icon), and the tray shows its plain icon instead of the unread one (the tray loader's unread state is read as plain; in a call, muted and the rest stay). Windows only. Not checked live yet |
 | NoticesAPI | 🧩 | ⭐ | Fixes notices being automatically dismissed | `@api/Notices` in Phoenix's notice bar |
-| NotificationVolume | ⌛ |  | Save your ears and set a separate volume for notifications and in-app sounds | Needs control of Phoenix's sound volume |
+| NotificationVolume | ⚠️ |  | Save your ears and set a separate volume for notifications and in-app sounds | The notification sound, the mute, unmute and push to talk sounds and Discord's other in-app sounds play at the plugin's share of Phoenix's volume (100: unchanged). Not yet: the incoming call ring (Phoenix sends it to its sound thread without that player), and the sounds in a call (join, leave), which it plays through the voice engine. Soundboard sounds keep their own volume, as with Vencord. Windows only (2.0.101989). Not checked live yet |
 | NoTrack | ✅ | ⭐ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches blocked (checked live); crash reports off via the patcher |
 | NoTypingAnimation | ⚠️ |  | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows only. Not checked live yet |
 | NoUnblockToJump | ⌛ | ⭐ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | Needs a blocked user's message to test; dialog builder found |
@@ -160,7 +160,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PinDMs | ✅ | ⭐ | Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs | Pins and categories, grouped by category as Vencord shows them. Closed pinned DMs stay pinned when reopened. Pins sit right under Phoenix's own pinned DMs (checked live on 2.0.101989). Phoenix limit for now: category headers aren't drawn, because Phoenix's DM list can't be made to leave room for them yet (a taller row overlapped the next one, live) |
 | PlainFolderIcon | ❌ |  | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | ⭐ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (ids not filled in yet); tooltips in messages, and on hover in the member list and DMs on Windows, hosted by the server list's Home button (hover not checked live yet: none showed in DMs on 2.0.101989 before the host listened in the capture phase) |
-| PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed |
+| PreviewMessage | ⚠️ | ⭐ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed (Phoenix's pending uploads have no reader; docs/priority-status.md) |
 | QuickMention | ✅ |  | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
 | QuickReply | ⚠️ |  | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live on 2.0.101652. Jumps to a message more than 10 from where the view is (Phoenix doesn't tell plugins what is on screen), and back down; the reply starts once the jump has moved the view (a held key's presses wait too). Jump not checked live yet. On 2.0.101989 message clicks are off, so the keys are left to Phoenix until that port lands |
 | ReactErrorDecoder | 🚫 | ⭐ | Replaces "Minified React Error" with the actual error. | React only |
@@ -195,7 +195,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | StickerPaste | ➖ |  | Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending | Not started; needs a sticker picker hook, then insertTextIntoChatInputBox |
 | StreamerModeOnStream | ⌛ |  | Automatically enables streamer mode when you start streaming in Discord | Needs a way to toggle Phoenix's streamer mode |
 | Summaries | 🚫 | ⭐ | Shows Discord's AI conversation summaries in channels that have them | Removed from Vencord; Discord killed the feature |
-| SuperReactionTweaks | ⌛ | ⭐ | Customize the limit of Super Reactions playing at once, and super react by default | Needs Nitro super reactions to test; picker toggle not located |
+| SuperReactionTweaks | ⌛ | ⭐ | Customize the limit of Super Reactions playing at once, and super react by default | Play limit: nothing to limit (Phoenix played no burst animations for incoming super reactions in the sandbox); super react by default needs Nitro to test, picker toggle not located |
 | SupportHelper | 🚫 | ⭐ | Helps us provide support to you | Vencord support server tooling |
 | TextReplace | ✅ |  | Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server | Vencord's rules and editor; Move Up/Down instead of dragging |
 | ThemeAttributes | 🚫 |  | Adds data attributes to various elements for theming purposes | CSS only |
@@ -219,7 +219,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
 | VoiceMessages | ✅ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
-| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session; back to 200% after a restart (triage: docs/triage/volume-booster.md) |
+| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session. Across restarts as Vencord: synced as 200, kept here and put back when it comes back unchanged (not checked live; docs/triage/volume-booster.md) |
 | WebContextMenus | 🚫 |  | Re-adds context menus missing in the web version of Discord: Links & Images (Copy/Open Link/Image), Text Area (Copy, Cut, Paste, SpellCheck) | Web only |
 | WebKeybinds | 🚫 |  | Re-adds keybinds missing in the web version of Discord. Only works fully on Vesktop/Legcord, not inside your browser | Web only |
 | WebPWA | 🚫 |  | Makes Discord installable as an App (PWA). Enables notification badges, global key-binds and Discord's custom title bar. | Browser only |

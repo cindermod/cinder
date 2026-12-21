@@ -7,6 +7,14 @@ their live check in the PR.
 
 Most need a second account: "the alt" below.
 
+## NoOnboardingDelay (stock: nothing to check in Cinder)
+
+Marked stock from the 2.0.101989 code (docs/priority-status.md): Phoenix's onboarding cover waits
+only for the onboarding data. To confirm it, join a server that has onboarding (or rejoin one):
+- the cover ("Welcome to ...", "Let's customize your experience") should move on as soon as the
+  subtitle replaces the spinner, with no fixed 3 s wait as on the web client.
+- If it does wait a fixed time, the row goes back to todo with what was seen.
+
 ## CopyUserURLs
 1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
    menu ends with "Copy User URL" with the link icon.
@@ -28,6 +36,23 @@ Phoenix's command picker does not list these: type them in full and send.
 2. Turn the plugin on and open it again: no theme colours, and it is not themed from the avatar's
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
+
+## NoPendingCount
+Windows, 2.0.101989. Needs the alt, not friends with the main account. Each count is its own result:
+write down what each one did.
+1. Plugin off: from the alt, send a friend request and a DM that lands in Message Requests. Note the
+   badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
+   went up by 2 (the total of both).
+2. Plugin on, all settings on, restart:
+   - Friends row: no badge. The request is still there under Friends > Pending.
+   - The total: gone, or back to what it was before step 1.
+   - Message Requests row: still there, and still with its badge (not covered yet).
+   - Nitro offers count, if the account has one: unchanged (not covered yet).
+3. "Hide incoming friend requests count" off, restart: the Friends row shows 1 again and the total
+   counts only the friend request.
+4. That one on and "Hide message requests count" off, restart: no Friends badge, and the total counts
+   only the message request.
+5. Plugin off, restart: every badge as in step 1.
 
 ## FakeProfileThemes
 1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
@@ -96,3 +121,17 @@ Any platform, with Spotify connected to the account (normal use, nothing extra i
 3. Leave the computer alone for over 10 minutes while it plays, so Phoenix goes idle by itself.
 4. The log shows once either `Phoenix kept your Spotify activity when it went idle` or
    `Phoenix dropped your Spotify activity when it went idle`. Post which one.
+
+## VolumeBooster
+
+Windows. Changes a synced setting (a user's volume): only on an account Inimi says may be used,
+and set it back after.
+1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
+   call or DM call with them. The log shows `sent u:<id> 250% as 200%, kept here`. If it shows
+   `sent at 200% as Phoenix had them: u:<id>` instead, Phoenix capped it before sending: note it.
+2. Restart Discord. The log shows `READY: put back u:<id> 250%`, and the slider shows 250%.
+   If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
+3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
+   stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
+4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
+5. Set the volume back to what it was.

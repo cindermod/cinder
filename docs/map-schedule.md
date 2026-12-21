@@ -1,6 +1,6 @@
 # The scheduled map job
 
-Part of [#173](https://github.com/InimicalPart/cinder/issues/173); the map format and tools are in [patch-maps.md](patch-maps.md). One machine of Inimi's runs `tools/mapjob.py` on a schedule. Each run:
+Part of [#173](https://github.com/cindermod/cinder/issues/173); the map format and tools are in [patch-maps.md](patch-maps.md). One machine of Inimi's runs `tools/mapjob.py` on a schedule. Each run:
 
 1. takes `<root>/job.lock`, so only one run happens at a time (a second exits 3 at once; a lock older than 6 hours is from a run that died and is taken over);
 2. moves unsigned `experimental` maps from `<root>/maps` to `<root>/experimental`, so their builds are tried again;

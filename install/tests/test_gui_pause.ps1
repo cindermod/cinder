@@ -24,11 +24,14 @@ foreach ($c in $cases) {
     if ($got -ne $c[2]) { "FAIL: Needs-NewCinder '$($c[0])' '$($c[1])' = $got, want $($c[2])"; $fail++ }
     else { "PASS: Needs-NewCinder '$($c[0])' '$($c[1])' = $got" }
 }
-# the -Gui branch uses it to keep "paused" and to ask for the install
+# the -Gui branch uses it to keep "paused" and to ask the updater to check (never to install:
+# the updater asks the user first while the release manifest is unsigned)
 $text = Get-Content -LiteralPath $script -Raw
 # and, with updates off, shows why in a window (the watcher runs it hidden)
-foreach ($want in "if (`$Gui -and (Needs-NewCinder `$script:InstalledVersion `$c.cinder))", "@{ action = 'install'",
+foreach ($want in "if (`$Gui -and (Needs-NewCinder `$script:InstalledVersion `$c.cinder))", "@{ action = 'check'",
                   "if (Needs-NewCinder `$script:InstalledVersion `$c.cinder) { Say `$t; Gui-Note `$t }") {
     if ($text.Contains($want)) { "PASS: install.ps1 has $want" } else { "FAIL: install.ps1 lacks $want"; $fail++ }
 }
+if ($text.Contains("@{ action = 'install'")) { "FAIL: install.ps1 still asks the updater to install unasked"; $fail++ }
+else { "PASS: install.ps1 never asks the updater to install by itself" }
 exit $fail
