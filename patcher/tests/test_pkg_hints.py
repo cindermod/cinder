@@ -3,7 +3,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
-import glob, hashlib, os, re, subprocess, sys, tempfile
+import hashlib, os, re, subprocess, sys, tempfile
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -176,11 +176,11 @@ def test_one_sha256_file():
 
 def test_patcher_hashes_keep_their_values():
     """One hasher, two file lists, each keying its own cache (symbols-cache.json; build.json): the
-    digests are what they were before the hasher was shared, so no install rescans or rebuilds."""
+    digests are plain SHA-256 over name, NUL, content, so another hasher is no reason to rescan or rebuild."""
     h = hashlib.sha256()
-    for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
-        with open(path, "rb") as f:
-            h.update(os.path.basename(path).encode() + b"\0" + f.read())
+    for name in linux.app_modules():
+        with open(os.path.join(PATCHER, name), "rb") as f:
+            h.update(name.encode() + b"\0" + f.read())
     saved = linux.scanner_binary
     try:
         linux.scanner_binary = lambda: None

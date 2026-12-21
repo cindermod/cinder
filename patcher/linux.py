@@ -50,6 +50,13 @@ sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 from buildinfo import sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
+# The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
+# of the Linux app: not in the bundle (install/make_manifest.py), not copied into <data>/app, and not
+# in modules_hash, so changing a Windows finder does not rescan every Linux install. A list of what to
+# leave out, so that a new module is in by default (patcher/tests/test_linux_modules.py checks it).
+NOT_LINUX = frozenset(name + ".py" for name in (
+    "anchor_rules", "elf_arm64", "fields", "gen_native_patterns", "mac_symbols", "mac_ui_symbols", "macho",
+    "map_notes", "native_anchors", "native_fields", "native_patterns", "phxpatch", "port_symbols", "update"))
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
@@ -373,8 +380,8 @@ def phoenix_sha256(path, root):
 
 
 def patcher_hash():
-    """Every patcher module and the scanner binary: a finder change anywhere rescans."""
-    # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
+    """The app's patcher modules and the scanner binary: a change to either rescans."""
+    # buildinfo's hash over app_modules, for symbols-cache.json. The Windows and macOS builds
     # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
     # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
     # install once for nothing. The scanner's hash joins it: a new cinder-scan rescans.
@@ -394,8 +401,13 @@ def internal_errors(errors):
     return [name for name, why in errors if INTERNAL_ERROR in why]
 
 
+def app_modules(folder=HERE):
+    """The names of the patcher modules the Linux app is made of, sorted."""
+    return sorted(n for n in os.listdir(folder) if n.endswith(".py") and n not in NOT_LINUX)
+
+
 def modules_hash():
-    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
+    return buildinfo.patcher_hash(HERE, app_modules())
 
 
 def run_scanner(scanner, phoenix, exe_sha, report):
@@ -822,13 +834,13 @@ def git_version(src):
 
 
 def copy_app(root, runtime, scanner):
-    """libcinder.so, cinder-scan and every patcher module into <root>/app, replaced as a whole."""
+    """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole."""
     app = app_dir(root)
     new = app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(os.path.join(new, "patcher"))
-    for path in glob.glob(os.path.join(HERE, "*.py")):
-        shutil.copy2(path, os.path.join(new, "patcher"))
+    for name in app_modules():
+        shutil.copy2(os.path.join(HERE, name), os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     # The source may have no x bit (a bundle unpacked on a noexec /tmp, or by a tar that drops it):
     # the copy gets one, and must run where it is, or the app is not swapped in.
