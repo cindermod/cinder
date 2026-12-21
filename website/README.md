@@ -63,3 +63,16 @@ directory since checking an empty folder reports every map as missing. A signatu
 does not establish launch compatibility. The compatibility line reads
 `install/compat.json` separately. Port labels in `build_coverage.py` require a
 manual review when a new architecture ships. Mobile work is tracked separately.
+
+## Publishing to https://cinder.inimi.dev/
+
+Merge the site changes into main. The Website workflow also watches the plugin
+entry points, progress table, compatibility data, native credits and licenses.
+It runs the site tests, checks the JavaScript and builds from the latest main.
+It compares the result with the separate site-dist branch, publishes only
+changed files and removes obsolete files in the same commit. A manual run on
+main can retry a failed deployment. Do not merge site-dist into main.
+
+The server checks for a new build every two minutes. The workflow waits for
+the public content digest at /static/build.txt and verifies the home page and
+map index.
