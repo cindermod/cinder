@@ -1603,8 +1603,8 @@
         }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
-            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
-            return undefined;
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
+            return "";
         }
         if (r !== undefined) { job.body = r; job.changed = true; }
         return undefined;
@@ -1833,10 +1833,10 @@
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
         // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
-        // request: the answer is "CANCEL", and the handlers after it aren't asked. That is final
-        // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
-        // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
-        // there that handler leaves the body as it is, the others go on, and it is logged.
+        // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
+        // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
+        // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
+        // came, without any handler's changes (never half changed), and that is logged.
         // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
