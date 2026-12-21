@@ -45,7 +45,7 @@ def test_flat_layout_for_github_release_assets():
 
 def test_notes_go_into_manifest_json_only():
     m, out = _release(flat=True, notes="Fixes:\r\n- the crash at start\r\n",
-                      notes_url="https://github.com/InimicalPart/cinder/releases/tag/v0.15.0")
+                      notes_url="https://github.com/cindermod/cinder/releases/tag/v0.15.0")
     j = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
     assert j["notes"] == "Fixes:\n- the crash at start" and j["notes_url"].endswith("v0.15.0")
     txt = open(os.path.join(out, "manifest.txt"), encoding="utf-8").read()

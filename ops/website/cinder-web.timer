@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new Cinder website build
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=10min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
