@@ -11,36 +11,98 @@ static BOOL isAPI(NSURL *url) {
         && [url.path hasPrefix:@"/api/"];
 }
 
-static NSMutableOrderedSet<NSData *> *changedElsewhere(void) {
-    static NSMutableOrderedSet *set;
+static const NSTimeInterval kSoon = 15;
+
+@interface CinderChange ()
+@property(nonatomic) NSData *typed, *changed, *request;
+@property(nonatomic) NSArray<NSString *> *added;
+@property(nonatomic) NSTimeInterval at;
+@end
+@implementation CinderChange
+@end
+
+static NSMutableArray<CinderChange *> *changes(void) {
+    static NSMutableArray *list;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ set = [NSMutableOrderedSet new]; });
-    return set;
+    dispatch_once(&once, ^{ list = [NSMutableArray new]; });
+    return list;
 }
 
-static NSData *fingerprint(NSString *text, NSString *channel) {
-    NSData *data = [[NSString stringWithFormat:@"%@\n%@", channel, text] dataUsingEncoding:NSUTF8StringEncoding];
+// Of the text as it is sent: Phoenix cuts the space around it off.
+static NSData *fingerprint(NSString *text) {
+    NSData *data = [[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *digest = [NSMutableData dataWithLength:CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(data.bytes, (CC_LONG)data.length, digest.mutableBytes);
     return digest;
 }
 
-void CinderMarkChanged(NSString *text, NSString *channel) {
-    NSMutableOrderedSet *set = changedElsewhere();
-    @synchronized (set) {
-        [set addObject:fingerprint(text, channel)];
-        if (set.count > 500) [set removeObjectAtIndex:0];
+CinderChange *CinderMarkChanged(NSString *typed, NSString *changed, NSArray<NSString *> *added) {
+    CinderChange *change = [CinderChange new];
+    change.typed = fingerprint(typed);
+    change.changed = fingerprint(changed);
+    change.added = added;
+    change.at = NSDate.date.timeIntervalSince1970;
+    NSMutableArray *list = changes();
+    @synchronized (list) {
+        [list addObject:change];
+        if (list.count > 200) [list removeObjectAtIndex:0];
     }
+    return change;
 }
 
-static BOOL wasChanged(NSString *text, NSString *channel) {
-    NSMutableOrderedSet *set = changedElsewhere();
-    @synchronized (set) { return set.count && [set containsObject:fingerprint(text, channel)]; }
+BOOL CinderIsWaiting(NSString *text) {
+    NSData *print = fingerprint(text);
+    NSMutableArray<CinderChange *> *list = changes();
+    @synchronized (list) {
+        for (CinderChange *change in list) if (change.waiting && !change.sent && [change.changed isEqual:print]) return YES;
+    }
+    return NO;
+}
+
+// When the user sent it: Discord's nonce is an id made of the time. A message can wait for a connection.
+static NSTimeInterval sentAt(NSDictionary *message) {
+    NSString *nonce = message[@"nonce"];
+    unsigned long long number = [nonce isKindOfClass:NSString.class] ? strtoull(nonce.UTF8String, NULL, 10) : 0;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970, at = ((number >> 22) + 1420070400000ull) / 1000.0;
+    return number && at > now - 86400 && at < now + 60 ? at : now;
+}
+
+static BOOL holds(NSString *text, NSArray<NSString *> *added) {
+    NSUInteger at = 0;
+    BOOL any = NO;
+    for (NSString *part in added) {
+        NSString *word = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!word.length) continue;
+        NSRange found = [text rangeOfString:word options:NSLiteralSearch range:NSMakeRange(at, text.length - at)];
+        if (found.location == NSNotFound) return NO;
+        at = NSMaxRange(found);
+        any = YES;
+    }
+    return any;
+}
+
+// Whether the plugins have been here already.
+static BOOL wasChanged(NSString *text, NSDictionary *message) {
+    NSData *print = fingerprint(text);
+    NSTimeInterval at = sentAt(message);
+    NSMutableArray<CinderChange *> *list = changes();
+    @synchronized (list) {
+        for (CinderChange *change in list.reverseObjectEnumerator) {
+            if ([change.changed isEqual:print] || [change.request isEqual:print]) return change.sent = YES;
+            if ([change.typed isEqual:print]) return NO;  // Phoenix sent what was there before
+        }
+        for (CinderChange *change in list.reverseObjectEnumerator) {
+            if (change.request || change.sent || at < change.at - 1 || at > change.at + kSoon || !holds(text, change.added)) continue;
+            change.request = print;  // sent again after an error, it is the same one
+            return change.sent = YES;
+        }
+    }
+    return NO;
 }
 
 // A GIF from the picker, or a shared invite or gift: a message that is only that link. The user didn't
 // type it, so a plugin must not break it.
-static BOOL isPickedLink(NSString *text) {
+BOOL CinderIsPickedLink(NSString *text) {
     text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return NO;
     NSURLComponents *link = [NSURLComponents componentsWithString:text];
@@ -69,9 +131,9 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
     NSMutableDictionary *message = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
     if (![message isKindOfClass:NSMutableDictionary.class]) return nil;
     NSString *text = message[@"content"];
-    if (![text isKindOfClass:NSString.class] || !text.length || isPickedLink(text)) return nil;
+    if (![text isKindOfClass:NSString.class] || !text.length || CinderIsPickedLink(text)) return nil;
     NSString *channel = [path substringWithRange:[match rangeAtIndex:1]];
-    if (wasChanged(text, channel)) return nil;
+    if (wasChanged(text, message)) return nil;
     NSString *changed = transform(text, channel);
     if (!changed || [changed isEqualToString:text]) return nil;
     message[@"content"] = changed;
