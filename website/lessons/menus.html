@@ -1,0 +1,24 @@
+<p class="lead">Port a familiar Vencord interaction to Phoenix. CopyReference adds one message action that copies a channel ID and a message ID together.</p>
+<h2>1. Separate behaviour from rendering</h2>
+<p>Start with the input and result. For a message with channel <code>10</code> and ID <code>50</code>, clicking <strong>Copy reference</strong> should place <code>10/50</code> on the clipboard. Opening the menu alone should leave it untouched.</p>
+<p>For a real port, keep the original licence and authors. Compare the original imports against <a href="https://github.com/InimicalPart/cinder/blob/main/docs/writing-plugins.md">Cinder’s API list</a>. Keep supported hooks. Replace a React menu patch with a supported menu action. If Phoenix has no equivalent, document the gap.</p>
+<h2>2. Create a TSX entry point</h2>
+<pre><code>node runtime/tools/new-plugin.mjs CopyReference</code></pre>
+<p>Rename the new <code>index.ts</code> to <code>index.tsx</code> in your editor. Keep just one entry point. Replace its contents below. The helper finds the group that already contains Copy ID. If the menu has no such group, optional chaining leaves it alone.</p>
+@@file:plugins/copyReference/index.tsx@@
+<p>Cinder turns the JSX into a description of a native menu item. The callback closes over the selected message, so the clipboard changes only on a click.</p>
+<h2>3. Check both sides of the click</h2>
+<p>Replace the generated test. The fake clipboard is a variable, so your actual clipboard stays untouched.</p>
+@@file:test/copyReference_test.mjs@@
+<pre><code>node runtime/test/copyReference_test.mjs
+node runtime/tools/build_plugins.mjs --only copyReference</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>Three checks should pass. On a build with message menus, enable the plugin and open a message menu. After clicking Copy reference, paste into a local editor to confirm the two IDs. Avoid sharing real IDs in a test report.</p></div>
+<h2>What carries over from Vencord?</h2>
+    <dl class="plugin-api">
+      <div><dt>Settings</dt><dd><code>@api/Settings</code> exposes <code>definePluginSettings</code>. Use <code>STRING</code>, <code>BOOLEAN</code>, <code>NUMBER</code>, <code>SELECT</code> or <code>SLIDER</code> for standard controls. The runtime also defines <code>BIGINT</code>, <code>COMPONENT</code> and <code>CUSTOM</code>.</dd></div>
+      <div><dt>Messages and events</dt><dd>Subscribe to events such as <code>MESSAGE_CREATE</code> in <code>flux</code>. Use <code>@api/MessageEvents</code> for send and edit hooks. Cinder also lets you set <code>options.flags</code> on send. Returning <code>{ cancel: true }</code> won’t stop a send.</dd></div>
+      <div><dt>Commands and menus</dt><dd>Declare slash commands with <code>commands</code> or register them through <code>@api/Commands</code>. Add message actions with <code>contextMenus</code> and <code>@api/ContextMenu</code>. Linux still lacks these menu and command hooks.</dd></div>
+      <div><dt>Native UI</dt><dd>Phoenix renders native controls. JSX creates Cinder elements. There’s no React tree or webpack bundle to patch. <code>@webpack/common</code> exposes compatible helpers and stores. Cinder adds <code>@api/Gateway</code> and <code>@api/Http</code> for network events.</dd></div>
+      <div><dt>Styles and themes</dt><dd>Windows and Linux support Phoenix colour themes. Cinder can read colour variables from CSS themes. Selectors, layout rules and <code>managedStyle</code> don’t apply. Theme support on macOS is still pending.</dd></div>
+    </dl>
+<p>Compare the <a href="developers.html#demo">two Wave source listings</a> for a plugin that needs no API changes. For a larger port, use the same test inputs on both clients and list any intentional differences in the pull request.</p>
