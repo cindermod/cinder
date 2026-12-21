@@ -1,7 +1,6 @@
-"""Generate a local, dependency-free preview of Cinder from a checkout."""
+"""Extract site data from Cinder sources for Next.js."""
 from html import escape
-from html.parser import HTMLParser
-from urllib.parse import urlsplit
+import json
 from pathlib import Path
 import re
 import shutil
@@ -12,7 +11,7 @@ from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUTPUT = HERE / 'dist'
+OUTPUT = HERE / 'public'
 PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
 SOURCE = REPO / 'runtime' / 'plugins'
 UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
@@ -27,7 +26,7 @@ def table(title):
 
 
 def clean(text):
-    return escape(text.replace(chr(8212), ', ').replace('\\|', '|').replace('`', ''))
+    return text.replace(chr(8212), ', ').replace('\\|', '|').replace('`', '')
 
 
 def ratings(mark, note):
@@ -66,16 +65,6 @@ def catalog():
     if not records:
         raise ValueError('Empty plugin list')
     return records
-
-
-def directory(records):
-    entries = []
-    for name, description, statuses in records:
-        facts = ''.join(f'<div><dt>{os}</dt><dd data-state="{state}">{state}</dd></div>'
-                        for os, state in zip(SYSTEMS, statuses))
-        entries.append(f'<li id="{escape(name)}"><div><h2>{escape(name)}</h2>'
-                       f'<p>{clean(description)}</p></div><dl>{facts}</dl></li>')
-    return '\n'.join(entries)
 
 
 def systems():
@@ -136,7 +125,7 @@ def team():
             links += profile_link(site, f"{name}'s website", GLOBE)
         if handle == 'InimicalPart':
             links += profile_link('mailto:contact@inimi.dev', 'Email Inimi at contact@inimi.dev', EMAIL)
-        cards.append(f'<li><img width="92" height="92" src="static/{escape(photo)}" alt="">'
+        cards.append(f'<li><img width="92" height="92" src="/static/{escape(photo)}" alt="">'
                      f'<h3>{escape(name)}</h3><span>{escape(role)}</span><div>{links}</div></li>')
     return ''.join(cards)
 
@@ -168,59 +157,10 @@ def plugin_authors(records):
     cards = []
     for author in sorted(authors, key=str.casefold):
         plugins = sorted(authors[author], key=str.casefold)
-        links = ''.join(f'<a href="library.html#{escape(p)}">{escape(p)}</a>' for p in plugins)
+        links = ''.join(f'<a href="/library#{escape(p)}">{escape(p)}</a>' for p in plugins)
         cards.append(f'<details><summary>{escape(author)} <span>({len(plugins)})</span></summary>{links}</details>')
     return {'author_count': str(len(cards)), 'authors': '\n'.join(cards)}
 
-
-class PreviewCheck(HTMLParser):
-    """Check links in the generated site before publishing a pre-release build."""
-
-    def __init__(self):
-        super().__init__()
-        self.ids = set()
-        self.links = []
-
-    def handle_starttag(self, tag, attrs):
-        values = dict(attrs)
-        if 'id' in values:
-            self.ids.add(values['id'])
-        if 'download' in values:
-            raise ValueError('Download control in pre-release preview')
-        for attr in ('src', 'href'):
-            if attr in values:
-                self.links.append((tag, attr, values[attr]))
-
-
-def check_preview():
-    pages = {}
-    for page in OUTPUT.glob('*.html'):
-        parser = PreviewCheck()
-        parser.feed(page.read_text(encoding='utf-8'))
-        pages[page.name] = parser
-    for name, page in pages.items():
-        for tag, attr, link in page.links:
-            target = urlsplit(link)
-            if tag == 'a' and attr == 'href':
-                if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
-                    continue
-                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
-                    continue
-                repo = 'https://github.com/InimicalPart/cinder/blob/main/'
-                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
-                    doc = link[len(repo):]
-                    if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
-                        continue
-                if name == 'project.html' and target.scheme == 'https' and target.netloc in (
-                        'github.com', 'inimi.dev', 'soulthread.dev'):
-                    continue
-            path = target.path or name
-            if target.scheme or target.netloc or path.startswith('/') or '..' in path.split('/'):
-                raise ValueError(f'{name}: nonlocal link {link}')
-            if path not in pages and (not path.startswith('static/') or not (OUTPUT / path).is_file()):
-                raise ValueError(f'{name}: unavailable destination {link}')
-            if target.fragment and (path not in pages or target.fragment not in pages[path].ids):
-                raise ValueError(f'{name}: missing section {link}')
 
 
 def build():
@@ -229,33 +169,20 @@ def build():
     shutil.copytree(HERE / 'static', OUTPUT / 'static')
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
+    build_coverage.export_ratings(OUTPUT)
     plugins = catalog()
-    values = {'count': str(len(plugins)), 'date': UPDATED, 'records': directory(plugins),
-              'platforms': systems(), 'team': team(),
-              'lookout': (HERE / 'static/lookout.svg').read_text(encoding='utf-8')}
-    values['chapters'] = handbook.index()
-    values['wave'] = handbook.source('plugins/wave/index.ts')
-    template = (HERE / 'frame.html').read_text(encoding='utf-8')
-    values.update(build_coverage.render())
-    values.update(plugin_authors(plugins))
-    pages = {'builds': 'Discord builds and support', 'index': 'Cinder for Discord Phoenix', 'library': 'Plugin directory', 'guide': 'Desktop guide',
-             'project': 'About Cinder', 'install': 'Install Cinder',
-             'developers': 'Cinder developer guide', 'security': 'Security and privacy'}
-    pages.update({f'dev-{slug}': info[0] for slug, info in handbook.LESSONS.items()})
-    for key, title in pages.items():
-        page = handbook.chapter(key[4:]) if key.startswith('dev-') else (HERE / f'{key}.html').read_text(encoding='utf-8')
-        doc = template.replace('@@body@@', page).replace('@@title@@', title)
-        doc = doc.replace(f'href="{key}.html"', f'aria-current="page" href="{key}.html"')
-        if key.startswith('dev-'):
-            doc = doc.replace('<a href="developers.html">Developers</a>',
-                              '<a aria-current="true" href="developers.html">Developers</a>')
-        for field in re.findall(r'@@(\w+)@@', doc):
-            doc = doc.replace(f'@@{field}@@', values[field])
-        if chr(8212) in doc:
-            raise ValueError(f'Check punctuation in {key}')
-        (OUTPUT / f'{key}.html').write_text(doc, encoding='utf-8')
-    check_preview()
-    print(f'{len(pages)} pages, {len(plugins)} plugins, progress dated {UPDATED}')
+    dest = HERE / 'generated'
+    dest.mkdir(exist_ok=True)
+    data = {
+        'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
+        'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
+        **plugin_authors(plugins),
+    }
+    docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
+            for key, entry in handbook.LESSONS.items()}
+    for key, obj in [('content', data), ('plugins', [(name, clean(desc), states) for name, desc, states in plugins]), ('chapters', docs)]:
+        (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
+    print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
 
 if __name__ == '__main__':

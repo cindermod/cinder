@@ -39,7 +39,7 @@ def listing(match):
 
 def index():
     return ''.join(
-        f'<li><a href="dev-{key}.html"><small>{i:02} · {level}</small>'
+        f'<li><a href="/dev-{key}"><small>{i:02} · {level}</small>'
         f'<h3>{title}</h3><p>{desc}</p></a></li>'
         for i, (key, (title, level, desc)) in enumerate(LESSONS.items(), 1))
 
@@ -50,15 +50,17 @@ def chapter(key):
     title, level, _ = LESSONS[key]
     body = (HERE / 'lessons' / f'{key}.html').read_text(encoding='utf-8')
     body = re.sub(r'@@file:([A-Za-z0-9_./]+)@@', listing, body)
-    links = ''.join(f'<a href="dev-{slug}.html"><span>{i:02}</span>{info[0]}</a>'
+    body = re.sub(r'href="([a-z-]+)\.html', r'href="/\1', body)
+    links = ''.join(f'<a href="/dev-{slug}"><span>{i:02}</span>{info[0]}</a>'
                     for i, (slug, info) in enumerate(LESSONS.items(), 1))
-    prev = f'<a href="dev-{keys[at-1]}.html">← {LESSONS[keys[at-1]][0]}</a>' if at else ''
-    following = (f'<a href="dev-{keys[at+1]}.html">{LESSONS[keys[at+1]][0]} →</a>'
-                 if at + 1 < len(keys) else '<a href="developers.html">All chapters →</a>')
+    links = links.replace(f'href="/dev-{key}"', f'aria-current="page" href="/dev-{key}"')
+    prev = f'<a href="/dev-{keys[at-1]}">← {LESSONS[keys[at-1]][0]}</a>' if at else ''
+    following = (f'<a href="/dev-{keys[at+1]}">{LESSONS[keys[at+1]][0]} →</a>'
+                 if at + 1 < len(keys) else '<a href="/developers">All chapters →</a>')
     return f'''<div class="rail inner course">
-  <aside aria-label="Chapters"><a href="developers.html">Developer guide</a>{links}</aside>
+  <aside aria-label="Chapters"><a href="/developers">Developer guide</a>{links}</aside>
   <article class="developers lesson">
-    <a class="toc-link" href="developers.html">← Developer guide</a>
+    <a class="toc-link" href="/developers">← Developer guide</a>
     <div class="chapter-label">Chapter {at + 1} of {len(keys)} · {level}</div>
     <h1>{title}</h1>
     {body}
