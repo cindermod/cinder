@@ -3,13 +3,15 @@
 // The host never calls us: dyld runs +load because the packaged app's main binary lists this
 // framework. All UI waits for an active window. Nothing here reads the account or the network, and
 // nothing changes which client Discord chooses to show. Host.mm adds Cinder to Discord's React Native
-// client; messages the user sends pass through the plugins there and are not kept or logged.
+// client and Phoenix.m to its Phoenix client; messages the user sends pass through the plugins there
+// and are not kept or logged.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <mach-o/dyld.h>
 #import <CinderRuntime/CinderRuntime-Swift.h>
 #import "Host.h"
 #import "Loader.h"
+#import "Phoenix.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHooking = @"Cinder.iOS.hooking";
@@ -17,6 +19,7 @@ static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
 static NSString *const kHintSettings = @"You find Cinder at the top of Discord's settings. Touching and holding with three fingers opens it too.";
+static NSString *const kHintPhoenix = @"You find Cinder at the end of Discord's settings, under Log Out. Touching and holding with three fingers opens it too.";
 
 static CinderLoader *loader;
 
@@ -27,6 +30,7 @@ static CinderLoader *loader;
 @property(nonatomic, strong) NSMutableDictionary *host;  // what runs where, main thread only
 @property(nonatomic, strong) NSMutableDictionary *counts;  // main thread only
 @property(nonatomic) BOOL messages;
+@property(nonatomic, copy) CinderTransform transform;
 @end
 
 @implementation CinderLoader
@@ -39,6 +43,12 @@ static CinderLoader *loader;
     os_log(loader.log, "loaded");
 
     loader.host = [NSMutableDictionary new];
+    CinderMessages *messages = [CinderMessages new];
+    loader.transform = ^(NSString *text, NSString *channel) {
+        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
+            [loader count:outcome plugins:messages.plugins];
+        }];
+    };
     // Set while the hook goes in, cleared once the app has been on screen for a while. Still set at
     // launch: the app died on the way, so this launch goes without the hook.
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -48,12 +58,7 @@ static CinderLoader *loader;
         os_log_error(loader.log, "the last start did not finish, leaving React Native alone once");
         return;
     }
-    CinderMessages *messages = [CinderMessages new];
-    BOOL hooked = CinderHookReactNative(^(NSString *text, NSString *channel) {
-        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
-            [loader count:outcome plugins:messages.plugins];
-        }];
-    }, ^{ [loader showSettings]; }, ^(NSString *part) {
+    BOOL hooked = CinderHookReactNative(loader.transform, ^{ [loader showSettings]; }, ^(NSString *part) {
         if ([part isEqualToString:@"started"]) [defaults setBool:YES forKey:kHooking];
         if ([part isEqualToString:@"messages"])
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -90,11 +95,20 @@ static CinderLoader *loader;
     else if (self.client) [self describeHost];
 }
 
+- (void)phoenix:(NSString *)part {
+    os_log(self.log, "phoenix: %{public}@", part);
+    self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
+    [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
+    if ([part isEqualToString:@"messages"]) [CinderLoader messagesHooked];
+    else if (self.client) [self describeHost];
+}
+
 - (void)describeHost {
     NSArray *parts = self.host[@"reactNative"];
     self.client.insideDiscord = YES;
     self.client.actsOnMessages = self.messages;
-    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings : kHint;
+    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings
+        : [self.host[@"phoenixParts"] containsObject:@"settings-ready"] ? kHintPhoenix : kHint;
 }
 
 - (UIWindow *)hostWindow {
@@ -139,6 +153,7 @@ static CinderLoader *loader;
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
+        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part) { [self phoenix:part]; });
         [self showWelcome];
     });
 }

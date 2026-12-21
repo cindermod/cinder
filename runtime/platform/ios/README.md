@@ -89,7 +89,7 @@ For an isolated development fixture, supply an independently trusted test public
 - **User Settings** gets a Cinder section at the top. Its row opens Cinder's settings. Touching and holding with three fingers opens them too.
 - **Messages you send or edit** go through the enabled plugins first. They use the same saved settings as the settings screen, so a change counts from the next message.
 
-It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, there is no React Native engine to hook: the welcome and the three-finger gesture still work, and the settings say that plugins only act on drafts.
+It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, Cinder does the same there without any React Native: a Cinder row at the end of User Settings, under Log Out, and the plugins on messages you send or edit.
 
 You need an IPA you already have whose binaries are not encrypted. Nothing here decrypts an App Store app, and the packager refuses one.
 
@@ -124,3 +124,15 @@ If the app dies while the hook goes in, the next launch leaves it out once. The 
 A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that plugins don't change messages.
 
 iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.
+
+### How the Phoenix hooks work
+
+Phoenix's logic and interface are Rust (`PhoenixFatClient.framework`), but they run on a Swift host that draws with UIKit and sends with URLSession. Cinder hooks the host, not the Rust code. The host also asks Discord for updates to the Rust part, and an edit to the shipped binary would stop working after such an update without anyone noticing.
+
+- **Messages** (`Loader/PhoenixMessages.m`). A sent message is a `POST` to `/channels/<id>/messages` and an edit a `PATCH` to `/channels/<id>/messages/<id>`, both with a JSON body. Cinder changes `content` in requests that Phoenix's own code hands to URLSession, and nothing else. Phoenix shows your text as you typed it until Discord answers with the sent message.
+- **Settings** (`Loader/PhoenixSettings.m`). Phoenix names its rows for UI tests (`settings.row.account`, `settings.row.logout`). When a scroll view contains one, Cinder adds its row below the last item, in space made with the bottom inset. The row is not in search results.
+- **Crashes** (`Loader/Recovery.m`). Before a part starts, and again before its first real use, it leaves a note on disk. If the app dies while the note is there, the next launch goes without that part. More crashes in a row double the launches without it, up to eight. A new build starts over.
+
+`Cinder.iOS.host` lists what happened under `phoenixParts`: `messages-ready` and `settings-ready` once the hooks are in, `messages` once Phoenix's requests come past them, `settings` once the row was on screen. `-skipped` means left out after a crash, `-missing` that this Discord has no place for it. The packager warns about the last one before you install.
+
+`PhoenixHost/run.sh` checks all of this on a Mac, without a phone or account: it runs the real Phoenix framework in a simulator with the network cut off, uses the row, and crashes the app on purpose. Run it for each new Discord version. Phoenix's settings page and sending need an account, so those two still need a try on a phone.

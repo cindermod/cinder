@@ -9,11 +9,19 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 DISCORD_ID = "com.hammerandchisel.discord"
 LOADER = "@rpath/CinderLoader.framework/CinderLoader"
 FRAMEWORKS = ("CinderRuntime.framework", "CinderLoader.framework")
+# What Loader/Phoenix.m needs in Discord's Phoenix client: its scroll view class, the name of a settings
+# row, and the URLSession call its requests go through.
+PHOENIX = "PhoenixFatClient.framework"
+PHOENIX_NEEDS = {
+    "the settings entry": (b"_TtC14LibdiscordHost9ScrollBox\0", b"settings.row.account"),
+    "plugins on messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
+}
 MH_MAGIC_64, CPU_ARM64, MH_EXECUTE = 0xFEEDFACF, 0x0100000C, 2
 LC_SEGMENT_64, LC_LOAD_DYLIB, LC_ENCRYPTION_INFO_64 = 0x19, 0xC, 0x2C
 
@@ -80,6 +88,11 @@ def add_load_command(data, name=LOADER):
     return bytes(out)
 
 
+def phoenix_missing(data):
+    """The parts of Cinder that this Phoenix binary has no place for."""
+    return [part for part, names in PHOENIX_NEEDS.items() if not all(name in data for name in names)]
+
+
 def package(ipa, frameworks, out, bundle_id, name):
     if not name.replace(" ", "").isalnum():
         raise PackageError("use letters, digits and spaces in the app name")
@@ -108,7 +121,10 @@ def package(ipa, frameworks, out, bundle_id, name):
     for framework in (app / "Frameworks").glob("*.framework"):
         inner = framework / framework.stem
         if inner.is_file():
-            require_decrypted(inner.read_bytes())
+            content = inner.read_bytes()
+            require_decrypted(content)
+            for part in phoenix_missing(content) if framework.name == PHOENIX else ():
+                print(f"warning: Phoenix in this Discord has changed, {part} won't work there", file=sys.stderr)
     binary.write_bytes(add_load_command(data))
     binary.chmod(0o755)
     info.update(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name)
