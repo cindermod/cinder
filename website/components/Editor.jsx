@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Announcement from './Announcement';
-import { pages, notices } from '../admin/settings.mjs';
+import { pages, notices, publishedSettings } from '../admin/settings.mjs';
 import VersionHistory from './VersionHistory';
 import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
@@ -49,8 +49,9 @@ export default function Editor({ plugins }) {
   const [page, edit] = useState('home');
   const dirty = !!user && JSON.stringify(user.settings) !== JSON.stringify(draft);
   function load(value) {
-    setUser(value);
-    setDraft(value.settings);
+    const settings = publishedSettings(value.settings);
+    setUser({ ...value, settings });
+    setDraft(settings);
     setStatus('');
   }
   useEffect(() => {

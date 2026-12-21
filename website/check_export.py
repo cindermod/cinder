@@ -15,8 +15,20 @@ class PreviewCheck(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.in_code = False
+
+    def handle_data(self, data):
+        # Check rendered prose only. React serializes props into script data as well.
+        if not self.in_code and 'defaultChecked' in data:
+            raise ValueError(f'Visible defaultChecked in page copy at line {self.getpos()[0]}')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style'):
+            self.in_code = False
 
     def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.in_code = True
         values = dict(attrs)
         if 'id' in values:
             self.ids.add(values['id'])
@@ -31,7 +43,11 @@ def check_preview():
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
-        parser.feed(page.read_text(encoding='utf-8'))
+        try:
+            parser.feed(page.read_text(encoding='utf-8'))
+            parser.close()
+        except ValueError as exc:
+            raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
     required = {'index.html','install.html','library.html','developers.html','project.html',
                 'security.html','guide.html','builds.html'}
