@@ -66,7 +66,7 @@ private struct DraftAction: View {
                                         Label("Copy and close", systemImage: "doc.on.doc")
                                     }
                                 } else {
-                                    Text(runtime.error ?? "Choose a shorter selection or adjust your shortcut.")
+                                    Text("Choose a shorter selection or adjust your shortcut.")
                                 }
                             } else {
                                 Text("Select plain text and share it with Cinder.")

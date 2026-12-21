@@ -1,6 +1,6 @@
 // The runtime's half of the menus. The client asks for the entries when a menu opens, and says which one
 // was tapped:
-//   entries(target, session) -> { n, entries }     entries as cinder.js describes them (rowOf)
+//   entries(target) -> { n, entries }     entries as cinder.js describes them (rowOf)
 //   act(n, target, plugin, id)
 // target says what was pressed, in ids or as the message itself. It comes back with the tap: the runtime
 // keeps only the actions of the menu it built last, and with two menus open that can be another one.

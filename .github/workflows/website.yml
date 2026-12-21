@@ -24,7 +24,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 24
     permissions:
       contents: write
     environment:
@@ -36,7 +36,7 @@ jobs:
           # Re-running an older job must never roll back newer site changes.
           ref: refs/heads/main
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -57,12 +57,15 @@ jobs:
         run: |
           # Cloudflare can challenge HTML requests from hosted runners. The
           # origin checks HTML, CSS, JS and maps and rolls back on failure.
-          for attempt in {1..20}; do
+          # A publish can just miss a fetch. Allow the 10-minute timer plus
+          # validation of both the previous and incoming builds on the origin.
+          deadline=$((SECONDS + 15 * 60))
+          while (( SECONDS < deadline )); do
             if curl -fsS --max-time 8 https://cinder.inimi.dev/static/build.txt | cmp -s website/out/static/build.txt -; then
               echo "The public build matches the generated site."
               exit 0
             fi
-            sleep 10
+            sleep 30
           done
           echo "::error::The public site did not reach this build. Check the site service on the origin."
           exit 1

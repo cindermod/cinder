@@ -1,12 +1,12 @@
 // Links, places and the clipboard on the phone (runtime/host/*/links.js, navigate.js, clipboard.js).
 import { startPhone } from "./phone.mjs";
-import { makeDiscord } from "./phone_discord.mjs";
+import { makeDiscord, others } from "./phone_discord.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const HANDLE = "modules/links/native/handleURL.tsx", CLIPBOARD = "utils/ClipboardUtils.native.tsx";
 const start = async (plugins = [], { discord, system } = {}) => {
     const d = makeDiscord(discord);
-    const p = await startPhone({ plugins, discord: d.files, system });
+    const p = await startPhone({ plugins, discord: d.files, system: others(system) });
     const open = async url => { d.log.length = 0; const out = globalThis.__native.openUrl(url); await p.settle(); return [out, ...d.log]; };
     return { d, p, open };
 };

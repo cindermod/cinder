@@ -33,6 +33,7 @@ bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
+#include "core/http_url.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
@@ -698,14 +699,25 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 5) return JS_FALSE;
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
     std::vector<std::pair<std::string, std::string>> headers;
+    bool bad_header = false;
     json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
     if (h.is_object())
-        for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
+        for (auto& [k, v] : h.items()) {
+            if (!v.is_string()) continue;
+            if (!header_ok(k, v.get_ref<const std::string&>())) bad_header = true;   // CR/LF: a header (or body) of its own
+            headers.emplace_back(k, v.get<std::string>());
+        }
     auto done = [id](FetchResult r) {
         post([id, r = std::move(r)] {
             call_cinder_bin("fetchDone", {id, std::to_string(r.status), r.error, r.headers}, r.body);
         });
     };
+    if (bad_header) {   // the whole request is refused, as a browser's fetch throws
+        FetchResult r;
+        r.error = "bad header name or value (CR, LF or NUL)";
+        done(std::move(r));
+        return JS_TRUE;
+    }
     // fetch's redirect: "manual" (6th argument): the 3xx itself, with its Location header.
     if (argc > 5 && arg_str(ctx, argv[5]) == "manual") {
 #ifdef __APPLE__
@@ -782,10 +794,36 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-// __native.navigate(path): opens a channel or message, as Vencord's NavigationRouter.transitionTo.
-// Only Discord's channel paths: /channels/@me, /channels/<guild or @me>/<channel>[/<message>], ids
-// digits only, so nothing free-form reaches Phoenix's link handler. The link discord://-<path> goes
-// to Phoenix's own handler (ui/navigate.cpp) or, without it, to the OS.
+// __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
+// "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
+// before hostInfo. Nothing about the account or the user is in it.
+JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+#if defined(__linux__)
+    const char* platform = "linux";
+#elif defined(__APPLE__)
+    const char* platform = "macos";
+#elif defined(_WIN32)
+    const char* platform = "windows";
+#else
+    const char* platform = "unknown";
+#endif
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const char* arch = "arm64";
+#elif defined(_M_X64) || defined(__x86_64__)
+    const char* arch = "x64";
+#else
+    const char* arch = "unknown";
+#endif
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+
+// __native.navigate(path, inClient): opens a channel or message, as Vencord's
+// NavigationRouter.transitionTo. Only Discord's channel paths: /channels/@me,
+// /channels/<guild or @me>/<channel>[/<message>], ids digits only, so nothing free-form reaches
+// Phoenix's link handler. The link discord://-<path> goes to Phoenix's own handler (ui/navigate.cpp)
+// or, without it, to the OS; with inClient true (a Discord web link the runtime keeps in the client,
+// js/cinder.js openUrl) not to the OS: false, and the runtime opens the web link instead.
 bool navigate_path_ok(const std::string& path) {
     static const std::string kPrefix = "/channels/";
     if (path.compare(0, kPrefix.size(), kPrefix) != 0) return false;
@@ -814,7 +852,9 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
-    if (!ui_open_deep_link(url)) cinder_open_url_direct(url);
+    if (ui_open_deep_link(url)) return JS_TRUE;
+    if (argc >= 2 && JS_ToBool(ctx, argv[1]) > 0) return JS_FALSE;
+    cinder_open_url_direct(url);
     return JS_TRUE;
 }
 
@@ -863,7 +903,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -874,6 +914,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
+        {"hostInfo", n_host_info, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
