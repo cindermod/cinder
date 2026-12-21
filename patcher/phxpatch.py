@@ -7637,7 +7637,14 @@ def _linux_native_text(img, S, F):
 
 
 def _lxn(name):
-    return lambda img: _linux_native(img)[name]
+    def find(img):
+        cache = _linux_native(img)
+        if name not in cache:
+            # The text field finders are optional: what they would have found is missing, and
+            # their error says why (a KeyError here would stop every other symbol's lookup).
+            raise PatchError(cache.get("_text_error") or f"{name}: not found")
+        return cache[name]
+    return find
 
 
 def _linux_themes(img):
