@@ -8,8 +8,10 @@
 // that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
 // Listeners may change messageObj.content / tts and options.allowedMentions. Async listeners are
 // awaited, network included (fetch: Translate's auto-translate), for up to 5 seconds: the request
-// waits for them (__native.waitIO). { cancel: true } is not supported yet (the message is sent
-// unchanged by that listener; logged).
+// waits for them (__native.waitIO). A listener that returns { cancel: true } stops the message: it
+// isn't sent, and the listeners after it aren't asked (docs/host-contract.md "Cancelling"). Only
+// where the host can stop a request (__cinder.host.full()); the desktop core can't yet, so there the
+// message is sent, without that listener's changes, and that is logged.
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
@@ -32,15 +34,20 @@ function settle(v) {
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
 
+// True when a listener cancelled the message and the host can stop it (then the others aren't asked).
 function run(listeners, args, what) {
     for (const l of listeners) {
         try {
             const r = settle(C.callOwned(l, undefined, ...args));   // under the owner that added it
-            if (r?.cancel) console.warn(`[MessageEvents] ${what}: cancel is not supported on Cinder yet`);
+            if (r?.cancel) {
+                if (C.host.full()) return true;
+                console.warn(`[MessageEvents] ${what}: cancelled, but this host can't stop a message yet; it is sent`);
+            }
         } catch (e) {
             console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
         }
     }
+    return false;
 }
 
 function onSend(body, { path }) {
@@ -62,7 +69,7 @@ function onSend(body, { path }) {
         hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
         openWarningPopout() { },
     };
-    run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler");
+    if (run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler")) return C.CANCEL;
     const out = { ...body, content: messageObj.content, tts: messageObj.tts };
     if (options.flags) out.flags = options.flags; else delete out.flags;
     const am = options.allowedMentions;
@@ -77,7 +84,7 @@ function onEdit(body, { path }) {
     if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
-    run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler");
+    if (run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler")) return C.CANCEL;
     return { ...body, content: messageObj.content };
 }
 

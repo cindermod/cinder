@@ -1516,6 +1516,9 @@
         }
     }
 
+    // What an http handler returns to stop a request (see __cinder.http).
+    const CANCEL = Object.freeze({ cinderCancel: true });
+
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
@@ -1532,7 +1535,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
-        host, openUrl,
+        host, openUrl, CANCEL,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
@@ -1674,6 +1677,11 @@
         // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
+        // request: the answer is "CANCEL", and the handlers after it aren't asked. That is final
+        // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
+        // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
+        // there that handler leaves the body as it is, the others go on, and it is logged.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
@@ -1693,6 +1701,11 @@
             for (const [who, fn, self, o] of fns) {
                 let r;
                 try { r = runAs(o, fn, self, body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
+                if (r === CANCEL) {
+                    if (hostFull()) return "CANCEL";
+                    console.warn(`[${who}] http ${key}: cancelled, but this host can't stop a request; sent without that handler's change`);
+                    continue;
+                }
                 if (r !== undefined) { body = r; changed = true; }
             }
             if (!changed) return "";

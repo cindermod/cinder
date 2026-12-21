@@ -1,0 +1,62 @@
+// Node test: cancelling a message (docs/host-contract.md "Cancelling"). A pre-send or pre-edit
+// listener that returns { cancel: true } stops the message where the host can stop a request: the
+// answer is CANCEL and the listeners after it aren't asked. The desktop core can't stop one
+// (core/http.cpp only replaces the body): there the message is sent, without that listener's
+// changes, and a warning is logged, as before.
+// Run: node runtime/test/cancel_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const SEND = "req:POST /channels/:id/messages", EDIT = "req:PATCH /channels/:id/messages/:id";
+const body = content => JSON.stringify({ content, tts: false, nonce: "1" });
+const sent = text => text === "" ? "(unchanged)" : text === "CANCEL" ? "CANCEL" : JSON.parse(text).content;
+
+async function boot(hostInfo) {
+    const logs = [];
+    const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, log: (l, t) => logs.push([l, t]), ...(hostInfo ? { hostInfo } : {}) });
+    const asked = [];
+    const { A, B, Raw } = await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        export const A = definePlugin({ name: "Stopper", description: "d", authors: [],
+            onBeforeMessageSend(_, m) { globalThis.asked.push("Stopper"); if (m.content.includes("stop")) return { cancel: true }; m.content += " [A]"; },
+            onBeforeMessageEdit(_, __, m) { globalThis.asked.push("Stopper edit"); if (m.content.includes("stop")) return { cancel: true }; } });
+        export const B = definePlugin({ name: "Changer", description: "d", authors: [],
+            onBeforeMessageSend(_, m) { globalThis.asked.push("Changer"); m.content += " [B]"; },
+            onBeforeMessageEdit(_, __, m) { globalThis.asked.push("Changer edit"); m.content += " [B]"; } });
+        export const Raw = definePlugin({ name: "RawStop", description: "d", authors: [],
+            httpRequest: { "POST /channels/:id/typing"() { return globalThis.__cinder.CANCEL; } } });
+    ` }, { imports: BOOT_IMPORTS });
+    globalThis.asked = asked;
+    C.sync();
+    return { C, logs, asked };
+}
+
+// ---- a host that can stop a request (it lists its features) ------------------------------------
+{
+    const { C, asked, logs } = await boot(() => JSON.stringify({ contract: 1, platform: "ios", client: "react-native",
+        features: { "message.send": "yes", "http.request": "yes", "gateway.rewrite": "yes", "gateway.events": "yes" } }));
+    check("full host: a message nobody cancels is changed", sent(C.http(SEND, "/channels/1/messages", 0, body("hi"))), "hi [A] [B]");
+    asked.length = 0;
+    check("full host: cancelled: CANCEL", C.http(SEND, "/channels/1/messages", 0, body("please stop")), "CANCEL");
+    check("full host: the listeners after the one that cancelled aren't asked", asked, ["Stopper"]);
+    asked.length = 0;
+    check("full host: an edit cancelled too", C.http(EDIT, "/channels/1/messages/2", 0, body("stop that")), "CANCEL");
+    check("full host: ... nobody asked after it", asked, ["Stopper edit"]);
+    check("full host: an http handler's CANCEL", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "CANCEL");
+    check("full host: nothing logged as a warning", logs.filter(([l]) => l === "warn" || l === "error"), []);
+}
+
+// ---- the desktop core: it can't stop a request ---------------------------------------------------
+{
+    const { C, asked, logs } = await boot();
+    asked.length = 0;
+    check("desktop: cancelled, but sent, with the others' changes", sent(C.http(SEND, "/channels/1/messages", 0, body("please stop"))), "please stop [B]");
+    check("desktop: the others are still asked", asked, ["Stopper", "Changer"]);
+    check("desktop: and it says why", logs.filter(([l]) => l === "warn").map(([, t]) => t),
+        ["[MessageEvents] MessageSendHandler: cancelled, but this host can't stop a message yet; it is sent"]);
+    logs.length = 0;
+    check("desktop: an http handler's CANCEL leaves the body", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "");
+    check("desktop: ... and says so", logs.filter(([l]) => l === "warn").map(([, t]) => t),
+        ["[RawStop] http req:POST /channels/:id/typing: cancelled, but this host can't stop a request; sent without that handler's change"]);
+}
+
+done();
