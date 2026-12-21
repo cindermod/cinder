@@ -2,8 +2,8 @@
 // Phoenix's own icons ("icons/<Name>.svg"), drawn inline where Phoenix draws a line of text.
 //
 // Text can't carry an icon, so a decorator's icon becomes a marker in its text:
-//     U+2003 EM SPACE, U+E0100+n (variation selector 17+n: the icon's slot), U+2009 THIN SPACE
-// An icon with a tooltip has a second selector after the first, U+E0100+k: its text's slot in a pool
+//     U+2003 EM SPACE, U+E0100+n (icon slot), the session tag, U+2009 THIN SPACE
+// An icon with a tooltip has a second selector after the tag, U+E0100+k: its text's slot in a pool
 // of its own (g_tips), so tooltip texts never take icon slots.
 // The spaces reserve room (about 1.2em) and draw nothing; the selector is invisible. When gpui's
 // TextLayout paints a line (text_paint, see plugins/messageLogger/render.cpp, ctx 0) we find the
@@ -23,6 +23,7 @@
 //     (capacity at +0x30: < 2 = inline, length = capacity; else +0x20 ptr, +0x28 len).
 //   LineLayout (Arc + 0x10): +0x08 runs ptr, +0x10 runs len (0x20 each: +0x08 glyphs ptr, +0x10 len),
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
+#include "core/session_marker.h"
 #include "core/inline_icons.h"
 #include "core/symbols.h"
 #include "core/fetch.h"
@@ -105,7 +106,7 @@ int selector_at(const uint8_t* v, size_t n) {
     return cp >= 0xE0100 && cp < 0xE0100 + (uint32_t)kSlots ? (int)(cp - 0xE0100) : -1;
 }
 
-// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF (+ an icon's
+// Marker at t[i]: EM SPACE (an icon) or FIGURE SPACE (an image) + U+E0100..U+E01EF + session tag (+ an icon's
 // tooltip text, a second selector) (+ optional THIN SPACE). Returns the slot or -1; *img says which
 // kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
 // image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
@@ -115,7 +116,9 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     *img = t[i + 2] == 0x87;
     int slot = selector_at(t + i + 3, n - i - 3);
     if (slot < 0) return -1;
-    size_t e = i + 7;
+    auto kind = *img ? session_marker::Image : session_marker::Icon;
+    if (!session_marker::matches(t, n, i + 7, kind)) return -1;
+    size_t e = i + 7 + session_marker::tag(kind).size();
     *tip = *img ? -1 : selector_at(t + e, n - e);
     if (*tip >= 0) e += 4;
     *fit = *room = false;
@@ -422,6 +425,7 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
     };
     std::string m = "\xE2\x80\x83";   // EM SPACE
     selector(m, slot);
+    m += session_marker::tag(session_marker::Icon);
     if (tip_slot >= 0) selector(m, tip_slot);
     m += "\xE2\x80\x89";             // THIN SPACE
     return m;
@@ -849,6 +853,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
     char m[7] = {'\xE2', '\x80', '\x87',
                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F))};
     std::string out(m, sizeof m);
+    out += session_marker::tag(session_marker::Image);
     if (in_text) out += "\xE2\x80\x83";   // EM SPACE: room in Phoenix's text, see marker_at
     return out;
 }
