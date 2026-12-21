@@ -17,7 +17,7 @@ export default cinder => ({
                 const text = data && typeof data === "object" ? hide(data) : typeof data === "string" ? data : "";
                 cinder.post("done", id, status, text, status === 429 && (+r.retryAfter || +(data && data.retry_after)) || 0);
             };
-            if (!mayAsk(method, path)) return done();
+            if (!mayAsk(method, path, body)) return done();
             Promise.resolve().then(() => plain[method](Object.assign(address(path), body ? { body: JSON.parse(body) } : {},
                 { rejectWithError: false, failImmediatelyWhenRateLimited: true }))).then(done, done).catch(() => done());
         },

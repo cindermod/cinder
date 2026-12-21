@@ -177,6 +177,17 @@
    "android": "same"
   },
   {
+   "id": "signin",
+   "name": "sign-in data",
+   "what": "Addresses of Discord’s API that sign in, list logins or give a token, also another service’s. On phones they stay closed to plugins (runtime/host/routes.mjs).",
+   "functions": [],
+   "calls": [],
+   "reactNative": "Not on phones.",
+   "size": "",
+   "android": "same",
+   "phones": "no"
+  },
+  {
    "id": "http.request",
    "name": "changing requests to Discord",
    "what": "Change the body of an API request.",

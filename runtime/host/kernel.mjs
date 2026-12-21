@@ -113,6 +113,22 @@ export function createHost(link, features, contract) {
         link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
         return true;
     }
+    function from(session, id, name, args) {
+        if (session !== 0 && !sessions.has(session)) return;   // a client that is over
+        // The client's time ran out, and it has gone on without the answer.
+        if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
+        // The same without waiting: the answer goes back as asked(n, answer), null when it failed.
+        if (name === "ask") {
+            const [n, what, list] = JSON.parse(args);
+            let out;
+            try { out = from(session, id, what, JSON.stringify(list)); } finally { link.send(session, id, "asked", `[${n},${out ?? "null"}]`); }
+            return;
+        }
+        const fn = modules.get(id)?.from?.[name];
+        if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+        const out = fn(...JSON.parse(args), session);
+        return out === undefined ? undefined : JSON.stringify(out);
+    }
     const native = {};
     for (const f of contract.features) for (const name of f.functions) {
         const nobody = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
@@ -149,15 +165,7 @@ export function createHost(link, features, contract) {
             c.states.set(id, state);
             changed(false);
         },
-        from(session, id, name, args) {
-            if (session !== 0 && !sessions.has(session)) return;   // a client that is over
-            // The client's time ran out, and it has gone on without the answer.
-            if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
-            const fn = modules.get(id)?.from?.[name];
-            if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
-            const out = fn(...JSON.parse(args), session);
-            return out === undefined ? undefined : JSON.stringify(out);
-        },
+        from,
         info,
     };
 }

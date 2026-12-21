@@ -122,7 +122,7 @@ ${table(["Plugin", "Hook", "Needs", "On a phone", "Android"],
 
 ## Plugins that have to wait
 
-Changing what this device tells Discord about itself (\`gateway.send\`) isn’t available on phones for now.
+Changing what this device tells Discord about itself (\`gateway.send\`) isn’t available on phones for now. Neither are addresses that sign in, list logins or give a token (\`signin\`), and there are no exceptions for one plugin.
 
 ${table(["Plugin", "Waits for", "On a phone"], by("later").map(p => [p.name, code(p.needs.filter(id => never.has(id))), p.phone ?? "Same as on desktop."]))}
 
