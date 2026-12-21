@@ -18,6 +18,7 @@ import Combine
     @Published public private(set) var active: [String] = []
     @Published public private(set) var error: String?
     @Published public internal(set) var actsOnMessages = false
+    @Published public internal(set) var insideDiscord = false
     @Published public var preferences: Preferences {
         didSet {
             if oldValue != preferences {

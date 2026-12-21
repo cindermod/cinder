@@ -9,24 +9,29 @@
 #import <mach-o/dyld.h>
 #import <CinderRuntime/CinderRuntime-Swift.h>
 #import "Host.h"
+#import "Loader.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHooking = @"Cinder.iOS.hooking";
 static NSString *const kHost = @"Cinder.iOS.host";
+static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
 static NSString *const kHintSettings = @"You find Cinder at the top of Discord's settings. Touching and holding with three fingers opens it too.";
 
-@interface CinderLoader : NSObject <UIGestureRecognizerDelegate>
+static CinderLoader *loader;
+
+@interface CinderLoader () <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) CinderClient *client;
 @property(nonatomic, weak) UIWindow *window;
 @property(nonatomic) os_log_t log;
 @property(nonatomic, strong) NSMutableDictionary *host;  // what runs where, main thread only
+@property(nonatomic, strong) NSMutableDictionary *counts;  // main thread only
+@property(nonatomic) BOOL messages;
 @end
 
 @implementation CinderLoader
 
 + (void)load {
-    static CinderLoader *loader;
     loader = [CinderLoader new];
     loader.log = os_log_create("dev.inimi.cinder", "loader");
     [NSNotificationCenter.defaultCenter addObserver:loader selector:@selector(appActive:)
@@ -45,12 +50,33 @@ static NSString *const kHintSettings = @"You find Cinder at the top of Discord's
     }
     CinderMessages *messages = [CinderMessages new];
     BOOL hooked = CinderHookReactNative(^(NSString *text, NSString *channel) {
-        return [messages transform:text channel:channel];
+        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
+            [loader count:outcome plugins:messages.plugins];
+        }];
     }, ^{ [loader showSettings]; }, ^(NSString *part) {
         if ([part isEqualToString:@"started"]) [defaults setBool:YES forKey:kHooking];
+        if ([part isEqualToString:@"messages"])
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                NSString *outcome = [messages prepare];
+                [loader count:[@"start-" stringByAppendingString:outcome] plugins:messages.plugins];
+            });
         dispatch_async(dispatch_get_main_queue(), ^{ [loader reactNative:part]; });
-    });
+    }, ^(NSString *what) { [loader count:what plugins:nil]; });
     if (!hooked) os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
+}
+
++ (void)messagesHooked {
+    loader.messages = YES;
+    if (loader.client) [loader describeHost];
+}
+
+- (void)count:(NSString *)what plugins:(NSArray *)plugins {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.counts) self.counts = [NSMutableDictionary new];
+        self.counts[what] = @([self.counts[what] integerValue] + 1);
+        if (plugins) self.counts[@"plugins"] = plugins;
+        [NSUserDefaults.standardUserDefaults setObject:self.counts forKey:kMessages];
+    });
 }
 
 - (void)reactNative:(NSString *)part {
@@ -59,12 +85,14 @@ static NSString *const kHintSettings = @"You find Cinder at the top of Discord's
     if ([part isEqualToString:@"started"]) self.host[@"reactNative"] = @[part];
     else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
-    if (self.client) [self describeHost];
+    if ([part isEqualToString:@"messages"]) [CinderLoader messagesHooked];
+    else if (self.client) [self describeHost];
 }
 
 - (void)describeHost {
     NSArray *parts = self.host[@"reactNative"];
-    self.client.actsOnMessages = [parts containsObject:@"messages"];
+    self.client.insideDiscord = YES;
+    self.client.actsOnMessages = self.messages;
     self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings : kHint;
 }
 

@@ -18,6 +18,12 @@ public final class CinderClient: NSObject {
         set { runtime.actsOnMessages = newValue }
     }
 
+    /// True in a loader, where the settings must say so while the plugins can't act on messages.
+    @objc public var insideDiscord: Bool {
+        get { runtime.insideDiscord }
+        set { runtime.insideDiscord = newValue }
+    }
+
     @objc public override convenience init() {
         self.init(runtime: CinderRuntime())
     }

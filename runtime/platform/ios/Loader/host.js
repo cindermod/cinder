@@ -59,13 +59,20 @@
         return true;
     }
 
+    // The counts tell a send that never came here from one the plugins left alone.
     function hookMessages(actions) {
-        const { sendMessage, editMessage } = actions;
+        const { sendMessage, editMessage, _sendMessage } = actions;
         actions.sendMessage = function (channelId, message, ...rest) {
+            host.count("send");
             return sendMessage.call(this, channelId, rewrite(channelId, message), ...rest);
         };
         actions.editMessage = function (channelId, messageId, message, ...rest) {
+            host.count("edit");
             return editMessage.call(this, channelId, messageId, rewrite(channelId, message), ...rest);
+        };
+        actions._sendMessage = function (...args) {
+            host.count("inner");
+            return _sendMessage.apply(this, args);
         };
         return true;
     }

@@ -73,4 +73,62 @@ final class RuntimeTests: XCTestCase {
         out = await send("/hi `18:00`")
         XCTAssertNil(out)
     }
+
+    /// React Native sends from its JavaScript thread, a plain NSThread with the default 512 KB stack.
+    @MainActor func testMessagesOnReactNativesThread() async throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let settings = CinderRuntime(defaults: store)
+        settings.preferences.textReplace = true
+        settings.preferences.timestamps = true
+        settings.preferences.find = "/hi"
+        settings.preferences.replace = "hello"
+        let messages = CinderMessages(defaults: store)
+        for stack in [1024, 512, 256] {
+            let done = expectation(description: "\(stack) KB")
+            let thread = Thread {
+                XCTAssertEqual(messages.transform("/hi jjj", channel: "1"), "hello jjj", "\(stack) KB")
+                XCTAssertEqual(CinderMessages(defaults: store).transform("/hi", channel: "1"), "hello", "new engine, \(stack) KB")
+                done.fulfill()
+            }
+            thread.stackSize = stack * 1024
+            thread.start()
+            await fulfillment(of: [done], timeout: 20)
+        }
+    }
+
+    /// The words the loader counts say what happened and carry nothing from the message.
+    @MainActor func testOutcomes() async throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let messages = CinderMessages(defaults: store)
+        func outcome(_ text: String) -> String {
+            var word = ""
+            _ = messages.transform(text, channel: "1") { word = $0 }
+            return word
+        }
+        XCTAssertEqual(messages.prepare(), "off")
+        XCTAssertEqual(outcome("/brb"), "off")
+        let settings = CinderRuntime(defaults: store)
+        settings.preferences.textReplace = true
+        XCTAssertEqual(messages.prepare(), "ready")
+        XCTAssertEqual(messages.plugins, ["TextReplace"])
+        XCTAssertEqual(outcome("/brb"), "changed")
+        XCTAssertEqual(outcome("hello"), "same")
+        XCTAssertEqual(outcome(String(repeating: "a", count: 4001)), "too-long")
+        settings.preferences.textReplace = false
+        XCTAssertEqual(outcome("/brb"), "off")
+        XCTAssertEqual(messages.plugins, [])
+    }
+
+    @MainActor func testSettingsSayWhenPluginsCantAct() {
+        let client = CinderClient()
+        XCTAssertFalse(client.insideDiscord)
+        client.insideDiscord = true
+        XCTAssertFalse(client.actsOnMessages)
+        client.actsOnMessages = true
+        XCTAssertTrue(client.actsOnMessages)
+    }
 }
