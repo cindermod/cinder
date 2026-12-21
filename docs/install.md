@@ -13,6 +13,16 @@ irm https://cinder.inimi.dev/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## First launch
+
+Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
+Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
+show a dialog, look for a banner or a desktop notification instead.
+
+Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
+or updating Cinder while keeping those settings won’t show it again. Existing installations see it
+once when they first run a build that includes the welcome.
+
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
@@ -433,7 +443,7 @@ the draft and the `/dl` upload are published by hand.
    GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -442,7 +452,7 @@ the draft and the `/dl` upload are published by hand.
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/InimicalPart/cinder;
+     github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
@@ -465,6 +475,12 @@ the draft and the `/dl` upload are published by hand.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 
+For a GitHub release, add `--flat` (every file at the top of `out/`, each `url` its bare name) and
+upload everything in `out/` as the release's assets; the base URL is then
+`https://github.com/<owner>/<repo>/releases/latest/download` (anonymous downloads need a public
+repository). `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
+`manifest.json` for the update notice (`docs/updater.md`).
+
 ## Tests (no system changes)
 
 ```
@@ -474,6 +490,7 @@ CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CI
 python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).

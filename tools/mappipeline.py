@@ -1,9 +1,13 @@
 """Make unsigned patch maps on a build machine (issue #173; docs/patch-maps.md).
 
     python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
-    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] --cinder-min 0.36.0
-    python tools/mappipeline.py sign DIR/<name>.json
+    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads] --cinder-min 0.36.0
+    python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
+    python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
+    python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
+    python tools/mappipeline.py attest MAP --installed BUILD_DIR --check launch=pass ... --by WHO --cinder VER -o ATT.json
+    python tools/mappipeline.py promote MAP --attestation ATT.json [--out DIR]
 
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
@@ -17,6 +21,13 @@ platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the
 unpacked into WORK/stock, then build unless DIR has its map. Targets that can't be scanned are
 skipped with the reason, and one failure doesn't stop the run.
 
+publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
+patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
+
+attest / promote: the live launch gate (tools/mapverify.py). The live check records a launch of a
+build made from a verified-static map as an attestation; promote checks it against the map and
+writes the map as "verified" (unsigned, before signing).
+
 sign: Inimi's step. Asks for the password of the Bitwarden item "Cinder patch map signing key
 (Ed25519 seed source)" without echo; the seed (its SHA-256) stays in memory. Nothing is written
 unless the key is the one in patcher/map_pubkey.py.
@@ -27,13 +38,16 @@ arm64 builds of osx, ios, android and win (symbols only): tools/mapplatforms.py 
 platform (and per arch where they differ), and the others say why they can't be scanned yet.
 """
 import argparse
+import contextlib
 import getpass
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -42,11 +56,54 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
+import mappublish  # noqa: E402
+import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
 KEY_ITEM = "Cinder patch map signing key (Ed25519 seed source)"
+
+
+# --- timing
+
+class Timer:
+    """Wall-clock time of each phase of a fetch or build: printed to stderr as
+    "time: <target> <phase> 12.3 s" as each phase ends, and kept in .rows as (target, phase, seconds,
+    note) for the summary."""
+
+    def __init__(self, out=None):
+        self.rows, self.out = [], out
+
+    @contextlib.contextmanager
+    def phase(self, target, phase):
+        """Time the block. It may set note["note"] (e.g. a download's size) for the line."""
+        note, t = {}, time.monotonic()
+        try:
+            yield note
+        finally:
+            s = time.monotonic() - t
+            self.rows.append((target, phase, s, note.get("note", "")))
+            extra = f" ({note['note']})" if note.get("note") else ""
+            print(f"time: {target} {phase} {s:.1f} s{extra}", file=self.out or sys.stderr, flush=True)
+
+
+def peak_ram_mb():
+    """Peak memory in MB, or None. Windows: this process's peak working set (needs psutil; the win
+    scan runs in this process). Elsewhere: the larger of this process's ru_maxrss and that of its
+    largest finished child (a cinder-scan run)."""
+    try:
+        import resource
+        kb = max(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                 resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+        return round(kb / (1 << 20 if sys.platform == "darwin" else 1 << 10))   # macOS reports bytes
+    except ImportError:
+        pass
+    try:
+        import psutil
+        return round(psutil.Process().memory_info().peak_wset / (1 << 20))
+    except (ImportError, AttributeError):
+        return None
 
 
 # --- scan
@@ -116,10 +173,12 @@ def write_map(m, out, info=None, folder=None):
 
 
 def write_index(out):
-    """out/index.json: one entry per map in out (name, discord, status, checks, signed, sha256)."""
+    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
+    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
+    files in out are not maps and are left out."""
     maps = []
     for fn in sorted(os.listdir(out)):
-        if not fn.endswith(".json") or fn == INDEX:
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
@@ -127,19 +186,20 @@ def write_index(out):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(m, dict) or m.get("format") != pm.FORMAT:
+        if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
-        maps.append({"name": fn, "discord": m.get("discord"), "status": m.get("status"),
-                     "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-                     "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path)})
+        maps.append(mappublish.index_entry(fn, m, path))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
     return maps
 
 
-def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None):
+def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None):
     """Scan, build, gate and write one map. Returns (path, map). Raises NotScannable for a target
-    no adapter can scan yet. scan: overrides the adapter's scan (tests)."""
+    no adapter can scan yet. scan: overrides the adapter's scan (tests). timer: a Timer that times
+    the scan and the map + static gate (default: a new one, printing to stderr)."""
+    timer = timer or Timer()
+    target = f"{channel}-{platform}-{arch}-{os.path.basename(os.path.normpath(stock)).replace('phoenix-', '', 1)}"
     plat = mapplatforms.adapter(platform, arch, need_scan=scan is None)
     scan = scan or plat.scan
     tmp = None
@@ -147,21 +207,24 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
         work = tmp = tempfile.mkdtemp(prefix="cinder-map-")
     os.makedirs(work, exist_ok=True)
     try:
-        folder = scan(stock, work)
-        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
-            info = json.load(f)
-        m = pm.build_map(folder, platform, arch, channel, cinder_min)
-        edited = {e["file"] for e in m["edits"]}
-        for rel, h in m["files"].items():               # symbols-only platforms leave files unpatched
-            if h["patched_sha256"] is None and rel not in edited:
-                h["patched_sha256"] = h["stock_sha256"]
-        ok, why = static_gate(m, stock, plat)
-        m["status"] = "verified-static" if ok else "experimental"
-        m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
-        if info.get("app_build"):                       # iOS: the app's own build number
-            m["discord"]["app_build"] = info["app_build"]
-        pm.check_plain(m)
-        path = write_map(m, out, info, folder)
+        with timer.phase(target, "scan"):
+            folder = scan(stock, work)
+        with timer.phase(target, "map + static gate") as note:
+            with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+                info = json.load(f)
+            m = pm.build_map(folder, platform, arch, channel, cinder_min)
+            edited = {e["file"] for e in m["edits"]}
+            for rel, h in m["files"].items():           # symbols-only platforms leave files unpatched
+                if h["patched_sha256"] is None and rel not in edited:
+                    h["patched_sha256"] = h["stock_sha256"]
+            ok, why = static_gate(m, stock, plat)
+            m["status"] = "verified-static" if ok else "experimental"
+            m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
+            if info.get("app_build"):                   # iOS: the app's own build number
+                m["discord"]["app_build"] = info["app_build"]
+            pm.check_plain(m)
+            path = write_map(m, out, info, folder)
+            note["note"] = f"{len(m.get('symbols', {}))} symbols, {len(m.get('fields', {}))} fields, {m['status']}"
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -171,13 +234,26 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 
 # --- fetch
 
+def _cached_distro(b, folder):
+    """The .distro dm.download would have written for b, if it is there with the feed's sha256."""
+    path = os.path.join(folder, f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro")
+    if os.path.isfile(path) and pm.sha256_file(path) == str(b.get("package_sha256", "")).lower():
+        return path
+    return None
+
+
 def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, scan=None,
-          platforms=dm.PLATFORMS, arches=dm.ARCHES):
+          platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None, keep_downloads=False):
     """The latest build of every channel, platform and arch the feed has: for each one an adapter
     can scan, download, unpack and make its map unless out has one. A target that can't be scanned
     is skipped with the reason, and one that fails doesn't stop the others. Returns
-    [(name, status or what happened)]."""
-    builds, skipped = poll(channels, tuple(platforms), tuple(arches))
+    [(name, status or what happened)]. timer: a Timer for the phases (feed, download, unpack, scan,
+    map + static gate, total); keep_downloads: keep each .distro in WORK/downloads and reuse it
+    next time when its sha256 still matches the feed."""
+    timer = timer or Timer()
+    with timer.phase("feed", "poll") as note:
+        builds, skipped = poll(channels, tuple(platforms), tuple(arches))
+        note["note"] = f"{len(builds)} builds"
     done = [(f"{s['channel']}-{s['platform']}-{s['arch']}", f"skipped: {s}") for s in skipped]
     for b in builds:
         expect = {k: b[k] for k in ("channel", "platform", "arch", "build")}
@@ -190,15 +266,25 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         if os.path.isfile(os.path.join(out, name)):
             done.append((name, "has a map already"))
             continue
-        scratch = None
+        scratch, target, t0 = None, name[:-len(".json")], time.monotonic()
         try:
-            distro = download(b, os.path.join(work, "downloads"))
+            dl = os.path.join(work, "downloads")
+            with timer.phase(target, "download") as note:
+                distro = _cached_distro(b, dl) if keep_downloads else None
+                if distro:
+                    note["note"] = "cached"
+                else:
+                    distro = download(b, dl)
+                if os.path.isfile(distro):
+                    note["note"] = f"{os.path.getsize(distro) / 1e6:.1f} MB" + (", cached" if note.get("note") else "")
             stock = os.path.join(work, "stock", f"{b['platform']}-{b['arch']}", CHANNEL_DIRS[b["channel"]],
                                  f"phoenix-{b['build']}")
-            plat.unpack(distro, stock)
-            os.remove(distro)
+            with timer.phase(target, "unpack"):
+                plat.unpack(distro, stock)
+            if not keep_downloads:
+                os.remove(distro)
             scratch = tempfile.mkdtemp(prefix="scan-", dir=work)
-            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan)
+            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan, timer)
             done.append((name, m["status"]))
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
@@ -207,25 +293,48 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         finally:
             if scratch:
                 shutil.rmtree(scratch, ignore_errors=True)
+            timer.rows.append((target, "total", time.monotonic() - t0, ""))
+            print(f"time: {target} total {time.monotonic() - t0:.1f} s", file=timer.out or sys.stderr, flush=True)
     return done
 
 
 # --- sign (Inimi's step)
 
+SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
+
+
 def sign_file(path, password, pubkey=None):
     """Sign the map at path with the key from `password` (the Bitwarden item's password); writes it
     only when that key is the expected one. The password and the seed are never printed or written."""
+    seed = hashlib.sha256(password.encode("utf-8")).digest()
+    try:
+        return sign_with_seed(path, seed, pubkey)
+    finally:
+        del seed
+
+
+def sign_with_seed(path, seed, pubkey=None, statuses=None):
+    """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
+    key and the new signature verifies. statuses: only maps with one of these statuses are signed
+    (PermissionError otherwise); None signs any status (Inimi's own `sign MAP`). Either way a
+    verified or supported map is signed only with a passing live launch in checks.live
+    (mapverify.live_ok), else PermissionError."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
-    seed = hashlib.sha256(password.encode("utf-8")).digest()
     import base64
     if base64.b64encode(ed25519.public_key(seed)).decode() != pubkey:
         raise PermissionError("that password doesn't give the key in patcher/map_pubkey.py: nothing was written")
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
+    if statuses is not None and m.get("status") not in statuses:
+        raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
+                              f"(only {', '.join(statuses)}): nothing was written")
+    ok, why = mapverify.live_ok(m)              # by hand too: "verified" is a claim the signature vouches for
+    if not ok:
+        raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
+                              f"attestation first, or keep it verified-static)")
     m = {**m, "signature": None}
     sig = ed25519.sign(seed, pm.signing_bytes(m))
-    del seed
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
         raise RuntimeError("the new signature doesn't verify: nothing was written")
@@ -234,6 +343,91 @@ def sign_file(path, password, pubkey=None):
     os.replace(path + ".part", path)
     write_index(os.path.dirname(os.path.abspath(path)))
     return signed
+
+
+def local_status(out, target):
+    """Report one exact local map, without trusting a possibly stale index."""
+    from map_pubkey import PUBLIC_KEY
+    try:
+        with open(os.path.join(out, map_name(target)), encoding="utf-8") as f:
+            m = json.load(f)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unreadable"
+    except (ValueError, RecursionError):
+        return "invalid-map"
+    if (not isinstance(m, dict) or m.get("format") != pm.FORMAT or
+            m.get("discord") != target or not isinstance(m.get("status"), str)):
+        return "invalid-map"
+    if m.get("signature") is None:
+        return "unsigned"
+    return "signed" if pm.check_signature(m, PUBLIC_KEY) else "invalid-signature"
+
+
+def status(out, channels):
+    """One row per feed target. A failed request must not hide the other targets."""
+    for channel in channels:
+        for platform in dm.PLATFORMS:
+            for arch in dm.ARCHES:
+                row = dict(channel=channel, platform=platform, arch=arch)
+                try:
+                    builds, skipped = dm.poll((channel,), (platform,), (arch,))
+                except OSError as e:
+                    yield dict(row, error=str(e))
+                    continue
+                if skipped:
+                    skip = skipped[0]
+                    yield dict(row, error=skip.get("error") or f"HTTP {skip.get('http')}")
+                    continue
+                build = builds[0]["build"]
+                if not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", build):
+                    yield dict(row, error="invalid build number")
+                    continue
+                row["build"] = build
+                yield dict(row, map=local_status(out, row))
+
+
+def unsigned_maps(folder):
+    """[(path, status)] of the unsigned format 1 maps in folder."""
+    out = []
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
+            continue
+        path = os.path.join(folder, fn)
+        try:
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if mappublish.is_map(fn, m) and not m.get("signature"):
+            out.append((path, m.get("status")))
+    return out
+
+
+SKIPPED = "not signed: status "     # sign_all's result for a map whose status is never signed
+
+
+def skipped(what):
+    """Whether a sign_all result is an expected skip (an experimental map) rather than a failure
+    (a bad key, a verified map without live evidence, an unwritable file)."""
+    return what.startswith(SKIPPED)
+
+
+def sign_all(folder, seed, pubkey=None):
+    """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one).
+    Returns [(path, "signed" or why not)]."""
+    done = []
+    for path, status in unsigned_maps(folder):
+        if status not in SIGNABLE:
+            done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
+            continue
+        try:
+            sign_with_seed(path, seed, pubkey, SIGNABLE)
+            done.append((path, "signed"))
+        except (PermissionError, RuntimeError, OSError, ValueError) as e:
+            done.append((path, f"not signed: {e}"))
+    return done
 
 
 # --- CLI
@@ -254,29 +448,141 @@ def main(argv=None):
     f.add_argument("--cinder-min", required=True)
     f.add_argument("--out", required=True)
     f.add_argument("--work", required=True, help="downloads, stock folders and scans")
-    s = sub.add_parser("sign", help="sign a map (asks for the key item's password)")
-    s.add_argument("map")
+    f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
+    f.add_argument("--keep-downloads", action="store_true",
+                   help="keep each .distro in WORK/downloads and reuse it while its sha256 matches the feed")
+    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key item's password, "
+                                    "or uses the stored key with --key-store)")
+    s.add_argument("map", nargs="?", help="the map to sign (or use --all DIR)")
+    s.add_argument("--all", metavar="DIR", help="sign every unsigned verified-static (or better) map in DIR")
+    s.add_argument("--key-store", nargs="?", const="", metavar="PATH",
+                   help="unattended: the key stored by key-setup (default place, or PATH); only "
+                        "verified-static or better maps are signed")
+    k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the password once)")
+    k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
+    report = sub.add_parser("status", help="compare current Discord feeds with local maps (read only)")
+    report.add_argument("--out", required=True, help="local maps directory")
+    report.add_argument("--channels", default=",".join(CHANNEL_DIRS))
+    report.add_argument("--json", action="store_true")
+    p = sub.add_parser("publish", help="the hostable tree: index.json and the signed maps only")
+    p.add_argument("dirs", nargs="+", help="folders of maps (unsigned ones are skipped)")
+    p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
+    p.add_argument("--min-status", default="verified-static", choices=tuple(mappublish.STATUS_RANK))
+    p.add_argument("--to", help="also copy the tree there (an rsync/scp target, e.g. user@host:/srv/cinder/maps)")
+    t = sub.add_parser("attest", help="record a live launch of a build made from a map")
+    t.add_argument("map")
+    t.add_argument("--installed", required=True, help="the build folder that was launched")
+    t.add_argument("--check", action="append", default=[], metavar="NAME=RESULT",
+                   help=f"one per check ({', '.join(mapverify.LIVE_CHECKS)}): pass, or fail: why")
+    t.add_argument("--by", required=True, help="who or what ran the live check, and where")
+    t.add_argument("--cinder", required=True, help="the Cinder version that ran")
+    t.add_argument("-o", "--out", required=True, help="the attestation file to write")
+    p = sub.add_parser("promote", help="mark a verified-static map verified, from a passing attestation")
+    p.add_argument("map")
+    p.add_argument("--attestation", required=True)
+    p.add_argument("--out", help="where to write the promoted map (needed when the map is signed)")
     a = ap.parse_args(argv)
+    if a.cmd == "status":
+        channels = tuple(dict.fromkeys(c.strip() for c in a.channels.split(",")))
+        if not all(c in CHANNEL_DIRS for c in channels):
+            ap.error("--channels expects stable,ptb,canary or a subset")
+        rows = list(status(a.out, channels))
+        if a.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            print("CHANNEL  PLATFORM ARCH   BUILD            LOCAL MAP / FEED ERROR")
+            for r in rows:
+                print(f"{r['channel']:8} {r['platform']:8} {r['arch']:6} {r.get('build', '-'):16} "
+                      f"{r.get('map') or r.get('error')}")
+        return 0
+    if a.cmd == "publish":
+        done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
+        for path, why in refused:
+            print(f"not published: {path}: {why}")
+        print(f"published {len(done)} map(s) into {a.out}")
+        if a.to:
+            try:
+                mappublish.upload(a.out, a.to)
+            except mappublish.UploadError as e:
+                print(f"not uploaded: {e}", file=sys.stderr)
+                return 2
+            print(f"uploaded {a.out} to {a.to}")
+        return 0
+    if a.cmd == "attest":
+        with open(a.map, encoding="utf-8") as f:
+            m = json.load(f)
+        checks = dict(c.split("=", 1) for c in a.check if "=" in c)
+        att = mapverify.attest(m, a.installed, checks, a.by, a.cinder)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(att, indent=1) + "\n")
+        print(f"{a.out}: {att['result']}" + (f" ({'; '.join(att['problems'])})" if att["problems"] else ""))
+        return 0 if att["result"] == "pass" else 1
+    if a.cmd == "promote":
+        try:
+            path = mapverify.promote_file(a.map, a.attestation, a.out)
+        except mapverify.GateError as e:
+            print(f"not promoted: {e}", file=sys.stderr)
+            return 1
+        print(f"{path}: verified (unsigned: sign it next)")
+        return 0
     if a.cmd == "build":
         path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
         print(f"{path}: {m['status']} ({m['checks']['static']})")
+        ram = peak_ram_mb()
+        if ram:
+            print(f"time: peak RAM {ram} MB", file=sys.stderr)
         return 0 if m["status"] == "verified-static" else 1
     if a.cmd == "fetch":
-        results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min)
+        t0, timer = time.monotonic(), Timer()
+        results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min,
+                        platforms=tuple(p for p in a.platforms.split(",") if p), timer=timer,
+                        keep_downloads=a.keep_downloads)
         for name, what in results:
             print(f"{name}: {what}")
+        ram = peak_ram_mb()
+        print(f"time: fetch total {time.monotonic() - t0:.1f} s" + (f", peak RAM {ram} MB" if ram else ""),
+              file=sys.stderr)
         return 0
-    if a.cmd == "sign":
+    if a.cmd == "key-setup":
+        import mapkey
         password = getpass.getpass(f"Password of the Bitwarden item '{KEY_ITEM}': ")
         try:
-            sign_file(a.map, password)
-        except PermissionError as e:
+            path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
+        except mapkey.KeyStoreError as e:
             print(e, file=sys.stderr)
             return 1
         finally:
             del password
+        print(f"stored the signing key for this user at {path} (the job signs with --key-store)")
+        return 0
+    if a.cmd == "sign":
+        if bool(a.map) == bool(a.all):
+            ap.error("sign: give a map or --all DIR")
+        if a.key_store is not None:
+            import mapkey
+            try:
+                seed = mapkey.load(a.key_store or None)
+            except mapkey.KeyStoreError as e:
+                print(e, file=sys.stderr)
+                return 2
+        else:
+            password = getpass.getpass(f"Password of the Bitwarden item '{KEY_ITEM}': ")
+            seed = hashlib.sha256(password.encode("utf-8")).digest()
+            del password
+        try:
+            if a.all:
+                results = sign_all(a.all, seed)
+                for path, what in results:
+                    print(f"{path}: {what}")
+                return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
+            sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
+        except PermissionError as e:
+            print(e, file=sys.stderr)
+            return 1
+        finally:
+            del seed
         print(f"signed {a.map}")
         return 0
     write_index(a.out)

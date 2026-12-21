@@ -57,6 +57,21 @@ int main() {
     bool ok = parse_query("?content=a+b%20c&slop=3&flag", &p);
     check("decoded pairs", ok && p.size() == 3 && p[0] == Pairs::value_type{"content", "a b c"} && p[1].second == "3" && p[2] == Pairs::value_type{"flag", ""}, true);
     check("no query: no pairs", parse_query("", &p) && p.empty(), true);
+    // query_value / query_limit: what core/http.cpp reads from Phoenix's query to undo a raised limit
+    // (and whether the page was after a message: then its oldest items are kept).
+    auto value = [](const std::string& q, const char* k) { std::string v; return query_value(q, k, &v) ? v : std::string("<none>"); };
+    check("query_value: a key", value("?limit=50&after=5", "after") == "5", true);
+    check("query_value: the first key", value("?limit=50&after=5", "limit") == "50", true);
+    check("query_value: no such key", value("?limit=50&before=5", "after") == "<none>", true);
+    check("query_value: a longer key isn't it", value("?afterx=1", "after") == "<none>", true);
+    check("query_value: a key without =", value("?after&limit=2", "after") == "<none>", true);
+    check("query_value: an empty value", value("?after=&limit=2", "after").empty(), true);
+    check("query_value: an empty query", value("", "after") == "<none>", true);
+    check("query_value: no leading ?", value("a=1&b=2", "b") == "2", true);
+    check("query_limit: 50", query_limit("?limit=50&before=1") == 50, true);
+    check("query_limit: none", query_limit("?before=1") == 0, true);
+    check("query_limit: not a number", query_limit("?limit=5x") == 0, true);
+    check("query_limit: too long", query_limit("?limit=1234567") == 0, true);
     printf("\n%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;
 }
