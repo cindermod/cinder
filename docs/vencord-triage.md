@@ -97,7 +97,7 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | iLoveSpam (`iLoveSpam`) | Show messages from likely spammers | A | 3 | FLUX_IN, HTTP_IN | Clear the spammer user flag (1<<20) on authors in MESSAGE_CREATE and history. Verify which field Phoenix reads. |
 | Unindent (`unindent`) | Trim leading indentation in codeblocks | A | 3 | HTTP_OUT, FLUX_IN, HTTP_IN | Outgoing: same content rewrite as Vencord. Incoming: rewrite content of codeblocks (Vencord does it at render time only). |
 | XSOverlay (`xsOverlay`) | Forward notifications to XSOverlay (VR) | A | 3 | FLUX_IN, STORE, NATIVE, SETTINGS | MESSAGE_CREATE / CALL_UPDATE + avatar fetch, sent to XSOverlay's local WebSocket. Assumes NATIVE covers a local WebSocket client; otherwise C. |
-| OverrideForumDefaults (`overrideForumDefaults`) | Override default forum layout and sort order | A | 2 | FLUX_IN, HTTP_IN, SETTINGS | Rewrite default_forum_layout / default_sort_order on channel objects (READY, GUILD_CREATE, CHANNEL_*). Per-channel choice still works. |
+| OverrideForumDefaults (`overrideForumDefaults`) | Override default forum layout and sort order | A | 2 | FLUX_IN, HTTP_IN, SETTINGS | Done natively instead (`runtime/plugins/overrideForumDefaults`): Phoenix's two default getters are hooked, as Vencord patches the record's getters. Rewriting the channel objects was not done: the admin channel settings would show the override as the server's and could save it. |
 
 ## Tier B: portable with reduced UX (45)
 

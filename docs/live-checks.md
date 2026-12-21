@@ -113,6 +113,19 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
 
+## OverrideForumDefaults
+
+Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+channel whose own default layout is List and sort is Recently Active (the channel settings), and
+ideally a media channel.
+- Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
+  as a gallery, newest post first, and the "Sort & View" menu shows Gallery and Date Posted.
+- In that menu pick List: the forum switches to a list (per-channel choice still works).
+- Open the forum's channel settings (as an admin): its default layout and sort order still show the
+  server's values (List, Recently Active), and saving another setting does not change them.
+- A media channel with Default Layout "List": it shows as a list (Vencord does the same).
+- Plugin off: the forum and media channel are back to the server's defaults (after reopening them).
+
 ## SpotifyCrack (keepSpotifyActivityOnIdle)
 
 Any platform, with Spotify connected to the account (normal use, nothing extra is sent).
