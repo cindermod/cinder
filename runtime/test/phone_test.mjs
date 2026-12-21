@@ -20,12 +20,12 @@ const texts = sent => sent.map(([kind, ...a]) => [kind, a[kind === "edit" ? 2 : 
 
 {   // ---- one feature through both halves (the example in docs/host-contract.md) ----
     const shown = [];
-    const p = await startPhone({ discord: { "modules/toast/native/ToastActionCreators.tsx": () => ({ default: { open(key, toast) { shown.push([key, toast.content]); } } }) } });
+    const p = await startPhone({ discord: { "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx": () => ({ showToast(toast) { shown.push([toast.text, toast.variant]); } }) } });
     const { showToast } = p.shim("@webpack/common");
     check("toast: ready", p.state("toast"), "yes");
-    showToast("one"); showToast("two");
+    showToast("one"); showToast("two", "failure");
     await p.settle();
-    check("toast: Discord shows both, each with its own key", shown, [["CINDER-1", "one"], ["CINDER-2", "two"]]);
+    check("toast: Discord shows both", shown, [["one", "default"], ["two", "critical"]]);
     check("nothing failed", p.failed, []);
 }
 {   // ---- a feature that isn't there ----

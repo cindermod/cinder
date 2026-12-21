@@ -1,0 +1,179 @@
+// Plugins' entries in the long-press sheet of a message (runtime/host/*/menu.message.js), from their normal
+// files, against a copy of Discord's sheet (phone_discord.mjs).
+import { startPhone } from "./phone.mjs";
+import { makeDiscord } from "./phone_discord.mjs";
+import { React } from "./phone_react.mjs";
+import { check, done, ok } from "./harness.mjs";
+
+const SHEET = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
+const channel = { id: "20", guild_id: "30", type: 0 };
+// A MessageRecord of Discord's: its own names, dates as objects, and things that must not get to plugins.
+const record = (id, content, more = {}) => ({
+    id, channel_id: "20", content, type: 0, flags: 0, state: "SENT", nonce: "secret-nonce", timestamp: new Date("2026-01-01T00:00:00Z"), editedTimestamp: null,
+    author: { id: "7", username: "someone", globalName: "Some One", email: "secret@example.com", phone: "secret", getAvatarURL() { } },
+    attachments: [], embeds: [], mentions: ["8"], mentionRoles: [], reactions: [], stickerItems: [], messageReference: null, messageSnapshots: [],
+    interactionData: { token: "secret-token" }, isEdited() { }, ...more,
+});
+const start = async (plugins, options = {}) => {
+    const d = makeDiscord(options.discord);
+    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files } });
+    return { d, p, show: (message, key = "MessageLongPressActionSheet") => d.show(p, SHEET, { message, channel }, key) };
+};
+
+{   // ---- an entry, its place, its look, and what a tap does ----
+    const { d, p, show } = await start(["viewRaw", "quickMention", "translate"]);
+    check("found with Discord's sheet", p.state("menu.message"), "yes");
+    const root = await show(record("100", "hello"));
+    const groups = d.labels(root);
+    check("a group of its own, above Delete", [groups.length, groups[0], groups[1], groups[3]], [4, ["Reply"], ["Copy Text", "Copy Message Link"], ["Delete Message"]]);
+    check("the entries", [...groups[2]].sort(), ["Copy Raw", "Quick Mention", "Translate", "View Raw"]);
+    check("one is Discord's row with Discord's icon", root.all("Row").filter(r => r.props.label === "Translate").map(r => [r.props.variant, r.children.map(c => [c.type, c.props.name])]), [["default", [["Icon", "Language"]]]]);
+    check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
+}
+{   // ---- what a plugin sees ----
+    const { p, show } = await start([]);
+    let seen;
+    p.C.plugins.push({ name: "Spy", started: true });
+    const real = p.C.messageMenu;
+    p.C.messageMenu = (name, json) => { seen = json; return real(name, json); };
+    await show(record("100", "text", {
+        embeds: [{ id: "embed_1", type: "rich", rawTitle: "T", rawDescription: "D", image: { url: "u", proxyURL: "p", width: 1, height: 2, srcIsAnimated: false }, fields: [{ rawName: "n", rawValue: "v", inline: true }] }],
+        reactions: [{ emoji: { id: null, name: "x" }, count: 2, me: true }], webhookId: "9", messageReference: { channel_id: "20", message_id: "99" },
+        messageSnapshots: [{ message: { content: "forwarded", attachments: [{ id: "1", filename: "a.txt", size: 3, url: "https://cdn/a.txt" }] } }],
+    }));
+    const m = JSON.parse(seen);
+    check("Discord's names for the fields", [m.id, m.channel_id, m.guild_id, m.content, m.timestamp, m.author, m.webhook_id, m.message_reference],
+        ["100", "20", "30", "text", "2026-01-01T00:00:00.000Z", { id: "7", username: "someone", global_name: "Some One" }, "9", { channel_id: "20", message_id: "99" }]);
+    check("embeds as Discord sent them", m.embeds, [{ type: "rich", title: "T", description: "D", image: { url: "u", proxy_url: "p", width: 1, height: 2 }, fields: [{ name: "n", value: "v", inline: true }] }]);
+    check("reactions and what was forwarded", [m.reactions, m.message_snapshots[0].message.attachments[0].filename], [[{ count: 2, me: true, emoji: { id: null, name: "x" } }], "a.txt"]);
+    ok("nothing of interactions, the nonce, or private fields of the author", !seen.includes("secret"));
+}
+{   // ---- the message that was pressed, whatever happens after ----
+    const { d, p, show } = await start(["copyFileContents"]);
+    const acts = [];
+    p.C.plugins.find(x => x.name === "CopyFileContents").contextMenus.message = (children, { message }) =>
+        children.push(p.C.h("MenuItem", { id: "who", label: `For ${message.content}`, action: () => acts.push(message.id) }));
+    const first = record("1", "first"), second = record("2", "second");
+    const a = await show(first);
+    // New messages arrive and Discord draws the sheet again.
+    p.C.storeFeed("MESSAGE_CREATE", { id: "3", channel_id: "20", content: "new", author: { id: "7", username: "x" } });
+    d.redrawMessageSheet();
+    check("the sheet still shows the first", d.labels(a)[2], ["For first"]);
+    // Another menu is built meanwhile (a second sheet over this one). The runtime now has its actions.
+    const b = await d.show(p, SHEET, { message: second, channel }, "Second");
+    check("the second sheet", d.labels(b)[2], ["For second"]);
+    d.press(a, "For first");
+    await p.settle();
+    d.press(b, "For second");
+    await p.settle();
+    check("each acts on its own message", acts, ["1", "2"]);
+}
+{   // ---- a plugin that goes off while the sheet is open ----
+    const { d, p, show } = await start(["copyFileContents", "quickMention"]);
+    let ran = 0;
+    p.C.plugins.find(x => x.name === "CopyFileContents").contextMenus.message = c => c.push(p.C.h("MenuItem", { id: "x", label: "X", action: () => ran++ }));
+    const root = await show(record("1", "a"));
+    p.setPlugin("CopyFileContents", false);
+    await show(record("2", "b"));   // the runtime builds another menu
+    d.press(root, "X");
+    await p.settle();
+    check("its entry does nothing any more", ran, 0);
+}
+{   // ---- submenus, switches, choices, disabled and plain entries ----
+    const { d, p, show } = await start(["copyFileContents"]);
+    const h = p.C.h, state = { on: false, mode: "a", did: [] };
+    p.C.plugins.find(x => x.name === "CopyFileContents").contextMenus.message = c => c.push(
+        h("MenuItem", { id: "sub", label: "More", icon: "Eye" },
+            h("MenuCheckboxItem", { id: "sw", label: "Switch", checked: state.on, action: () => { state.on = !state.on; } }),
+            h("MenuItem", { id: "deep", label: "Deeper" }, h("MenuItem", { id: "leaf", label: "Leaf", action: () => state.did.push("leaf") }))),
+        h("MenuRadioItem", { id: "ra", label: "Mode A", checked: state.mode === "a", action: () => { state.mode = "a"; } }),
+        h("MenuRadioItem", { id: "rb", label: "Mode B", checked: state.mode === "b", action: () => { state.mode = "b"; } }),
+        h("MenuItem", { id: "off", label: "Off", disabled: true, action: () => state.did.push("off") }),
+        h("MenuItem", { id: "info", label: "5 members" }),
+        h("MenuItem", { id: "bad", label: "Remove", color: "danger", action: () => state.did.push("bad") }));
+    const root = await show(record("1", "a"));
+    const row = label => [...root.all("Row"), ...root.all("Switch")].find(r => r.props.label === label);
+    check("the rows", d.labels(root)[2], ["More", "Mode A", "Mode B", "Off", "5 members", "Remove"]);
+    check("a submenu has an arrow", [row("More").props.arrow, row("Remove").props.arrow], [true, undefined]);
+    check("danger is red", row("Remove").props.variant, "danger");
+    check("a disabled and a plain one do nothing", [d.press(root, "Off"), d.press(root, "5 members")], ["disabled", "nothing"]);
+    const ticks = () => ["Mode A", "Mode B"].map(l => row(l).children.map(c => c.props.name));
+    check("the choice has the tick", ticks(), [["CheckmarkLarge"], []]);
+    d.press(root, "Mode B");
+    check("it moves, and the sheet stays open", [ticks(), d.sheets.length], [[[], ["CheckmarkLarge"]], 1]);
+
+    d.press(root, "More");
+    await p.settle();
+    check("the submenu opens over it", d.sheets.map(s => s.key), ["MessageLongPressActionSheet", "CINDER-MENU-0"]);
+    const sub = d.sheets[1].root;
+    check("with its title", [sub.all("Title")[0].children, d.labels(sub)], [["More"], [["Switch", "Deeper"]]]);
+    d.press(sub, "Switch");
+    check("a switch flips and stays", [state.on, sub.all("Switch")[0].props.value, d.sheets.length], [true, true, 2]);
+    d.press(sub, "Deeper");
+    await p.settle();
+    d.press(d.sheets[2].root, "Leaf");
+    await p.settle();
+    check("a tap deep inside closes everything and acts", [d.sheets.length, state.did], [0, ["leaf"]]);
+}
+{   // ---- broken plugins ----
+    const { d, p, show } = await start(["copyFileContents", "quickMention", "viewRaw", "translate"]);
+    const menus = n => p.C.plugins.find(x => x.name === n).contextMenus;
+    menus("CopyFileContents").message = () => { throw Error("the message says: hello"); };
+    menus("ViewRaw").message = c => c.push(
+        { type: "MenuItem", props: { id: "x", get label() { throw Error("no label"); } } },
+        p.C.h("MenuItem", { id: "y", label: Symbol("odd"), action() { } }),
+        p.C.h("MenuItem", { id: "z", label: "Still here", action() { throw Error("action"); } }));
+    menus("Translate").message = c => { c.length = 0; c.push(null, "text", 5, { props: null }); };
+    const root = await show(record("1", "hello"));
+    check("only what is broken is left out", d.labels(root)[2].sort(), ["Quick Mention", "Still here"]);
+    d.press(root, "Still here");
+    await p.settle();
+    check("an action that fails closes the sheet as usual", d.sheets.length, 0);
+    check("Discord's own rows are all there", d.labels(root).flat().filter(l => !["Still here", "Quick Mention"].includes(l)), ["Reply", "Copy Text", "Copy Message Link", "Delete Message"]);
+}
+{   // ---- Cinder itself fails: Discord's sheet as it was ----
+    const stock = [["Reply"], ["Copy Text", "Copy Message Link"], ["Delete Message"]];
+    const { d, p, show } = await start(["quickMention"]);
+    const odd = record("1", "a");
+    Object.defineProperty(odd, "author", { get() { throw Error("odd"); } });
+    check("a message that can't be read", [d.labels(await show(odd)), p.reports.includes("menu-hook")], [stock, true]);
+    p.C.messageMenu = () => { throw Error("broken"); };
+    check("the runtime throws", d.labels(await show(record("1", "a"))), stock);
+    p.C.messageMenu = () => "{nonsense";
+    check("the runtime answers nonsense", d.labels(await show(record("1", "a"))), stock);
+    p.host.from = () => { throw Error("no engine"); };
+    check("the runtime is gone", d.labels(await show(record("1", "a"))), stock);
+
+    const broken = await start(["quickMention"], { files: { "design/components/TableRow/native/TableRowIcon.native.tsx": () => ({ TableRowIcon: ({ IconComponent: I }) => { if (I && !["CopyIcon", "LinkIcon", "TrashIcon", "ReactionIcon"].includes(I.name)) { if (broken?.armed) throw Error("icon"); } return null; } }) } });
+    broken.armed = true;
+    check("drawing an entry fails", [broken.d.labels(await broken.show(record("1", "a"))).flat().filter(l => l !== undefined), broken.p.reports.includes("draw")], [stock.flat(), true]);
+}
+{   // ---- not the menu for it ----
+    const { d, show } = await start(["quickMention"]);
+    check("a message that failed to send has only Discord's rows", d.labels(await show(record("1", "a", { state: "SEND_FAILED" }))), [["Retry"]]);
+    const { p } = await start([], { files: { [SHEET]: () => ({ default: 5 }) } });
+    check("a module of that name with something else in it", p.state("menu.message"), "missing");
+    // A sheet that no longer draws what we know: untouched.
+    const other = await start(["quickMention"], { files: { [SHEET]: () => ({ default: () => React.createElement("NewSheet", null, "Reply") }) } });
+    check("a sheet with another shape stays as it is", (await other.show(record("1", "a"))).text(), "Reply");
+}
+{   // ---- Discord loads the sheet and its icons only when they are used ----
+    const { d, p, show } = await start(["quickMention"], { discord: { lazy: [SHEET] } });
+    check("not missing, just not there yet", p.state("menu.message"), "starting");
+    p.discord.fire(60000);
+    check("still", p.state("menu.message"), "starting");
+    const root = await show(record("1", "a"));
+    check("there with the first long press", [p.state("menu.message"), d.labels(root)[2]], ["yes", ["Quick Mention"]]);
+}
+{   // ---- every plugin with entries for messages, all on at once ----
+    const all = Object.entries((await import("../host/build.mjs")).plugins).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask" && [...v.needs ?? []].includes("menu.message")).map(([f]) => f);
+    const { d, p, show } = await start(all);
+    const files = [{ id: "1", filename: "a.txt", size: 3, url: "https://cdn.discordapp.com/a.txt", content_type: "text/plain" }, { id: "2", filename: "b.png", size: 3, url: "https://cdn.discordapp.com/b.png", content_type: "image/png", width: 5, height: 5 }];
+    p.C.storeFeed("READY", { user: { id: "7", username: "me" }, guilds: [], private_channels: [], session_id: "this-device" });
+    const root = await show(record("5", "look https://example.com/x.png <@123456789012345678>", { attachments: files, reactions: [{ emoji: { id: null, name: "x" }, count: 1, count_details: { normal: 1, burst: 0 }, me: false }], embeds: [{ type: "image", url: "https://example.com/x.png", image: { url: "https://example.com/x.png" } }] }));
+    const rows = d.labels(root).slice(2, -1).flat();
+    process.stdout.write(`${all.length} plugins on: ${all.join(", ")}\n${rows.length} rows: ${rows.join(" / ")}\n`);
+    ok("many entries, and every one a proper row", rows.length >= 10 && rows.every(l => typeof l === "string" && l && !/undefined|object Object/.test(l)), rows.join(", "));
+    check("nothing failed", [p.failed, p.reports.filter(r => r !== "running"), p.log.filter(l => l.startsWith("error"))], [[], [], []]);
+}
+done();
