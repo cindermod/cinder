@@ -109,13 +109,16 @@ EXPECTED = {
             "gif_picker_new": 0x2f2e4f7, "gif_picker_view_store": 0x2f31a1b, "gif_picker_chat_pick": 0x615c592,
             "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a, "gif_tab_load_favorites": 0x11fe2fc0,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
+            "voice_call_idle_check": 0xc4e2197,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
             "tray_icon_load": 0x9b5e0c4,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
+            "sound_play": 0x9b7c214,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
             "user_panels_child_call": 0x8d5ae01,
             "pending_friends_row": 0xcb8f8b0, "pending_home_total": 0xccecba0, "message_requests_count": 0xcbc2280,
+            "slider_new": 0xaa0c520, "volume_to_slider_position": 0xa2d92a4, "volume_slider_call_ret": 0x456ffcf,
         },
         # absent by design as on 2.0.101652
         # the account panel is a frame region: its cards go in through user_panels_child_call

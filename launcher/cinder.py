@@ -451,6 +451,7 @@ def single_instance(path, timeout=900):
 
 
 MB_OK, MB_YESNO, MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION, MB_SETFOREGROUND, IDYES = 0x0, 0x4, 0x10, 0x30, 0x40, 0x10000, 6
+MB_DEFBUTTON2 = 0x100
 
 
 def message_box(text, flags, timeout=None):
@@ -933,9 +934,32 @@ def idle(seconds, step=5):
         if os.path.exists(paths.request):
             return "request"
         st = updater.load_state(paths)
-        if st.get("restart") and st.get("state") == "staged" and updater.staged(paths, st.get("latest")):
+        if st.get("restart") and st.get("state") == "staged" and updater.staged_latest(paths, st):
             return "restart"
     return None
+
+
+def ask_paused_update(approval):
+    """updater.tick's ask(): while Cinder is paused for this Discord build, stock Discord runs and
+    has no Updater page, so a window asks whether to install the release that supports it. On its
+    own thread, so the watcher keeps going. Yes writes an "install" request naming the release
+    (version and build) and the Discord build that were shown: tick counts it only for those.
+    (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    version, build, discord_build = approval["version"], approval["build"], approval["discord"]
+
+    def run():
+        shown = version if build == version else f"{version} (build {build})"   # same version, another build: told apart
+        text = (f"Cinder {shown} supports Discord {discord_build}, which runs without Cinder for now.\n\n"
+                f"Install Cinder {shown} now?\n\n"
+                "No: Cinder stays paused for this Discord build (run the Cinder installer to update later).")
+        if message_box(text, MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES:   # No is the default
+            updater.write_json(updater.Paths(CINDER_HOME).request,
+                               {"action": "install", "at": updater.now_iso(), "version": version,
+                                "build": build, "discord": discord_build})
+            log.info("update: the user asked to install Cinder %s", version)
+        else:
+            log.info("update: the user declined Cinder %s for now", version)
+    threading.Thread(target=run, name="update-question", daemon=True).start()
 
 
 def update_round(a, cfg, name):
@@ -943,7 +967,8 @@ def update_round(a, cfg, name):
     paths = updater.Paths(CINDER_HOME)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
-    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid())
+    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
+                        ask=ask_paused_update)
 
 
 URL_KEY = r"Software\Classes\discord"
