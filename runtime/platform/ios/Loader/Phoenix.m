@@ -1,10 +1,13 @@
 // Cinder in Discord's Phoenix client. Its interface and logic are Rust, but its host is Swift on UIKit
-// and URLSession, and that is where both hooks are: PhoenixMessages.m and PhoenixSettings.m. Discord's
-// code is not changed. Each part keeps its own note about crashes (Recovery.h).
+// and URLSession, and that is where the hooks are: PhoenixDraft.m, PhoenixMessages.m and
+// PhoenixSettings.m. Discord's code is not changed. Messages and settings each keep their own note
+// about crashes (Recovery.h).
 #import "Phoenix.h"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
+#import "PhoenixClient.h"
+#import "PhoenixDraft.h"
 #import "PhoenixMessages.h"
 #import "PhoenixSettings.h"
 #import "Recovery.h"
@@ -23,7 +26,7 @@ static void after(int64_t seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
 }
 
-static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status) {
+static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status, dispatch_block_t draft) {
     BOOL (^ours)(const void *) = ^BOOL(const void *caller) {
         Dl_info info;
         return dladdr(caller, &info) && info.dli_fbase == image;
@@ -45,6 +48,11 @@ static void hookMessages(const void *image, CinderRecovery *notes, CinderTransfo
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
     status(hooked ? @"messages-ready" : @"messages-missing", 0);
+    [CinderPhoenixClient.shared messagesHooked:hooked];
+    // The request hook stays the one that counts: without it a change that the box can't make is lost.
+    if (!hooked) return;
+    BOOL drafts = CinderHookDrafts(@"send", ^BOOL(UIView *box) { return CinderIsMessageBox(box); }, watched, draft);
+    status(drafts ? @"draft-ready" : @"draft-missing", 0);
 }
 
 static void hookSettings(CinderRecovery *notes, dispatch_block_t open, CinderPhoenixStatus status) {
@@ -75,7 +83,7 @@ static void hookSettings(CinderRecovery *notes, dispatch_block_t open, CinderPho
     status(@"settings-ready", 0);
 }
 
-void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, CinderPhoenixStatus status) {
+void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, CinderPhoenixStatus status, dispatch_block_t draft) {
     static BOOL called;
     const void *image = phoenixImage();
     if (called || !image) return;
@@ -84,13 +92,16 @@ void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings,
     // Both notes are written before either hook goes in, and stay until the app has run for a while,
     // the user leaves it or it ends by itself (Discord does that to switch clients).
     BOOL first = transform && [messages begin] && [messages arm], second = [settings begin] && [settings arm];
-    if (first) hookMessages(image, messages, transform, status);
+    CinderRecovery *features = [CinderRecovery notesFor:@"phoenix-features"];
+    [CinderPhoenixClient.shared startWithFeatures:[features begin] && [features arm]];
+    if (first) hookMessages(image, messages, transform, status, draft);
     else status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
     if (second) hookSettings(settings, openSettings, status);
     else status(@"settings-skipped", settings.skipsLeft);
     dispatch_block_t settle = ^{
         [messages settle];
         [settings settle];
+        [features settle];
     };
     after(kStartSeconds, settle);
     atexit_b(settle);

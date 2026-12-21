@@ -100,6 +100,9 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     // MARK: the runtime
 
+    /// Every feature there is, for finding the classes that implement one.
+    @objc public static var featureIds: [String] { Bundled.info.features }
+
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
 
