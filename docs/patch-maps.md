@@ -167,7 +167,7 @@ launches or compare installed binaries. Feed errors appear in the report and do 
 Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps are symbols and fields only: `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`. The app itself is patched on the device.
 - **`read_sections`:** the Mach-O's file-backed segments, with RVAs counted from `__TEXT`'s vmaddr as `macho.py` counts them. The gate checks the heads against those segments.
 - **osx:**
-  - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro`; the unpack keeps it and `Info.plist`.
+  - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro` (`Discord PTB` and `Discord Canary` in both places on those channels); the unpack keeps it and `Info.plist`.
   - The mac runtime's required symbols (`cinder_symbols.required("m")`) must be found, as the launcher requires.
 - **ios:**
   - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in a decrypted IPA.

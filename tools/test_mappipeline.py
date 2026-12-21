@@ -375,6 +375,28 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     assert not ok and "gateway_poll" in why
 
 
+@pytest.mark.parametrize("app", ["Discord PTB", "Discord Canary"])
+def test_osx_map_of_another_channel(tmp_path, monkeypatch, app):
+    """PTB and canary name the app and its executable after the channel."""
+    import mapplatforms as mpl
+    plat = mpl.PLATFORMS["osx"]
+    exe = f"{app}.app/Contents/MacOS/{app}"
+    assert plat.wants(exe) and plat.wants(f"{app}.app/Contents/Info.plist")
+    assert not plat.wants(f"{app}.app/Contents/MacOS/Discord")
+    assert not plat.wants(f"{app}.app/Contents/Frameworks/{app} Helper.app/Contents/MacOS/{app} Helper")
+    stock = tmp_path / "phoenix-2.0.1"
+    write(os.path.join(stock, *exe.split("/")), make_macho(b"\0" * 0x40 + HEAD))
+    monkeypatch.setattr(type(plat), "image", lambda self, path: FakeImg(path))
+    monkeypatch.setattr(type(plat), "find", lambda self, img: ({"gateway_poll": 0x140}, {}, [], ["gateway_poll"]))
+    monkeypatch.setattr(type(plat), "REQUIRED_KEY", None)
+    _, m = mp.make_map(str(stock), "ptb", "0.39.0", str(tmp_path / "out"), "osx", "arm64", str(tmp_path / "work"),
+                       scan=plat.scan)
+    assert m["status"] == "verified-static" and list(m["files"]) == [exe]
+    write(os.path.join(stock, *plat.EXE.split("/")), b"x")
+    with pytest.raises(ValueError, match="more than one"):
+        plat.exe(str(stock))
+
+
 def test_ios_unpack_zip(tmp_path):
     import zipfile
     import mapplatforms as mpl
