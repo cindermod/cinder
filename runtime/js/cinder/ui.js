@@ -263,7 +263,9 @@ function convertImg(p, out, clicks) {
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+        // A host without markers (a phone) draws the picture itself.
+        img: !m && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
