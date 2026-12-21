@@ -1,5 +1,6 @@
 // Writes docs/mobile-plugins.md and the list in docs/host-contract.md from contract.json and plugins.json, and checks both against the code:
-// every __native function belongs to exactly one feature, and every plugin folder has an entry.
+// every __native function belongs to exactly one feature. A plugin without an entry is only listed, so
+// a pull request for a new plugin doesn't have to touch these files.
 //   node runtime/host/table.mjs [--check]     --check: only say whether the pages are up to date
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,12 +23,13 @@ for (const [type, fields] of Object.entries(events)) for (const f of fields)
 
 const ids = new Set(features.map(f => f.id));
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
-for (const f of folders) if (!plugins[f]) problems.push(`plugins.json has no entry for ${f}`);
+const unknown = folders.filter(f => !plugins[f]);
+if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
 const named = {};
 for (const [folder, p] of Object.entries(plugins)) {
-    if (!folders.includes(folder)) { problems.push(`plugins.json has ${folder}, but there is no such plugin`); continue; }
     for (const id of [...p.needs ?? [], ...p.also ?? []]) if (!ids.has(id)) problems.push(`${folder}: unknown feature ${id}`);
     if (p.verdict === "hook" && !hooks[p.hook]) problems.push(`${folder}: unknown hook ${p.hook}`);
+    if (!folders.includes(folder)) { named[folder] = folder[0].toUpperCase() + folder.slice(1); continue; }   // on another branch
     const files = readdirSync(at(`../plugins/${folder}`));
     if (files.some(f => f.endsWith(".cpp")) !== !!p.cpp) problems.push(`${folder}: the C++ entry doesn't match its files`);
     const index = files.find(f => /^index\.(tsx?|jsx?)$/.test(f));
@@ -37,6 +39,9 @@ if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 
 const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], also: [], ...p }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
+// A plugin that can't work without something phones don't have for now.
+const never = new Set(features.filter(f => f.phones === "no").map(f => f.id));
+for (const p of all) if (p.verdict === "as-is" && p.needs.some(id => never.has(id))) p.verdict = "later";
 const by = v => all.filter(p => p.verdict === v);
 const wanted = [...by("as-is"), ...by("hook")];
 const code = a => a.map(x => `\`${x}\``).join(" ");
@@ -46,18 +51,18 @@ const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.ma
 // The parts of the work: each can be built on its own once the foundation is there.
 const PARTS = [
     ["Foundation (phase 2)", "core settings.open settings.pages settings.component message.send fetch clipboard links"],
-    ["1. Events and network", "gateway.events gateway.rewrite gateway.send gateway.inject rest http.request http.response http.block http.url"],
+    ["1. Reading events, requests to Discord", "gateway.events rest http.request http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],
     ["4. Message rows", "text.messageHeader text.authorName slot.message image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
-    ["7. Waiting for async code", "wait"],
+    ["7. Changing what Discord receives", "gateway.rewrite gateway.inject http.response"],
     ["8. One hook per plugin", "voice.elapsed native.lists theme"],
 ].map(([name, list]) => ({ name, ids: list.split(" ") }));
 const inParts = PARTS.flatMap(p => p.ids);
 const used = new Set(wanted.flatMap(p => [...p.needs, ...p.also]));
-for (const id of used) if (!inParts.includes(id)) { console.error(`${id} is in no part`); process.exit(1); }
+for (const id of used) if (!inParts.includes(id) && !never.has(id)) { console.error(`${id} is in no part`); process.exit(1); }
 
 const have = new Set(), done = new Set();
 const parts = PARTS.map(part => {
@@ -82,7 +87,8 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | --- | --- |
 | Work from their normal file once the host functions exist | ${by("as-is").length} |
 | Also need a hook of their own in the phone client | ${by("hook").length} |
-| Need a decision first | ${by("ask").length} |
+| Need something phones don’t have for now | ${by("later").length} |
+| Left out of the port | ${by("ask").length} |
 | Make no sense on a phone | ${by("no").length} |
 | **All** | **${all.length}** |
 
@@ -113,11 +119,17 @@ Their work is done in C++ on desktop, inside one Discord view. The phone client 
 ${table(["Plugin", "Hook", "Needs", "On a phone", "Android"],
     by("hook").map(p => [p.name, hooks[p.hook], code(p.needs) || "-", p.phone ?? "Same as on desktop.", p.android]))}
 
-## Plugins that need a decision
+## Plugins that have to wait
 
-Our rules say: nothing that works around paid features, DRM or Discord's rollout. These come close or cross that, so nobody should port them before Inimi has decided.
+Changing what this device tells Discord about itself (\`gateway.send\`) isn’t available on phones for now.
 
-${table(["Plugin", "Why", "Would need", "Android"], by("ask").map(p => [p.name, p.why, code(p.needs) || "its own hook", p.android]))}
+${table(["Plugin", "Waits for", "On a phone"], by("later").map(p => [p.name, code(p.needs.filter(id => never.has(id))), p.phone ?? "Same as on desktop."]))}
+
+## Plugins left out of the port
+
+Nothing on phones works around paid features, DRM or Discord’s rollout. These come close to that or cross it.
+
+${table(["Plugin", "Why"], by("ask").map(p => [p.name, p.why]))}
 
 ## Plugins that make no sense on a phone
 

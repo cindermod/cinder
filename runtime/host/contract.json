@@ -44,9 +44,10 @@
     "waitIO"
    ],
    "calls": [],
-   "reactNative": "Not possible: Apple’s engine runs no jobs while a call is open. Needs an async way in (see “Changes to the shared runtime”).",
+   "reactNative": "Not on phones. Answers that come later replace it.",
    "size": "",
-   "android": "can't"
+   "android": "can't",
+   "phones": "no"
   },
   {
    "id": "settings.open",
@@ -144,9 +145,10 @@
    "calls": [
     "intercept"
    ],
-   "reactNative": "The gateway socket’s send.",
+   "reactNative": "Not on phones for now.",
    "size": "S",
-   "android": "same"
+   "android": "same",
+   "phones": "no"
   },
   {
    "id": "gateway.inject",
@@ -732,7 +734,8 @@
    "calls": [],
    "reactNative": "Phones have no such screen.",
    "size": "",
-   "android": "can't"
+   "android": "can't",
+   "phones": "no"
   },
   {
    "id": "keys",
@@ -748,7 +751,8 @@
    ],
    "reactNative": "Phones have none. A connected keyboard, later.",
    "size": "",
-   "android": "can't"
+   "android": "can't",
+   "phones": "no"
   },
   {
    "id": "voice.elapsed",
@@ -788,7 +792,8 @@
    "calls": [],
    "reactNative": "An app on a phone can’t replace itself.",
    "size": "",
-   "android": "can't"
+   "android": "can't",
+   "phones": "no"
   }
  ],
  "hooks": {
@@ -807,6 +812,10 @@
   "appBadge": "The number on the app icon",
   "volume": "The range of the volume slider in a user’s sheet",
   "pasteLink": "What pasting a link over selected text does",
-  "deletedLook": "How a deleted message looks in its row (colour)"
+  "deletedLook": "How a deleted message looks in its row (colour)",
+  "friendBadge": "The badge of the Friends row, and the total of requests",
+  "callIdle": "The check that ends an idle call after 3 minutes, if phones have it",
+  "soundVolume": "The volume of Discord’s own sounds",
+  "forumDefaults": "The default layout and order of a forum"
  }
 }

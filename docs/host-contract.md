@@ -152,12 +152,19 @@ The runtime sees the same event. The host decides what the user does for it.
 | On desktop | On a phone |
 | --- | --- |
 | Right click | Long press |
-| Click with a key held, or double click | Double tap |
+| Click with a key held, or double click | Double tap. It counts as a double click with Ctrl held |
 | Hover | Nothing. What hovering shows goes into the text or the menu |
 | Button that appears on hover | Entry in the menu |
 | Keyboard shortcut | A button or a swipe, where Discord has none already |
 | Window of a plugin | A sheet from the bottom |
 | Account panel, bottom left | The own profile sheet |
+
+## Details some plugins depend on
+
+- **`message.send`:** a listener gets and may change the text, `tts`, the flags (`SilentMessageToggle`) and the mentions of a reply (`NoReplyMention`). It can read which message is replied to, the stickers, and whether there are attachments. A host passes all of these, under the names of Discord's API.
+- **Icons in menus** are names from Phoenix's icon list, for example `At`. A host without that icon shows the entry without one.
+- **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
+- **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
 
 ## Changes to the shared runtime
 

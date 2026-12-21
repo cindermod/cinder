@@ -6,7 +6,7 @@
    "navigate",
    "gateway.events"
   ],
-  "phone": "No account panel. An entry in your own profile sheet.",
+  "phone": "No account panel. An entry in your own profile sheet, which needs navigate to open a profile in one server.",
   "android": "same"
  },
  "addAttachments": {
@@ -107,7 +107,8 @@
   "also": [
    "notify"
   ],
-  "android": "same"
+  "android": "same",
+  "phone": "Checks only while Discord is open: a phone stops the timers of an app in the background."
  },
  "betterUploadButton": {
   "verdict": "no",
@@ -250,6 +251,16 @@
   ],
   "android": "same"
  },
+ "disableCallIdle": {
+  "verdict": "hook",
+  "hook": "callIdle",
+  "phone": "First check that phones end idle calls at all. The hook may only change that check, not the experiment it reads.",
+  "android": "same",
+  "cpp": {
+   "does": "Makes the check for an idle call never say yes.",
+   "shared": "No. One comparison inside Discord."
+  }
+ },
  "dontRoundMyTimestamps": {
   "verdict": "hook",
   "hook": "relativeTime",
@@ -367,10 +378,9 @@
    "http.response",
    "fetch",
    "gateway.rewrite",
-   "wait",
    "gateway.events"
   ],
-  "phone": "Waits for another GIF service inside a request: needs the async way in.",
+  "phone": "Its answers come later (docs/host-contract.md).",
   "android": "same"
  },
  "greetStickerPicker": {
@@ -398,18 +408,18 @@
   "phone": "The hover button becomes the menu entry it already has.",
   "android": "same"
  },
+ "ignoreActivities": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.send"
+  ],
+  "android": "same"
+ },
  "iLoveSpam": {
   "verdict": "as-is",
   "needs": [
    "gateway.rewrite",
    "http.response"
-  ],
-  "android": "same"
- },
- "ignoreActivities": {
-  "verdict": "as-is",
-  "needs": [
-   "gateway.send"
   ],
   "android": "same"
  },
@@ -473,7 +483,7 @@
    "gateway.inject",
    "gateway.events"
   ],
-  "phone": "Double tap to reply or edit. Discord uses it for a reaction, so an option decides. Delete needs something else than holding Backspace.",
+  "phone": "Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace.",
   "android": "same"
  },
  "messageLatency": {
@@ -566,6 +576,15 @@
    "shared": "No. Inside Discord’s editor."
   }
  },
+ "noPendingCount": {
+  "verdict": "hook",
+  "hook": "friendBadge",
+  "android": "same",
+  "cpp": {
+   "does": "Answers 0 for the number of friend requests and takes message requests out of the total.",
+   "shared": "No. Two numbers inside Discord."
+  }
+ },
  "noProfileThemes": {
   "verdict": "as-is",
   "needs": [
@@ -580,7 +599,8 @@
    "message.send",
    "gateway.events"
   ],
-  "android": "same"
+  "android": "same",
+  "phone": "Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar."
  },
  "noServerEmojis": {
   "verdict": "hook",
@@ -602,6 +622,16 @@
   "cpp": {
    "does": "Stops the taskbar and tray badge.",
    "shared": "No. Each system has its own badge."
+  }
+ },
+ "notificationVolume": {
+  "verdict": "hook",
+  "hook": "soundVolume",
+  "phone": "Only sounds inside the app. The system plays those of notifications.",
+  "android": "same",
+  "cpp": {
+   "does": "Multiplies the volume of each sound Discord plays.",
+   "shared": "No. Each system plays sounds in its own way."
   }
  },
  "noTrack": {
@@ -639,6 +669,15 @@
    "toast"
   ],
   "android": "different"
+ },
+ "overrideForumDefaults": {
+  "verdict": "hook",
+  "hook": "forumDefaults",
+  "android": "same",
+  "cpp": {
+   "does": "Answers Discord’s two questions for a forum’s defaults with the settings.",
+   "shared": "Yes. A call forum.defaults(channel) makes it one file."
+  }
  },
  "pauseInvitesForever": {
   "verdict": "as-is",
@@ -820,7 +859,8 @@
    "color.user",
    "gateway.events"
   ],
-  "android": "same"
+  "android": "same",
+  "phone": "Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are."
  },
  "sendTimestamps": {
   "verdict": "as-is",
@@ -977,12 +1017,12 @@
    "links",
    "gateway.events"
   ],
-  "phone": "No account panel. The You tab.",
+  "phone": "No account panel. The You tab. Updates only while Discord is open.",
   "android": "same"
  },
  "spotifyCrack": {
   "verdict": "ask",
-  "why": "Gets around the limits on listening along.",
+  "why": "Stops Discord from pausing your Spotify in calls. Left out of the port.",
   "android": "same",
   "cpp": {
    "does": "Stops Discord from pausing Spotify in calls.",
@@ -1020,10 +1060,9 @@
   "also": [
    "slot.chatbar",
    "message.send",
-   "wait",
    "modal"
   ],
-  "phone": "Translating before sending needs the async way in.",
+  "phone": "Translating before sending answers later (docs/host-contract.md).",
   "android": "same"
  },
  "typingIndicator": {
