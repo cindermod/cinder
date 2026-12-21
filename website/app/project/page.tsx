@@ -1,0 +1,145 @@
+import { SiteText } from '../../components/Site';
+import Enhancements from '../../components/Enhancements';
+import content from '../../generated/content.json';
+
+export const metadata = { title: 'About Cinder' };
+
+export default function About() {
+  return (
+    <>
+      <Enhancements />
+      <article className="inner rail story">
+        <h1>
+          <SiteText field="">About Cinder</SiteText>
+        </h1>
+        <p className="lead">
+          Discord rebuilt its desktop client in Rust. Cinder gives familiar Vencord plugins a way to work
+          inside that new app, Discord Phoenix.
+        </p>
+        <section id="team">
+          <h2>Meet the team</h2>
+          <ul className="team" dangerouslySetInnerHTML={{ __html: content.team }} />
+        </section>
+        <section className="beginnings">
+          <div>
+            <h2>From plugin to port</h2>
+            <p>
+              Take CharacterCounter. The idea is simple. Show how much space is left as you type. In
+              Phoenix, drawing the count means working with a native text box instead of a web page.
+            </p>
+            <p>
+              Cinder lets plugin authors keep familiar JavaScript settings and logic while handling the
+              native parts separately. That work has to hold up across Discord updates, operating systems
+              and processors.
+            </p>
+            <a className="textlink" href="/#try">
+              Try the counter example
+            </a>
+          </div>
+          <ol className="milestones" aria-label="Project milestones">
+            <li>
+              <time dateTime="2026-12-18">18 Dec 2026</time>Linux gained text rendering support. The
+              project began publishing a plugin-by-plugin progress list in the repository.
+            </li>
+            <li>
+              <time dateTime="2026-12-19">19 Dec 2026</time>Patch maps gained a common interface so each
+              desktop platform can handle its own files.
+            </li>
+            <li>
+              <time dateTime="2026-12-20">20 Dec 2026</time>The Rust scanner joined the Linux launcher.
+              Work on Arm64 maps expanded to mobile research.
+            </li>
+          </ol>
+        </section>
+        <section id="authors">
+          <h2>Plugin authors</h2>
+          <p>
+            Thank you to the Vencord community and everyone whose work made these ports possible. The{' '}
+            {content.count} bundled plugins credit {content.author_count} names. Open a name to find
+            their plugins.
+          </p>
+          <details className="author-list">
+            <summary>Browse {content.author_count} plugin authors</summary>
+            <label id="find-author" hidden>
+              Find an author or plugin
+              <input type="search" autoComplete="off" placeholder="Name or plugin" />
+              <span role="status"></span>
+            </label>
+            <div className="authors" dangerouslySetInnerHTML={{ __html: content.authors }} />
+          </details>
+        </section>
+        <section id="foundations">
+          <h2>Projects behind Cinder</h2>
+          <dl className="dependencies">
+            <div>
+              <dt>Vencord</dt>
+              <dd>
+                Most of Cinder’s plugins started here. The ports carry over plugin definitions, settings,
+                descriptions and original author credits.
+              </dd>
+            </div>
+            <div>
+              <dt>Equicord</dt>
+              <dd>
+                Provided the versions of AlwaysExpandRoles, CharacterCounter and ReplyTimestamp used for
+                the ports.
+              </dd>
+            </div>
+            <div>
+              <dt>BetterFormattingRedux</dt>
+              <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+            </div>
+            <div>
+              <dt>@vencord/discord-types</dt>
+              <dd>
+                Provides shared definitions for channel types, message flags and other Discord values.
+              </dd>
+            </div>
+            <div>
+              <dt>MinHook</dt>
+              <dd>Connects the Windows x64 runtime to native client functions.</dd>
+            </div>
+            <div>
+              <dt>QuickJS-ng</dt>
+              <dd>Runs the JavaScript plugin code inside the desktop client.</dd>
+            </div>
+            <div>
+              <dt>JSON for Modern C++</dt>
+              <dd>Niels Lohmann’s library lets the native runtime read and write structured data.</dd>
+            </div>
+            <div>
+              <dt>stb_image</dt>
+              <dd>Decodes images for the runtime.</dd>
+            </div>
+            <div>
+              <dt>Capstone</dt>
+              <dd>Helps the Linux scanner interpret machine instructions in each Discord build.</dd>
+            </div>
+          </dl>
+          <p>
+            The <a href="/static/THIRD_PARTY_NOTICES.txt">full third-party notices</a> include the
+            scanner’s Rust dependencies, LLVM, mimalloc and their license terms.
+          </p>
+        </section>
+        <section id="license">
+          <h2>License and contact</h2>
+          <p>
+            Cinder is free software under the{' '}
+            <a href="/static/LICENSE.txt">GNU General Public License, version 3 or later</a>. Individual
+            dependencies retain their own licenses.
+          </p>
+          <p>
+            The repository is currently private. With access, you can{' '}
+            <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
+            <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
+            GitHub.
+          </p>
+          <p id="safety">
+            Keep security issues private. <a href="/security#report">Contact the security team</a> to
+            report a vulnerability.
+          </p>
+        </section>
+      </article>
+    </>
+  );
+}

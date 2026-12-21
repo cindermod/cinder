@@ -1,0 +1,81 @@
+"""Check the actual Next.js output, including page anchors and repository links."""
+from html.parser import HTMLParser
+from urllib.parse import urlsplit, unquote
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+OUTPUT = HERE / 'out'
+
+
+class PreviewCheck(HTMLParser):
+    """Check links in the generated site before publishing a pre-release build."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if 'id' in values:
+            self.ids.add(values['id'])
+        if 'download' in values:
+            raise ValueError('Download control in pre-release preview')
+        for attr in ('src', 'href'):
+            if attr in values:
+                self.links.append((tag, attr, values[attr]))
+
+
+def check_preview():
+    pages = {}
+    for page in OUTPUT.glob('*.html'):
+        parser = PreviewCheck()
+        parser.feed(page.read_text(encoding='utf-8'))
+        pages[page.name] = parser
+    required = {'index.html','install.html','library.html','developers.html','project.html',
+                'security.html','guide.html','builds.html'}
+    if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
+        raise ValueError('Incomplete site export')
+    if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
+        raise ValueError('Incomplete build table')
+    for system in ('windows', 'mac', 'linux'):
+        if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
+            raise ValueError(f'Missing installer options for {system}')
+    for name, page in pages.items():
+        for tag, attr, link in page.links:
+            target = urlsplit(link)
+            if tag == 'a' and attr == 'href':
+                if name == 'admin.html' and link == '/api/auth/login':
+                    continue
+                if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
+                    continue
+                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
+                    continue
+                repo = 'https://github.com/cindermod/cinder/blob/main/'
+                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
+                    doc = link[len(repo):]
+                    if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
+                        continue
+                if name == 'project.html' and target.scheme == 'https' and target.netloc in (
+                        'github.com', 'inimi.dev', 'soulthread.dev'):
+                    continue
+            if target.path.startswith('/_next/'):
+                if not (OUTPUT / unquote(target.path[1:])).is_file():
+                    raise ValueError(f'Missing asset {link}')
+                continue
+            path = target.path.removeprefix('/') if target.path else name
+            if target.path == '/':
+                path = 'index.html'
+            elif '.' not in path:
+                path += '.html'
+            if target.scheme or target.netloc or '..' in path.split('/'):
+                raise ValueError(f'{name}: nonlocal link {link}')
+            if path not in pages and (not path.startswith('static/') or not (OUTPUT / path).is_file()):
+                raise ValueError(f'{name}: unavailable destination {link}')
+            if target.fragment and (path not in pages or target.fragment not in pages[path].ids):
+                raise ValueError(f'{name}: missing section {link}')
+
+
+if __name__ == '__main__':
+    check_preview()
