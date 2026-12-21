@@ -56,6 +56,12 @@ BOOL VirtualProtect(void* p, size_t n, DWORD prot, DWORD* old) {
     g_prot = prot;
     return TRUE;
 }
+static bool g_query_fail = false;
+size_t VirtualQuery(const void*, MEMORY_BASIC_INFORMATION* out, size_t n) {
+    if (g_query_fail) return 0;
+    out->Protect = g_prot;
+    return n;
+}
 BOOL FlushInstructionCache(HANDLE, const void* p, size_t n) {
     g_flushes++;
     g_flushed = n == 1 ? p : nullptr;
@@ -159,21 +165,47 @@ int main() {
     CHECK(helper({false}) == true && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
     CHECK(g_protects == protects + 3 && logged("has its protection back"));
 
-    // ... and while giving it back keeps failing: no change at all, not even a new
-    // VirtualProtect that would save the writable protection as the page's own.
+    // ... and while giving it back keeps failing, turning the plugin off (stop()) still puts
+    // Phoenix's byte back: the page is writable. No new VirtualProtect, which would save the
+    // writable protection as the page's own; setCamp says false, the protection still being due.
     g_protect_fail = g_protects + 2;
     CHECK(helper({true}) == false && code_is(0x7f) && g_prot == PAGE_EXECUTE_READWRITE);
     g_protect_fail = g_protects + 1;
-    g_protect_fails = 3;
-    for (int i = 0; i < 3; i++) {
+    g_protect_fails = 1000;
+    g_logs.clear();
+    protects = g_protects;
+    flushes = g_flushes;
+    CHECK(helper({false}) == false && code_is(0x01) && g_protects == protects + 1);
+    CHECK(g_flushes == flushes + 1 && g_flushed == g_cmp + 3);
+    CHECK(logged("left as Phoenix does, but the page still has not got its protection (0x20) back"));
+    // Off again, and on: nothing changed while it is due.
+    for (bool on : {false, true, true}) {
         g_logs.clear();
         protects = g_protects;
-        CHECK(helper({false}) == false && code_is(0x7f) && g_protects == protects + 1);
+        flushes = g_flushes;
+        CHECK(helper({on}) == false && code_is(0x01) && g_protects == protects + 1 && g_flushes == flushes);
         CHECK(logged("still has not got its protection (0x20) back, not changed"));
     }
     g_protect_fail = 0;
     g_protect_fails = 1;
     CHECK(helper({false}) == true && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+    CHECK(helper({true}) == true && code_is(0x7f) && g_prot == PAGE_EXECUTE_READ);
+    CHECK(helper({false}) == true && code_is(0x01));
+
+    // The page not writable after all (something else changed it), or not known to be: not written.
+    for (bool query_fail : {false, true}) {
+        g_protect_fail = g_protects + 2;
+        CHECK(helper({true}) == false && code_is(0x7f));
+        g_protect_fail = g_protects + 1;
+        g_protect_fails = 1000;
+        if (query_fail) g_query_fail = true; else g_prot = PAGE_EXECUTE_READ;
+        g_logs.clear();
+        CHECK(helper({false}) == false && code_is(0x7f) && logged("back, not changed"));
+        g_query_fail = false;
+        g_protect_fail = 0;
+        g_protect_fails = 1;
+        CHECK(helper({false}) == true && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+    }
 
     // A pending restore is retried even when the byte is already what is wanted.
     g_protect_fail = g_protects + 2;

@@ -14,9 +14,9 @@
 // the 4 bytes are `cmp rax, 1` or `cmp rax, 0x7f` followed by a jne (anything else is refused and
 // logged), under VirtualProtect, then the page's protection is restored and the instruction cache
 // flushed. If giving the protection back fails, the original is kept and given back before any
-// later change (setCamp, start(), stop()); no change is made while that keeps failing. Either
-// failure is logged and makes setCamp answer false. index.ts's start()/stop() set it through the
-// setCamp helper.
+// later change (setCamp, start(), stop()). While that keeps failing the page is still writable, so
+// stop() can put Phoenix's byte back, but nothing else is changed. Either failure is logged and
+// makes setCamp answer false. index.ts's start()/stop() set it through the setCamp helper.
 // Not covered: the move to a server's AFK channel when idle (Vencord's handleIdleUpdate); where
 // Phoenix does that, if it does, is not located.
 #include <windows.h>
@@ -57,6 +57,19 @@ bool looks_right(const uint8_t* p) {
     return p[4] == 0x75 || (p[4] == 0x0f && p[5] == 0x85);
 }
 
+// Whether the check's byte can be written as its page is now.
+bool writable() {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(g_check + 3, &mbi, sizeof mbi)) return false;
+    return mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_EXECUTE_WRITECOPY;
+}
+
+bool flush() {
+    if (FlushInstructionCache(GetCurrentProcess(), g_check + 3, 1)) return true;
+    vp_log("DisableCallIdle: the instruction cache could not be flushed after the change");
+    return false;
+}
+
 // Makes the check Phoenix's (camp = false) or bucket 1's (camp = true). False when it can't.
 bool set_camp(bool camp) {
     std::lock_guard<std::mutex> lock(g_mu);
@@ -68,6 +81,15 @@ bool set_camp(bool camp) {
     // Protection first: making the page writable again now would save the writable protection as
     // the one to give back.
     if (!restore_pending()) {
+        // Turning off must not leave our byte in: the page is still writable from the change that
+        // could not be finished. Its protection stays saved, to give back later.
+        if (!camp && g_check[3] == kCamp && writable()) {
+            g_check[3] = kPhoenix;
+            flush();
+            vp_log("DisableCallIdle: idle DM calls are left as Phoenix does, but the page still has not got its protection (0x%lx) back",
+                   (unsigned long)g_saved_prot);
+            return false;
+        }
         vp_log("DisableCallIdle: the call idle check's page still has not got its protection (0x%lx) back, not changed",
                (unsigned long)g_saved_prot);
         return false;
@@ -90,10 +112,7 @@ bool set_camp(bool camp) {
                (unsigned long)old);
         ok = false;
     }
-    if (!FlushInstructionCache(GetCurrentProcess(), g_check + 3, 1)) {
-        vp_log("DisableCallIdle: the instruction cache could not be flushed after the change");
-        ok = false;
-    }
+    if (!flush()) ok = false;
     return ok;
 }
 
