@@ -6,8 +6,10 @@
 //   Play command with that volume to Phoenix's audio thread. The notification sound, the voice
 //   sounds (mute, unmute, push to talk), the play-by-name helper and an async player call it, for
 //   bundled sounds only. Its four stack arguments are slots 5 to 8; the hook forwards all eight.
-// Not covered: call sounds (join, leave, ringing), which go to the voice engine instead (a
-// follow-up PR). Soundboard sounds go there too, and Vencord leaves them alone as well.
+// Not covered: the incoming call ring (0x9b7cd40 picks it and sends its own command, tag 0 with
+// the volume at +0x18, straight to the sound thread through 0x9b7cc9d, not through sound_play),
+// and the sounds in a call (join, leave), which go to the voice engine instead. Soundboard sounds
+// go there too, and Vencord leaves them alone as well.
 // While the plugin is on, the volume is Phoenix's times the setting / 100, kept within [0, 1];
 // at 100 (or unset) Phoenix's call goes through unchanged.
 #include <windows.h>
