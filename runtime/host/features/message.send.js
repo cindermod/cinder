@@ -30,9 +30,10 @@ export default host => {
     // through Phoenix. What the plugins made for one is left alone when it comes from the other.
     // Only numbers made from the last 500 texts are kept.
     const made = new Map();   // number -> session
+    // Without the space around a text: Phoenix cuts it off.
     const print = (channelId, text) => {
         let a = 0xdeadbeef, b = 0x41c6ce57;
-        for (const c of `${channelId}\n${text}`) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); }
+        for (const c of `${channelId}\n${text.trim()}`) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); }
         return (b >>> 0) * 2097152 + (a >>> 11);
     };
 
