@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, itself } = JSON.parse(read("contract.json"));
+const { features, hooks, itself, closed } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
@@ -22,7 +22,7 @@ for (const [name, fields] of [...Object.entries(gateway.shapes), ...Object.entri
     if (NEVER.test(f.split(":")[0])) problems.push(`gateway.json: ${name} must not pass on ${f}`);
 try { makeFilter(gateway); } catch (e) { problems.push(e.message); }
 
-const ids = new Set(features.map(f => f.id));
+const ids = new Set([...features, ...closed].map(f => f.id));
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 const unknown = folders.filter(f => !plugins[f]);
 if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
@@ -41,7 +41,7 @@ if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], also: [], ...p }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
 // A plugin that can't work without something phones don't have for now.
-const never = new Set(features.filter(f => f.phones === "no").map(f => f.id));
+const never = new Set([...features.filter(f => f.phones === "no"), ...closed].map(f => f.id));
 for (const p of all) if (p.verdict === "as-is" && p.needs.some(id => never.has(id))) p.verdict = "later";
 const by = v => all.filter(p => p.verdict === v);
 const wanted = [...by("as-is"), ...by("hook")];
@@ -122,7 +122,7 @@ ${table(["Plugin", "Hook", "Needs", "On a phone", "Android"],
 
 ## Plugins that have to wait
 
-Changing what this device tells Discord about itself (\`gateway.send\`) isn’t available on phones for now.
+Changing what this device tells Discord about itself (\`gateway.send\`) isn’t available on phones for now. Neither are addresses that sign in, list logins or give a token (\`signin\`), and there are no exceptions for one plugin.
 
 ${table(["Plugin", "Waits for", "On a phone"], by("later").map(p => [p.name, code(p.needs.filter(id => never.has(id))), p.phone ?? "Same as on desktop."]))}
 

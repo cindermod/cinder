@@ -27,6 +27,8 @@ export function createHost(link, features, contract) {
         themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
     // The shims have their own way without these, and look whether they are there.
     const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    // One function for several features. Each that has it is asked, until one says that the call was for it.
+    const SHARED = new Set(["gatewayWant", "gatewayUnwant"]);
 
     // A plugin's own hook ("hook.linkTrust") is a feature like any other, without functions.
     const all = [...contract.features, ...Object.keys(contract.hooks).map(id => ({ id: `hook.${id}`, functions: [] }))];
@@ -117,11 +119,39 @@ export function createHost(link, features, contract) {
         link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
         return true;
     }
+    // Names from() has a meaning of its own for.
+    for (const [id, m] of modules) for (const name of ["ask", "gaveUp"]) if (m.from?.[name]) throw new Error(`host: ${id} can't have from.${name}`);
+    function from(session, id, name, args) {
+        if (session !== 0 && !sessions.has(session)) return;   // a client that is over
+        // The client's time ran out, and it has gone on without the answer.
+        if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
+        // The same without waiting: the answer goes back as asked(n, answer), null when it failed.
+        if (name === "ask") {
+            const [n, what, list] = JSON.parse(args);
+            let out;
+            try { out = from(session, id, what, JSON.stringify(list)); } finally { link.send(session, id, "asked", `[${n},${out ?? "null"}]`); }
+            return;
+        }
+        const fn = modules.get(id)?.from?.[name];
+        if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+        const before = asking;
+        asking = session;
+        try {
+            const out = fn(...JSON.parse(args));
+            return out === undefined ? undefined : JSON.stringify(out);
+        } finally { asking = before; }
+    }
     const native = {};
     for (const f of contract.features) for (const name of f.functions) {
+        const nobody = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
+        if (SHARED.has(name)) {
+            const fns = [...modules.values()].map(m => m.native?.[name]).filter(Boolean);
+            native[name] = (...args) => fns.some(fn => fn(...args)) || nobody();
+            continue;
+        }
         const fn = f.id === "core" ? link.native[name] : modules.get(f.id)?.native?.[name];
         if (fn) native[name] = fn;
-        else if (!ABSENT.has(name)) native[name] = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
+        else if (!ABSENT.has(name)) native[name] = nobody;
     }
     native.hostInfo = info;
     native.httpDone = answer;
@@ -147,19 +177,7 @@ export function createHost(link, features, contract) {
             c.states.set(id, state);
             changed(false);
         },
-        from(session, id, name, args) {
-            if (session !== 0 && !sessions.has(session)) return;   // a client that is over
-            // The client's time ran out, and it has gone on without the answer.
-            if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
-            const fn = modules.get(id)?.from?.[name];
-            if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
-            const before = asking;
-            asking = session;
-            try {
-                const out = fn(...JSON.parse(args));
-                return out === undefined ? undefined : JSON.stringify(out);
-            } finally { asking = before; }
-        },
+        from,
         info,
     };
 }

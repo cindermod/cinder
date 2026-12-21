@@ -132,6 +132,17 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `session_id` is `this-device` for the session of this device, and `other-device-1`, `other-device-2` and so on for the others, in the order they came. The stores compare them to find this device's voice state and to keep the others apart. A number stays the same while the app runs. It is never made from the real id, so no hash either.
 - `gateway.send` isn't available on phones for now.
 
+**Requests on phones** (`http.*`, `rest`)
+- `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
+- Whatever changes something is closed by default: deleting or leaving servers, giving them away, deleting channels, roles or many messages, bans, kicks, removing friends, accepting invites. A plugin in `plugins.json` that needs one gets a rule for exactly that, with its name next to it. Only one's own messages can be deleted.
+- Plugins see the address, the query, the body and the status. They never see a header. Fields like `token` and `session_id` are taken out first and put back into a changed body. If one is further down, plugins only learn that the request happened.
+- A stopped request ends. Where Discord only wants to hear that it arrived (typing, tracking, read marks), it gets an empty success. Anywhere else it gets a refusal, because a made-up success would be a lie. `stopped` in `routes.mjs` has the answer for every client.
+- Only a request that a plugin which is on asked for waits, for one second at most, then it goes on unchanged. The same again for its answer. How often that happens is counted as `http-late`. A plugin that says it needs longer (`pending`) has 5 seconds. Discord itself never stands still. What only Cinder's stores read doesn't wait at all.
+- `rest` takes only a path of Discord's API: no other host, no `..`, no `//`, no hidden slash.
+- After a 429, requests to that address wait as long as Discord says. Only a GET is asked again, once. Files can't be sent yet; such a call fails and says so.
+- What a plugin asks with `rest` doesn't go through `http.*`.
+- `http.request` leaves out sending and editing messages: `message.send` had them already.
+
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
@@ -200,11 +211,12 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature.
+- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
-- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `ask` and `gaveUp` are taken.
 - `connected()` and `disconnected()` are explained above.
 - `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
+- A client only copies what something listens to: `features/lib/wanted.js` sends it that list (see `gateway.events.js`). Code that several files share goes into a `lib` folder.
 
 **2. The React Native half**, `runtime/host/react-native/toast.js`:
 
@@ -230,6 +242,7 @@ export default cinder => {
 - `module` sees every module Discord loads, until you call `cinder.ready()`. Discord's modules say their own source path while they load, so find them by `path`, and then check that they have what you need. Never use module numbers: they change with every build.
 - Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
 - `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
+- `cinder.ask(ms, name, ...args)` asks the runtime's half without holding up Discord: a promise for the answer, `null` when it failed, `undefined` when none came in time.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
 - An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
@@ -307,6 +320,8 @@ export default cinder => {
 ## All features
 
 Made by `node runtime/host/table.mjs`. "Called from" are the files under `runtime/js`, and the plugins, that use the functions directly.
+
+Some things stay closed to plugins on phones and can never be `yes`. A plugin that needs one isn’t available there. So far that is `signin`: addresses of Discord’s API that sign in, list logins or give a token, also another service’s.
 
 Two functions belong to no feature: `hostInfo`, and `httpDone` for answers that come later.
 

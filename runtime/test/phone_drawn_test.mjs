@@ -23,7 +23,7 @@ async function client(options) {
     };
     p.draw = async () => {   // everything on its way arrives
         await p.settle();
-        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else p.sets.push([id, name, ...args]);
+        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else if (name === "set") p.sets.push([id, name, ...args]);
     };
     p.sets = [];
     p.change = async () => { globalThis.__native.requestRedraw(); p.tick(60); await p.draw(); };

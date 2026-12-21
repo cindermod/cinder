@@ -51,6 +51,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
                 pluginEnabled: name => on.has(name), wake() { },
+                dataLoad: () => saved.get("data"), dataSave: text => { saved.set("data", text); return true; },
             },
     };
     const phone = start(info);
@@ -97,7 +98,8 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             connect(ids) { phone.host.connect("react-native", JSON.parse(ids), session = ++sessions); return session; },
             state: (...a) => phone.host.state(...a),
             from: (...a) => phone.host.from(...a),
-            post: (...a) => { queue.push(() => phone.host.from(...a)); },
+            // Nobody waits for it, so an error in the runtime ends in its log, as on a phone.
+            post: (...a) => { queue.push(() => { try { phone.host.from(...a); } catch (e) { log.push(`error ${a[1]} ${a[2]}: ${e.message}`); } }); },
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
             failed: text => failed.push(text),

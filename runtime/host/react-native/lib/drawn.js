@@ -12,7 +12,7 @@ export function drawn(cinder, changed) {
     function send() {
         const list = asking;
         asking = [];
-        cinder.post("ask", list);
+        cinder.post("rows", list);
         if (known.size <= LIMIT) return;
         const old = [...known.keys()].slice(0, known.size - LIMIT);
         for (const key of old) known.delete(key);

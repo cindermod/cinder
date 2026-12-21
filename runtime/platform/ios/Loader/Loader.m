@@ -78,7 +78,10 @@ static CinderLoader *loader;
             [loader reactNative:part];
             if ([part isEqualToString:kComposer]) [watch settle:YES];
         });
-    }, ^(NSString *what) { [loader count:what]; });
+    }, ^(NSString *what) {
+        [loader count:what];
+        if ([what isEqualToString:@"messages"]) dispatch_async(dispatch_get_main_queue(), ^{ [loader inPlace]; });
+    });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
@@ -88,6 +91,13 @@ static CinderLoader *loader;
 + (void)messagesHooked {
     loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
+}
+
+// Discord's functions for messages are hooked. Whether its message box uses them shows with the first one.
+- (void)inPlace {
+    if (self.messages != CinderMessagesStateLooking) return;
+    self.messages = CinderMessagesStateReady;
+    if (self.client) [self describeHost];
 }
 
 - (void)count:(NSString *)what {
@@ -105,7 +115,7 @@ static CinderLoader *loader;
     if ([part isEqualToString:@"started"]) {
         self.host[@"reactNative"] = @[part];
         self.composer = NO;
-        if (self.messages == CinderMessagesStateActive) self.messages = CinderMessagesStateLooking;
+        if (self.messages == CinderMessagesStateActive || self.messages == CinderMessagesStateReady) self.messages = CinderMessagesStateLooking;
     } else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
     if ([part isEqualToString:kComposer]) {
@@ -119,7 +129,7 @@ static CinderLoader *loader;
     self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
     // What the loader said at launch was about React Native.
-    NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateLooking),
+    NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateReady),
                         @"messages-skipped": @(CinderMessagesStateSkipped), @"messages-missing": @(CinderMessagesStateUnsupported)}[part];
     if (state) {
         self.messages = state.integerValue;

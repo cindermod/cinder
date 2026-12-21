@@ -9,16 +9,30 @@ struct TreeNode: Decodable {
     }
     var t: String, s: String?, st: Style?, dir: String?, click: Int?, c: [TreeNode]?
     var id: String?, ph: String?, v: String?
+
+    /// All the text in it, for people and for VoiceOver.
+    var words: String {
+        let own = [s].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return (own + (c ?? []).map(\.words).filter { !$0.isEmpty }).joined(separator: " ")
+    }
+
+    /// What VoiceOver calls the child at `index` when it has no text of its own: the first text before it
+    /// here, which is its title, or else what `outer` is about.
+    func name(ofChild index: Int, outer: String?) -> String? {
+        (c ?? []).prefix(index).lazy.map(\.words).first { !$0.isEmpty } ?? outer
+    }
 }
 
 struct TreeView: View {
     let node: TreeNode
     let runtime: CinderRuntime
+    /// What the elements around it say it is about.
+    var name: String?
 
     var body: some View {
         switch node.t {
         case "text": text
-        case "input": TreeField(node: node, runtime: runtime).modifier(Look(style: node.st))
+        case "input": TreeField(node: node, runtime: runtime, name: name).modifier(Look(style: node.st))
         default: box
         }
     }
@@ -34,6 +48,10 @@ struct TreeView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func child(_ index: Int) -> TreeView {
+        TreeView(node: node.c![index], runtime: runtime, name: node.name(ofChild: index, outer: name))
+    }
+
     @ViewBuilder private var box: some View {
         let children = node.c ?? []
         let gap = node.st?.gap ?? 0
@@ -43,19 +61,20 @@ struct TreeView: View {
                     if node.st?.justify == 4 || node.st?.center == 1 { Spacer(minLength: 0) }
                     ForEach(children.indices, id: \.self) { i in
                         if i > 0, node.st?.justify == 6 { Spacer(minLength: 0) }
-                        TreeView(node: children[i], runtime: runtime)
+                        child(i)
                     }
                     if node.st?.justify == 4 || node.st?.center == 1 { Spacer(minLength: 0) }
                 }
             } else {
                 VStack(alignment: node.st?.center == 1 || node.st?.align == 4 ? .center : .leading, spacing: gap) {
-                    ForEach(children.indices, id: \.self) { TreeView(node: children[$0], runtime: runtime) }
+                    ForEach(children.indices, id: \.self) { child($0) }
                 }.frame(maxWidth: .infinity, alignment: node.st?.center == 1 ? .center : .leading)
             }
         }
         if let click = node.click, click != 0 {
             Button { runtime.tap(click) } label: { content.frame(minHeight: 28).contentShape(Rectangle()) }
                 .buttonStyle(.plain).modifier(Look(style: node.st))
+                .accessibilityLabel(node.words.isEmpty ? name ?? "Button" : node.words)
         } else {
             content.modifier(Look(style: node.st))
         }
@@ -84,6 +103,7 @@ private struct Look: ViewModifier {
 private struct TreeField: View {
     let node: TreeNode
     let runtime: CinderRuntime
+    let name: String?
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -92,6 +112,7 @@ private struct TreeField: View {
             .textFieldStyle(.roundedBorder)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .focused($focused)
+            .accessibilityLabel(name ?? node.ph ?? "Text")
             .onAppear { text = node.v ?? "" }
             .onChange(of: text) { new in if focused, let id = node.id { runtime.type(id, new) } }
             .onChange(of: node.v) { new in if !focused { text = new ?? "" } }
