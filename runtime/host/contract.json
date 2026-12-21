@@ -1,0 +1,744 @@
+{
+ "features": [
+  {
+   "id": "core",
+   "what": "Log, clock, timers, settings, plugin data, the list of plugins. Every host has it.",
+   "functions": [
+    "log",
+    "now",
+    "wake",
+    "settingGet",
+    "settingSet",
+    "pluginSettings",
+    "pluginEnabled",
+    "settingsGen",
+    "optionState",
+    "dataLoad",
+    "dataSave",
+    "dataKeepBad",
+    "nativeHelpers",
+    "nativeCall"
+   ],
+   "calls": [
+    "tick",
+    "describe",
+    "sync",
+    "syncOne",
+    "settingChanged",
+    "settingsExpanded",
+    "beginReload",
+    "endReload",
+    "afterInterrupt"
+   ],
+   "reactNative": "No hook. Files and preferences in the app.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "wait",
+   "what": "Hold a request until a plugin’s async code has an answer.",
+   "functions": [
+    "runJobs",
+    "waitIO"
+   ],
+   "calls": [],
+   "reactNative": "Not possible: Apple’s engine runs no jobs while a call is open. Needs an async way in (see “Changes to the shared runtime”).",
+   "size": "",
+   "android": "can't"
+  },
+  {
+   "id": "settings.pages",
+   "what": "A list of the plugins and a page for each, made from describe().",
+   "functions": [],
+   "calls": [],
+   "reactNative": "No hook. Cinder’s own screen.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "settings.component",
+   "what": "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>.",
+   "functions": [
+    "uiSet",
+    "pointerInside"
+   ],
+   "calls": [
+    "uiSchedule",
+    "uiClick",
+    "uiInput"
+   ],
+   "reactNative": "No hook. The element tree drawn in Cinder’s own screen.",
+   "size": "M",
+   "android": "different",
+   "note": "Android draws the same tree with its own views."
+  },
+  {
+   "id": "fetch",
+   "what": "The plugin’s own web requests. Never with Discord’s session.",
+   "functions": [
+    "fetch"
+   ],
+   "calls": [
+    "fetchDone"
+   ],
+   "reactNative": "No hook. The system’s HTTP client.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "gateway.events",
+   "what": "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores.",
+   "functions": [
+    "fluxWant",
+    "fluxUnwant"
+   ],
+   "calls": [
+    "flux",
+    "feedEarly",
+    "fluxBegin",
+    "fluxPiece",
+    "fluxStep",
+    "fluxAbort",
+    "dispatchFlux"
+   ],
+   "reactNative": "modules/gateway: where the socket hands over a decoded dispatch.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "gateway.rewrite",
+   "what": "Change or drop a gateway event before Discord handles it.",
+   "functions": [
+    "gatewayWant",
+    "gatewayUnwant"
+   ],
+   "calls": [
+    "intercept"
+   ],
+   "reactNative": "The same place as gateway.events, before the hand-over.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "gateway.send",
+   "what": "Change what Discord sends to the gateway (presence, voice state).",
+   "functions": [],
+   "calls": [
+    "intercept"
+   ],
+   "reactNative": "The gateway socket’s send.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "gateway.inject",
+   "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",
+   "functions": [
+    "inject"
+   ],
+   "calls": [],
+   "reactNative": "The Flux dispatcher, with the action the event would have caused.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "rest",
+   "what": "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers.",
+   "functions": [
+    "rest"
+   ],
+   "calls": [
+    "restDone"
+   ],
+   "reactNative": "Discord’s HTTP module.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "http.request",
+   "what": "Change the body of an API request.",
+   "functions": [],
+   "calls": [
+    "http"
+   ],
+   "reactNative": "Discord’s HTTP module.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "http.response",
+   "what": "Change the answer to an API request before Discord sees it.",
+   "functions": [],
+   "calls": [
+    "http"
+   ],
+   "reactNative": "Discord’s HTTP module.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "http.block",
+   "what": "Don’t send an API request.",
+   "functions": [],
+   "calls": [
+    "http"
+   ],
+   "reactNative": "Discord’s HTTP module.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "http.url",
+   "what": "Change the address and query of an API GET request.",
+   "functions": [],
+   "calls": [
+    "http"
+   ],
+   "reactNative": "Discord’s HTTP module.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "message.send",
+   "what": "Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier.",
+   "functions": [],
+   "calls": [
+    "http"
+   ],
+   "reactNative": "In place: MessageActionCreators.sendMessage and editMessage.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "clipboard",
+   "what": "Copy text.",
+   "functions": [
+    "copy"
+   ],
+   "calls": [],
+   "reactNative": "No hook. The system clipboard.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "links",
+   "what": "Open a web link.",
+   "functions": [
+    "openUrl"
+   ],
+   "calls": [],
+   "reactNative": "No hook. The system opens it.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "navigate",
+   "what": "Go to a channel, a message or a profile.",
+   "functions": [
+    "navigate"
+   ],
+   "calls": [],
+   "reactNative": "Discord’s own router, and the sheet of a user’s profile.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "links.hook",
+   "what": "See, change or stop a link Discord is about to open.",
+   "functions": [],
+   "calls": [
+    "openLink"
+   ],
+   "reactNative": "lib/openURL.tsx.",
+   "size": "S",
+   "android": "different",
+   "note": "Android opens apps with intents."
+  },
+  {
+   "id": "toast",
+   "what": "A short message on screen.",
+   "functions": [
+    "toast"
+   ],
+   "calls": [],
+   "reactNative": "design/mana/components/Toast.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "notice",
+   "what": "The bar across the top, with a button.",
+   "functions": [
+    "noticeShow",
+    "noticeClear"
+   ],
+   "calls": [
+    "noticeEvent"
+   ],
+   "reactNative": "NoticeActionCreators, or a sheet of our own.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "notify",
+   "what": "A system notification while the app is open, and the notification log.",
+   "functions": [
+    "notify",
+    "appFocused",
+    "notifLogAdd",
+    "notifLogGet"
+   ],
+   "calls": [
+    "notificationClick"
+   ],
+   "reactNative": "No hook. The system’s local notifications; asks the user for permission.",
+   "size": "S",
+   "android": "different",
+   "note": "Android needs a notification channel."
+  },
+  {
+   "id": "menu.message",
+   "what": "Entries in the menu of a message.",
+   "functions": [],
+   "calls": [
+    "messageMenu",
+    "menuAction"
+   ],
+   "reactNative": "LongPressMessageActionSheet: long press on a message.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "menu.user",
+   "what": "Entries in the menu of a user.",
+   "functions": [],
+   "calls": [
+    "navMenu",
+    "menuAction"
+   ],
+   "reactNative": "The profile sheet and its overflow menu.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "menu.channel",
+   "what": "Entries in the menu of a channel, thread or group.",
+   "functions": [],
+   "calls": [
+    "navMenu",
+    "menuAction"
+   ],
+   "reactNative": "ChannelLongPressActionSheet.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "menu.guild",
+   "what": "Entries in the menu of a server.",
+   "functions": [],
+   "calls": [
+    "navMenu",
+    "menuAction"
+   ],
+   "reactNative": "GuildActionSheet.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "menu.role",
+   "what": "Entries in the menu of a role (Vencord’s dev-context).",
+   "functions": [],
+   "calls": [
+    "navMenu",
+    "menuAction"
+   ],
+   "reactNative": "UserProfileRolesCard: a long press we add.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "menu.expression",
+   "what": "Entries in the menu of an emoji or sticker.",
+   "functions": [],
+   "calls": [
+    "navMenu",
+    "menuAction"
+   ],
+   "reactNative": "The emoji and sticker sheets.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "menu.element",
+   "what": "A menu that a plugin’s own element opens.",
+   "functions": [
+    "contextMenuOpen"
+   ],
+   "calls": [
+    "menuAction"
+   ],
+   "reactNative": "No hook. A sheet of our own, on long press.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "modal",
+   "what": "A plugin’s own window: an element tree, text fields, pictures.",
+   "functions": [
+    "modalOpen",
+    "modalClose"
+   ],
+   "calls": [
+    "modalClosed"
+   ],
+   "reactNative": "No hook. A sheet of our own, drawn as settings.component is.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "commands",
+   "what": "Slash commands: run them when sent, and list them while typing.",
+   "functions": [],
+   "calls": [
+    "hasCommand",
+    "runCommand"
+   ],
+   "reactNative": "The command index store and the composer’s send.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "composer.text",
+   "what": "Read, add to and replace the text in the message box.",
+   "functions": [
+    "draftText",
+    "appendDraftText",
+    "replaceDraftText"
+   ],
+   "calls": [
+    "draftChanged"
+   ],
+   "reactNative": "DraftStore and the composer’s ref (insertText, setText).",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "composer.refuse",
+   "what": "Keep a typed message from being sent.",
+   "functions": [],
+   "calls": [
+    "refuseSend"
+   ],
+   "reactNative": "The composer’s send.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "slot.chatbar",
+   "what": "Buttons next to the message box.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "ChatInput’s action buttons.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "slot.message",
+   "what": "Elements under a message, or above its text.",
+   "functions": [
+    "messageTopSlot"
+   ],
+   "calls": [],
+   "reactNative": "RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own.",
+   "size": "L",
+   "android": "same"
+  },
+  {
+   "id": "slot.serverList",
+   "what": "Elements in the server list.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "The top of the server list.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "slot.account",
+   "what": "Elements above the account panel.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "Phones have no such panel. The You tab, or above the tab bar.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "slot.settingsFooter",
+   "what": "Text under Discord’s settings list.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "createList, already hooked: a section of ours.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "message.click",
+   "what": "A click on a message with its keys and count, and the reply and edit it can start.",
+   "functions": [
+    "messageClicksOn"
+   ],
+   "calls": [
+    "messageClick"
+   ],
+   "reactNative": "double_tap_to_react: a double tap.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "text.messageHeader",
+   "what": "Text and icons after the time of a message.",
+   "functions": [],
+   "calls": [
+    "messageDecoration"
+   ],
+   "reactNative": "RowGenerator.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "text.authorName",
+   "what": "The author’s name on a message.",
+   "functions": [],
+   "calls": [
+    "messageAuthorName"
+   ],
+   "reactNative": "RowGenerator.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "text.memberRow",
+   "what": "Text after a name in the member list, and the owner’s crown.",
+   "functions": [],
+   "calls": [
+    "memberDecoration",
+    "guildOwner"
+   ],
+   "reactNative": "The member list’s row.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "text.dmRow",
+   "what": "Text after a name in the list of private chats.",
+   "functions": [],
+   "calls": [
+    "dmDecoration"
+   ],
+   "reactNative": "MessagesItemChannel.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "text.channelRow",
+   "what": "The name of a channel in a server’s list.",
+   "functions": [
+    "channelListRows"
+   ],
+   "calls": [
+    "channelListName",
+    "paneChannel"
+   ],
+   "reactNative": "ChannelItem.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "text.typing",
+   "what": "The text of the typing indicator.",
+   "functions": [],
+   "calls": [
+    "typingSeveral",
+    "typingDecorate"
+   ],
+   "reactNative": "useTypingText.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "color.user",
+   "what": "The colour of a name where Discord doesn’t use the role colour.",
+   "functions": [],
+   "calls": [
+    "userColor"
+   ],
+   "reactNative": "Each place on its own: voice users, mentions, typing.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "redraw",
+   "what": "Draw again after something a plugin shows has changed.",
+   "functions": [
+    "requestRedraw",
+    "decorationsChanged"
+   ],
+   "calls": [],
+   "reactNative": "Change listeners of the stores the rows use.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "image.inline",
+   "what": "A small icon or picture inside a line of text.",
+   "functions": [
+    "iconMarker",
+    "imageMarker"
+   ],
+   "calls": [],
+   "reactNative": "Rows take icons as data. No markers in the text.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "image.decode",
+   "what": "The pixels of a picture, to draw on a canvas.",
+   "functions": [
+    "decodeImage"
+   ],
+   "calls": [],
+   "reactNative": "No hook. The system’s decoder.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "files.pick",
+   "what": "Let the user choose a file.",
+   "functions": [
+    "openFile"
+   ],
+   "calls": [
+    "fileDone"
+   ],
+   "reactNative": "No hook. The system’s file and photo picker.",
+   "size": "S",
+   "android": "different",
+   "note": "Android has its own picker."
+  },
+  {
+   "id": "speech",
+   "what": "Speak a text aloud. New: today it is inside VcNarrator’s C++.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "No hook. The system’s speech.",
+   "size": "S",
+   "android": "different",
+   "note": "Android’s text to speech."
+  },
+  {
+   "id": "theme",
+   "what": "Read and change the client’s colours.",
+   "functions": [
+    "themeTokens",
+    "themePluginColors"
+   ],
+   "calls": [],
+   "reactNative": "The theme context provider.",
+   "size": "L",
+   "android": "same"
+  },
+  {
+   "id": "assets",
+   "what": "Replace pictures of Discord’s own.",
+   "functions": [
+    "assetOverrides",
+    "assetOverridesPlatform"
+   ],
+   "calls": [],
+   "reactNative": "The asset registry.",
+   "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "loading.quotes",
+   "what": "The sentences on the loading screen.",
+   "functions": [
+    "loadingQuotes",
+    "loadingQuotesPlatform"
+   ],
+   "calls": [],
+   "reactNative": "Phones have no such screen.",
+   "size": "",
+   "android": "can't"
+  },
+  {
+   "id": "keys",
+   "what": "Keyboard shortcuts.",
+   "functions": [
+    "keyPressedWithin",
+    "keyWant",
+    "dropKeyCommands"
+   ],
+   "calls": [
+    "keyDown"
+   ],
+   "reactNative": "Phones have none. A connected keyboard, later.",
+   "size": "",
+   "android": "can't"
+  },
+  {
+   "id": "voice.elapsed",
+   "what": "How long this account has been in its call, for the native timer.",
+   "functions": [],
+   "calls": [
+    "voiceElapsed"
+   ],
+   "reactNative": "Part of the CallTimer hook.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "native.lists",
+   "what": "Lists that C++ plugins ask the runtime for while Discord draws.",
+   "functions": [],
+   "calls": [
+    "messageExtraKinds",
+    "favoriteEmojis"
+   ],
+   "reactNative": "Part of the hooks that need them.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "updater",
+   "what": "Cinder’s own updates through its launcher.",
+   "functions": [
+    "updateInfo",
+    "updateRequest",
+    "updateSetMode",
+    "updateQuit"
+   ],
+   "calls": [],
+   "reactNative": "An app on a phone can’t replace itself.",
+   "size": "",
+   "android": "can't"
+  }
+ ],
+ "hooks": {
+  "profileRoles": "UserProfileRolesCard: start with all roles shown",
+  "linkTrust": "MaskedLinkStore: every domain counts as trusted",
+  "gifPicker": "The GIF picker: the page it opens on, and what a tap on a GIF does",
+  "callTimer": "The status line of the voice panel",
+  "charCounter": "ChatInputCharCounter: always shown",
+  "relativeTime": "The rounding of relative times",
+  "emojiAutocomplete": "The emoji list while typing “:”: its order and filter",
+  "imageLink": "createMessageContent: keep the link of a picture",
+  "replyPreview": "RowGenerator: the line above a reply",
+  "codeColors": "The colours of code blocks (a native view)",
+  "typingDots": "The dots of TypingIndicator",
+  "dmOrder": "The order of the private chats",
+  "appBadge": "The number on the app icon",
+  "volume": "The range of the volume slider in a user’s sheet",
+  "pasteLink": "What pasting a link over selected text does",
+  "deletedLook": "How a deleted message looks in its row (colour)"
+ }
+}
