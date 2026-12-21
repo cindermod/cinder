@@ -4,6 +4,13 @@ import JavaScriptCore
 /// The saved plugin settings. Every Cinder screen and hook in an app uses this one value.
 enum PluginStore {
     static let key = "Cinder.iOS.plugins.v1"
+    private static let messages = "Cinder.iOS.changeMessages"
+    /// Discord's limit for an account, or for one with Nitro.
+    static let messageLimit = 2000, nitroMessageLimit = 4000
+
+    /// Whether Cinder may change messages at all. On until the user switches it off.
+    static func changesMessages(_ defaults: UserDefaults) -> Bool { defaults.object(forKey: messages) as? Bool ?? true }
+    static func setChangesMessages(_ on: Bool, _ defaults: UserDefaults) { defaults.set(on, forKey: messages) }
 
     static func load(_ defaults: UserDefaults) -> CinderRuntime.Preferences {
         defaults.data(forKey: key).flatMap {
@@ -66,6 +73,9 @@ public final class CinderMessages: NSObject {
     @objc public override convenience init() { self.init(defaults: .standard) }
     public init(defaults: UserDefaults) { self.defaults = defaults }
 
+    /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
+    @objc public static var isOn: Bool { PluginStore.changesMessages(.standard) }
+
     /// The plugins that are on, by name.
     @objc public var plugins: [String] { lock.withLock { running } }
 
@@ -75,8 +85,9 @@ public final class CinderMessages: NSObject {
     /// The text to send, or nil to send the original.
     @objc public func transform(_ text: String, channel: String) -> String? { run(text, channel: channel).text }
 
-    /// As `transform`, and reports one fixed word: off, ready, same, changed, or what failed
-    /// (engine, limits, setup, too-long, plugin). It never contains anything from the message.
+    /// As `transform`, and reports one fixed word: off, ready, same, changed, why the result can't be
+    /// sent (empty, too-long), or what failed (engine, limits, setup, plugin). It never contains
+    /// anything from the message.
     @objc public func transform(_ text: String, channel: String, outcome: (String) -> Void) -> String? {
         let result = run(text, channel: channel)
         outcome(result.outcome)
@@ -87,7 +98,7 @@ public final class CinderMessages: NSObject {
         lock.lock()
         defer { lock.unlock() }
         let preferences = PluginStore.load(defaults)
-        guard preferences.textReplace || preferences.timestamps else { running = []; return (nil, "off") }
+        guard PluginStore.changesMessages(defaults), preferences.textReplace || preferences.timestamps else { running = []; return (nil, "off") }
         do {
             let context = try self.context ?? PluginContext()
             self.context = context
@@ -99,7 +110,12 @@ public final class CinderMessages: NSObject {
             }
             guard let text else { return (nil, "ready") }
             let output = try context.transform(text, channel: channel)
-            return output == text ? (nil, "same") : (output, "changed")
+            if output == text { return (nil, "same") }
+            // Discord has checked what the user typed, not this. It refuses an empty message and one over
+            // the account's limit; a longer original shows that the account has the higher one.
+            if output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (nil, "empty") }
+            let limit = text.utf16.count > PluginStore.messageLimit ? PluginStore.nitroMessageLimit : PluginStore.messageLimit
+            return output.utf16.count > limit ? (nil, "too-long") : (output, "changed")
         } catch PluginContext.Failure.limits { return (nil, "limits")
         } catch PluginContext.Failure.setup { return (nil, "setup")
         } catch is PluginContext.Failure { return (nil, "engine")
