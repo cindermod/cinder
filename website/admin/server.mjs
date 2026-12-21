@@ -25,8 +25,12 @@ export function server({ owner, file, request = fetch }) {
   let history = existsSync(file)
     ? JSON.parse(readFileSync(file, 'utf8'))
     : [{ revision: 0, at: null, settings: defaults }];
-  // Revisions from before the review feature have no mapReviews.
-  for (const record of history) record.settings = settings({ mapReviews: {}, ...record.settings });
+  // Backfill new fields on history and preserve them for older editor clients.
+  function upgrade(value, base = defaults) {
+    const { mapReviews, announcementType, announcementTitle, announcementEnabled } = base;
+    return settings({ mapReviews, announcementType, announcementTitle, announcementEnabled, ...value });
+  }
+  for (const record of history) record.settings = upgrade(record.settings);
   const api = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -46,7 +50,14 @@ export function server({ owner, file, request = fetch }) {
         for (const [id, item] of queue) if (item.expires <= now) queue.delete(id);
       const { pathname, searchParams } = new URL(req.url, origin);
       const get = req.method === 'GET';
-      if (get && pathname === '/api/site') return send(200, history[0]);
+      if (get && pathname === '/api/site') {
+        const { revision, at, settings: site } = history[0];
+        const settings =
+          site.announcementEnabled && site.announcement.trim()
+            ? site
+            : { ...site, announcement: '', announcementTitle: '' };
+        return send(200, { revision, at, settings });
+      }
       if (get && pathname === '/api/auth/login') {
         if (pending.size >= 1000) return send(429);
         const state = random(),
@@ -140,8 +151,7 @@ export function server({ owner, file, request = fetch }) {
           data.restore === undefined
             ? data.settings
             : history.find((h) => h.revision === data.restore)?.settings;
-        // A tab opened before the rollout must not erase newer review data.
-        next = settings({ mapReviews: history[0].settings.mapReviews, ...value });
+        next = upgrade(value, history[0].settings);
       } catch {
         return send(400);
       }

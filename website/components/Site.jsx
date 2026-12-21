@@ -1,6 +1,7 @@
 'use client';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import Announcement from './Announcement';
 import { defaults } from '../admin/settings.mjs';
 
 const SiteContext = createContext(defaults);
@@ -49,7 +50,7 @@ export function Site({ children }) {
   }, [site]);
   return (
     <SiteContext.Provider value={site}>
-      {site.announcement && <div className="announcement">{site.announcement}</div>}
+      {site.announcementEnabled && <Announcement site={site} />}
       {children}
     </SiteContext.Provider>
   );

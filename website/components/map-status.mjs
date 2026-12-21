@@ -99,3 +99,37 @@ export function match(key, feed, maps, compat, now = Date.now()) {
   if (maps.has(key + '/' + build)) return { build, rating, state: 'signed', label: '✓ Signed map' };
   return { build, rating, state: fallback === 'No matching map' ? 'scan' : 'progress', label: fallback };
 }
+
+// A hint from a delta is evidence of a version, not its release date.
+export function versionGroups(feed, maps, site, admin = false) {
+  const groups = new Map();
+  function add(target, build, fields) {
+    if (typeof build !== 'string' || !version.test(build)) return;
+    const [platform, arch, channel, ...extra] = target.split('/');
+    const device = platform + '/' + arch;
+    if (
+      extra.length ||
+      !Object.hasOwn(systems, platform) ||
+      !['x64', 'arm64'].includes(arch) ||
+      !Object.hasOwn(channels, channel)
+    )
+      return;
+    if (!admin && (site.hiddenChannels.includes(channel) || site.hiddenDevices.includes(device))) return;
+    if (!groups.has(target)) groups.set(target, new Map());
+    const rows = groups.get(target);
+    rows.set(build, { build, ...rows.get(build), ...fields });
+  }
+  for (const [target, row] of Object.entries(feed?.targets || {})) {
+    if (Array.isArray(row?.history))
+      for (const past of row.history) {
+        add(target, past?.build, { checked: past?.checked, prior: true });
+      }
+    add(target, row?.build, { current: true, checked: row?.checked, unavailable: !!row?.unavailable });
+  }
+  if (admin || site.showMapHistory)
+    for (const [id, map] of maps || []) {
+      if (!admin && site.hiddenMaps.includes(id)) continue;
+      add([map.platform, map.arch, map.channel].join('/'), map.build, { map, id });
+    }
+  return groups;
+}

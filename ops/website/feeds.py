@@ -20,12 +20,40 @@ def version(value):
     return value
 
 
+def manifest(data):
+    build = version(data['full']['host_version'])
+    earlier = []
+    deltas = data.get('deltas')
+    for delta in deltas if isinstance(deltas, list) else []:
+        try:
+            candidate = version(delta['host_version'])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if candidate != build and candidate not in earlier:
+            earlier.append(candidate)
+    return build, earlier
+
+
+def observed(previous, build, earlier):
+    # Keep one record per version, even if Discord rolls a channel back.
+    records = {row['build']: row for row in previous.get('history', [])}
+    last = previous.get('build')
+    if last:
+        records[last] = dict(build=last, checked=previous['checked'])
+    records.pop(build, None)
+    if last and last != build:
+        records = {last: records[last], **records}
+    for candidate in earlier:
+        records.setdefault(candidate, dict(build=candidate))
+    return list(records.values())[:100]
+
+
 def fetch(target):
     platform, arch, channel = target
     url = f'{FEED}?platform={platform}&arch={arch}&channel={channel}'
     request = Request(url, headers={'User-Agent': 'cinder-manifest-poller', 'Accept': 'application/json'})
     with urlopen(request, timeout=10) as response:
-        return version(json.loads(response.read(2 ** 20))['full']['host_version'])
+        return manifest(json.loads(response.read(2 ** 20)))
 
 
 def refresh(previous, read=fetch):
@@ -34,7 +62,9 @@ def refresh(previous, read=fetch):
     def check(target):
         key = '/'.join(target)
         try:
-            return key, dict(build=read(target), checked=now)
+            build, earlier = read(target)
+            history = observed(previous.get(key, {}), build, earlier)
+            return key, dict(build=build, checked=now, history=history)
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(key, type(error).__name__, getattr(error, 'code', ''))
             return key, dict(previous.get(key, {}), unavailable=True)
