@@ -45,23 +45,23 @@ What works on main:
   Windows only.
 - Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
   built by `tools/release.py`.
+- The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
+  `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
+  two renames.
 
 What is still missing (see "Work plan"):
 
-1. **Release layout for GitHub and release notes** (#102, open): `make_manifest.py --flat`, the
-   `notes` and `notes_url` the updater and the Updater page already read (nothing writes them on
-   main), and `install.ps1` putting back an app swap cut short between its two renames.
-2. **Linux: no crash-loop fallback.** The launcher `exec`s Phoenix, so a runtime that makes a new
+1. **Linux: no crash-loop fallback.** The launcher `exec`s Phoenix, so a runtime that makes a new
    build crash at start crashes every start. A failed scan starts Discord without Cinder but is
    run again at the next start (no memo), and stock Discord started that way keeps `discord://`.
    Branch `feat/linux-crash-fallback`.
-3. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
+2. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
    installs a newer release only when a new Discord build arrives (before Discord starts),
    without modes or rollback (`copy_app` removes `app.old` at once). Branch
    `feat/linux-self-update`.
-4. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 3.
+3. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 2.
    Branch `feat/linux-updater-page`.
-5. **macOS**: none of 2-4 yet (paused).
+4. **macOS**: none of 1-3 yet (paused).
 
 ## The release manifest and channels
 
@@ -373,7 +373,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 7. Runtime: `updateInfo` / `updateRequest` and the Updater plugin (page where settings pages
    work, notice and toast elsewhere).
 
-Done on Windows: 1-4, 6, 7 (#90, #93, #94, #96, #108, #130). 5 is #102 (open). Linux and macOS
+Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
 follow 2, 6 and 7 with the same files and states: Linux in `feat/linux-crash-fallback`,
 `feat/linux-self-update` and `feat/linux-updater-page` (on top of the self-update); macOS paused.
 
