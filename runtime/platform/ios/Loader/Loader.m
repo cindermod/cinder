@@ -10,6 +10,7 @@
 #import <mach-o/dyld.h>
 #import <CinderRuntime/CinderRuntime-Swift.h>
 #import "HookWatch.h"
+#import "Gateway.h"
 #import "Host.h"
 #import "Loader.h"
 #import "Phoenix.h"
@@ -46,6 +47,7 @@ static CinderLoader *loader;
                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     os_log(loader.log, "loaded");
 
+    CinderReadGatewayAtLaunch();
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
     BOOL on = CinderMessages.isOn;
