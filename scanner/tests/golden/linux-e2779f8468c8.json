@@ -460,6 +460,22 @@
     "toast_show": {
       "rva": 334859066,
       "head": "415741564154534881ec9800000089cb"
+    },
+    "click_row_render": {
+      "rva": 246868818,
+      "head": "554157415641554154534881ec001000"
+    },
+    "click_msg_edit_handler": {
+      "rva": 241099877,
+      "head": "4157415641554154534883ec704989ce"
+    },
+    "click_msg_reply_handler": {
+      "rva": 241100197,
+      "head": "4157415641554154534883ec704989ce"
+    },
+    "chat_pane_type_id": {
+      "rva": 24436592,
+      "head": "51751a8762997a934c88fddf598759c3"
     }
   },
   "fields": {
@@ -500,6 +516,8 @@
     "text_run_size": 48,
     "rest_future_size": 7952,
     "menu_ctx_message": 64,
-    "menu_user_by_kind": 1
+    "menu_user_by_kind": 1,
+    "row_message_id": 2040,
+    "window_modifiers": 17384
   }
 }

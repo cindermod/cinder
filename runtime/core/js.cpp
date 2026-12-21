@@ -1567,7 +1567,7 @@ bool cinder_js_favorite_emojis(std::string& out) {
 }
 
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
-// answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
+// answer: JSON { cmds: [{cmd, id, mention}], prevented, channel } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {
     if (!g_ctx) return {};
     std::string id = std::to_string(message_id);

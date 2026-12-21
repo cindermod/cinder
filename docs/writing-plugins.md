@@ -431,7 +431,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported). `event` has `detail`
   (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
-  `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
+  `cinderKeys.backspace` (never set on Linux, where Cinder does not see held keys yet, so only
+  double-clicks are reported there). `channel` is the channel as `ChannelStore` has it. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
 - `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`

@@ -1,0 +1,37 @@
+// The chat panes Cinder has seen, with the channel each shows (ui/click_actions.cpp): a thread open
+// beside its channel is a pane of its own, and an edit or reply must start in the message's own pane.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+// Whether a value read from Phoenix can be a Discord id: its top 42 bits are milliseconds since
+// 2015, from Discord's launch to well ahead.
+inline bool plausible_snowflake(uint64_t id) {
+    uint64_t ms = id >> 22;
+    return ms >= 1000ull * 60 * 60 * 24 * 30 && ms <= 1000ull * 60 * 60 * 24 * 365 * 40;
+}
+
+struct PaneList {
+    static constexpr size_t kMax = 8, kHandle = 0x20;
+    struct Pane { uint64_t channel; uint8_t handle[kHandle]; } panes[kMax] = {};   // newest first; channel 0: none
+
+    // The pane `handle` shows `channel` now: what was known of either is replaced.
+    void note(uint64_t channel, const uint8_t handle[kHandle]) {
+        if (!channel) return;
+        if (panes[0].channel == channel && memcmp(panes[0].handle, handle, kHandle) == 0) return;
+        Pane next[kMax] = {};
+        next[0].channel = channel;
+        memcpy(next[0].handle, handle, kHandle);
+        size_t n = 1;
+        for (const Pane& p : panes)
+            if (p.channel && p.channel != channel && memcmp(p.handle, handle, kHandle) != 0 && n < kMax) next[n++] = p;
+        memcpy(panes, next, sizeof panes);
+    }
+    // The pane that shows `channel`; false (and `handle` as it was) when none is known.
+    bool find(uint64_t channel, uint8_t handle[kHandle]) const {
+        for (const Pane& p : panes)
+            if (channel && p.channel == channel) { memcpy(handle, p.handle, kHandle); return true; }
+        return false;
+    }
+};

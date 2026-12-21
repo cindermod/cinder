@@ -1483,7 +1483,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -1525,7 +1525,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -1546,7 +1548,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },

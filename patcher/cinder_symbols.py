@@ -176,12 +176,12 @@ GROUPS = [
         ("deep_link_open", "w", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
-        ("click_row_render", "wm", ""),
+        ("click_row_render", "wlm", ""),
         ("click_hitbox_is_hovered", "wlm", ""),
         ("click_msg_command_mods", "w", ""),
-        ("click_msg_edit_handler", "w", ""),
-        ("click_msg_reply_handler", "w", ""),
-        ("chat_pane_type_id", "w", ""),
+        ("click_msg_edit_handler", "wl", ""),
+        ("click_msg_reply_handler", "wl", ""),
+        ("chat_pane_type_id", "wl", ""),
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
@@ -350,11 +350,17 @@ LINUX_RUST_ONLY = (
     "menu_chain_push",
     "menu_chain_alloc",
     "toast_show",
+    "click_row_render",
+    "click_msg_edit_handler",
+    "click_msg_reply_handler",
+    "chat_pane_type_id",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
     "listeners_mouse_move",
+    "row_message_id",
+    "window_modifiers",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

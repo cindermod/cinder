@@ -23,6 +23,7 @@
 #include "json.hpp"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/pane_list.h"
 #include "ui/ui_inject.h"
 #include "ui/tooltip.h"
 #include "core/log.h"
@@ -383,6 +384,7 @@ void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 void modal_redraw_pane();
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
 #endif
 namespace {
 
@@ -416,25 +418,25 @@ PaneChannel pane_channel(const uint8_t* pane) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
 }
 
-void read_channel(const uint8_t* pane) {
-    if (g_pane_layout_bad) return;
+// Returns the channel, 0 when it is not known.
+uint64_t read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return 0;
     PaneChannel pc = pane_channel(pane);
-    if (!pc.ok) return;
+    if (!pc.ok) return 0;
     uint8_t tag = pc.tag;
     uint64_t id = pc.id;
     if (tag > 1) {
         g_pane_layout_bad = true;
         vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);
-        return;
+        return 0;
     }
-    // A snowflake's top 42 bits are milliseconds since 2015: from Discord's launch to well ahead.
-    uint64_t ms = id >> 22;
-    if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    if (!plausible_snowflake(id)) return 0;
+    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
     if (auto fn = g_channel_listener.load()) fn(id);
+    return id;
 }
 
 template <int K>
@@ -444,9 +446,12 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending(a1, s0);
         write_pending_replace(a1, s0);
         read_draft(a1, s0);
-        read_channel((const uint8_t*)a1);
+        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
 #ifdef __linux__
-        if (s0) modal_redraw_note_pane((void*)s0);   // a3 is the Window, s0 the pane's Context
+        if (s0) {   // a3 is the Window, s0 the pane's Context
+            modal_redraw_note_pane((void*)s0);
+            click_actions_note_chat_bar((const uint8_t*)s0, channel);
+        }
 #endif
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
