@@ -623,6 +623,14 @@ static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
     });
 }
 
+// Whether JSON text has a digit written as an escape (\u0030 to \u0039): an id with one would not
+// be found by its digits.
+static bool has_escaped_digit(const std::string& s) {
+    for (size_t i = 0; (i = s.find("\\u003", i)) != std::string::npos; i++)
+        if (i + 5 < s.size() && isdigit((unsigned char)s[i + 5])) return true;
+    return false;
+}
+
 // Whether a queued frame can change what an edit or delete of this message does: the message is
 // queued itself, or it is cached and the queue may hold the user's id or its channel's parent.
 // The text search can only find too many.
@@ -631,7 +639,7 @@ static bool needs_queue(const std::string& id) {
         std::lock_guard<std::mutex> lk(g_queued_mu);
         if (g_queued.empty()) return false;
         for (const auto& q : g_queued)
-            if (q->create && q->frame.find(id) != std::string::npos) return true;
+            if (q->create && (q->frame.find(id) != std::string::npos || has_escaped_digit(q->frame))) return true;
     }
     std::lock_guard<std::mutex> lk(g_mu);
     return find(id) != nullptr;

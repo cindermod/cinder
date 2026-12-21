@@ -277,11 +277,16 @@ int main() {
         bool edit_now = returns(unknown_edit), del_now = returns(unknown_del);
         auto queued_del = std::async(std::launch::async, [] { return del("2002"); });
         auto cached_del = std::async(std::launch::async, [] { return del("2001"); });
+        // the same id with a digit written as a JSON escape (seen in no real frame, but valid)
+        feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"20\u00305","channel_id":"900","content":"escaped","author":{"id":"45"}}})J");
+        auto escaped_del = std::async(std::launch::async, [] { return del("2005"); });
+        bool escaped_waits = !returns(escaped_del);
         bool queued_waits = !returns(queued_del), cached_waits = !returns(cached_del);
         gate.set_value();
         check(edit_now && unknown_edit.get().empty(), "an edit of an unknown message does not wait for the queue");
         check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
         check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
+        check(escaped_waits && content_of(escaped_del.get()).find("escaped") == 0, "... also when its id has an escaped digit");
         check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for the queue and keeps it");
     }
     // ---- READY and GUILD_CREATE: only the user's id and the servers' channels are read ---------
