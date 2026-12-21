@@ -22,7 +22,7 @@ import definePlugin, { OptionType } from "@utils/types";
 const settings = definePluginSettings({
     notificationVolume: {
         type: OptionType.SLIDER,
-        description: "Notification volume",
+        description: "Volume of notifications, incoming call rings, join and leave sounds and other in-app sounds. 100% is their normal level. Soundboard sounds have their own volume.",
         markers: [0, 25, 50, 75, 100],
         default: 100,
         stickToMarkers: false
