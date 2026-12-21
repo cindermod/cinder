@@ -383,16 +383,21 @@ def test_status_and_doctor_run_to_the_end():
             assert run_main(option) == 0
         return out.getvalue()
 
-    for checkout in (True, False):
-        with temp_home() as h:
-            fake_install(h, checkout)
-            assert h.root in printed("--status")
+    running = linux.discord_running
+    linux.discord_running = lambda phoenix: False   # it reads /proc, which macOS and Windows lack
+    try:
+        for checkout in (True, False):
+            with temp_home() as h:
+                fake_install(h, checkout)
+                assert h.root in printed("--status")
+                out = printed("--doctor")
+                assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
+        with temp_home() as h:   # nothing installed: it says what is missing
+            linux.REPO = os.path.join(h.home, "nowhere")
             out = printed("--doctor")
-            assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
-    with temp_home() as h:   # nothing installed: it says what is missing
-        linux.REPO = os.path.join(h.home, "nowhere")
-        out = printed("--doctor")
-        assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+            assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+    finally:
+        linux.discord_running = running
 
 
 def test_uninstall_hands_off_to_the_one_line_installer():
