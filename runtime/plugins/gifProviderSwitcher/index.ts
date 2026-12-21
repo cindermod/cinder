@@ -19,7 +19,8 @@
 // Cinder: Vencord patches Discord's GIF picker store to ask Tenor or Giphy instead of Discord's
 // /gifs routes (Klipy). Phoenix's picker has no store to patch, so its own /gifs responses are
 // replaced: the handler asks the provider and waits for it (as MessageEvents waits for async
-// listeners) for up to 4 seconds; if the provider fails or is too slow, Discord's Klipy results
+// listeners) for up to 4 seconds, or on a host that can't wait (a phone) answers later; if the
+// provider fails or is too slow, Discord's Klipy results
 // stay. The media format and locale come from Phoenix's request (a format asked for is the one
 // handed back; Phoenix asks for mp4 and plays search tiles as video, the preview too). Not on
 // Cinder: the provider selector in the picker (only in the plugin's settings) and the /tenor
@@ -29,6 +30,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { hostHas } from "cinder/host";
 
 import * as GiphyProvider from "./giphy";
 import * as TenorProvider from "./tenor";
@@ -152,16 +154,22 @@ export function describe(v: any): string {
 
 const described = new Set<string>();
 
+// Where the host can't wait inside the request (a phone), the answer comes later: the promise goes
+// to Cinder (js/cinder.js httpBody), which answers when it is done, Discord's results after 4.5 s.
 function handle(body: any, req: { route: string, path: string, method: string; }) {
     const route = `${req.method} ${req.route}`;
-    const out = wait(replacement(route, req.path, body));
-    if (!described.has(route)) {
-        described.add(route);
-        logger.info(`${route} path: ${req.path}`);
-        logger.info(`${route} Discord's: ${describe(body)}`);
-        if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
-    }
-    return out;
+    const told = (out: any) => {
+        if (!described.has(route)) {
+            described.add(route);
+            logger.info(`${route} path: ${req.path}`);
+            logger.info(`${route} Discord's: ${describe(body)}`);
+            if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
+        }
+        return out;
+    };
+    const asked = replacement(route, req.path, body);
+    if (hostHas("wait")) return told(wait(asked));
+    return asked.then(told, e => { logger.warn("provider request failed", e); return undefined; });
 }
 
 export default definePlugin({
