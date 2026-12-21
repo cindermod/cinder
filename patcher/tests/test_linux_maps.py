@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
+from runtime_samples import sample  # noqa: E402
 import mapapply  # noqa: E402
 from test_linux_scan import runs, setup  # noqa: E402
 
@@ -33,6 +34,7 @@ def linux_map(phoenix, **over):
     """A signed Linux map for phoenix's binary, with over applied before signing."""
     m = {"format": 1, "status": "supported",
          "discord": {"build": "2.0.101989", "platform": "linux", "arch": "x64", "channel": "stable"},
+         "runtime": sample("linux"),
          "cinder_min": "0.36.0",
          "files": {os.path.basename(phoenix): {"stock_sha256": linux.sha256_file(phoenix),
                                                "patched_sha256": linux.sha256_file(phoenix)}},

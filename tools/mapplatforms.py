@@ -586,7 +586,7 @@ class Osx(MachOSymbols):
 
 class Ios(MachOSymbols):
     """iOS arm64: Phoenix is the PhoenixFatClient framework inside the (decrypted) IPA, unpacked
-    with its Payload/ folder. There is no iOS runtime yet, so every symbol is optional."""
+    with its Payload/ folder. The iOS draft runtime needs no host symbols."""
     name = "ios"
     EXE = "Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
     PLIST = "Payload/Discord.app/Info.plist"

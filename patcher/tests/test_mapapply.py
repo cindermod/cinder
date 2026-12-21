@@ -12,6 +12,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import ed25519  # noqa: E402
+from runtime_samples import sample  # noqa: E402
 import mapapply  # noqa: E402
 import map_pubkey  # noqa: E402
 
@@ -49,7 +50,7 @@ def edits():
 def make_map(**over):
     patched = mapapply.apply_file(STOCK, edits())
     m = {
-        "format": 1, "status": "supported", "discord": dict(EXPECT), "cinder_min": "0.36.0",
+        "format": 1, "status": "supported", "discord": dict(EXPECT), "runtime": sample("win"), "cinder_min": "0.36.0",
         "files": {"Discord.exe": {"stock_sha256": sha(STOCK), "patched_sha256": sha(patched)},
                   "modules/clips/discord_clips.exe": {"stock_sha256": sha(DLL), "patched_sha256": sha(DLL)}},
         "edits": edits(),
@@ -272,7 +273,7 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     import linux
     phoenix = tmp_path / "Discord"
     phoenix.write_bytes(STOCK)
-    m = {"format": 1, "status": "experimental", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
+    m = {"runtime": sample("linux"), "format": 1, "status": "experimental", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
                                                             "channel": "stable"},
          "cinder_min": "0.36.0", "files": {"Discord": {"stock_sha256": sha(STOCK), "patched_sha256": sha(STOCK)}},
          "edits": [], "symbols": {"gateway_peek": {"rva": "0x1040", "head": "4157"}}, "fields": {"x": 1},

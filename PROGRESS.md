@@ -240,7 +240,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Windows (arm64) | ➖ | Planned: every architecture on every OS. Not started |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
-| iOS (`.ipa`) | ➖ | Planned for later: a Cinder build of the mobile app. Not started |
+| iOS (arm64) | ⚠️ | [Swift framework and test host](runtime/platform/ios/README.md) with TextReplace and SendTimestamps on local drafts. No Discord client integration yet. |
 | Android (`.apk`) | ➖ | Planned for later: a Cinder build of the mobile app. Not started |
 
 ## Installer and patcher
