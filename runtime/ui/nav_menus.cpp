@@ -729,18 +729,17 @@ R20 __fastcall role_item_hook(ARGS20) {
 }
 
 #if defined(__linux__)
-using role_open_t = R20 (*)(u64, u64, u64, u64, u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64,
-                            u64, u64, u64, u64, u64, u64);
+// It takes nothing on the stack, and its caller keeps the Vec right there (rsp + 0x50), so no stack
+// arguments are declared.
+using role_open_t = R20 (*)(u64, u64, u64, u64, u64, u64, float, float);
 role_open_t g_role_open_orig;
 
-R20 role_open_hook(u64 a1, u64 a2, u64 vec, u64 a4, u64 a5, u64 a6, float x, float y, u64 s1, u64 s2, u64 s3,
-                   u64 s4, u64 s5, u64 s6, u64 s7, u64 s8, u64 s9, u64 s10, u64 s11, u64 s12, u64 s13, u64 s14) {
+R20 role_open_hook(u64 a1, u64 a2, u64 vec, u64 a4, u64 a5, u64 a6, float x, float y) {
     u64 role = t_role;
     t_role = 0;
     // Found by its strings and shape: no items unless role_item was given a role id.
     if (snowflake(role) && vec && !g_failed_a) append_a((void*)vec, Ctx{"dev-context", role, 0});
-    return g_role_open_orig(a1, a2, vec, a4, a5, a6, x, y, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13,
-                            s14);
+    return g_role_open_orig(a1, a2, vec, a4, a5, a6, x, y);
 }
 #else
 using role_open_t = u64(__fastcall*)(u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64,
