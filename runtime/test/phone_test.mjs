@@ -117,6 +117,7 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     };
     const a = n => "a".repeat(n);
     check("empty", ask("/x", " \n"), [null, "empty"]);
+    check("nothing changed", ask("/x", "/x"), [null, "same"]);
     check("2000 at most", [ask("/x", a(2000)), ask("/x", a(2001))], [[2000, "changed"], [null, "too-long"]]);
     check("4000 for an account that can", [ask(a(2001), a(4000)), ask(a(2001), a(4001))], [[4000, "changed"], [null, "too-long"]]);
     // Discord's other client sends the same message on.
@@ -177,6 +178,14 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     check("still looking", p.state("toast"), "starting");
     p.discord.fire(60000);
     check("missing", p.state("toast"), "missing");
+}
+{   // ---- a module that can't be looked at ----
+    const odd = () => ({ works: true, default: new Proxy({}, { getOwnPropertyDescriptor() { throw Error("no looking"); } }) });
+    const TOAST = "modules/toast/native/ToastActionCreators.tsx";
+    const p = await startPhone({ discord: { "odd.tsx": odd, ...chat([]), [TOAST]: () => ({ default: { open() { } } }) } });
+    check("it still loads", p.discord.r("odd.tsx").works, true);
+    check("and is reported", [...new Set(p.failed)], ["message.send: no looking"]);
+    check("the features go on looking", [p.state("message.send"), p.state("toast")], ["yes", "yes"]);
 }
 {   // ---- the row in Discord's settings; Discord's odd modules ----
     const any = () => () => [];

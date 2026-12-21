@@ -58,8 +58,7 @@ final class EngineThread: @unchecked Sendable {
     /// dropped. When something is already stuck for that long, it doesn't wait again.
     func sync<T>(timeout: TimeInterval, _ job: @escaping () -> T?) -> T? {
         if isCurrent { return job() }
-        final class Box: @unchecked Sendable { let lock = NSLock(); var value: T?; var given = false }
-        let box = Box(), done = DispatchSemaphore(value: 0)
+        let box = Box<T>(), done = DispatchSemaphore(value: 0)
         var stuck = false
         change {
             if let since = $0.since, -since.timeIntervalSinceNow > timeout { stuck = true; return }
@@ -78,3 +77,5 @@ final class EngineThread: @unchecked Sendable {
         return box.lock.withLock { box.value }
     }
 }
+
+private final class Box<T>: @unchecked Sendable { let lock = NSLock(); var value: T?; var given = false }

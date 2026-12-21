@@ -1,171 +1,308 @@
+import SwiftUI
 import XCTest
 @testable import CinderRuntime
 
 final class RuntimeTests: XCTestCase {
-    @MainActor func testShortcutValidation() async throws {
+    private func defaults() throws -> UserDefaults {
         let suite = UUID().uuidString
         let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let runtime = CinderRuntime(defaults: store)
-        runtime.preferences.textReplace = true
-        runtime.preferences.replace = "$& $' $1"
-        XCTAssertEqual(try runtime.transform("/brb later"), "$& $' $1 later")
-        runtime.preferences.replace = String(repeating: "a", count: 257)
-        XCTAssertNotNil(runtime.error)
-        XCTAssertThrowsError(try runtime.transform("/brb"))
-        XCTAssertEqual(CinderRuntime(defaults: store).preferences.replace, "$& $' $1")
-        runtime.preferences.replace = "ok"
-        XCTAssertNil(runtime.error)
-        XCTAssertEqual(try runtime.transform("/brb"), "ok")
+        addTeardownBlock { store.removePersistentDomain(forName: suite) }
+        return store
     }
 
-    @MainActor func testLifecycle() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let runtime = CinderRuntime(defaults: store)
-        XCTAssertNil(runtime.error)
-        XCTAssertFalse(runtime.welcomeSeen)
-        XCTAssertEqual(try runtime.transform("test /brb"), "test /brb")
-        runtime.completeWelcome()
-        runtime.preferences.textReplace = true
-        XCTAssertEqual(runtime.active, ["TextReplace"])
-        XCTAssertEqual(try runtime.transform("test /brb"), "test be right back")
-        runtime.preferences.replace = "back soon"
-        XCTAssertEqual(try runtime.transform("/brb"), "back soon")
-        runtime.preferences.timestamps = true
-        XCTAssertTrue(try runtime.transform("`18:00`").hasPrefix("<t:"))
-        let restored = CinderRuntime(defaults: store)
-        XCTAssertTrue(restored.welcomeSeen)
-        XCTAssertEqual(restored.active.count, 2)
-        XCTAssertEqual(try restored.transform("/brb"), "back soon")
-        restored.preferences.textReplace = false
-        XCTAssertEqual(try restored.transform("/brb"), "/brb")
-        XCTAssertThrowsError(try restored.transform(String(repeating: "a", count: 4001)))
+    /// The settings of the versions before this one, as their Codable wrote them.
+    private func old(_ store: UserDefaults, _ json: String) { store.set(Data(json.utf8), forKey: "Cinder.iOS.plugins.v1") }
+
+    private func rule(_ find: String, _ replace: String) -> [[String: Any]] {
+        [["id": "1", "name": "", "find": find, "replace": replace, "onlyIfIncludes": ""]]
     }
 
-    /// The engine used for sent messages follows the settings screen's saved values.
-    @MainActor func testMessagesFollowSettings() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let messages = CinderMessages(defaults: store)
-        let send = { (text: String) in
-            await Task.detached { messages.transform(text, channel: "1") }.value
+    /// A client of Discord's that sends messages, and the words that were counted.
+    private final class Client {
+        let host: CinderHost, session: Int
+        private let lock = NSLock()
+        private var words: [String] = []
+        init(_ defaults: UserDefaults) {
+            host = CinderHost(defaults: defaults)
+            session = host.connect("test", features: ["message.send"]) { _, _, _ in }
+            host.state(session, "message.send", "yes")
+            host.onReport = { [weak self] word in self?.lock.withLock { self?.words.append(word) } }
         }
-        var out = await send("/brb")
+        func send(_ text: String) -> String? { host.phoenixMessage(session, text, "1") }
+        var last: String? { lock.withLock { words.last } }
+    }
+
+    // MARK: settings
+
+    func testOldSettingsMoveOver() throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":false,"find":"/hi","replace":"$& $' $1 hello"}"#)
+        let client = Client(store)
+        XCTAssertEqual(client.send("/hi jjj"), "$& $' $1 hello jjj", "a replacement is plain text, as before")
+        XCTAssertNil(client.send("`18:00`"), "timestamps were off")
+        XCTAssertNotNil(store.data(forKey: "Cinder.iOS.plugins.v1"), "an older version still finds its own")
+        // Only once: what the user changes afterwards stays.
+        client.host.store.set("TextReplace", "enabled", false)
+        XCTAssertFalse(SettingsStore(defaults: store).isOn("TextReplace", byDefault: false))
+    }
+
+    func testOldSettingsThatDontExistOrAreBroken() throws {
+        let fresh = try defaults(), broken = try defaults()
+        old(broken, "not json")
+        for store in [fresh, broken] {
+            XCTAssertNil(SettingsStore(defaults: store).plugin("TextReplace"))
+            XCTAssertNil(store.data(forKey: SettingsStore.key), "nothing is saved without a change")
+            XCTAssertNil(Client(store).send("/brb"))
+        }
+    }
+
+    func testStoreIsDesktopsLayout() throws {
+        let store = try defaults(), a = SettingsStore(defaults: store), b = SettingsStore(defaults: store)
+        let before = b.generation
+        a.set("SendTimestamps", "enabled", true)
+        XCTAssertTrue(b.isOn("SendTimestamps", byDefault: false), "two stores agree")
+        XCTAssertGreaterThan(b.generation, before)
+        let saved = try JSONSerialization.jsonObject(with: XCTUnwrap(store.data(forKey: SettingsStore.key))) as? NSDictionary
+        XCTAssertEqual(saved, ["plugins": ["SendTimestamps": ["enabled": true]]])
+    }
+
+    // MARK: messages, from the plugins' normal files
+
+    func testMessagesFollowSettings() async throws {
+        let store = try defaults(), client = Client(store)
+        func send(_ text: String) async -> String? { await Task.detached { client.send(text) }.value }
+        var out = await send("/hi")
         XCTAssertNil(out)
-        let settings = CinderRuntime(defaults: store)
-        settings.preferences.textReplace = true
-        out = await send("/brb now")
-        XCTAssertEqual(out, "be right back now")
-        settings.preferences.find = "/hi"
-        settings.preferences.replace = "hello"
-        out = await send("/hi /brb")
-        XCTAssertEqual(out, "hello /brb")
-        settings.preferences.timestamps = true
-        out = await send("`18:00`")
-        XCTAssertTrue(out?.hasPrefix("<t:") == true)
-        out = await send(String(repeating: "a", count: 4001))
-        XCTAssertNil(out)
-        settings.preferences.textReplace = false
-        settings.preferences.timestamps = false
+        XCTAssertEqual(client.last, "same")
+        client.host.store.set("TextReplace", "enabled", true)
+        client.host.store.set("TextReplace", "stringRules", rule("/hi", "hello"))
+        client.host.changed("TextReplace", "stringRules")
+        out = await send("/hi jjj")
+        XCTAssertEqual(out, "hello jjj")
+        client.host.store.set("SendTimestamps", "enabled", true)
+        client.host.changed("SendTimestamps", "enabled")
+        out = await send("/hi `18:00`")
+        XCTAssertNotNil(out?.range(of: #"^hello <t:\d+:t>$"#, options: .regularExpression), out ?? "nil")
+        XCTAssertEqual(client.host.running, ["SendTimestamps", "TextReplace"])
+        client.host.store.set("Unindent", "enabled", true)
+        client.host.changed("Unindent", "enabled")
+        out = await send("```\n    a\n      b\n```")
+        XCTAssertEqual(out, "```\na\n  b\n```")
+        for name in ["TextReplace", "SendTimestamps", "Unindent"] {
+            client.host.store.set(name, "enabled", false)
+            client.host.changed(name, "enabled")
+        }
         out = await send("/hi `18:00`")
         XCTAssertNil(out)
+        XCTAssertEqual(client.host.running, [])
+    }
+
+    /// The words the loader counts say what happened and carry nothing from the message.
+    func testOutcomes() throws {
+        let store = try defaults(), client = Client(store)
+        client.host.store.set("TextReplace", "enabled", true)
+        func replace(_ with: String) { client.host.store.set("TextReplace", "stringRules", rule("/brb", with)) }
+        replace("be right back")
+        XCTAssertEqual(client.send("/brb"), "be right back"); XCTAssertEqual(client.last, "changed")
+        XCTAssertNil(client.send("hello")); XCTAssertEqual(client.last, "same")
+        replace("12345678")  // four more than the shortcut
+        let fill = { String(repeating: "a", count: $0) }
+        XCTAssertEqual(client.send("/brb" + fill(1992))?.utf16.count, 2000)
+        XCTAssertNil(client.send("/brb" + fill(1993))); XCTAssertEqual(client.last, "too-long")
+        XCTAssertEqual(client.send("/brb" + fill(1997))?.utf16.count, 2005, "a longer original: the account may send 4000")
+        XCTAssertNil(client.send("/brb" + fill(3993)))
+        replace("")
+        XCTAssertNil(client.send("/brb")); XCTAssertEqual(client.last, "empty")
+        replace("be right back")
+        client.host.store.changesMessages = false
+        XCTAssertNil(client.send("/brb"), "at once"); XCTAssertEqual(client.last, "off")
+        XCTAssertTrue(client.host.store.isOn("TextReplace", byDefault: false), "the plugins' own settings stay")
+        client.host.store.changesMessages = true
+        XCTAssertEqual(client.send("/brb"), "be right back")
     }
 
     /// React Native sends from its JavaScript thread, a plain NSThread with the default 512 KB stack.
-    @MainActor func testMessagesOnReactNativesThread() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let settings = CinderRuntime(defaults: store)
-        settings.preferences.textReplace = true
-        settings.preferences.timestamps = true
-        settings.preferences.find = "/hi"
-        settings.preferences.replace = "hello"
-        let messages = CinderMessages(defaults: store)
-        for stack in [1024, 512, 256] {
+    func testMessagesOnSmallStacks() throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#)
+        for stack in [512, 256] {
             let done = expectation(description: "\(stack) KB")
             let thread = Thread {
-                XCTAssertEqual(messages.transform("/hi jjj", channel: "1"), "hello jjj", "\(stack) KB")
-                XCTAssertEqual(CinderMessages(defaults: store).transform("/hi", channel: "1"), "hello", "new engine, \(stack) KB")
+                XCTAssertEqual(Client(store).send("/hi jjj"), "hello jjj", "\(stack) KB")
                 done.fulfill()
             }
             thread.stackSize = stack * 1024
             thread.start()
-            await fulfillment(of: [done], timeout: 20)
+            wait(for: [done], timeout: 30)
         }
     }
 
-    /// The words the loader counts say what happened and carry nothing from the message.
-    @MainActor func testOutcomes() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let messages = CinderMessages(defaults: store)
-        func outcome(_ text: String) -> String {
-            var word = ""
-            _ = messages.transform(text, channel: "1") { word = $0 }
-            return word
-        }
-        XCTAssertEqual(messages.prepare(), "off")
-        XCTAssertEqual(outcome("/brb"), "off")
-        let settings = CinderRuntime(defaults: store)
-        settings.preferences.textReplace = true
-        XCTAssertEqual(messages.prepare(), "ready")
-        XCTAssertEqual(messages.plugins, ["TextReplace"])
-        XCTAssertEqual(outcome("/brb"), "changed")
-        XCTAssertEqual(outcome("hello"), "same")
-        XCTAssertEqual(outcome(String(repeating: "a", count: 4001)), "too-long")
-        settings.preferences.textReplace = false
-        XCTAssertEqual(outcome("/brb"), "off")
-        XCTAssertEqual(messages.plugins, [])
+    func testCancelledMessage() throws {
+        let client = Client(try defaults())
+        client.host.store.set("TextReplace", "enabled", true)
+        _ = client.host.evaluate("__cinder.http = () => 'CANCEL'")
+        let out = try XCTUnwrap(client.host.message(client.session, text: "no", channel: "1"))
+        XCTAssertTrue(out.cancelled)
+        XCTAssertNil(out.text)
+        XCTAssertEqual(client.last, "cancelled")
     }
 
-    /// A message Discord would refuse is sent as it was typed.
-    @MainActor func testResultsThatCantBeSent() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let messages = CinderMessages(defaults: store)
-        let settings = CinderRuntime(defaults: store)
-        settings.preferences.textReplace = true
-        func run(_ text: String) -> (String?, String) {
-            var word = ""
-            let out = messages.transform(text, channel: "1") { word = $0 }
-            return (out, word)
-        }
-        for blank in ["", " \n"] {
-            settings.preferences.replace = blank
-            XCTAssertNil(run("/brb").0)
-            XCTAssertEqual(run("/brb").1, "empty")
-            XCTAssertEqual(run("/brb now").1, "changed", "only a message that ends up empty")
-        }
-        settings.preferences.replace = "12345678"  // four more than the shortcut
-        let fill = { String(repeating: "a", count: $0) }
-        XCTAssertEqual(run("/brb" + fill(1992)).0?.utf16.count, 2000)
-        XCTAssertNil(run("/brb" + fill(1993)).0)
-        XCTAssertEqual(run("/brb" + fill(1993)).1, "too-long")
-        XCTAssertEqual(run("/brb" + fill(1997)).0?.utf16.count, 2005, "a longer original: the account may send 4000")
-        XCTAssertNil(run("/brb" + fill(3993)).0)
+    // MARK: the engine
+
+    func testAStuckThreadLetsEverybodyGoOn() {
+        let thread = EngineThread(name: "test"), free = DispatchSemaphore(value: 0)
+        thread.async { free.wait() }
+        var start = Date()
+        XCTAssertNil(thread.sync(timeout: 0.3) { 1 }, "too long")
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 0.29)
+        start = Date()
+        XCTAssertNil(thread.sync(timeout: 0.3) { 1 })
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.2, "not everybody waits again")
+        var ran = false
+        thread.async { ran = true }
+        free.signal()
+        XCTAssertEqual(thread.sync(timeout: 5) { ran }, true, "and it goes on afterwards")
     }
 
-    @MainActor func testSwitch() async throws {
-        let suite = UUID().uuidString
-        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
-        let messages = CinderMessages(defaults: store)
-        let settings = CinderRuntime(defaults: store)
-        XCTAssertTrue(settings.changesMessages, "on until switched off")
-        settings.preferences.textReplace = true
-        XCTAssertEqual(messages.transform("/brb", channel: "1"), "be right back")
-        settings.changesMessages = false
-        XCTAssertNil(messages.transform("/brb", channel: "1"), "at once")
-        XCTAssertFalse(CinderRuntime(defaults: store).changesMessages)
-        XCTAssertTrue(CinderRuntime(defaults: store).preferences.textReplace, "the plugins' own settings stay")
-        settings.changesMessages = true
-        XCTAssertEqual(messages.transform("/brb", channel: "1"), "be right back")
+    func testTimers() {
+        let thread = EngineThread(name: "test"), ticked = expectation(description: "tick")
+        thread.onTick { ticked.fulfill() }
+        thread.tick(in: 0.05)
+        wait(for: [ticked], timeout: 5)
+    }
+
+    /// Every plugin file that is shipped runs in Apple's engine.
+    func testEveryPluginLoads() throws {
+        let host = CinderHost(defaults: try defaults()), start = Date()
+        XCTAssertEqual(host.evaluate("typeof __phone"), "object")
+        print("MEASURE start of the runtime: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        let shipped = Bundled.info.plugins.filter { ["as-is", "hook"].contains($0.verdict) }
+        XCTAssertGreaterThan(shipped.count, 90)
+        for plugin in shipped {
+            XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); __cinder.plugins.at(-1).name"), plugin.name)
+        }
+        XCTAssertTrue(Bundled.info.plugins.allSatisfy { ["as-is", "hook"].contains($0.verdict) || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
+    }
+
+    /// What the runtime sends reaches the client, and one that is over gets nothing more.
+    func testFeaturesOfAClient() throws {
+        let host = CinderHost(defaults: try defaults())
+        let first = expectation(description: "first"), second = expectation(description: "second")
+        let one = host.connect("discord", features: ["toast"]) { feature, name, args in
+            XCTAssertEqual([feature, name, args], ["toast", "show", #"["one",0]"#])
+            first.fulfill()
+        }
+        XCTAssertEqual(host.evaluate("String(__native.toast('early'))"), "false")
+        host.state(one, "toast", "yes")
+        XCTAssertEqual(host.evaluate("String(__native.toast('one'))"), "true")
+        let two = host.connect("discord", features: ["toast"]) { _, _, args in XCTAssertEqual(args, #"["two",0]"#); second.fulfill() }
+        host.state(two, "toast", "yes")
+        host.state(one, "toast", "missing")
+        XCTAssertEqual(host.evaluate("String(__native.toast('two'))"), "true")
+        wait(for: [first, second], timeout: 5)
+        XCTAssertEqual(host.evaluate("JSON.parse(__native.hostInfo()).platform + JSON.parse(__native.hostInfo()).features.clipboard"), "iosyes")
+    }
+
+    func testLinks() {
+        for good in ["https://example.com/a?b=c", "spotify:track:1", "steam://run/1", "https://cdn.discordapp.com/attachments/1/2/a.png"] { XCTAssertNotNil(LinksFeature.allows(good), good) }
+        for bad in ["https://discord.com/users/1", "https://ptb.discord.com/channels/@me/1", "https://discord.gg/x", "file:///etc/passwd", "tel:1", "javascript:alert(1)", "discord://x", ""] {
+            XCTAssertNil(LinksFeature.allows(bad), bad)
+        }
+    }
+
+    // MARK: the settings
+
+    @MainActor private func until(_ what: String, _ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    @MainActor func testPluginList() async throws {
+        let runtime = CinderRuntime(defaults: try defaults())
+        XCTAssertGreaterThan(runtime.plugins.count, 100)
+        let find = { name in runtime.plugins.first { $0.name == name }! }
+        XCTAssertFalse(runtime.isAvailable(find("FakeNitro")), "known before the runtime runs")
+        runtime.refresh()
+        try await until("status") { !runtime.status.isEmpty }
+        XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
+        XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
+        XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
+        XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
+        XCTAssertEqual(runtime.notes(find("AlwaysTrust")), ["Not available on this platform: a change inside Discord"])
+        XCTAssertEqual(find("SendTimestamps").options.first?.key, "replaceMessageContents")
+    }
+
+    /// Text Replace's own editor: made from its file, drawn here, and typing into it is saved.
+    @MainActor func testPluginsOwnSettings() async throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":false,"find":"/hi","replace":"hello"}"#)
+        let runtime = CinderRuntime(defaults: store)
+        _ = runtime.host.connect("test", features: ["message.send"]) { _, _, _ in }
+        runtime.open("TextReplace", true)
+        let slot = "setting:TextReplace:replace"
+        try await until("its elements") { runtime.trees[slot] != nil }
+        func all(_ node: TreeNode) -> [TreeNode] { [node] + (node.c ?? []).flatMap(all) }
+        func nodes() -> [TreeNode] { runtime.trees[slot].map(all) ?? [] }
+        func text(_ node: TreeNode) -> String { all(node).compactMap(\.s).joined() }
+        XCTAssertTrue(nodes().contains { $0.s == "Add Rule" })
+        if !nodes().contains(where: { $0.v == "/hi" }) {  // its rules are folded
+            let row = try XCTUnwrap(nodes().last { ($0.click ?? 0) != 0 && text($0).contains("Shortcut") })
+            runtime.tap(row.click!)
+            try await until("unfolded") { nodes().contains { $0.v == "/hi" } }
+        }
+        let field = try XCTUnwrap(nodes().first { $0.v == "/hi" }?.id)
+        runtime.type(field, "/hey")
+        try await until("saved") { runtime.preferences.find == "/hey" }
+        XCTAssertEqual(try runtime.transform("/hey you"), "hello you")
+        runtime.open("TextReplace", false)
+        try await until("gone") { runtime.trees[slot] == nil }
+    }
+
+    /// The screens, as pictures in the test report (and in $CINDER_SHOTS).
+    @MainActor func testScreens() async throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#)
+        let runtime = CinderRuntime(defaults: store)
+        let session = runtime.host.connect("test", features: ["message.send"]) { _, _, _ in }
+        runtime.host.state(session, "message.send", "yes")
+        runtime.messages = .active
+        runtime.refresh()
+        try await until("status") { runtime.active.count == 2 }
+        let page = { name in PluginPage(runtime: runtime, plugin: runtime.plugins.first { $0.name == name }!) }
+        for (name, view) in [("list", AnyView(CinderSettings(runtime: runtime))), ("text-replace", AnyView(page("TextReplace"))),
+                             ("timestamps", AnyView(page("SendTimestamps"))), ("not-available", AnyView(page("GameActivityToggle"))),
+                             ("without", AnyView(page("Translate")))] {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .dark
+            window.rootViewController = UIHostingController(rootView: NavigationStack { view }.tint(.orange))
+            window.isHidden = false
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            window.isHidden = true
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            if let folder = ProcessInfo.processInfo.environment["CINDER_SHOTS"] {
+                try image.jpegData(compressionQuality: 0.7)?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".jpg"))
+            }
+        }
+    }
+
+    @MainActor func testDrafts() async throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store)
+        XCTAssertFalse(runtime.welcomeSeen)
+        XCTAssertEqual(try runtime.transform("test /brb"), "test /brb")
+        runtime.completeWelcome()
+        runtime.preferences.textReplace = true
+        XCTAssertEqual(try runtime.transform("test /brb"), "test be right back")
+        runtime.preferences.replace = "back soon"
+        XCTAssertEqual(try runtime.transform("/brb"), "back soon")
+        let restored = CinderRuntime(defaults: store)
+        XCTAssertTrue(restored.welcomeSeen)
+        XCTAssertEqual(try restored.transform("/brb"), "back soon")
+        XCTAssertThrowsError(try restored.transform(String(repeating: "a", count: 4001)))
     }
 
     /// The settings claim that messages are changed only when they are, and give the real reason if not.
