@@ -14,6 +14,12 @@ export const pages = {
   project: 'About',
   install: 'Install',
 };
+export const reviews = {
+  unverified: 'Not verified',
+  testing: 'Testing',
+  verified: 'Verified by owner',
+  outdated: 'Needs update',
+};
 export const defaults = {
   announcement: '',
   accent: 'peach',
@@ -28,6 +34,7 @@ export const defaults = {
   pageNotes: {},
   titles: {},
   mapNotes: {},
+  mapReviews: {},
   pluginNotes: {},
   showScenery: true,
   showPlayground: true,
@@ -38,9 +45,22 @@ export function settings(input) {
     if (!ok) throw new Error('Invalid settings');
   }
   ensure(input && typeof input === 'object' && !Array.isArray(input));
+  ensure(Object.keys(input).every((key) => Object.hasOwn(defaults, key)));
   const result = {};
   for (const [key, base] of Object.entries(defaults)) {
     const value = input[key];
+    if (key === 'mapReviews') {
+      ensure(
+        value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length <= 2000,
+      );
+      for (const [hash, review] of Object.entries(value)) {
+        ensure(
+          /^[a-f0-9]{64}$/.test(hash) && typeof review === 'string' && Object.hasOwn(reviews, review),
+        );
+      }
+      result[key] = { ...value };
+      continue;
+    }
     const validID = (v) =>
       typeof v === 'string' && /^[a-zA-Z0-9._/-]{1,120}$/.test(v) && !Object.hasOwn(Object.prototype, v);
     if (Array.isArray(base)) {
