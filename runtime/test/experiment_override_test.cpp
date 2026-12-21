@@ -2,6 +2,9 @@
 // it on every evaluation: the fixed list, the denylist, and the per-definition cache, on made-up
 // definitions. Run from runtime/:  sh test/experiment_override_test.sh  or
 // test\experiment_override_test.cmd
+#include <atomic>
+#include <barrier>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -177,21 +180,60 @@ int main() {
         check("within the interval: no more reads, the snapshot answers", std::make_pair(readsN, p.get(now, read)), std::make_pair(1, 1u));
         clock += 1;
         check("after it: read again (the plugin turned off shows)", std::make_pair(p.get(now, read), readsN), std::make_pair(0u, 2));
-        // Threads: never two reads at once, and no more reads than intervals passed.
+        // Threads, in rounds one interval apart, the clock still within a round. The read only ends
+        // once every other thread has come back from get() or is in a read too, so all of them
+        // call while it runs, however they are scheduled. The deadline only ends a failing run.
+        constexpr int kThreads = 8, kRounds = 200;
         PluginsOn q;
-        std::atomic<uint64_t> tclock{0};
-        std::atomic<int> inside{0}, overlap{0}, tr{0};
+        std::atomic<int> inside{0}, overlap{0}, tr{0}, seen{0}, badValue{0}, stuck{0};
+        std::barrier sync(kThreads);
         std::vector<std::thread> ts2;
-        for (int t = 0; t < 8; t++)
-            ts2.emplace_back([&] {
-                for (int k = 0; k < 20000; k++)
-                    q.get([&] { return tclock.fetch_add(1); },   // 160000 "ms" over the run: ~320 intervals
-                          [&] { if (inside.fetch_add(1)) overlap++; tr++; std::this_thread::yield(); inside.fetch_sub(1); return 1u; });
+        for (int t = 0; t < kThreads; t++)
+            ts2.emplace_back([&, t] {
+                for (int r = 0; r < kRounds; r++) {
+                    sync.arrive_and_wait();
+                    bool reader = false;
+                    uint32_t got = q.get([&] { return uint64_t(r) * PluginsOn::kIntervalMs; }, [&] {
+                        reader = true;
+                        if (inside.fetch_add(1)) overlap++;
+                        tr++;
+                        seen++;
+                        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                        while (seen.load() < kThreads && !stuck.load()) {
+                            if (std::chrono::steady_clock::now() > end) stuck++;
+                            std::this_thread::yield();
+                        }
+                        inside.fetch_sub(1);
+                        return uint32_t(r + 1);
+                    });
+                    if (!reader) seen++;
+                    if (got != uint32_t(reader ? r + 1 : r)) badValue++;   // the others: the last snapshot
+                    sync.arrive_and_wait();
+                    if (t == 0) seen = 0;
+                    sync.arrive_and_wait();
+                }
             });
         for (auto& t : ts2) t.join();
         check("8 threads: never two settings reads at once", overlap.load(), 0);
-        check("... at most one read per interval", tr.load() <= int(160000 / PluginsOn::kIntervalMs) + 1, true);
-        check("... and the snapshot was refreshed many times (the overlap check means something)", tr.load() > 50, true);
+        check("... exactly one read per interval", tr.load(), kRounds);
+        check("... nobody waits for the thread that reads", stuck.load(), 0);
+        check("... they get the last snapshot meanwhile", badValue.load(), 0);
+        // The same rounds without waiting in the read: a thread that saw the interval was over, but
+        // gets its turn after another one's refresh, looks at the clock again and doesn't read.
+        constexpr int kFreeRounds = 5000;
+        PluginsOn free;
+        std::atomic<int> freeReads{0};
+        std::vector<std::thread> ts3;
+        for (int t = 0; t < kThreads; t++)
+            ts3.emplace_back([&] {
+                for (int r = 0; r < kFreeRounds; r++) {
+                    sync.arrive_and_wait();
+                    for (int k = 0; k < 4; k++)
+                        free.get([&] { return uint64_t(r) * PluginsOn::kIntervalMs; }, [&] { freeReads++; return 1u; });
+                }
+            });
+        for (auto& t : ts3) t.join();
+        check("8 threads, reads that end at once: still one per interval", freeReads.load(), kFreeRounds);
     }
 
     printf("%d/%d passed\n", total - fails, total);
