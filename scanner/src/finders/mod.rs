@@ -14,6 +14,7 @@ pub mod settings;
 pub mod sites;
 pub mod text;
 pub mod themes;
+pub mod toast;
 pub mod util;
 
 use util::{Fields, Miss, Scan, R};
@@ -145,6 +146,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_chain_set_click", "navmenus", navmenus::symbol),
     ("menu_chain_push", "navmenus", navmenus::symbol),
     ("menu_chain_alloc", "navmenus", navmenus::symbol),
+    ("toast_show", "toast", toast::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -461,11 +463,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_116() {
+    fn symbols_are_unique_and_117() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 116);
+        assert_eq!(n.len(), 117);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 116);
+        assert_eq!(n.len(), 117);
     }
 }

@@ -146,7 +146,7 @@ GROUPS = [
         ("theme_rebuild_derived", "wlm", ""),
         ("theme_builtin", "wl", ""),
         ("theme_tokens_json", "wl", ""),
-        ("toast_show", "wm", ""),
+        ("toast_show", "wlm", ""),
         ("smolstr_new", "wm", ""),                     # core/smolstr.cpp
     ]),
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
@@ -342,6 +342,7 @@ LINUX_RUST_ONLY = (
     "menu_chain_set_click",
     "menu_chain_push",
     "menu_chain_alloc",
+    "toast_show",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
