@@ -203,11 +203,12 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature.
+- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, gets every call, and answers true if it was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
 - `connected()` and `disconnected()` are explained above.
 - `host.later(n, session, convert)` passes on an answer that comes later (see `message.send.js`).
+- A client only copies what something listens to: `features/lib/wanted.js` sends it that list (see `gateway.events.js`). Code that several files share goes into a `lib` folder.
 
 **2. The React Native half**, `runtime/host/react-native/toast.js`:
 

@@ -26,6 +26,8 @@ export function createHost(link, features, contract) {
         themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
     // The shims have their own way without these, and look whether they are there.
     const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    // One function for several features. Each that has it gets the call, and answers true if it was for it.
+    const SHARED = new Set(["gatewayWant", "gatewayUnwant"]);
 
     // A plugin's own hook ("hook.linkTrust") is a feature like any other, without functions.
     const all = [...contract.features, ...Object.keys(contract.hooks).map(id => ({ id: `hook.${id}`, functions: [] }))];
@@ -105,9 +107,15 @@ export function createHost(link, features, contract) {
     }
     const native = {};
     for (const f of contract.features) for (const name of f.functions) {
+        const nobody = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
+        if (SHARED.has(name)) {
+            const fns = [...modules.values()].map(m => m.native?.[name]).filter(Boolean);
+            native[name] = (...args) => fns.map(fn => fn(...args)).some(Boolean) || nobody();
+            continue;
+        }
         const fn = f.id === "core" ? link.native[name] : modules.get(f.id)?.native?.[name];
         if (fn) native[name] = fn;
-        else if (!ABSENT.has(name)) native[name] = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
+        else if (!ABSENT.has(name)) native[name] = nobody;
     }
     native.hostInfo = info;
     native.httpDone = answer;
