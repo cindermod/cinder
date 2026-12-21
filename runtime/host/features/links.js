@@ -3,7 +3,8 @@
 // The schemes are those of core/link_schemes.h; the system side checks them again.
 const SCHEMES = /^(https?:\/\/|spotify:|steam:\/\/|com\.epicgames\.launcher:\/\/|tidal:\/\/|itunes:\/\/)[^\x00-\x20"]+$/i;
 const HOST = /^https?:\/\/(?:[^/?#]*@)?([^/?#:]+)/i;
-const DISCORD = /^((www|ptb|canary)\.)?(discord|discordapp)\.com$|^(www\.)?discord\.(gg|gift|new)$/;
+// Files that Discord serves (cdn., media.) are ordinary links.
+const DISCORD = /^(?!cdn\.|media\.)([a-z0-9-]+\.)*(discord|discordapp)\.com$|^(www\.)?discord\.(gg|gift|new)$/;
 
 export default host => ({
     native: {

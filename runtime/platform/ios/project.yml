@@ -15,19 +15,22 @@ targets:
   CinderRuntime:
     type: framework
     platform: iOS
-    sources: [Framework, Generated/Plugins.swift]
+    sources: [Framework, System]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderRuntime
         DEFINES_MODULE: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_DEBUG_DYLIB: NO
+        # The runtime and the plugins (bundle.mjs), read by Framework/Host.swift.
+        OTHER_LDFLAGS: ["-sectcreate", "__TEXT", "__cinder", "$(SRCROOT)/Generated/cinder.bin"]
   CinderLoader:
     type: framework
     platform: iOS
     sources:
       - path: Loader
-        excludes: [host.js]
+      - path: Phoenix
+        optional: true
       - path: vendor/jsi/jsi.cpp
         compilerFlags: -w
     dependencies:
@@ -111,7 +114,7 @@ targets:
   CinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/HookWatch.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
+    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/HookWatch.m, Loader/PhoenixDraft.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
     dependencies:
       - target: Cinder
       - target: CinderRuntime

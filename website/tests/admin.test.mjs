@@ -4,8 +4,17 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { defaults } from '../admin/settings.mjs';
+import { defaults, publishedSettings } from '../admin/settings.mjs';
 import { server } from '../admin/server.mjs';
+
+test('the preview label replaces the old default and keeps custom button text', () => {
+  const saved = { homeButton: 'Install Cinder', homeTitle: 'My title' };
+  const page = publishedSettings(saved);
+  assert.equal(page.homeButton, 'Preview installation');
+  assert.equal(page.homeTitle, saved.homeTitle);
+  assert.equal(saved.homeButton, 'Install Cinder');
+  assert.equal(publishedSettings({ homeButton: 'Read the guide' }).homeButton, 'Read the guide');
+});
 
 test('Discord PKCE, owner check, session, write protection, persistence and history', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cinder-admin-'));

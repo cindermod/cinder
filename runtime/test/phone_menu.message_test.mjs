@@ -1,7 +1,7 @@
 // Plugins' entries in the long-press sheet of a message (runtime/host/*/menu.message.js), from their normal
 // files, against a copy of Discord's sheet (phone_discord.mjs).
 import { startPhone } from "./phone.mjs";
-import { makeDiscord } from "./phone_discord.mjs";
+import { makeDiscord, others } from "./phone_discord.mjs";
 import { React } from "./phone_react.mjs";
 import { check, done, ok } from "./harness.mjs";
 
@@ -16,7 +16,7 @@ const record = (id, content, more = {}) => ({
 });
 const start = async (plugins, options = {}) => {
     const d = makeDiscord(options.discord);
-    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files } });
+    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: others() });
     return { d, p, show: (message, key = "MessageLongPressActionSheet") => d.show(p, SHEET, { message, channel }, key) };
 };
 

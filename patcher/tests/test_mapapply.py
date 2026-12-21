@@ -273,7 +273,7 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     import linux
     phoenix = tmp_path / "Discord"
     phoenix.write_bytes(STOCK)
-    m = {"runtime": sample("linux"), "format": 1, "status": "experimental", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
+    m = {"runtime": sample("linux"), "format": 1, "status": "verified-static", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
                                                             "channel": "stable"},
          "cinder_min": "0.36.0", "files": {"Discord": {"stock_sha256": sha(STOCK), "patched_sha256": sha(STOCK)}},
          "edits": [], "symbols": {"gateway_peek": {"rva": "0x1040", "head": "4157"}}, "fields": {"x": 1},
@@ -293,3 +293,44 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     path.write_text(json.dumps(sign({**m, "edits": [{"file": "Discord", "patch": "x", "offset": "0x0", "old": "00",
                                                        "new": "01"}]})))
     assert linux.map_symbols(str(phoenix), sha(STOCK), str(tmp_path)) is None        # a Linux map never patches
+
+
+@pytest.mark.parametrize("path", ["../x", "/x", "C:/file", "x\\..\\y", "x//file", "./file", "CON", "a:stream"])
+def test_signed_paths_must_be_relative(path):
+    m, _ = make_map(files={path: {}})
+    with pytest.raises(mapapply.MapError, match="path"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+@pytest.mark.parametrize("change", [{"status": "experimental"}, {"status": "unknown"},
+                                    {"cinder_min": "9999.1.1"}, {"cinder_min": "0.1"}])
+def test_signed_policy(change):
+    with pytest.raises(mapapply.MapError):
+        mapapply.check_map(make_map(**change)[0], EXPECT, PUB)
+
+
+def test_revocation(monkeypatch):
+    m, _ = make_map()
+    monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m))})
+    with pytest.raises(mapapply.MapError, match="revoked"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_destination_escape_is_refused_before_any_writes(tmp_path):
+    src, dst = tmp_path / "source", tmp_path / "dest"
+    install(src)
+    dst.mkdir()
+    try:
+        (dst / "modules").symlink_to(src, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links unavailable")
+    with pytest.raises(mapapply.MapError, match="outside"):
+        mapapply.apply_map(make_map()[0], src, pubkey=PUB, out_dir=dst)
+    assert not (dst / "Discord.exe").exists()
+
+
+def test_deep_map_falls_back(tmp_path):
+    path = tmp_path / "map.json"
+    path.write_text("[" * 4000 + "]" * 4000)
+    found, _, why = mapapply.find_map(EXPECT, [], env={"CINDER_MAP_URL": str(path)})
+    assert found is None and why  # recursion limit and decoder vary by Python version

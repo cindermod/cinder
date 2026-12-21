@@ -27,7 +27,7 @@ struct CinderApp: App {
                                         ShareLink(item: output) { Label("Share draft", systemImage: "square.and.arrow.up") }
                                     }
                                 } else {
-                                    Text(runtime.error ?? "Keep the draft and preview to 4,000 characters each.")
+                                    Text("Keep the draft and preview to 4,000 characters each.")
                                 }
                             }
                             Section {

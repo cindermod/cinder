@@ -10,10 +10,11 @@
 //   system     ids of the features the native side implements itself, whatever client runs
 //   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
 //              Returns JSON text, or nothing. Only the system may answer with a value.
-//   log(level, text)
+//   log(level, text), report(word)
 //
 // The native side calls the returned object (globalThis.__host):
-//   connect(client) -> session           a client of Discord's started ("react-native", "phoenix").
+//   connect(client, ids, session)        a client of Discord's started ("react-native", "phoenix") that has
+//                                        these features. session: any number above 0 not used before.
 //                                        One of the same name that was running is over.
 //   disconnect(session)
 //   state(session, feature, state)       "starting", "yes" or "missing"
@@ -32,12 +33,13 @@ export function createHost(link, features, contract) {
     const known = new Set(all.map(f => f.id));
     const system = new Set(link.system);
     const sessions = new Map();   // session -> { client, states: Map(feature -> state) }
-    let last = 0, active = 0;     // the client that started last is the one on screen
+    let asking = 0;               // see host.asking
+    let active = 0;               // the client that started last is the one on screen
     const cinder = (entry, ...args) => globalThis.__cinder?.[entry]?.(...args);
 
     // ---- states -------------------------------------------------------------------------------
     function stateOf(id) {
-        if (id === "core" || system.has(id)) return "yes";
+        if (id === "core" || system.has(id) || modules.get(id)?.alone) return "yes";
         const client = sessions.get(active);
         // Before a client has started, nobody knows. A client says what it has when it connects.
         return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";
@@ -94,10 +96,22 @@ export function createHost(link, features, contract) {
                 if (sessions.get(active)?.states.get(id) !== "yes") return false;
                 return link.send(active, id, name, JSON.stringify(args)) !== false;
             },
-            // The runtime answered {"pending": n}: when httpDone(n, text) comes, the client that asked gets
-            // answer(n, convert(text)). Once. Not when that client is over or has stopped waiting.
-            later(n, session, convert) { waiting.set(n, { id, session, convert }); },
+            // Which client is asking, while one of the from functions runs. 0: the system.
+            get asking() { return asking; },
+            // Inside a from function, when the runtime answered {"pending": n}: once httpDone(n, text) comes,
+            // the client that asked gets answer(n, convert(text)). Once. Not when that client is over or has
+            // stopped waiting.
+            later(n, convert) { waiting.set(n, { id, session: asking, convert }); },
+            // Gives an element tree to the feature that has its place.
+            slot(name, tree) {
+                for (const m of modules.values()) if (m.slot?.(name, tree)) return true;
+                return false;
+            },
+            // Every feature that shows something of plugins asks them again (features/redraw.js).
+            again() { for (const [id, m] of modules) if (m.again && stateOf(id) === "yes") run(id, "again", m.again); },
             cinder,
+            // A fixed word for diagnostics. Never anything from Discord.
+            report: word => link.report?.(word),
             state: () => stateOf(id),
             log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
         }));
@@ -115,25 +129,16 @@ export function createHost(link, features, contract) {
         if (fn) native[name] = fn;
         else if (!ABSENT.has(name)) native[name] = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
     }
-    // uiSet(slot, tree) fills modals, settings and every slot.*. A feature that shows one says which:
-    //   slots: { "modal:": (rest of the name, tree) => ... }
-    const uiSet = native.uiSet;
-    native.uiSet = (slot, tree) => {
-        for (const m of modules.values()) for (const [prefix, fn] of Object.entries(m.slots ?? {}))
-            if (slot.startsWith(prefix)) return fn(slot.slice(prefix.length), tree) ?? true;
-        return uiSet(slot, tree);
-    };
     native.hostInfo = info;
     native.httpDone = answer;
     globalThis.__native = native;
 
     return globalThis.__host = {
-        connect(client, ids) {
+        connect(client, ids, session) {
             for (const [s, c] of sessions) if (c.client === client) over(s);
-            active = ++last;
-            sessions.set(active, { client, states: new Map(ids.map(id => [id, "starting"])) });
+            active = session;
+            sessions.set(session, { client, states: new Map(ids.map(id => [id, "starting"])) });
             changed(true);
-            return active;
         },
         disconnect(session) {
             if (!sessions.has(session)) return;
@@ -154,8 +159,12 @@ export function createHost(link, features, contract) {
             if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
             const fn = modules.get(id)?.from?.[name];
             if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
-            const out = fn(...JSON.parse(args), session);
-            return out === undefined ? undefined : JSON.stringify(out);
+            const before = asking;
+            asking = session;
+            try {
+                const out = fn(...JSON.parse(args));
+                return out === undefined ? undefined : JSON.stringify(out);
+            } finally { asking = before; }
         },
         info,
     };

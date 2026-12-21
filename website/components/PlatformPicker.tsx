@@ -26,9 +26,13 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
           : /^Linux/i.test(platform) && !/arm|aarch/i.test(platform)
             ? 'linux'
             : '';
+    let selected = detected;
     function sync() {
       const target = document.getElementById(location.hash.slice(1));
-      const id = target && guides.includes(target) ? target.id : detected;
+      // A help link changes the fragment without changing the chosen system or method.
+      if (target && guides.includes(target)) selected = target.id;
+      else if (!target?.closest('.setup-help')) selected = detected;
+      const id = selected;
       links.forEach((link, i) => {
         const current = guides[i].id === id;
         if (current && guides[i].hidden)

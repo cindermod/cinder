@@ -1,6 +1,6 @@
 // Plugins' entries in the sheets of channels, users, servers, roles and emoji (runtime/host/*/menu.*.js).
 import { startPhone } from "./phone.mjs";
-import { makeDiscord } from "./phone_discord.mjs";
+import { makeDiscord, others } from "./phone_discord.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const CHANNEL = "modules/channel/native/ChannelLongPressActionSheet.tsx", THREAD = "modules/threads/native/components/ThreadLongPressActionSheet.tsx";
@@ -17,7 +17,7 @@ const READY = {
 const start = async (plugins, options = {}) => {
     const d = makeDiscord(options.discord), copied = [];
     d.channels = { 20: { id: "20", guild_id: "30", type: 0, name: "general" }, 21: { id: "21", guild_id: "30", type: 11, name: "thread" }, 50: { id: "50", type: 1, recipients: ["8"], name: "" }, 51: { id: "51", type: 3, recipients: ["8"], name: "group" } };
-    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: { clipboard: { copy(t) { copied.push(t); return true; } } } });
+    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: others({ clipboard: { copy(t) { copied.push(t); return true; } } }) });
     p.C.storeFeed("READY", READY);
     d.select("20");
     await p.settle();
@@ -107,6 +107,12 @@ const stock = [["Mark As Read"], ["Mute"]];
     d.press(d.sheets[0].root, d.labels(d.sheets[0].root)[1].find(l => /Color/.test(l)));
     await p.settle();
     check("the colour of that role", copied, ["#ff0000"]);
+
+    d.roleSheet = "Another";
+    press(0);
+    await p.settle();
+    check("a long press that opens something else is left alone", [d.sheets.map(s => s.key), d.labels(d.sheets[0].root)], [["Another"], [["Copy Role ID"]]]);
+    d.swipe();
 
     d.developer = false;
     const plain = d.mount(p, ROLES, { roles: [role], guildId: "30" });

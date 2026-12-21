@@ -6,7 +6,10 @@
 //   startPhone({ plugins, discord: discord.files })
 //   discord.sheets          the open sheets, bottom first: { key, root } (root: see phone_react.mjs)
 //   discord.show(phone, path, props, key)   opens Discord's own sheet of that module
+//   startPhone({ system: others() })        every other feature is there and does nothing, so that a plugin
+//                           that needs one of them starts as well
 //   discord.log             what was done: ["copy", text], ["go", path], ["browser", url], ...
+import { contract } from "../host/build.mjs";
 import { React, jsxRuntime, mount } from "./phone_react.mjs";
 
 const { jsx, jsxs } = jsxRuntime;
@@ -18,6 +21,13 @@ const TRACKER = "utils/ImportTracker.tsx";
 export const ICON_NAMES = ["Copy", "Link", "Trash", "Flag", "Reaction", "Pencil", "Language", "Eye", "EyeSlash", "Image", "Embed", "User", "Group", "Download", "MagnifyingGlass",
     "PlusLarge", "At", "Quote", "Pause", "CheckmarkLarge", "CheckmarkSmall", "XSmall", "Shield", "CircleInformation", "ScreenStream", "LinkExternalSmall", "SuperReaction", "DoubleCheckmark", "Upload"];
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
+
+const MINE = /^(core|menu\.(?!element)|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline)/;
+export const others = more => ({
+    ...Object.fromEntries([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)].filter(id => !MINE.test(id))
+        .map(id => [id, new Proxy({}, { get: () => () => undefined })])),
+    ...more,
+});
 
 export function makeDiscord({ lazy = [], without = [] } = {}) {
     const log = [], sheets = [];
@@ -172,7 +182,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
                 const text = jsx(Text, { variant: "body-xs/medium", children: role.name });
                 if (!self.developer) return jsx("View", { children: text });
                 return jsx("Pressable", { onPress() { }, children: text, onLongPress() {
-                    r("modules/action_sheet/native/showSimpleActionSheet.tsx").showSimpleActionSheet({ key: "RoleItem", hasIcons: false, options: [{ label: "Copy Role ID", onPress() { log.push(["copy", role.id]); } }] });
+                    r("modules/action_sheet/native/showSimpleActionSheet.tsx").showSimpleActionSheet({ key: self.roleSheet, hasIcons: false, options: [{ label: "Copy Role ID", onPress() { log.push(["copy", role.id]); } }] });
                 } });
             };
             const RolesList = ({ roles, guildId }) => jsx("View", { children: roles.map(role => jsx(RoleItem, { role, guildId }, role.id)) });
@@ -211,7 +221,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, developer: true, appState: null,
+        files, log, sheets, channels: {}, selected: undefined, developer: true, roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();

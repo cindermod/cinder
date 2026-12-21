@@ -1,11 +1,11 @@
 // Plugins' windows as sheets (runtime/host/*/modal.js), from their normal files.
 import { startPhone } from "./phone.mjs";
-import { makeDiscord } from "./phone_discord.mjs";
+import { makeDiscord, others } from "./phone_discord.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const start = async (plugins, options = {}) => {
     const d = makeDiscord(options), copied = [];
-    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: { clipboard: { copy(t) { copied.push(t); return true; } } } });
+    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: others({ clipboard: { copy(t) { copied.push(t); return true; } } }) });
     const { openModal, closeModal, closeAllModals, hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter } = p.shim("@utils/modal");
     return { d, p, copied, h: p.C.h, openModal, closeModal, closeAllModals, hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter };
 };
@@ -51,6 +51,15 @@ const next = async p => { p.tick(300); await p.settle(); };
     await p.settle();
     check("it is told once", did, ["closed"]);
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
+}
+{   // ---- small pictures inside a text, once a client draws them ----
+    const d = makeDiscord();
+    const p = await startPhone({ discord: d.files, system: others({ "image.inline": {} }) });
+    const { openModal } = p.shim("@utils/modal"), h = p.C.h;
+    openModal(() => h("div", {}, "12 ", h("phoenix-icon", { name: "Copy" }), " ms", h("img", { src: "https://cdn.discordapp.com/x.png", width: 9, height: 3 })));
+    await p.settle();
+    const { root } = d.sheets[0];
+    check("they come as pictures, without marks", [root.text(), root.all("Icon").map(i => i.props.name), root.all("Image").map(i => i.props.source.uri)], ["12 | ms", ["Copy"], ["https://cdn.discordapp.com/x.png"]]);
 }
 {   // ---- closed by the user, two at once, all at once ----
     const { d, p, h, openModal, closeAllModals, hasModalOpen } = await start([]);
