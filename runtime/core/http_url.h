@@ -93,3 +93,26 @@ inline bool parse_query(const std::string& q, std::vector<std::pair<std::string,
     }
     return true;
 }
+
+// The value of `key` in a "?k=v&..." query (as written, not decoded); false when it has none.
+inline bool query_value(const std::string& q, const char* key, std::string* value) {
+    size_t kl = strlen(key);
+    for (size_t i = 0; i < q.size();) {
+        size_t amp = q.find('&', i + 1);
+        if (amp == std::string::npos) amp = q.size();
+        size_t k = q[i] == '?' || q[i] == '&' ? i + 1 : i;
+        if (q.compare(k, kl, key) == 0 && k + kl < q.size() && q[k + kl] == '=') {
+            *value = q.substr(k + kl + 1, amp - k - kl - 1);
+            return true;
+        }
+        i = amp;
+    }
+    return false;
+}
+
+// The `limit` of a "?k=v&..." query, a decimal up to 6 digits; 0 when it has none.
+inline long query_limit(const std::string& q) {
+    std::string v;
+    if (!query_value(q, "limit", &v) || v.empty() || v.size() > 6 || v.find_first_not_of("0123456789") != std::string::npos) return 0;
+    return std::stol(v);
+}

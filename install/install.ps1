@@ -16,7 +16,11 @@
 #                  ask: pause Cinder, skip the Discord update, or uninstall (-Gui: in a window)
 #   -Mode Replace|Alongside   opening Discord opens Cinder (default), or Cinder next to stock Discord
 #   -Phoenix PATH  a Phoenix folder (one with phoenix-<version>\Discord.exe) to use
-#   -Channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
+#   -Channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel. ptb and canary
+#                  are a Cinder of their own beside stable's: its files in %LOCALAPPDATA%\Cinder\ptb
+#                  (or \canary), Discord PTB's own install (%LOCALAPPDATA%\DiscordPTB) as its Phoenix,
+#                  "Cinder PTB" in the Start Menu, and never Discord's shortcuts or discord:// links.
+#                  Its own install.ps1 (in that folder) knows its channel.
 #   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix)
 #   -Gate Open|Leave   open Discord's access gate where Cinder's patch is ported (default Open)
 #   -Desktop       also a desktop shortcut
@@ -48,6 +52,7 @@ param(
 # strict mode or error preference behind in the caller's session, and it never closes that session
 # (no `exit` inside). Run with -File, the script's exit code is the installer's.
 $CinderInstallArgs = [hashtable]::new([Collections.IDictionary]$PSBoundParameters)
+$CinderInstallArgs['ScriptRoot'] = $PSScriptRoot   # %LOCALAPPDATA%\Cinder\ptb: a PTB install's own copy
 $CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $CinderInstallArgs -ScriptBlock {
 param($Bound)
 foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed') {
@@ -80,6 +85,17 @@ foreach ($check in @(@('Mode', $Mode, 'Replace', 'Alongside'), @('Channel', $Cha
 if ($Mode) { $Mode = @('Replace', 'Alongside') | Where-Object { $_ -eq $Mode } }
 if ($Gate) { $Gate = @('Open', 'Leave') | Where-Object { $_ -eq $Gate } }
 if ($Channel) { $Channel = $Channel.ToLower() }
+# The Cinder this run is about: stable's, or a PTB/canary one beside it (-Channel, or this script's
+# own copy in %LOCALAPPDATA%\Cinder\ptb or \canary).
+$script:Side = 'stable'
+if ($Channel -eq 'ptb' -or $Channel -eq 'canary') { $script:Side = $Channel }
+elseif ([string]$Bound['ScriptRoot'] -and -not $Channel) {
+    $leaf = (Split-Path -Leaf ([string]$Bound['ScriptRoot'])).ToLower()
+    $up = Split-Path -Leaf (Split-Path ([string]$Bound['ScriptRoot']))
+    if (($leaf -eq 'ptb' -or $leaf -eq 'canary') -and $up -ieq 'Cinder') { $script:Side = $leaf; $Channel = $leaf }
+}
+$script:SideName = @{ stable = ''; ptb = ' PTB'; canary = ' Canary' }[$script:Side]
+$script:LnkName = "Cinder$($script:SideName)"   # Start Menu name, sign-in watcher and Apps & Features
 
 # ===================================================================== terminal UI
 
@@ -572,17 +588,44 @@ function Init-Paths {
     $script:ProgramsDir = Join-Path $script:RoamingAppData 'Microsoft\Windows\Start Menu\Programs'
     $script:TaskbarDir = Join-Path $script:RoamingAppData 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
     $script:CinderHome = Join-Path $script:LocalAppData 'Cinder'
+    if ($script:Side -ne 'stable') { $script:CinderHome = Join-Path $script:CinderHome $script:Side }
     $script:AppDir = Join-Path $script:CinderHome 'app'
     $script:BuildsDir = Join-Path $script:CinderHome 'builds'
-    $script:DiscordDir = Join-Path $script:LocalAppData 'Discord'
+    $script:DiscordDir = Join-Path $script:LocalAppData (@{ stable = 'Discord'; ptb = 'DiscordPTB'; canary = 'DiscordCanary' }[$script:Side])
+    $script:AppExe = @{ stable = 'Discord.exe'; ptb = 'DiscordPTB.exe'; canary = 'DiscordCanary.exe' }[$script:Side]
     $script:OwnedDefault = if ($Dir) { $Dir } else { Join-Path $script:CinderHome 'phoenix' }
     $script:RecordPath = Join-Path $script:CinderHome 'install.json'
     $script:LauncherCfg = Join-Path $script:CinderHome 'launcher.json'
-    $script:UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder'
+    $script:UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $script:ProtoRoot = 'HKCU:\Software\Classes\discord'
     $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"
     $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
+}
+
+# True while another process holds Path's lock: the self-update's update.lock (launcher/updater.py
+# file_lock, a byte lock on the file's first byte).
+function Lock-Held([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try { $f = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite, Delete') } catch { return $true }
+    try { $f.Lock(0, 1); $f.Unlock(0, 1); return $false } catch { return $true } finally { $f.Dispose() }
+}
+
+# A swap cut short (power loss, a kill) between its two renames leaves no app\: the Cinder that was
+# installed is aside as app.old (Put-App) or app.prev (the launcher's self-update, launcher/updater.py
+# swap_in). It goes back before anything reads app\ (the installed version, the shortcuts' target),
+# so Discord starts with Cinder again even if this run then fails. app.old first: it is newer than an
+# app.prev a self-update kept. Not while the self-update holds update.lock: it finishes or rolls back
+# by itself.
+function App-Leftovers {
+    if (Test-Path -LiteralPath $script:AppDir) { return }
+    foreach ($aside in "$($script:AppDir).old", "$($script:AppDir).prev") {
+        if (-not (Test-Path -LiteralPath (Join-Path $aside 'Cinder.exe'))) { continue }
+        if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { Log "no $($script:AppDir), but a self-update is running: left to it"; return }
+        Log "no $($script:AppDir): a swap was cut short; the previous Cinder is in $aside"
+        Act "move $aside back to $($script:AppDir)" { Move-Item -LiteralPath $aside $script:AppDir } $aside
+        return
+    }
 }
 
 # Registry reads. A dry run with -TestHome reads <TestHome>\registry.json instead (path -> value).
@@ -648,12 +691,26 @@ function Pe-Arch([string]$Path) {
     } catch { return $null }
 }
 
-# ---- Phoenix: a folder holding phoenix-<a.b.c>\Discord.exe (Discord's own, or Cinder's)
+# The app's exe in a phoenix-<ver> folder (patcher/buildinfo.py app_exe): discord-packaging.json's
+# runtime_executable, else Discord.exe, DiscordPTB.exe or DiscordCanary.exe, whichever is there.
+function App-Exe([string]$Folder) {
+    try {
+        $n = [string]((Get-Content -LiteralPath (Join-Path $Folder 'discord-packaging.json') -Raw -ErrorAction Stop | ConvertFrom-Json).runtime_executable)
+        if ($n -and $n -eq (Split-Path -Leaf $n) -and $n -match '\.exe$' -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+    } catch { }
+    foreach ($n in @($script:AppExe, 'Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe')) {
+        if ($n -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+    }
+    return $script:AppExe
+}
+
+# ---- Phoenix: a folder holding phoenix-<a.b.c>\Discord.exe (Discord's own, or Cinder's; PTB's
+# and canary's have DiscordPTB.exe, DiscordCanary.exe)
 function Phoenix-Builds([string]$Source) {
     if (-not $Source -or -not (Test-Path -LiteralPath $Source)) { return @() }
     $out = @()
     foreach ($d in Get-ChildItem -LiteralPath $Source -Directory -ErrorAction SilentlyContinue) {
-        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName 'Discord.exe'))) {
+        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName (App-Exe $d.FullName)))) {
             $out += [pscustomobject]@{ Name = $d.Name; Version = $d.Name.Substring(8); Key = [version]$d.Name.Substring(8) }
         }
     }
@@ -696,9 +753,10 @@ function Find-Phoenix {
             break
         }
     }
-    if ($Phoenix -and $script:PhxHow -ne '-Phoenix') { Fail "no Phoenix build (phoenix-<version>\Discord.exe) in $Phoenix" }
+    if ($Phoenix -and $script:PhxHow -ne '-Phoenix') { Fail "no Phoenix build (phoenix-<version>\$($script:AppExe)) in $Phoenix" }
     if ($script:Phx) {
-        $pa = Pe-Arch (Join-Path $script:Phx "phoenix-$($script:PhxVersion)\Discord.exe")
+        $pf = Join-Path $script:Phx "phoenix-$($script:PhxVersion)"
+        $pa = Pe-Arch (Join-Path $pf (App-Exe $pf))
         if ($pa) { if ($pa -ne $script:Arch) { Log "Phoenix is $pa, Windows says $($script:Arch): following Phoenix" }; $script:Arch = $pa; $script:ArchHow = 'the Phoenix binary' }
     }
     $script:OsArch = "windows-$($script:Arch)"
@@ -860,7 +918,7 @@ function Phoenix-Offers {
     $offers = @()
     $cdn = if ($script:Arch -eq 'x86_64') { 'x64' } else { 'arm64' }
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
-    if ($d) {
+    if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
         foreach ($b in $d.Value.builds.PSObject.Properties) {
             if (-not $b.Value.PSObject.Properties['url'] -or -not (Discord-UrlOk $b.Value.url)) { continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
@@ -1013,7 +1071,7 @@ function Install-Phoenix([string]$Package) {
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
     Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
-    if (-not (Test-Path -LiteralPath (Join-Path $un 'Discord.exe'))) { throw "no Discord.exe in Discord's package" }
+    if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "no $(App-Exe $un) in Discord's package" }
     $target = if ($Dir) { $Dir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
     if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $target '.cinder-phoenix')) -and
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
@@ -1085,9 +1143,11 @@ function Do-Install {
     # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
     # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
 
-    if (-not $script:Phx -or $Channel -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
+    # (A PTB/canary Cinder's -Channel names its channel: it downloads only without Discord's own.)
+    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
 
     $mode = $Mode
+    if ($script:Side -ne 'stable') { $mode = 'Alongside' }   # Discord's shortcuts and discord:// stay stable's
     if (-not $mode) {
         $prev = $script:Record['mode']
         if ($script:Detailed -and -not ($Update -or $Repair -or $Yes)) {
@@ -1117,7 +1177,7 @@ function Do-Install {
         @($script:Record['takeover'] | Where-Object { $_ -and $_.kind -eq 'shortcut' -and $_.path -and (Test-Path -LiteralPath $_.path) }).Count -gt 0)
     # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
-        (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Discord.exe'))
+        (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
     if ($fresh) { Gate-Note $mode $takes $regular $gateWorks }
 
     # ---- the plan
@@ -1168,14 +1228,15 @@ function Do-Install {
     $how = Patch-Source
     if ($how) { Say $how }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
-    $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder\install.ps1" -Update'
+    $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
+    $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
     Section 'Done'
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
     if ($script:Detailed) {
         $start = if ($tookLnk) { 'Discord (Start Menu, taskbar, discord:// links) or "Cinder"' }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
-            else { '"Cinder" in the Start Menu' }
+            else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
             "Cinder $($script:ReleaseBuild) installed$dr",
             "Mode:       $mode",
@@ -1183,16 +1244,16 @@ function Do-Install {
             "Where:      $(Short $script:AppDir)",
             "Start:      $start",
             "Update:     $update",
-            "Uninstall:  Settings > Apps > Installed apps > Cinder, or the same with -Uninstall")
+            "Uninstall:  Settings > Apps > Installed apps > $($script:LnkName), or the same with -Uninstall$(if ($script:Side -ne 'stable') { " -Channel $($script:Side)" })")
         return
     }
     $lines = @("Cinder $($script:Release) is ready$dr")
 
-    $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { 'Open "Cinder" from the Start Menu.' })
+    $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app; after that it opens with Cinder." }
     $lines += "To update: $update"
-    $lines += 'To remove: Settings > Apps > Installed apps > Cinder'
-    $lines += '(Windows 10: Settings > Apps > Apps & features > Cinder)'
+    $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
+    $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
 
     Box $lines
 }
@@ -1245,7 +1306,7 @@ function Plain-Plan([string]$Mode, [bool]$Takes) {
 function Cinder-Processes {
     $builds = $script:BuildsDir + '\'; $exe = Join-Path $script:AppDir 'Cinder.exe'
     $out = @()
-    foreach ($p in Get-Process -Name Discord, Cinder -ErrorAction SilentlyContinue) {
+    foreach ($p in Get-Process -Name Discord, DiscordPTB, DiscordCanary, Cinder -ErrorAction SilentlyContinue) {
         $path = $null; try { $path = $p.Path } catch { }
         if (-not $path) { continue }
         if ($path.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) -or $path -ieq $exe -or $path.StartsWith((Join-Path $script:CinderHome 'updates\'), [StringComparison]::OrdinalIgnoreCase)) { $out += $p }
@@ -1300,6 +1361,7 @@ function Read-Shortcut([string]$Lnk) {
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
 # Discord (its Electron host or a Phoenix), and the discord:// handler.
 function Discord-Shortcuts {
+    if ($script:Side -ne 'stable') { return @() }   # a PTB/canary Cinder takes over nothing
     $dirs = @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir)
     $stock = @($script:DiscordDir + '\')
     if ($script:PhxOwned) { $stock += $script:PhxOwned + '\' }
@@ -1321,11 +1383,11 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     Save-ProtoBefore
     $script:Takeover = @()
     Save-Takeover
-    New-Shortcut (Join-Path $script:ProgramsDir 'Cinder.lnk') $exe '' $script:AppDir 'Discord with Cinder' $null
-    $dl = Join-Path $script:DesktopDir 'Cinder.lnk'
-    if ($Desk) { New-Shortcut $dl $exe '' $script:AppDir 'Discord with Cinder' $null }
+    New-Shortcut (Join-Path $script:ProgramsDir "$($script:LnkName).lnk") $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null
+    $dl = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
+    if ($Desk) { New-Shortcut $dl $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
     elseif (Test-Path -LiteralPath $dl) { Act "remove $dl" { Remove-Item -LiteralPath $dl -Force } }
-    $gl = Join-Path $script:ProgramsDir 'Cinder (access gate only).lnk'
+    $gl = Join-Path $script:ProgramsDir "$($script:LnkName) (access gate only).lnk"
     if ($script:GateNow -eq 'Open') { New-Shortcut $gl $exe '--gate-only' $script:AppDir 'Discord with only its access gate opened (no plugins)' $null }
     elseif (Test-Path -LiteralPath $gl) { Act "remove $gl" { Remove-Item -LiteralPath $gl -Force } }
     if ($Mode -ne 'Replace') { 'alongside: Discord''s own shortcuts and links stay as they are'; return }
@@ -1448,11 +1510,11 @@ function Restore-Protocol {
 function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $ps = Join-Path $script:CinderHome 'install.ps1'
-    $un = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ps`" -Uninstall"
+    $un = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ps`" -Uninstall" + $(if ($script:Side -ne 'stable') { " -Channel $($script:Side)" })
     Act "Apps & Features entry $($script:UninstallKey) (UninstallString: $un)" {
         New-Item -Path $script:UninstallKey -Force | Out-Null
         $k = $script:UninstallKey
-        Set-ItemProperty -LiteralPath $k -Name DisplayName -Value 'Cinder'
+        Set-ItemProperty -LiteralPath $k -Name DisplayName -Value $script:LnkName
         Set-ItemProperty -LiteralPath $k -Name DisplayVersion -Value $script:ReleaseBuild
         Set-ItemProperty -LiteralPath $k -Name Publisher -Value 'Cinder'
         Set-ItemProperty -LiteralPath $k -Name DisplayIcon -Value $exe
@@ -1476,8 +1538,8 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
         discord_build = $script:PhxVersion; takeover = @($script:Takeover); protocol_before = $script:Record['protocol_before']
         installed = (Get-Date -Format s) }
     Save-Json $script:RecordPath $rec
-    Act "sign-in watcher: $($script:RunKey)\Cinder = `"$exe`" --watch" {
-        Set-ItemProperty -LiteralPath $script:RunKey -Name Cinder -Value "`"$exe`" --watch"
+    Act "sign-in watcher: $($script:RunKey)\$($script:LnkName) = `"$exe`" --watch" {
+        Set-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName -Value "`"$exe`" --watch"
     }
 }
 
@@ -1510,10 +1572,11 @@ function First-Build {
 }
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
-# or the release's maps folder) when one matches this exact build, else the local scan (experimental).
+# the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
+# build, else the local scan (experimental).
 function Patch-Source {
     if ($DryRun) {
-        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder" }
+        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
         Log "would build with $m if it is signed and matches this Discord build, else with the local scan (experimental)"
         return $null
     }
@@ -1591,8 +1654,9 @@ function Do-Uninstall {
 
 # As CinderInstaller.exe's do_uninstall, plus what this script adds.
 function Remove-Cinder {
-    Act "remove the sign-in watcher ($($script:RunKey)\Cinder)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name Cinder -ErrorAction SilentlyContinue }
-    foreach ($l in @((Join-Path $script:ProgramsDir 'Cinder.lnk'), (Join-Path $script:DesktopDir 'Cinder.lnk'), (Join-Path $script:ProgramsDir 'Cinder (access gate only).lnk'), (Join-Path $script:ProgramsDir 'Cinder (try again).lnk'))) {
+    $n = $script:LnkName
+    Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
+    foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
@@ -1607,6 +1671,7 @@ function Remove-Cinder {
         # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
         foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
             if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
+            if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
             if ($e.Name -ieq 'install.ps1') { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
@@ -1801,6 +1866,7 @@ function Main {
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
     $script:LogPath = Join-Path $script:Work 'install.log'
     $script:TickWatch = [Diagnostics.Stopwatch]::StartNew(); $script:TickIndex = 0
+    App-Leftovers
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'

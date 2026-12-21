@@ -1,0 +1,83 @@
+# Unit test of install.ps1's App-Leftovers: an app swap cut short between its two renames (no app\,
+# the old Cinder aside as app.old or app.prev) is put back before anything reads app\. Loads the
+# functions from the script's syntax tree and runs them on temp folders, so nothing of the
+# installer runs and nothing outside the temp folder is touched.
+#   pwsh -NoProfile -File install/tests/test_swap_recovery.ps1
+$script = Join-Path $PSScriptRoot '..\install.ps1'
+$err = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
+foreach ($name in 'Lock-Held', 'App-Leftovers') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+$script:logged = @()
+function Log([string]$Text) { $script:logged += $Text }
+function Act([string]$What, [scriptblock]$Do, [string]$Real) { $script:logged += "+ $What"; & $Do }
+
+$fail = 0
+function Check([string]$Name, [bool]$Ok) {
+    if ($Ok) { "PASS: $Name" } else { "FAIL: $Name"; $script:fail++ }
+}
+function New-Home([string[]]$Folders) {
+    $h = Join-Path ([IO.Path]::GetTempPath()) ('cinder-swap-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    foreach ($d in $Folders) {
+        $p = Join-Path $h $d
+        New-Item -ItemType Directory -Force -Path $p | Out-Null
+        if ($d -ne 'app.partial') { [IO.File]::WriteAllText((Join-Path $p 'Cinder.exe'), "MZ $d") }
+    }
+    $script:CinderHome = $h; $script:AppDir = Join-Path $h 'app'; $script:logged = @()
+    return $h
+}
+function App-Is([string]$Was) {
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    return (Test-Path -LiteralPath $exe) -and ([IO.File]::ReadAllText($exe) -eq "MZ $Was")
+}
+
+# killed inside Put-App: the old app is app.old
+$h = New-Home @('app.old'); App-Leftovers
+Check 'app.old goes back to app' ((App-Is 'app.old') -and -not (Test-Path -LiteralPath "$h\app.old"))
+Check 'and the log says why' ([bool]($script:logged | Where-Object { $_ -like '*a swap was cut short*' }))
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# killed inside the self-update's swap_in: the old app is app.prev
+$h = New-Home @('app.prev'); App-Leftovers
+Check 'app.prev goes back to app' ((App-Is 'app.prev') -and -not (Test-Path -LiteralPath "$h\app.prev"))
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# both: app.old is the newer one (app.prev is what an earlier self-update kept)
+$h = New-Home @('app.old', 'app.prev'); App-Leftovers
+Check 'app.old before app.prev' ((App-Is 'app.old') -and (Test-Path -LiteralPath "$h\app.prev\Cinder.exe"))
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# an app.old without Cinder.exe is not a Cinder: app.prev is used
+$h = New-Home @('app.prev'); New-Item -ItemType Directory -Force -Path "$h\app.old" | Out-Null; App-Leftovers
+Check 'an app.old without Cinder.exe is skipped' ((App-Is 'app.prev') -and (Test-Path -LiteralPath "$h\app.old"))
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# app there: nothing moves
+$h = New-Home @('app', 'app.old', 'app.prev'); App-Leftovers
+Check 'app there: nothing moves' ((App-Is 'app') -and (Test-Path -LiteralPath "$h\app.old") -and (Test-Path -LiteralPath "$h\app.prev") -and $script:logged.Count -eq 0)
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# nothing aside: nothing to do (a first install)
+$h = New-Home @(); New-Item -ItemType Directory -Force -Path $h | Out-Null; App-Leftovers
+Check 'nothing aside: nothing done' (-not (Test-Path -LiteralPath "$h\app") -and $script:logged.Count -eq 0)
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# a self-update holds update.lock (as launcher/updater.py's file_lock does: the first byte): left to it
+$h = New-Home @('app.prev')
+$lock = [IO.File]::Open((Join-Path $h 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+$lock.Lock(0, 1)
+App-Leftovers
+Check 'update.lock held: left to the self-update' (-not (Test-Path -LiteralPath "$h\app") -and (Test-Path -LiteralPath "$h\app.prev\Cinder.exe"))
+$lock.Unlock(0, 1); $lock.Dispose()
+Check 'Lock-Held sees the lock gone' (-not (Lock-Held (Join-Path $h 'update.lock')))
+App-Leftovers
+Check 'once it is released, app.prev goes back' (App-Is 'app.prev')
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# it runs before Detect-System reads app\version.txt
+$text = Get-Content -LiteralPath $script -Raw
+Check 'Main runs App-Leftovers before Detect-System' ($text -match "App-Leftovers\r?\n\s*Detect-System")
+exit $fail

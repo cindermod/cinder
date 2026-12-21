@@ -21,7 +21,8 @@ impl Dis {
 
     /// Instructions from `beg` until `end` or the first byte capstone cannot decode.
     pub fn disasm(&self, img: &Elf, beg: u64, end: u64) -> Result<Vec<Ins>> {
-        let code = img.bytes(beg, end - beg).ok_or_else(|| crate::image::Error(format!("{beg:#x}..{end:#x} not in the file")))?;
+        let len = end.checked_sub(beg).ok_or_else(|| crate::image::Error(format!("{beg:#x}..{end:#x} ends before it starts")))?;
+        let code = img.bytes(beg, len).ok_or_else(|| crate::image::Error(format!("{beg:#x}..{end:#x} not in the file")))?;
         let insns = self.cs.disasm_all(code, beg).map_err(|e| crate::image::Error(format!("capstone: {e}")))?;
         Ok(insns.iter().map(|x| {
             let address = x.address();

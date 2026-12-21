@@ -22,6 +22,6 @@ fi
 [ -n "$SAN_FLAGS" ] && export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 [ -f "$qjs/quickjs.o" ] || { echo "run the runtime build first ($qjs/quickjs.o is missing)" >&2; exit 2; }
 # shellcheck disable=SC2086
-$cxx -O1 -std=c++20 -w $SAN_FLAGS -Ithird_party/quickjs test/qjs_smoke.cpp \
+$cxx -O1 -std=c++20 -w $SAN_FLAGS -I. -Ithird_party/quickjs test/qjs_smoke.cpp \
   "$qjs/quickjs.o" "$qjs/libregexp.o" "$qjs/libunicode.o" "$qjs/dtoa.o" $libs -o out/qjs_smoke
 exec out/qjs_smoke .

@@ -405,7 +405,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
-    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, L"Local\\CinderCore");
+    // Per app: PTB (DiscordPTB.exe) and canary run beside stable, each with its own Cinder.
+    std::wstring core_name = L"Local\\CinderCore";
+    {
+        wchar_t path[MAX_PATH];
+        DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring base = (n && n < MAX_PATH) ? std::wstring(path, n) : std::wstring();
+        size_t slash = base.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) base = base.substr(slash + 1);
+        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core_name += L"-ptb";
+        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core_name += L"-canary";
+    }
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch

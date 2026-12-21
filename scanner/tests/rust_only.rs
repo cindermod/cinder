@@ -40,7 +40,7 @@ fn rust_only_symbols_match_the_reference_maps() {
         let golden = root.join(format!("tests/golden/linux-{}.json", &sha[..12]));
         let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&golden)
             .unwrap_or_else(|e| panic!("{bin}: no reference map {}: {e}", golden.display()))).unwrap();
-        let img = Elf::open(bin, cinder_scan::finders::default_threads()).unwrap();
+        let img = Elf::open(bin, cinder_scan::finders::scan_threads(None).unwrap()).unwrap();
         let found = cinder_scan::finders::scan(&img, None, false, &mut |_| {});
         for n in &names {
             let want = map["symbols"].get(n).map(|s| s["rva"].as_u64().unwrap());

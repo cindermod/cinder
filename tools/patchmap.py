@@ -2,7 +2,7 @@
 
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
                                    --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
-    python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
+    python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
     python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 
@@ -36,7 +36,7 @@ import map_notes  # noqa: E402
 
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
-STATUSES = ("supported", "verified-static", "experimental")
+STATUSES = ("supported", "verified", "verified-static", "experimental")   # "verified": mapverify.promote only
 
 
 # --- executable sections
@@ -62,7 +62,7 @@ def _sections_pe(f):
 
 
 def _sections_elf(f):
-    """[(vaddr, mem size, file offset, file size)] of an x86-64 ELF's PT_LOAD segments, or None."""
+    """[(vaddr, mem size, file offset, file size)] of a little-endian ELF64 file's PT_LOAD segments, or None."""
     f.seek(0)
     ident = f.read(16)
     if ident[:4] != b"\x7fELF" or ident[4] != 2:
@@ -229,15 +229,19 @@ def public_key_of(seed):
 def _exe_of(m, exe):
     if exe:
         return exe
+    exes = {"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"}   # buildinfo.CHANNEL_EXES
     for rel in m.get("files", {}):
-        if os.path.basename(rel) == "Discord.exe":
+        if rel in exes:   # the app is at the top of the folder; helpers in modules/ never are
             return rel
-    return "Discord.exe" if m["discord"]["platform"] == "win" else "Discord"
+    if m["discord"]["platform"] != "win":
+        return "Discord"
+    return {"ptb": "DiscordPTB.exe", "canary": "DiscordCanary.exe"}.get(m["discord"].get("channel"), "Discord.exe")
 
 
-def verify(m, install, exe=None):
+def verify(m, install, exe=None, sections=None):
     """Problems (a list of strings, empty when the map matches) and the state of each file
-    ("stock" or "patched")."""
+    ("stock" or "patched"). sections(path): the executable's section table (default
+    read_sections: PE or ELF)."""
     problems, states = [], {}
     if m.get("format") != FORMAT:
         return [f"unknown map format {m.get('format')!r}"], states
@@ -260,7 +264,7 @@ def verify(m, install, exe=None):
             problems.append(f"{exe}: missing, symbols not checked")
             return problems, states
         try:
-            secs = read_sections(path)
+            secs = (sections or read_sections)(path)
         except ValueError as e:
             problems.append(f"{e}, symbols not checked")
             return problems, states
@@ -431,7 +435,7 @@ def main(argv=None):
     b.add_argument("--arch", required=True, choices=("x64", "arm64"))
     b.add_argument("--channel", required=True, choices=("stable", "ptb", "canary"))
     b.add_argument("--cinder-min", required=True)
-    b.add_argument("--status", default="experimental", choices=STATUSES,
+    b.add_argument("--status", default="experimental", choices=tuple(x for x in STATUSES if x != "verified"),
                    help="'supported' only once the verification gate passed (docs/patch-maps.md)")
     b.add_argument("--checks", help="JSON object of the checks that ran, e.g. '{\"scans\": \"65/65\"}'")
     b.add_argument("-o", "--out", help="write here instead of stdout")

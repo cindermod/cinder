@@ -61,7 +61,7 @@ fn search(s: &Scan) -> R<Modal> {
     let vt_lea = with_opts.iter().map(|w| w.2).min().unwrap();
     let builder = s.lx_scan(
         &(r"\x4c\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d].{4}\x4c\x89[\x87\x8f\x97\x9f\xa7\xaf\xb7\xbf]".to_string()
-            + &esc(&(open_slot as u32).to_le_bytes())),
+            + &esc(&super::util::le32(open_slot as i64, "modal open slot")?)),
         None, None);
     let bf = one(builder.keys().copied(), "modal hook table builder")?;
     let mut hooks = std::collections::HashMap::new();
