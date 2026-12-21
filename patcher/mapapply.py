@@ -8,13 +8,18 @@ written until every file has been checked, so a refused map changes nothing.
 
 Maps are looked for in $CINDER_MAP_URL, the local maps folders, then the hosted map tree
 (DEFAULT_MAP_BASE: <base>/index.json and <base>/<name>.json), within HOSTED_DEADLINE seconds. A
-hosted map is checked like any other and cached in the local maps folder; when the server is down
-or has no map, the lookup just finds nothing and the local scan runs.
+hosted map is checked like any other and cached in the local maps folder, and takes the place of a
+local one only when it supersedes it. When the server is down or has no map, the local map is used,
+or without one the lookup just finds nothing and the local scan runs.
+
+A map is stale when it was made by finders that never looked for a symbol this Cinder knows
+(not_looked_for). It is used all the same, and refresh_build takes a refreshed one later.
 
 Pure stdlib: the signature is checked with PyNaCl when it is installed, else with ed25519.py.
 tools/patchmap.py (building, signing, checking maps) imports the shared parts from here.
 """
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -34,6 +39,8 @@ HOSTED_DEADLINE = 5.0                   # seconds for the whole hosted lookup (i
 MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
+REFRESH_EVERY = 6 * 3600                # seconds between looks for a refreshed map (stale maps only)
+REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
 OFF = ("off", "none", "0")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9._]{0,63}\Z")    # a channel, platform, arch or build in a map name
 
@@ -250,6 +257,87 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
     return result
 
 
+# --- stale maps
+
+# The finders behind each map platform (cinder_symbols' letters).
+FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
+NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
+
+
+def not_looked_for(m):
+    """The symbols this Cinder's finders look for on the map's platform that the finders behind the
+    map never did, sorted; the map is stale when there are any. A map says what became of every
+    symbol its finders knew: found (symbols) or not in this build (missing). One in neither wasn't
+    known yet. crash_reports_gate_branch_2 and up don't count (a build has as many as it has)."""
+    import cinder_symbols                # plain data
+    known = set(m.get("symbols") or {}) | set(m.get("missing") or ())
+    letter = FINDERS.get((m.get("discord") or {}).get("platform"))
+    return sorted(n for n in (cinder_symbols.declared(letter) if letter else ())
+                  if n not in known and not n.startswith("crash_reports_gate_branch_"))
+
+
+def made(m):
+    """When the map was made (signed; seconds since 1970), or 0 for a map from before "made"."""
+    t = m.get("made")
+    return t if isinstance(t, int) and not isinstance(t, bool) and t > 0 else 0
+
+
+def supersedes(m, than_made, than_lacks):
+    """Whether map m may take the place of one for the same Discord with that made() and
+    not_looked_for(): never older, never lacking a symbol the other's finders looked for, and better
+    in one of the two. Whoever controls the server can offer any map ever signed, so this is what
+    keeps an old one from replacing a newer one."""
+    t, lacks, than_lacks = made(m), set(not_looked_for(m)), set(than_lacks)
+    return t >= than_made and lacks <= than_lacks and (t > than_made or lacks < than_lacks)
+
+
+def build_record(m, where):
+    """What build.json says about a build made from the map: its symbols, what the map lists as
+    missing, and patch_map, from which refresh_build tells a stale build and a newer map."""
+    return {
+        "symbols": {n: {"rva": hex(_int(s["rva"])), "head": s["head"]} for n, s in m.get("symbols", {}).items()},
+        "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],
+        "patch_map": {"from": where, "status": m.get("status"), "discord": m["discord"],
+                      "signature": (m.get("signature") or "")[:24], "made": made(m),
+                      "not_looked_for": not_looked_for(m)},
+    }
+
+
+def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, **kw):
+    """Look for a refreshed map for a Windows build made from a stale one, and put its symbols and
+    fields into the build: vp-symbols.json, which the runtime reads at Discord's next start, and
+    build.json. Discord's files in the build stay as they are, so Discord may be running. Returns
+    (symbols gained, why nothing changed); (None, "") when the build isn't from a stale map.
+    lock: a context manager held while the build is written, not while the server is asked. kw: for
+    find_map. A map whose edits differ from the build's only waits in cache_dir for the next build."""
+    path = os.path.join(build_dir, "build.json")
+
+    def read():
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        return info, info.get("patch_map") or {}
+    info, used = read()
+    if info.get("status") != "ok" or not used.get("not_looked_for"):
+        return None, ""
+    m, where, why = find_map(used["discord"], [cache_dir], hosted=True, cache_dir=cache_dir,
+                             **{"deadline": REFRESH_DEADLINE, **kw})
+    if m is None or not supersedes(m, made(used), used["not_looked_for"]):
+        return [], "; ".join(why) or "no refreshed map yet"
+    with lock():
+        info, now = read()
+        if now != used:
+            return [], "the build changed meanwhile"
+        stock = {rel.replace("\\", "/"): h for rel, h in info.get("sources", {}).items()}
+        if m.get("edits", []) != info.get("edits") or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
+            return [], f"{where} also changes how Discord's files are patched: the next build uses it"
+        new = build_record(m, where)
+        new["patch_map"]["files"] = used.get("files")
+        _write_atomic(os.path.join(build_dir, "vp-symbols.json"),
+                      json.dumps(symbol_map(m, info["version"]), indent=2).encode())
+        _write_atomic(path, json.dumps({**info, **new}, indent=2).encode())
+    return sorted(set(used["not_looked_for"]) & set(m.get("symbols", {}))), ""
+
+
 # --- finding a map
 
 def map_name(expect):
@@ -362,9 +450,9 @@ def _hosted_names(index, expect, files_hint=None):
     return [(n, h) for _, n, h in out[:MAX_HOSTED_TRIES]]
 
 
-def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None):
-    """[(url, bytes or None, why)] for the maps the hosted tree at base offers for expect, all read
-    in a background thread that is given up after `deadline` seconds (HOSTED_DEADLINE), so a slow
+def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=None):
+    """[(url, bytes or None, why)] for the maps the hosted tree at base offers for expect (without
+    one whose sha256 in the index is `have`: the caller has that map already), all read in a background thread that is given up after `deadline` seconds (HOSTED_DEADLINE), so a slow
     DNS lookup or server never holds up the install. Raises OSError when the index can't be had in
     time; nothing here is trusted until find_map has checked it."""
     deadline = HOSTED_DEADLINE if deadline is None else deadline
@@ -376,6 +464,8 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None):
             index = json.loads(_get(f"{base}/index.json", MAX_INDEX_BYTES, stop, opener).decode("utf-8"))
             got = []
             for name, want in _hosted_names(index, expect, files_hint):
+                if have and want == have:
+                    continue
                 url = f"{base}/{name}"
                 try:
                     raw = _get(url, MAX_MAP_BYTES, stop, opener)
@@ -402,36 +492,42 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None):
 
 def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
              files_hint=None, deadline=None, opener=None):
-    """(map, where, why) for the first map that loads and passes check_map (and `accept(map)`, if
-    given, which raises MapError to refuse it), else (None, None, why); why lists each map refused
-    on the way.
+    """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
+    raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
+    That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
+    (supersedes).
 
-    hosted: when no local map fits, also ask the hosted map tree (map_source: DEFAULT_MAP_BASE or
-    the base $CINDER_MAP_URL names) within `deadline` seconds. A hosted map that passes is written
-    to cache_dir as map_name (so the next lookup finds it locally). A server that is down, slow or
-    has no map only adds a line to why. files_hint: {file name: sha256} picks the map when the build
+    hosted: also ask the hosted map tree (map_source: DEFAULT_MAP_BASE or the base $CINDER_MAP_URL
+    names) within `deadline` seconds. A hosted map that passes, and supersedes the local one if there
+    is one, is written to cache_dir as map_name (so the next lookup finds it locally). A server that
+    is down, slow or has no map leaves the local map in use, or without one only adds a line to why. files_hint: {file name: sha256} picks the map when the build
     isn't known (Linux)."""
-    why = []
+    why, best = [], None
+    kind, base = map_source(env)
     for where in candidates(expect, dirs, env):
         try:
             m = _load(where)
             check_map(m, expect, pubkey)
             if accept:
                 accept(m)
-            return m, where, why
+            if kind in ("map", "path"):
+                return m, where, why
+            if best is None or supersedes(m, made(best[0]), not_looked_for(best[0])):
+                best = (m, where)
         except MapError as e:
             why.append(f"{where}: {e}")
         except (OSError, ValueError) as e:
             why.append(f"{where}: unreadable ({e})")
-    kind, base = map_source(env)
+    local = (*(best or (None, None)), why)
     if not hosted or kind != "base":
-        return None, None, why
+        return local
     try:
-        offered = hosted_maps(base, expect, files_hint, deadline, opener)
+        offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else None)
     except OSError as e:
-        why.append(f"hosted maps: {e}")
-        return None, None, why
-    if not offered:
+        if not best:
+            why.append(f"hosted maps: {e}")
+        return local
+    if not offered and not best:
         why.append(f"hosted maps: {base} has no signed map for this Discord")
     for url, raw, problem in offered:
         if raw is None:
@@ -446,6 +542,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
                 raise MapError("its discord block doesn't match its name")
             if accept:
                 accept(m)
+            if best and not supersedes(m, made(best[0]), not_looked_for(best[0])):
+                raise MapError(f"no newer than {best[1]}, or made by older finders")
         except MapError as e:
             why.append(f"{url}: {e}")
             continue
@@ -458,4 +556,4 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
             except OSError as e:
                 why.append(f"{url}: used, but not cached ({e})")
         return m, url, why
-    return None, None, why
+    return local
