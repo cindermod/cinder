@@ -20,6 +20,14 @@ Choose the Cinder scheme and an iOS 16 or newer simulator, then run. For your ow
 
 Run the Cinder scheme’s tests with Command-U. The bridge also runs a Node smoke test during project generation. It packages only the two bundled plugins and the shared runtime. Drafts are passed as values to JavaScriptCore. No downloaded JavaScript is evaluated.
 
+## Share selected text with the action extension
+
+The Cinder scheme includes a plain-text action extension. It runs in its own process and has separate plugin preferences. Select text in an app that offers the iOS share sheet, choose **Share**, then **Cinder** in the actions list. On first use choose plugins, then open **Plugin settings** to enable Text Replace or Send Timestamps. **Copy and close** writes the preview to the clipboard so you can paste it into a composer. Cancel leaves the clipboard unchanged.
+
+The action doesn't alter another app's menus, read its account, replace a message in place or send messages. Availability depends on the source app offering text sharing. The system may put the action under **Edit Actions**.
+
+When embedding in your own app, set `CINDER_HOST_ID` to the app identifier, give the extension a matching version and build number, and use the same signing team for both targets. The containing app embeds the framework in its Frameworks directory. The action links to that copy. The simulator tests check the embedded extension’s identifier and text-only activation rule.
+
 ## Embed in a source project
 
 Link and embed the CinderRuntime framework in the target. Own one instance per session on the main actor. Show `CinderWelcome` while `welcomeSeen` is false, call `completeWelcome()` when the user chooses to proceed, and present `CinderSettings(runtime: runtime)` for plugin configuration.

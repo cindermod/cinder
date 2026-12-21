@@ -28,6 +28,7 @@ targets:
     sources: [Host, Generated/Assets.xcassets]
     dependencies:
       - target: CinderRuntime
+      - target: CinderAction
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.Cinder
@@ -35,6 +36,31 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+  CinderAction:
+    type: app-extension
+    platform: iOS
+    sources: [Action]
+    info:
+      path: Generated/Action-Info.plist
+      properties:
+        CFBundleDisplayName: Cinder
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ui-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ActionViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+    dependencies:
+      - target: CinderRuntime
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CINDER_HOST_ID).CinderAction
+        CINDER_HOST_ID: dev.inimi.Cinder
+        APPLICATION_EXTENSION_API_ONLY: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
   CinderTests:
     type: bundle.unit-test
     platform: iOS
@@ -48,6 +74,10 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cinder.app/Cinder"
         BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
+  CinderAction:
+    build:
+      targets:
+        CinderAction: all
   Cinder:
     build:
       targets:
